@@ -241,12 +241,16 @@ public final class MatchFairPlay {
     @SubscribeEvent
     public static void startTracking(PlayerEvent.StartTracking event) {
         if (event.getEntity() instanceof ServerPlayer viewer && event.getTarget() instanceof ServerPlayer target
-                && viewer.isSpectator() && viewer.getCamera() == target
-                && ((isTeamViewer(viewer) && validTarget(viewer, target))
-                        || (CAST_TARGETS.get(viewer) == target && canFollow(viewer, target)))) {
+                && isWatchingPlayer(viewer, target)) {
             // Vanilla ignores an early camera packet if the target has not spawned on the client yet.
             viewer.connection.send(new ClientboundSetCameraPacket(target));
         }
+    }
+
+    public static boolean isWatchingPlayer(ServerPlayer viewer, ServerPlayer target) {
+        return viewer.isSpectator() && viewer.getCamera() == target
+                && ((isTeamViewer(viewer) && validTarget(viewer, target))
+                        || (CAST_TARGETS.get(viewer) == target && canFollow(viewer, target)));
     }
 
     @SubscribeEvent
