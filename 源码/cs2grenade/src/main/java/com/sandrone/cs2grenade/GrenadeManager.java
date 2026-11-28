@@ -1240,20 +1240,21 @@ public final class GrenadeManager {
     }
 
     private static final int SMOKE_CLEAR_TICKS = 20;
-    private static final int SMOKE_RECOVERY_TICKS = 50;
+    private static final int SMOKE_RECOVERY_TICKS = 70;
     private static final int SMOKE_RECOVERY_FRAME_TICKS = 10;
 
     private static void disperseSmoke(ServerLevel level, Vec3 blast, double shockRadius) {
         if (shockRadius <= 0.0) return;
+        double clearRadius = shockRadius + 1.0;
         int now = level.getServer().getTickCount();
         for (SmokeZone zone : SMOKE_ZONES) {
             if (zone.level != level || now - zone.startTick >= zone.lifeTicks) continue;
             double cover = zone.coverRadius(now);
             if (cover <= 0.0) continue;
-            double reach = shockRadius + cover;
+            double reach = clearRadius + cover;
             if (blast.distanceToSqr(zone.pos) >= reach * reach) continue;
 
-            SmokeHole hole = new SmokeHole(blast, shockRadius, now);
+            SmokeHole hole = new SmokeHole(blast, clearRadius, now);
             zone.holes.add(hole);
             double spread = smokeSpreadEase(zone.startTick, now);
             for (SmokeCard card : zone.cards) {
