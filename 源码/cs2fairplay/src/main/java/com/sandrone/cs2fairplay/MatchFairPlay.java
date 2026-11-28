@@ -56,6 +56,12 @@ public final class MatchFairPlay {
                 .then(Commands.literal("join_t").executes(context -> checkJoin(context.getSource(), "cs2_t")))
                 .then(Commands.literal("join_ct").executes(context -> checkJoin(context.getSource(), "cs2_ct")))
                 .then(Commands.literal("return_cast").executes(context -> returnCast(context.getSource().getServer())))
+                .then(Commands.literal("detach_cast").executes(context -> {
+                    var viewer = context.getSource().getPlayerOrException();
+                    if (!team(viewer).equals("cs2_cast")) return 0;
+                    stopCast(viewer);
+                    return 1;
+                }))
                 .then(Commands.literal("watch").executes(context ->
                         watch(context.getSource().getPlayerOrException(), 0) ? 1 : 0));
         InputAuditServer.commands(root);
