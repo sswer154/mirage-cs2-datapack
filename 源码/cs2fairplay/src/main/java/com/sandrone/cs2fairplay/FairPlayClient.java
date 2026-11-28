@@ -51,6 +51,8 @@ public final class FairPlayClient {
     private static void registerHud(RegisterGuiLayersEvent event) {
         event.registerAbove(VanillaGuiLayers.CHAT,
                 ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "spectator"), FairPlayClient::render);
+        event.registerAboveAll(ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "observed_flash"),
+                SpectatorFlashClient::render);
     }
 
     @SubscribeEvent
@@ -66,6 +68,7 @@ public final class FairPlayClient {
         watchingCast = watchCast;
         if (!followingPlayer()) {
             SpectatorHands.reset();
+            SpectatorFlashClient.clear();
             observedFov = null;
             previousFov = null;
         }

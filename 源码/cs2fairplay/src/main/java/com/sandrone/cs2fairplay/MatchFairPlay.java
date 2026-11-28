@@ -226,9 +226,13 @@ public final class MatchFairPlay {
                 if (player.getCamera() instanceof ServerPlayer target
                         && ((policy.watchingTeam() && validTarget(player, target)) || target == castTarget)) {
                     SpectatorFov.update(player, target);
-                } else if (!policy.firstPerson() || policy.watchingTeam() || casting) {
-                    SpectatorFov.forget(player);
+                    SpectatorFlash.update(player, target);
+                } else {
+                    SpectatorFlash.clear(player);
+                    if (!policy.firstPerson() || policy.watchingTeam() || casting) SpectatorFov.forget(player);
                 }
+            } else {
+                SpectatorFlash.logout(player);
             }
         }
     }
@@ -266,6 +270,7 @@ public final class MatchFairPlay {
             SENT.remove(player);
             CAST_TARGETS.remove(player);
             SpectatorFov.forget(player);
+            SpectatorFlash.logout(player);
         }
     }
 
@@ -275,6 +280,7 @@ public final class MatchFairPlay {
         SENT.clear();
         CAST_TARGETS.clear();
         SpectatorFov.stop();
+        SpectatorFlash.stop();
     }
 
     static boolean watch(ServerPlayer viewer, int direction) {
