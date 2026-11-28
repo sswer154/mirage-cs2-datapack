@@ -36,6 +36,7 @@ public class Cs2Shop {
         container.registerConfig(ModConfig.Type.COMMON, SPEC);
         NeoForge.EVENT_BUS.addListener(this::onReload);
         NeoForge.EVENT_BUS.addListener(this::onCommands);
+        NeoForge.EVENT_BUS.addListener(MatchHistory::register);
         NeoForge.EVENT_BUS.addListener(this::onRightClick);
         NeoForge.EVENT_BUS.addListener(this::onContainerClose);
         NeoForge.EVENT_BUS.addListener(MatchLoot::onToss);

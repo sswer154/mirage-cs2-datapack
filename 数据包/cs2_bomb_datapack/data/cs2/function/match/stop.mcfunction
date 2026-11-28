@@ -2,6 +2,7 @@
 gamerule keepInventory true
 function cs2:practice/cleanup
 cs2audit_lifecycle finish
+cs2history abort
 function cs2:match/reset
 kill @e[tag=cs2_bomb]
 kill @e[type=item_display,tag=cs2_c4_display]
@@ -18,6 +19,7 @@ tellraw @a[scores={cs2_inmatch=1}] {"text":"比赛已停止，参赛者已离开
 playsound minecraft:block.note_block.bass master @a[scores={cs2_inmatch=1}]
 execute as @a[scores={cs2_inmatch=1}] run function cs2:music/stop
 execute as @a[scores={cs2_inmatch=1}] run function cs2:join/to_lobby
+cs2fairplay return_cast
 function cs2:join/end_queue
 # 计分板仍保存离线参赛者的分数，比赛结束后也要撤销。
 scoreboard players set * cs2_inmatch 0

@@ -61,9 +61,10 @@ public final class Cs2FairPlay {
         }
         var protocol = event.registrar("3").optional();
         SpectatorFov.register(protocol);
+        SpectatorFlash.register(protocol);
         AuditWire.register(event.registrar("1").optional());
         protocol.playToClient(Policy.TYPE, Policy.CODEC, (payload, context) ->
-                FairPlayClient.applyPolicy(payload.firstPerson(), payload.watchingTeam()));
+                FairPlayClient.applyPolicy(payload.firstPerson(), payload.watchingTeam(), payload.watchingCast()));
         protocol.playToServer(CycleTarget.TYPE, CycleTarget.CODEC, (payload, context) -> {
             if (context.player() instanceof ServerPlayer player && ready(player)) {
                 MatchFairPlay.watch(player, payload.previous() ? -1 : 1);
@@ -122,11 +123,11 @@ public final class Cs2FairPlay {
         }
     }
 
-    public record Policy(boolean firstPerson, boolean watchingTeam) implements CustomPacketPayload {
-        static final Type<Policy> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(MOD_ID, "policy_v3"));
+    public record Policy(boolean firstPerson, boolean watchingTeam, boolean watchingCast) implements CustomPacketPayload {
+        static final Type<Policy> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(MOD_ID, "policy_v4"));
         static final StreamCodec<io.netty.buffer.ByteBuf, Policy> CODEC =
                 StreamCodec.composite(ByteBufCodecs.BOOL, Policy::firstPerson, ByteBufCodecs.BOOL,
-                        Policy::watchingTeam, Policy::new);
+                        Policy::watchingTeam, ByteBufCodecs.BOOL, Policy::watchingCast, Policy::new);
 
         @Override
         public Type<Policy> type() {

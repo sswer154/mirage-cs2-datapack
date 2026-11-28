@@ -11,6 +11,7 @@ import net.minecraft.network.protocol.game.ClientboundSetCameraPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.scores.ScoreHolder;
@@ -35,6 +36,7 @@ public final class MatchFairPlay {
     private static final String REQUIREMENT = "正式赛需要兼容的 CS2 Fair Play 模组，并禁用小地图及雷达模组。";
     private static final Set<ServerPlayer> WAITING = Collections.newSetFromMap(new IdentityHashMap<>());
     private static final Map<ServerPlayer, Cs2FairPlay.Policy> SENT = new IdentityHashMap<>();
+    private static final Map<ServerPlayer, ServerPlayer> CAST_TARGETS = new IdentityHashMap<>();
 
     private MatchFairPlay() {}
 
@@ -53,10 +55,64 @@ public final class MatchFairPlay {
                 .then(Commands.literal("check_formal").executes(context -> checkFormal(context.getSource())))
                 .then(Commands.literal("join_t").executes(context -> checkJoin(context.getSource(), "cs2_t")))
                 .then(Commands.literal("join_ct").executes(context -> checkJoin(context.getSource(), "cs2_ct")))
+                .then(Commands.literal("return_cast").executes(context -> returnCast(context.getSource().getServer())))
+                .then(Commands.literal("detach_cast").executes(context -> {
+                    var viewer = context.getSource().getPlayerOrException();
+                    if (!team(viewer).equals("cs2_cast")) return 0;
+                    stopCast(viewer);
+                    return 1;
+                }))
                 .then(Commands.literal("watch").executes(context ->
                         watch(context.getSource().getPlayerOrException(), 0) ? 1 : 0));
         InputAuditServer.commands(root);
         event.getDispatcher().register(root);
+        event.getDispatcher().register(Commands.literal("cs2watch")
+                .then(Commands.literal("stop").executes(context -> {
+                    var viewer = context.getSource().getPlayerOrException();
+                    if (!isCaster(viewer)) return 0;
+                    stopCast(viewer);
+                    return 1;
+                }))
+                .then(Commands.argument("player", EntityArgument.player()).executes(context ->
+                        startCast(context.getSource().getPlayerOrException(), EntityArgument.getPlayer(context, "player")))));
+    }
+
+    private static boolean isCaster(ServerPlayer player) {
+        return player.isSpectator() && team(player).equals("cs2_cast");
+    }
+
+    private static boolean canFollow(ServerPlayer viewer, ServerPlayer target) {
+        int phase = score(viewer.getServer(), STATE, "cs2_state");
+        return isCaster(viewer) && formal(viewer.getServer()) && phase >= 2 && phase <= 4
+                && livingParticipant(target);
+    }
+
+    private static int startCast(ServerPlayer viewer, ServerPlayer target) {
+        if (!Cs2FairPlay.ready(viewer) || !canFollow(viewer, target)) {
+            viewer.sendSystemMessage(Component.literal("请使用服务端同版的公平模组，并选择本回合存活的参赛者。"));
+            return 0;
+        }
+        CAST_TARGETS.put(viewer, target);
+        viewer.setCamera(target);
+        viewer.sendSystemMessage(Component.literal("正在跟随 " + target.getGameProfile().getName() + "。使用 /cs2watch stop 退出。"));
+        return 1;
+    }
+
+    private static void stopCast(ServerPlayer viewer) {
+        CAST_TARGETS.remove(viewer);
+        viewer.setCamera(null);
+        SpectatorFov.forget(viewer);
+    }
+
+    private static int returnCast(MinecraftServer server) {
+        int returned = 0;
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (team(player).equals("cs2_cast")) {
+                stopCast(player);
+                if (sendToLobby(player)) returned++;
+            }
+        }
+        return returned;
     }
 
     private static int setFootsteps(CommandContext<CommandSourceStack> context, boolean on)
@@ -77,10 +133,12 @@ public final class MatchFairPlay {
     }
 
     private static int checkStart(CommandSourceStack source) {
-        var blocked = source.getServer().getPlayerList().getPlayers().stream()
-                .filter(MatchFairPlay::onTeam)
-                .filter(player -> !Cs2FairPlay.ready(player))
-                .toList();
+        var online = source.getServer().getPlayerList().getPlayers();
+        var blocked = online.stream().filter(MatchFairPlay::onTeam).filter(player -> !Cs2FairPlay.ready(player)).toList();
+        if (blocked.isEmpty()) return 1;
+        var starter = source.getEntity();
+        var recipients = online.stream().filter(player -> onTeam(player) || isCaster(player)
+                || player == starter || (!(starter instanceof ServerPlayer) && player.hasPermissions(2))).toList();
         for (var player : blocked) {
             String reason;
             if (!Cs2FairPlay.installed(player)) {
@@ -90,18 +148,15 @@ public final class MatchFairPlay {
             } else {
                 reason = "未通过 cs2fairplay 公平校验，请禁用受限地图模组";
             }
-            var message = Component.literal(player.getGameProfile().getName() + " " + reason)
+            var message = Component.literal("无法开始比赛：" + player.getGameProfile().getName() + " " + reason)
                     .withStyle(ChatFormatting.RED);
-            if (source.getEntity() instanceof ServerPlayer starter) {
-                starter.sendSystemMessage(message);
-            } else {
+            // A menu or command block can call the function without a player command source.
+            for (var recipient : recipients) recipient.sendSystemMessage(message);
+            if (!(starter instanceof ServerPlayer)) {
                 source.getServer().sendSystemMessage(message);
             }
-            if (player != source.getEntity()) {
-                player.displayClientMessage(Component.literal(reason), true);
-            }
         }
-        return blocked.isEmpty() ? 1 : 0;
+        return 0;
     }
 
     private static int checkFormal(CommandSourceStack source) {
@@ -146,6 +201,7 @@ public final class MatchFairPlay {
         var playerList = event.getServer().getPlayerList();
         WAITING.removeIf(player -> playerList.getPlayer(player.getUUID()) != player);
         SENT.keySet().removeIf(player -> playerList.getPlayer(player.getUUID()) != player);
+        CAST_TARGETS.keySet().removeIf(player -> playerList.getPlayer(player.getUUID()) != player);
         for (var player : playerList.getPlayers()) {
             boolean restricted = restrictsPlayerInput(player);
             boolean watching = isTeamViewer(player);
@@ -154,17 +210,29 @@ public final class MatchFairPlay {
             } else {
                 WAITING.remove(player);
             }
+            var castTarget = CAST_TARGETS.get(player);
+            if (castTarget != null && !canFollow(player, castTarget)) {
+                stopCast(player);
+                castTarget = null;
+            }
+            boolean casting = castTarget != null;
             if (Cs2FairPlay.ready(player)) {
-                var policy = new Cs2FairPlay.Policy(restricted, watching && player.isSpectator());
+                boolean waitingInLobby = WAITING.contains(player) && !player.isSpectator();
+                var policy = new Cs2FairPlay.Policy((restricted && !waitingInLobby) || casting,
+                        watching && player.isSpectator(), casting);
                 if (!policy.equals(SENT.put(player, policy))) {
                     PacketDistributor.sendToPlayer(player, policy);
                 }
-                if (policy.watchingTeam() && player.getCamera() instanceof ServerPlayer target
-                        && validTarget(player, target)) {
+                if (player.getCamera() instanceof ServerPlayer target
+                        && ((policy.watchingTeam() && validTarget(player, target)) || target == castTarget)) {
                     SpectatorFov.update(player, target);
-                } else if (!restricted || policy.watchingTeam()) {
-                    SpectatorFov.forget(player);
+                    SpectatorFlash.update(player, target);
+                } else {
+                    SpectatorFlash.clear(player);
+                    if (!policy.firstPerson() || policy.watchingTeam() || casting) SpectatorFov.forget(player);
                 }
+            } else {
+                SpectatorFlash.logout(player);
             }
         }
     }
@@ -183,11 +251,16 @@ public final class MatchFairPlay {
     @SubscribeEvent
     public static void startTracking(PlayerEvent.StartTracking event) {
         if (event.getEntity() instanceof ServerPlayer viewer && event.getTarget() instanceof ServerPlayer target
-                && viewer.isSpectator() && viewer.getCamera() == target
-                && isTeamViewer(viewer) && validTarget(viewer, target)) {
+                && isWatchingPlayer(viewer, target)) {
             // Vanilla ignores an early camera packet if the target has not spawned on the client yet.
             viewer.connection.send(new ClientboundSetCameraPacket(target));
         }
+    }
+
+    public static boolean isWatchingPlayer(ServerPlayer viewer, ServerPlayer target) {
+        return viewer.isSpectator() && viewer.getCamera() == target
+                && ((isTeamViewer(viewer) && validTarget(viewer, target))
+                        || (CAST_TARGETS.get(viewer) == target && canFollow(viewer, target)));
     }
 
     @SubscribeEvent
@@ -195,7 +268,9 @@ public final class MatchFairPlay {
         if (event.getEntity() instanceof ServerPlayer player) {
             WAITING.remove(player);
             SENT.remove(player);
+            CAST_TARGETS.remove(player);
             SpectatorFov.forget(player);
+            SpectatorFlash.logout(player);
         }
     }
 
@@ -203,16 +278,21 @@ public final class MatchFairPlay {
     public static void stopped(ServerStoppedEvent event) {
         WAITING.clear();
         SENT.clear();
+        CAST_TARGETS.clear();
         SpectatorFov.stop();
+        SpectatorFlash.stop();
     }
 
     static boolean watch(ServerPlayer viewer, int direction) {
-        if (!blocksSpectatorTeleport(viewer)) return false;
+        if (!viewer.isSpectator() || (!isTeamViewer(viewer) && !queuedViewer(viewer))) return false;
         var candidates = candidates(viewer);
         if (candidates.isEmpty()) {
             if (WAITING.add(viewer)) {
                 viewer.setCamera(null);
-                sendToLobby(viewer);
+                if (sendToLobby(viewer) && isTeamViewer(viewer)) {
+                    // Keep normal lobby movement without allowing spectator flight back into the arena.
+                    viewer.setGameMode(GameType.ADVENTURE);
+                }
                 String reason = queuedViewer(viewer) ? "已在大厅等待下一回合入场。"
                         : "没有存活队友，已返回大厅等待下一回合。";
                 viewer.sendSystemMessage(Component.literal(reason));
@@ -229,13 +309,15 @@ public final class MatchFairPlay {
     }
 
     public static boolean allowCamera(ServerPlayer viewer, Entity target) {
+        var castTarget = CAST_TARGETS.get(viewer);
+        if (castTarget != null) return target == castTarget;
         if (!blocksSpectatorTeleport(viewer)) return true;
         if (target == null || target == viewer) return candidates(viewer).isEmpty();
         return target instanceof ServerPlayer player && validTarget(viewer, player);
     }
 
     public static boolean blocksSpectatorTeleport(ServerPlayer viewer) {
-        return viewer.isSpectator() && (isTeamViewer(viewer) || queuedViewer(viewer));
+        return viewer.isSpectator() && (isTeamViewer(viewer) || queuedViewer(viewer) || CAST_TARGETS.containsKey(viewer));
     }
 
     private static List<ServerPlayer> candidates(ServerPlayer viewer) {
@@ -245,20 +327,25 @@ public final class MatchFairPlay {
     }
 
     private static boolean validTarget(ServerPlayer viewer, ServerPlayer target) {
-        return target != viewer && participant(target) && team(viewer).equals(team(target))
-                && target.isAlive() && !target.isSpectator() && score(target.getServer(), target, "cs2_alive") == 1
+        return target != viewer && team(viewer).equals(team(target)) && livingParticipant(target);
+    }
+
+    private static boolean livingParticipant(ServerPlayer target) {
+        return participant(target) && target.isAlive() && !target.isSpectator()
+                && score(target.getServer(), target, "cs2_alive") == 1
                 && target.getServer().getPlayerList().getPlayer(target.getUUID()) == target;
     }
 
-    private static void sendToLobby(ServerPlayer player) {
+    private static boolean sendToLobby(ServerPlayer player) {
         for (ServerLevel level : player.getServer().getAllLevels()) {
             var points = level.getEntities(EntityType.MARKER, p -> p.getTags().contains("cs2_lobby"));
             if (!points.isEmpty()) {
                 var point = points.getFirst();
                 player.teleportTo(level, point.getX(), point.getY(), point.getZ(), point.getYRot(), point.getXRot());
-                return;
+                return true;
             }
         }
+        return false;
     }
 
     private static boolean isTeamViewer(ServerPlayer player) {

@@ -21,6 +21,8 @@ import net.neoforged.neoforge.attachment.AttachmentType;
 public final class SpectatorHands {
     private static RenderPlayer proxy;
     private static RenderPlayer rendering;
+    private static MultiBufferSource.BufferSource renderingBuffers;
+    private static float scopeAim = Float.NaN;
 
     private SpectatorHands() {}
 
@@ -30,11 +32,8 @@ public final class SpectatorHands {
     }
 
     private static AbstractClientPlayer viewTarget(Minecraft game) {
-        if (!FairPlayClient.watchingTeam() || game.player == null || !game.player.isSpectator()
-                || !game.options.getCameraType().isFirstPerson()) return null;
-        return game.getCameraEntity() instanceof AbstractClientPlayer target && target != game.player
-                && target.isAlliedTo(game.player) && target.isAlive() && !target.isSpectator()
-                ? target : null;
+        return game.options.getCameraType().isFirstPerson()
+                && FairPlayClient.watchedPlayer(game) instanceof AbstractClientPlayer target ? target : null;
     }
 
     public static ObservedShot shotSound(Entity shooter, ResourceLocation playedSound) {
@@ -45,17 +44,18 @@ public final class SpectatorHands {
     public record ObservedShot(ResourceLocation sound, float volume) {}
 
     public static void render(Minecraft game, AbstractClientPlayer target, PoseStack pose,
-                              MultiBufferSource.BufferSource buffers, float partialTick) {
+                              MultiBufferSource.BufferSource buffers, float partialTick, boolean drawMain, boolean drawOff) {
         if (proxy == null || proxy.target != target || proxy.connection != game.getConnection()) {
             proxy = new RenderPlayer(game, target);
         }
         proxy.copyRenderState(partialTick);
         int light = game.getEntityRenderDispatcher().getPackedLightCoords(target, partialTick);
         rendering = proxy;
+        renderingBuffers = buffers;
         try {
             var hands = (SpectatorItemHandMixin) game.gameRenderer.itemInHandRenderer;
             ItemStack main = target.getMainHandItem();
-            if (!SpectatorGunRenderer.render(target, main, pose, light, partialTick)) {
+            if (drawMain && !SpectatorGunRenderer.render(target, main, pose, light, partialTick)) {
                 if (main.isEmpty()) {
                     if (!target.isInvisible()) {
                         float swing = target.swingingArm == InteractionHand.MAIN_HAND ? target.getAttackAnim(partialTick) : 0;
@@ -67,24 +67,26 @@ public final class SpectatorHands {
                         }
                     }
                 } else {
-                    drawItem(hands, target, InteractionHand.MAIN_HAND, main, partialTick, pose, buffers, light);
+                    drawItem(hands, proxy, target, InteractionHand.MAIN_HAND, main, partialTick, pose, buffers, light);
                 }
-                ItemStack off = target.getOffhandItem();
-                if (!off.isEmpty()) {
-                    drawItem(hands, target, InteractionHand.OFF_HAND, off, partialTick, pose, buffers, light);
-                }
+            }
+            ItemStack off = target.getOffhandItem();
+            if (drawOff && !off.isEmpty()) {
+                drawItem(hands, proxy, target, InteractionHand.OFF_HAND, off, partialTick, pose, buffers, light);
             }
             buffers.endBatch();
         } finally {
             rendering = null;
+            renderingBuffers = null;
         }
     }
 
-    private static void drawItem(SpectatorItemHandMixin renderer, AbstractClientPlayer target, InteractionHand hand,
+    private static void drawItem(SpectatorItemHandMixin renderer, RenderPlayer proxy, AbstractClientPlayer target,
+                                 InteractionHand hand,
                                  ItemStack stack, float partialTick, PoseStack pose,
                                  MultiBufferSource buffers, int light) {
         float swing = target.swingingArm == hand ? target.getAttackAnim(partialTick) : 0;
-        renderer.cs2fairplay$renderArmWithItem(target, partialTick, target.getViewXRot(partialTick), hand,
+        renderer.cs2fairplay$renderArmWithItem(proxy, partialTick, target.getViewXRot(partialTick), hand,
                 swing, stack, 0, pose, buffers, light);
     }
 
@@ -96,14 +98,19 @@ public final class SpectatorHands {
         if (rendering == null) return false;
         var game = Minecraft.getInstance();
         var renderer = (PlayerRenderer) game.getEntityRenderDispatcher().getRenderer(rendering);
-        var buffers = game.renderBuffers().bufferSource();
+        var buffers = renderingBuffers;
         if (arm == HumanoidArm.RIGHT) {
             renderer.renderRightHand(pose, buffers, light, rendering);
         } else {
             renderer.renderLeftHand(pose, buffers, light, rendering);
         }
-        buffers.endBatch();
         return true;
+    }
+
+    static void setScopeAim(float aim) { scopeAim = aim; }
+
+    public static float scopeAim(float localAim) {
+        return rendering != null && Float.isFinite(scopeAim) ? scopeAim : localAim;
     }
 
     static void reset() {
@@ -139,6 +146,13 @@ public final class SpectatorHands {
                     removeData(attachment);
                 }
             }
+        }
+
+        @Override public boolean isUsingItem() { return target != null && target.isUsingItem(); }
+        @Override public ItemStack getUseItem() { return target == null ? ItemStack.EMPTY : target.getUseItem(); }
+        @Override public int getUseItemRemainingTicks() { return target == null ? 0 : target.getUseItemRemainingTicks(); }
+        @Override public InteractionHand getUsedItemHand() {
+            return target == null ? InteractionHand.MAIN_HAND : target.getUsedItemHand();
         }
 
         @Override public PlayerSkin getSkin() { return target.getSkin(); }

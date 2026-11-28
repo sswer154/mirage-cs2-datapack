@@ -15,7 +15,7 @@ abstract class ContainerScreenOffhandMixin {
     @Inject(method = "slotClicked", at = @At("HEAD"), cancellable = true)
     private void cs2fairplay$blockOffhandShortcut(Slot slot, int slotId, int button, ClickType type,
                                                   CallbackInfo callback) {
-        if (type == ClickType.SWAP && button == Inventory.SLOT_OFFHAND && FairPlayClient.locked()) {
+        if (type == ClickType.SWAP && button == Inventory.SLOT_OFFHAND && FairPlayClient.locksMatchInput()) {
             callback.cancel();
         }
     }

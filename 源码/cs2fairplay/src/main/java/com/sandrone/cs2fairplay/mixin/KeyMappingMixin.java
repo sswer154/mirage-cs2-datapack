@@ -40,7 +40,7 @@ abstract class KeyMappingMixin {
 
     @Unique
     private boolean cs2fairplay$shouldBlock() {
-        if (!FairPlayClient.locked()) return false;
+        if (!FairPlayClient.locksMatchInput()) return false;
         var binding = (KeyMapping) (Object) this;
         var options = Minecraft.getInstance().options;
         if (options != null && binding == options.keySwapOffhand) return true;
