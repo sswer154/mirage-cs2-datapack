@@ -5,3 +5,4 @@ execute as @a[scores={cs2_inmatch=1}] run tellraw @s [{"text":"本场 K/D  ","co
 
 # 计分板也保留掉线参赛者，用服务端结算读取完整名单。
 cs2stats announce_top_kills
+cs2history finish

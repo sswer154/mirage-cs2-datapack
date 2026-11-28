@@ -2,6 +2,7 @@
 gamerule keepInventory true
 function cs2:practice/cleanup
 cs2audit_lifecycle finish
+cs2history abort
 function cs2:match/reset
 kill @e[tag=cs2_bomb]
 kill @e[type=item_display,tag=cs2_c4_display]
