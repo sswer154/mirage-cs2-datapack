@@ -32,7 +32,8 @@ execute as @a[predicate=cs2:match_audio] at @s run playsound minecraft:ui.toast.
 # 结束前再发一次本场 K/D 与击杀王
 function cs2:stats/match_end
 
-# 参赛者先回大厅，再解除队伍；未参赛人员保持原地
+# 解说和参赛者回大厅，解说保留原身份与背包
+cs2fairplay return_cast
 execute if entity @e[type=marker,tag=cs2_lobby,limit=1] run tp @a[scores={cs2_inmatch=1}] @e[type=marker,tag=cs2_lobby,limit=1]
 # 在大厅位置播放结算音乐，再清除参赛身份。
 function cs2:music/play
