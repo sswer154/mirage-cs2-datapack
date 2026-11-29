@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.sandrone.cs2taczcompat.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "server": ["TaCZFireNotificationMixin"],
+  "injectors": {"defaultRequire": 1}
+}
