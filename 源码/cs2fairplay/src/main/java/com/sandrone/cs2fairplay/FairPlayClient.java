@@ -30,6 +30,7 @@ public final class FairPlayClient {
     private static boolean locked;
     private static boolean watchingTeam;
     private static boolean watchingCast;
+    private static boolean preparing;
     private static CameraType previous;
     private static float worldFov;
     private static float handsFov;
@@ -62,10 +63,11 @@ public final class FairPlayClient {
         if (viewer != null && viewer.isSpectator()) event.setCanceled(true);
     }
 
-    static void applyPolicy(boolean lock, boolean watchTeam, boolean watchCast) {
+    static void applyPolicy(boolean lock, boolean watchTeam, boolean watchCast, boolean preparation) {
         var options = Minecraft.getInstance().options;
         watchingTeam = watchTeam;
         watchingCast = watchCast;
+        preparing = preparation;
         if (!followingPlayer()) {
             SpectatorHands.reset();
             SpectatorFlashClient.clear();
@@ -96,6 +98,10 @@ public final class FairPlayClient {
 
     public static boolean locksMatchInput() {
         return locked && !watchingCast;
+    }
+
+    public static boolean inPreparation() {
+        return preparing;
     }
 
     public static boolean locked() {
@@ -242,7 +248,7 @@ public final class FairPlayClient {
 
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
-        applyPolicy(false, false, false);
+        applyPolicy(false, false, false, false);
         FootstepWire.resetLocal();
     }
 }

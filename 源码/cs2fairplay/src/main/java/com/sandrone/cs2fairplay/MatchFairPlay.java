@@ -219,7 +219,7 @@ public final class MatchFairPlay {
             if (Cs2FairPlay.ready(player)) {
                 boolean waitingInLobby = WAITING.contains(player) && !player.isSpectator();
                 var policy = new Cs2FairPlay.Policy((restricted && !waitingInLobby) || casting,
-                        watching && player.isSpectator(), casting);
+                        watching && player.isSpectator(), casting, inPreparation(player));
                 if (!policy.equals(SENT.put(player, policy))) {
                     PacketDistributor.sendToPlayer(player, policy);
                 }
@@ -241,9 +241,15 @@ public final class MatchFairPlay {
         return formal(player.getServer()) && participant(player);
     }
 
+    public static boolean inPreparation(ServerPlayer player) {
+        return player.isAlive() && !player.isSpectator()
+                && state(player.getServer(), "#state", "cs2_state") == 2;
+    }
+
     @SubscribeEvent
     public static void swapHands(LivingSwapItemsEvent.Hands event) {
-        if (event.getEntity() instanceof ServerPlayer player && restrictsPlayerInput(player)) {
+        if (event.getEntity() instanceof ServerPlayer player && restrictsPlayerInput(player)
+                && (!inPreparation(player) || !AmmoBoxSwap.allowed(player.getMainHandItem(), player.getOffhandItem()))) {
             event.setCanceled(true);
         }
     }
