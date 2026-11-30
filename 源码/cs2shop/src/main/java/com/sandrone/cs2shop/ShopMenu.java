@@ -171,7 +171,7 @@ public class ShopMenu extends AbstractContainerMenu {
     /** 余额分（cs2_money）。 */
     private int playerMoney() {
         var board = owner.server.getScoreboard();
-        var obj = board.getObjective("cs2_money");
+        var obj = board.getObjective(DeathmatchShop.challengePage(def.id()) ? "cs2_pve_credit" : "cs2_money");
         if (obj == null) {
             return 0;
         }
@@ -183,7 +183,8 @@ public class ShopMenu extends AbstractContainerMenu {
     private ItemStack balanceIcon() {
         ItemStack stack = new ItemStack(net.minecraft.world.item.Items.GOLD_INGOT);
         stack.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME,
-                Component.literal("余额：$" + playerMoney())
+                Component.literal(DeathmatchShop.challengePage(def.id())
+                        ? "补给积分 " + playerMoney() : "余额：$" + playerMoney())
                         .withStyle(s -> s.withColor(net.minecraft.ChatFormatting.GOLD)));
         stack.set(net.minecraft.core.component.DataComponents.LORE,
                 new net.minecraft.world.item.component.ItemLore(java.util.List.of(
@@ -272,6 +273,6 @@ public class ShopMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
-        return !DeathmatchShop.isPage(def.id()) || DeathmatchShop.allowed(owner);
+        return !DeathmatchShop.isPage(def.id()) || DeathmatchShop.menuAllowed(owner, def.id());
     }
 }

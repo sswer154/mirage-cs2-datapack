@@ -20,6 +20,7 @@ final class MatchState {
         RoundCheckpoint.register(modBus);
         RoundRewards.register();
         Deathmatch.register(modBus);
+        ChallengeMode.register(modBus);
 
         var gameBus = NeoForge.EVENT_BUS;
         gameBus.addListener(MatchStats::registerCommands);

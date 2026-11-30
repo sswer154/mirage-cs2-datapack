@@ -1,4 +1,5 @@
 # 开始一场比赛
+execute if score #state cs2_state matches 9 run return run tellraw @s {"text":"请先结束挑战，再开始爆破比赛。","color":"red"}
 execute if score #state cs2_state matches 8 run return run tellraw @s {"text":"请先结束死斗，再开始爆破比赛。","color":"red"}
 execute unless function cs2:fairplay/check_start run return fail
 

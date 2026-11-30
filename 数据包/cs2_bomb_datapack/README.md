@@ -27,7 +27,16 @@
 
 团队死斗沿用地图的死斗点位、免费主副武器商店和 3 秒复活保护。开火或近战提前解除保护。
 
-同时安装当前数据包、双端 `cs2fairplay 0.1.21` 和服务端 `cs2shop 0.1.2`。同一时间可开启一场比赛。正式爆破与死斗各自记录本场击杀。
+同时安装当前数据包、双端 `cs2fairplay 0.1.25` 和服务端 `cs2shop 0.1.5`。同一时间可开启一场比赛。
+
+## 合作挑战模式
+
+1–4 人合作抵御 10 波敌人。第 5 波有精英，第 10 波有最终首领。首领在重击和冲锋前会预警，攻击结束后短暂易伤。清完一波后休整 15 秒，阵亡队友可回场。全队阵亡或离场时挑战失败。
+
+1. 管理员先切换到命名地图，用 `/cs2challenge point player` 添加玩家点，用 `/cs2challenge point enemy` 添加敌人点。点位应在同一维度的可通行区域。用 `/cs2challenge point list` 查看点位数量，靠近点位后可用对应指令加 `remove` 删除。
+2. 玩家用 `/cs2challenge join` 入队，管理员用 `/cs2challenge start` 开局。玩家可用 `/cs2challenge leave` 退出，管理员可用 `/cs2challenge stop` 停止。
+3. 休整时用 `/cs2challenge shop` 或 `/trigger cs2_shop` 购买枪械、弹药和护甲。过波积分发给全队，积分在本场使用。
+4. 结算显示本场击杀、助攻和首领伤害。挑战的累计击杀、死亡和场次可用 `/cs2history mode challenge` 查询。
 
 ## 1. 爆破模式特性
 

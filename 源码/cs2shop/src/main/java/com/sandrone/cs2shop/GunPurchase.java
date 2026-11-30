@@ -58,10 +58,12 @@ final class GunPurchase {
             return 0;
         }
         var board = player.getScoreboard();
-        var money = board.getObjective("cs2_money");
+        boolean challenge = DeathmatchShop.challengeAllowed(player);
+        var money = board.getObjective(challenge ? "cs2_pve_credit" : "cs2_money");
         var balance = money == null ? null : board.getPlayerScoreInfo(player, money);
         boolean free = DeathmatchShop.allowed(player);
-        if (!free && (balance == null || DeathmatchShop.isRunning(player))) {
+        if (!free && (balance == null || DeathmatchShop.isRunning(player)
+                || DeathmatchShop.challengeRunning(player) && !challenge)) {
             return 0;
         }
 
@@ -91,7 +93,9 @@ final class GunPurchase {
 
         long remaining = free ? 0 : (long) balance.value() + refund - price;
         if (remaining < 0) {
-            player.sendSystemMessage(Component.literal("资金不足：新枪售价 $" + price + "，旧枪可退 $" + refund + "。"));
+            player.sendSystemMessage(Component.literal(challenge
+                    ? "补给积分不足，新枪需要 " + price + " 分，旧枪可退 " + refund + " 分。"
+                    : "资金不足：新枪售价 $" + price + "，旧枪可退 $" + refund + "。"));
             return 0;
         }
         int target = inventory.getFreeSlot();
@@ -119,7 +123,8 @@ final class GunPurchase {
         inventory.setChanged();
         if (!free) {
             board.getOrCreatePlayerScore(player, money).set(newBalance);
-            if (refund > 0) player.sendSystemMessage(Component.literal("旧枪退款 $" + refund + "。"));
+            if (refund > 0) player.sendSystemMessage(Component.literal(challenge
+                    ? "旧枪退回 " + refund + " 份补给积分。" : "旧枪退款 $" + refund + "。"));
         }
         return 1;
     }
