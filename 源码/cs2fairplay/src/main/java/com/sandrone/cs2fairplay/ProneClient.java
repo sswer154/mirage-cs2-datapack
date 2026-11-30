@@ -72,9 +72,10 @@ public final class ProneClient {
 
     private static void playTransition(Phase phase) {
         if (local == null || local.level() == null) return;
-        String name = phase == Phase.RISING ? "body.prone_up" : "body.prone_down";
+        String name = phase == Phase.RISING ? "prone_up" : "prone_down";
+        int variant = 1 + local.getRandom().nextInt(4);
         SoundEvent event = SoundEvent.createVariableRangeEvent(
-                ResourceLocation.fromNamespaceAndPath("cs2footsteps", name));
+                ResourceLocation.fromNamespaceAndPath("cs2footsteps", "step.body." + name + "." + variant));
         local.level().playLocalSound(local.getX(), local.getY(), local.getZ(), event, SoundSource.PLAYERS, 0.9f, 1f, false);
     }
 
