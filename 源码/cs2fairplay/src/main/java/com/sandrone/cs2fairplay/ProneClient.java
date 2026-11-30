@@ -38,6 +38,8 @@ public final class ProneClient {
     private static boolean holdJump;
     private static boolean proneMoving;
     private static int transitionHudTop = HUD_TOP;
+    /** 起身音效延后 0.2 秒播放，0 表示没有待播。 */
+    private static long riseSoundAt;
 
     private ProneClient() {}
 
@@ -55,7 +57,11 @@ public final class ProneClient {
             if (previous == null || previous.phase != phase || !phase.transitioning()) pendingUntil = 0;
             if (phase.transitioning() && (previous == null || previous.phase != phase)) {
                 ProneTaCZ.clientAimOff(local);
-                playTransition(phase);
+                if (phase == Phase.RISING) {
+                    riseSoundAt = Util.getMillis() + 200;
+                } else {
+                    playProneSound(false);
+                }
                 if (phase.blocksMovement()) local.setDeltaMovement(Vec3.ZERO);
             }
             if (phase.low()) {
@@ -70,9 +76,9 @@ public final class ProneClient {
         }
     }
 
-    private static void playTransition(Phase phase) {
+    private static void playProneSound(boolean up) {
         if (local == null || local.level() == null) return;
-        String name = phase == Phase.RISING ? "prone_up" : "prone_down";
+        String name = up ? "prone_up" : "prone_down";
         int variant = 1 + local.getRandom().nextInt(4);
         SoundEvent event = SoundEvent.createVariableRangeEvent(
                 ResourceLocation.fromNamespaceAndPath("cs2footsteps", "step.body." + name + "." + variant));
@@ -148,6 +154,14 @@ public final class ProneClient {
     public static void clientTick(ClientTickEvent.Post event) {
         refreshConnection();
         updateMoving();
+        if (riseSoundAt > 0) {
+            if (own == null || own.phase != Phase.RISING) {
+                riseSoundAt = 0;
+            } else if (Util.getMillis() >= riseSoundAt) {
+                riseSoundAt = 0;
+                playProneSound(true);
+            }
+        }
     }
 
     private static void refreshConnection() {
@@ -158,6 +172,7 @@ public final class ProneClient {
         own = null;
         watched = null;
         pendingUntil = 0;
+        riseSoundAt = 0;
         forced = null;
         jumpDown = false;
         holdJump = false;
