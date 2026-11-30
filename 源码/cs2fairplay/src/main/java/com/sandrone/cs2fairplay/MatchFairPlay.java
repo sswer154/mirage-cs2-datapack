@@ -369,7 +369,7 @@ public final class MatchFairPlay {
         return onTeam(player) && score(player.getServer(), player, "cs2_inmatch") == 1;
     }
 
-    private static boolean onTeam(ServerPlayer player) {
+    static boolean onTeam(ServerPlayer player) {
         String side = team(player);
         return side.equals("cs2_t") || side.equals("cs2_ct");
     }

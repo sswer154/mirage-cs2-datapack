@@ -21,6 +21,7 @@ final class MatchState {
         RoundRewards.register();
         Deathmatch.register(modBus);
         ChallengeMode.register(modBus);
+        ProneServer.register();
 
         var gameBus = NeoForge.EVENT_BUS;
         gameBus.addListener(MatchStats::registerCommands);

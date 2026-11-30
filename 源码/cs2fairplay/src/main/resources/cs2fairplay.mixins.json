@@ -3,7 +3,7 @@
   "minVersion": "0.8",
   "package": "com.sandrone.cs2fairplay.mixin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": ["ServerCameraMixin", "SpectatorTeleportMixin", "SpectatorHurtSoundMixin", "TaCZRequestMixin", "PlayerStepSoundMixin", "ServerContainerOffhandMixin", "TaCZKnockbackMixin"],
-  "client": ["ClientCameraMixin", "SpectatorCameraPositionMixin", "SpectatorCameraProjectionMixin", "KeyMappingMixin", "ContainerScreenOffhandMixin", "SpectatorItemHandMixin", "SpectatorArmPlayerMixin", "SpectatorViewMixin", "SpectatorHandPassMixin", "SpectatorIrisHandMixin", "SpectatorTaCZArmMixin", "SpectatorTaCZScopeMixin", "SpectatorTaCZSoundMixin", "SpectatorCueMixin", "SpectatorOutlineMixin"],
+  "mixins": ["ServerCameraMixin", "SpectatorTeleportMixin", "SpectatorHurtSoundMixin", "TaCZRequestMixin", "PlayerStepSoundMixin", "ServerContainerOffhandMixin", "TaCZKnockbackMixin", "ProneJumpMixin", "ProneMovementMixin", "ProneDisplacementMixin", "TaCZProneServerCrawlMixin", "TaCZProneServerAimMixin", "TaCZProneServerShootMixin", "ProneWasPressedKeyMixin", "ProneWasPressedPoseMixin"],
+  "client": ["ClientCameraMixin", "SpectatorCameraPositionMixin", "SpectatorCameraProjectionMixin", "KeyMappingMixin", "ContainerScreenOffhandMixin", "SpectatorItemHandMixin", "SpectatorArmPlayerMixin", "SpectatorViewMixin", "SpectatorHandPassMixin", "SpectatorIrisHandMixin", "SpectatorTaCZArmMixin", "SpectatorTaCZScopeMixin", "SpectatorTaCZSoundMixin", "SpectatorCueMixin", "SpectatorOutlineMixin", "TaCZProneClientMixin", "TaCZProneClientAimMixin", "TaCZProneClientShootMixin"],
   "injectors": {"defaultRequire": 1}
 }

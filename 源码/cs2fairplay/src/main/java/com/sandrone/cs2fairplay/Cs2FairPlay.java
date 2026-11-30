@@ -41,6 +41,7 @@ public final class Cs2FairPlay {
             FairPlayClient.register(modBus);
             SpectatorGunRenderer.register();
             NeoForge.EVENT_BUS.register(InputAuditClient.class);
+            NeoForge.EVENT_BUS.register(ProneClient.class);
         }
     }
 
@@ -49,6 +50,7 @@ public final class Cs2FairPlay {
         var current = VersionMarker.CURRENT;
         markers.playToServer(INSTALLED.type(), StreamCodec.unit(INSTALLED), (payload, context) -> {});
         markers.playToServer(current.type(), StreamCodec.unit(current), (payload, context) -> {});
+        ProneWire.register(markers);
 
         if (FMLEnvironment.dist == Dist.DEDICATED_SERVER || ModList.get().getModContainerById("cs2footsteps")
                 .filter(mod -> footstepsCompatible(mod.getModInfo().getVersion().toString())).isPresent()) {
