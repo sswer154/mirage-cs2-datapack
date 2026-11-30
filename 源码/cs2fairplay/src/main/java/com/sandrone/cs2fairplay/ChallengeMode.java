@@ -122,7 +122,7 @@ final class ChallengeMode {
         bus.addListener(ChallengeMode::tick);
         bus.addListener((ServerStoppingEvent event) -> {
             var game = GAMES.remove(event.getServer());
-            if (game != null && game.session != null) game.end(event.getServer(), "挑战已停止。");
+            if (game != null && game.session != null) game.end(event.getServer(), "挑战已停止。", false);
         });
     }
 
@@ -152,7 +152,7 @@ final class ChallengeMode {
                 .then(Commands.literal("stop").requires(src -> src.hasPermission(2)).executes(ctx -> {
                     var run = game(ctx.getSource().getServer());
                     if (run.session == null) return error(ctx.getSource(), "没有进行中的挑战。");
-                    run.end(ctx.getSource().getServer(), "挑战已停止。");
+                    run.end(ctx.getSource().getServer(), "挑战已停止。", false);
                     return 1;
                 }))
                 .then(Commands.literal("point").requires(src -> src.hasPermission(2))
@@ -293,7 +293,7 @@ final class ChallengeMode {
         var online = online(server);
         var alive = online.stream().filter(player -> players.get(player.getUUID()).alive && player.isAlive()).toList();
         if (online.isEmpty() || alive.isEmpty() && nextWave < 0) {
-            end(server, "挑战失败 · 全队阵亡或离场。");
+            end(server, "挑战失败 · 全队阵亡或离场。", true);
             return;
         }
         if (nextWave >= 0) {
@@ -304,7 +304,7 @@ final class ChallengeMode {
             if (spawned < enemyCount && enemies.size() < simultaneousLimit(teamSize) && now >= nextSpawn) {
                 nextSpawn = now + 12;
                 if (!spawnEnemy(now)) {
-                    end(server, "刷怪失败，挑战已停止。请检查刷怪点。");
+                    end(server, "刷怪失败，挑战已停止。请检查刷怪点。", false);
                     return;
                 }
                 spawned++;
@@ -319,7 +319,7 @@ final class ChallengeMode {
             }
             tickBoss(now);
             if (spawned == enemyCount && enemies.isEmpty()) {
-                if (wave == LAST_WAVE) end(server, "挑战通关 · 已击败最终首领。");
+                if (wave == LAST_WAVE) end(server, "挑战通关 · 已击败最终首领。", true);
                 else rest(server, online, now);
                 return;
             }
@@ -482,7 +482,10 @@ final class ChallengeMode {
         var mode = game(server);
         if (entity instanceof ServerPlayer player) {
             var entry = mode.players.get(player.getUUID());
-            if (entry != null) entry.alive = false;
+            if (entry != null && entry.alive) {
+                entry.deaths++;
+                entry.alive = false;
+            }
         } else if (mode.enemies.containsKey(entity.getUUID())
                 && event.getSource().getEntity() instanceof ServerPlayer killer) {
             var entry = mode.players.get(killer.getUUID());
@@ -595,8 +598,9 @@ final class ChallengeMode {
                 && player.isAlive() && !player.isSpectator();
     }
 
-    private void end(MinecraftServer server, String reason) {
+    private void end(MinecraftServer server, String reason, boolean settled) {
         announce(server, reason);
+        if (settled) recordResults(server);
         for (var player : online(server)) {
             var entry = players.get(player.getUUID());
             player.sendSystemMessage(Component.literal("本场击杀 " + entry.kills + " · 助攻 " + entry.assists
@@ -620,6 +624,16 @@ final class ChallengeMode {
         nextWave = -1;
         setScore(server, STATE, "cs2_state", 0);
         setScore(server, SHOP, "cs2_pve", 0);
+    }
+
+    private void recordResults(MinecraftServer server) {
+        var commands = server.getCommands();
+        if (commands.getDispatcher().findNode(List.of("cs2history", "record", "challenge")) == null) return;
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        int best = players.values().stream().mapToInt(entry -> entry.kills).max().orElse(0);
+        players.forEach((id, entry) -> commands.performPrefixedCommand(source,
+                "cs2history record challenge " + id + " " + entry.kills + " " + entry.deaths + " "
+                        + (best > 0 && entry.kills == best)));
     }
 
     private List<ServerPlayer> online(MinecraftServer server) {
@@ -727,6 +741,7 @@ final class ChallengeMode {
         final String name;
         boolean alive = true;
         int kills;
+        int deaths;
         int assists;
         float bossDamage;
 
