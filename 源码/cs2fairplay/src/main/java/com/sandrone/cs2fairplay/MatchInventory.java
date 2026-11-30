@@ -57,6 +57,10 @@ final class MatchInventory {
         return 1;
     }
 
+    static boolean hasSaved(ServerPlayer player) {
+        return player.hasData(SAVED);
+    }
+
     static int restore(ServerPlayer player) {
         if (!player.hasData(SAVED)) {
             return 0;

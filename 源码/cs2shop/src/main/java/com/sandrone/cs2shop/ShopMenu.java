@@ -224,6 +224,7 @@ public class ShopMenu extends AbstractContainerMenu {
 
     @Override
     public void clicked(int slotId, int button, ClickType clickType, Player player) {
+        if (!stillValid(player)) return;
         Cs2Shop.debug("点击槽位 {} 按钮 {}", slotId, button);
         if (clickType != ClickType.PICKUP) {
             return;
@@ -267,6 +268,6 @@ public class ShopMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
-        return true;
+        return !DeathmatchShop.isPage(def.id()) || DeathmatchShop.allowed(owner);
     }
 }

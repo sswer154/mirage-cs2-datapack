@@ -39,6 +39,7 @@ final class TaCZAuditEvents {
         try {
             if (!(actor.invoke(event) instanceof LivingEntity shooter)) return;
             if (side.invoke(event) == LogicalSide.SERVER && shooter instanceof ServerPlayer player) {
+                if (action.equals("fire")) Deathmatch.releaseProtection(player);
                 InputAuditServer.action(player, action, amount == null ? "1" : String.valueOf(amount.invoke(event)));
             } else if (side.invoke(event) == LogicalSide.CLIENT && amount == null) {
                 InputAuditClient.weapon(shooter, action);

@@ -1,4 +1,5 @@
 # 开始一场比赛
+execute if score #state cs2_state matches 8 run return run tellraw @s {"text":"请先结束死斗，再开始爆破比赛。","color":"red"}
 execute unless function cs2:fairplay/check_start run return fail
 
 execute unless entity @e[type=marker,tag=cs2_spawn_t] run tellraw @a {"text":"无法开始：缺少 T 出生点。","color":"red"}

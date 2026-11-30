@@ -49,6 +49,9 @@ public final class KillFeedHandler {
         }
         DamageSource source = event.getSource();
         TaczHitAttribution.Hit gunHit = TaczHitAttribution.consume(victim, source);
+        if (Deathmatch.death(victim, source, gunHit == null ? null : gunHit.attacker())) {
+            return;
+        }
         MinecraftServer server = victim.getServer();
         if (server == null || !isInMatch(server, victim)) {
             return;

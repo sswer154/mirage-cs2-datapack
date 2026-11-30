@@ -1,3 +1,4 @@
+execute if score #state cs2_state matches 8 run return run cs2dm stop
 # 停止比赛：仅让参赛者回大厅，不影响无关人员
 gamerule keepInventory true
 function cs2:practice/cleanup
