@@ -176,7 +176,8 @@ final class SpectatorGunRenderer {
             if (shot != null && (shot.shooter != target || !Objects.equals(shot.gunId, gunId.invoke(stack.getItem(), stack)))) {
                 shot = null;
             }
-            float aim = state.aim(target);
+            boolean aimingBlocked = ProneClient.blocksWatchedHands(target);
+            float aim = aimingBlocked ? 0 : state.aim(target);
             boolean switchedGun = posedDisplay != data || actor != target;
             if (switchedGun) {
                 clips.clear();
@@ -196,7 +197,7 @@ final class SpectatorGunRenderer {
             var skin = (ResourceLocation) texture.invoke(data);
             var type = (boolean) transparent.invoke(data) ? RenderType.entityTranslucent(skin) : RenderType.entityCutout(skin);
             boolean handsVisible = (boolean) getHands.invoke(viewModel);
-            float interpolatedAim = Mth.lerp(partialTick, previousAim, currentAim);
+            float interpolatedAim = aimingBlocked ? 0 : Mth.lerp(partialTick, previousAim, currentAim);
             pose.pushPose();
             try {
                 restorePose.invoke(viewModel);
