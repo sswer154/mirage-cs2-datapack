@@ -10,6 +10,7 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.UUID;
 
 final class MatchStats {
     private MatchStats() {}
@@ -17,6 +18,13 @@ final class MatchStats {
     static void registerCommands(RegisterCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("cs2stats").requires(source -> source.hasPermission(2))
                 .then(Commands.literal("announce_top_kills").executes(ctx -> announce(ctx.getSource().getServer()))));
+    }
+
+    static void recordResult(MinecraftServer server, String mode, UUID player, int kills, int deaths, boolean topKills) {
+        var commands = server.getCommands();
+        if (commands.getDispatcher().findNode(List.of("cs2history", "record", mode)) == null) return;
+        commands.performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(),
+                "cs2history record " + mode + " " + player + " " + kills + " " + deaths + " " + topKills);
     }
 
     private static int announce(MinecraftServer server) {

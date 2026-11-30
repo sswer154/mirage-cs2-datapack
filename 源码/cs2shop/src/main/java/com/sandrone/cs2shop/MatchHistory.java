@@ -1,9 +1,13 @@
 package com.sandrone.cs2shop;
 
+import com.mojang.brigadier.arguments.BoolArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.UuidArgument;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -21,17 +25,35 @@ final class MatchHistory extends SavedData {
     private static final Factory<MatchHistory> FACTORY = new Factory<>(MatchHistory::new, MatchHistory::load, DataFixTypes.LEVEL);
     private static final ScoreHolder SOLO = ScoreHolder.forNameOnly("#solo");
     private static final ScoreHolder WINNER = ScoreHolder.forNameOnly("#winner");
-    private final Map<UUID, Totals> totals = new HashMap<>();
+    private final Map<UUID, EnumMap<Mode, Totals>> totals = new HashMap<>();
     private final Map<UUID, Participant> participants = new HashMap<>();
     private boolean active;
 
     static void register(RegisterCommandsEvent event) {
+        var query = Commands.literal("mode").then(Commands.literal("all")
+                .executes(ctx -> show(ctx.getSource().getPlayerOrException(), null)));
+        var record = Commands.literal("record").requires(source -> source.hasPermission(2));
+        for (var mode : Mode.values()) {
+            query.then(Commands.literal(mode.id).executes(ctx -> show(ctx.getSource().getPlayerOrException(), mode)));
+            if (mode == Mode.BOMB) continue;
+            record.then(Commands.literal(mode.id).then(Commands.argument("player", UuidArgument.uuid())
+                    .then(Commands.argument("kills", IntegerArgumentType.integer(0))
+                            .then(Commands.argument("deaths", IntegerArgumentType.integer(0))
+                                    .then(Commands.argument("top_kills", BoolArgumentType.bool()).executes(ctx -> {
+                                        get(ctx.getSource().getServer()).record(UuidArgument.getUuid(ctx, "player"), mode,
+                                                new Totals(1, IntegerArgumentType.getInteger(ctx, "kills"),
+                                                        IntegerArgumentType.getInteger(ctx, "deaths"), 0, 0,
+                                                        BoolArgumentType.getBool(ctx, "top_kills") ? 1 : 0));
+                                        return 1;
+                                    }))))));
+        }
         event.getDispatcher().register(Commands.literal("cs2history")
                 .executes(ctx -> {
                     var player = ctx.getSource().getPlayerOrException();
-                    return HistoryPage.open(player, get(ctx.getSource().getServer()).totals
-                            .getOrDefault(player.getUUID(), Totals.EMPTY));
+                    return show(player, HistoryPage.current(player));
                 })
+                .then(query)
+                .then(record)
                 .then(Commands.literal("begin").requires(source -> source.hasPermission(2))
                         .executes(ctx -> begin(ctx.getSource().getServer())))
                 .then(Commands.literal("round_start").requires(source -> source.hasPermission(2))
@@ -44,6 +66,15 @@ final class MatchHistory extends SavedData {
                         .executes(ctx -> finish(ctx.getSource().getServer())))
                 .then(Commands.literal("abort").requires(source -> source.hasPermission(2))
                         .executes(ctx -> get(ctx.getSource().getServer()).reset(false))));
+    }
+
+    private static int show(ServerPlayer player, Mode mode) {
+        return HistoryPage.open(player, get(player.server).totals.getOrDefault(player.getUUID(), new EnumMap<>(Mode.class)), mode);
+    }
+
+    private void record(UUID player, Mode mode, Totals result) {
+        totals.computeIfAbsent(player, id -> new EnumMap<>(Mode.class)).merge(mode, result, Totals::plus);
+        setDirty();
     }
 
     private static MatchHistory get(MinecraftServer server) {
@@ -124,7 +155,7 @@ final class MatchHistory extends SavedData {
                     && score(board, name, "cs2_kills") == best;
             entry.close(board);
             var match = new Totals(1, entry.kills, entry.deaths, entry.roundWins, entry.roundLosses, top ? 1 : 0);
-            data.totals.merge(result.getKey(), match, Totals::plus);
+            data.record(result.getKey(), Mode.BOMB, match);
         }
         int recorded = data.participants.size();
         data.reset(false);
@@ -144,7 +175,11 @@ final class MatchHistory extends SavedData {
         data.active = root.getBoolean("Active");
         for (Tag tag : root.getList("Totals", Tag.TAG_COMPOUND)) {
             var row = (CompoundTag) tag;
-            if (row.hasUUID("Player")) data.totals.put(row.getUUID("Player"), Totals.load(row));
+            var mode = row.contains("Mode") ? Mode.read(row.getString("Mode")) : Mode.BOMB;
+            if (row.hasUUID("Player") && mode != null) {
+                data.totals.computeIfAbsent(row.getUUID("Player"), id -> new EnumMap<>(Mode.class))
+                        .merge(mode, Totals.load(row), Totals::plus);
+            }
         }
         for (Tag tag : root.getList("Participants", Tag.TAG_COMPOUND)) {
             var row = (CompoundTag) tag;
@@ -157,7 +192,7 @@ final class MatchHistory extends SavedData {
     public CompoundTag save(CompoundTag root, HolderLookup.Provider registries) {
         root.putBoolean("Active", active);
         var savedTotals = new ListTag();
-        totals.forEach((id, value) -> savedTotals.add(value.save(id)));
+        totals.forEach((id, entries) -> entries.forEach((mode, value) -> savedTotals.add(value.save(id, mode))));
         root.put("Totals", savedTotals);
         var savedParticipants = new ListTag();
         participants.forEach((id, value) -> savedParticipants.add(value.save(id)));
@@ -165,8 +200,28 @@ final class MatchHistory extends SavedData {
         return root;
     }
 
+    enum Mode {
+        BOMB("bomb", "爆破"), TEAM_DEATHMATCH("team_deathmatch", "团队死斗"),
+        DEATHMATCH("deathmatch", "个人死斗"), CHALLENGE("challenge", "合作 PvE");
+
+        final String id;
+        final String label;
+
+        Mode(String id, String label) {
+            this.id = id;
+            this.label = label;
+        }
+
+        static Mode read(String id) {
+            for (var mode : values()) {
+                if (mode.id.equals(id)) return mode;
+            }
+            return null;
+        }
+    }
+
     record Totals(long matches, long kills, long deaths, long roundWins, long roundLosses, long topKills) {
-        private static final Totals EMPTY = new Totals(0, 0, 0, 0, 0, 0);
+        static final Totals EMPTY = new Totals(0, 0, 0, 0, 0, 0);
 
         Totals plus(Totals other) {
             return new Totals(matches + other.matches, kills + other.kills, deaths + other.deaths,
@@ -178,9 +233,10 @@ final class MatchHistory extends SavedData {
                     row.getLong("RoundWins"), row.getLong("RoundLosses"), row.getLong("TopKills"));
         }
 
-        CompoundTag save(UUID player) {
+        CompoundTag save(UUID player, Mode mode) {
             var row = new CompoundTag();
             row.putUUID("Player", player);
+            row.putString("Mode", mode.id);
             row.putLong("Matches", matches);
             row.putLong("Kills", kills);
             row.putLong("Deaths", deaths);
