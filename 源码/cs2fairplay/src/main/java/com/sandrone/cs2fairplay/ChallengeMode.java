@@ -627,13 +627,9 @@ final class ChallengeMode {
     }
 
     private void recordResults(MinecraftServer server) {
-        var commands = server.getCommands();
-        if (commands.getDispatcher().findNode(List.of("cs2history", "record", "challenge")) == null) return;
-        var source = server.createCommandSourceStack().withSuppressedOutput();
         int best = players.values().stream().mapToInt(entry -> entry.kills).max().orElse(0);
-        players.forEach((id, entry) -> commands.performPrefixedCommand(source,
-                "cs2history record challenge " + id + " " + entry.kills + " " + entry.deaths + " "
-                        + (best > 0 && entry.kills == best)));
+        players.forEach((id, entry) -> MatchStats.recordResult(server, "challenge", id, entry.kills, entry.deaths,
+                best > 0 && entry.kills == best));
     }
 
     private List<ServerPlayer> online(MinecraftServer server) {

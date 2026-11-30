@@ -92,6 +92,10 @@ public class ShopMenu extends AbstractContainerMenu {
         return true;
     }
 
+    boolean displays(net.minecraft.resources.ResourceLocation page) {
+        return def.id().equals(page);
+    }
+
     /** 玩家的阵营分（1=T，2=CT，0=观战）。 */
     private int playerTeam() {
         var board = owner.server.getScoreboard();

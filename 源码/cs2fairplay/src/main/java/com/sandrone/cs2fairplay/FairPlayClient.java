@@ -24,20 +24,23 @@ import net.neoforged.neoforge.client.event.RenderPlayerEvent;
 import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.registration.NetworkRegistry;
 import org.lwjgl.glfw.GLFW;
 
 public final class FairPlayClient {
     private static boolean locked;
     private static boolean watchingTeam;
     private static boolean watchingCast;
+    private static boolean preparing;
     private static CameraType previous;
     private static float worldFov;
     private static float handsFov;
     private static SpectatorFov.Sample sentFov;
+    private static int sentFovTick;
     private static SpectatorFov.Observed observedFov;
     private static SpectatorFov.Sample previousFov;
     private static long fovReceived;
-    private static final long FOV_TRANSITION_NANOS = 50_000_000L;
+    private static final long FOV_TRANSITION_NANOS = SpectatorFov.UPDATE_INTERVAL * 50_000_000L;
     private static final ResourceLocation TACZ_GUN_HUD = ResourceLocation.fromNamespaceAndPath("tacz", "tac_gun_hud_overlay");
     private static final ResourceLocation TACZ_HEAT_BAR = ResourceLocation.fromNamespaceAndPath("tacz", "tac_heat_bar");
 
@@ -62,10 +65,11 @@ public final class FairPlayClient {
         if (viewer != null && viewer.isSpectator()) event.setCanceled(true);
     }
 
-    static void applyPolicy(boolean lock, boolean watchTeam, boolean watchCast) {
+    static void applyPolicy(boolean lock, boolean watchTeam, boolean watchCast, boolean preparation) {
         var options = Minecraft.getInstance().options;
         watchingTeam = watchTeam;
         watchingCast = watchCast;
+        preparing = preparation;
         if (!followingPlayer()) {
             SpectatorHands.reset();
             SpectatorFlashClient.clear();
@@ -98,6 +102,10 @@ public final class FairPlayClient {
         return locked && !watchingCast;
     }
 
+    public static boolean inPreparation() {
+        return preparing;
+    }
+
     public static boolean locked() {
         return locked;
     }
@@ -108,11 +116,15 @@ public final class FairPlayClient {
         if (locked && !mc.options.getCameraType().isFirstPerson()) {
             mc.options.setCameraType(CameraType.FIRST_PERSON);
         }
-        if (locked && mc.player != null && !mc.player.isSpectator() && mc.getConnection() != null) {
+        var connection = mc.getConnection();
+        if (locked && mc.player != null && !mc.player.isSpectator() && connection != null
+                && NetworkRegistry.hasChannel(connection, SpectatorFov.Sample.TYPE.id())) {
             var sample = new SpectatorFov.Sample(worldFov, handsFov, aspect(mc));
-            if (sample.valid() && !sample.equals(sentFov)) {
+            int now = mc.player.tickCount;
+            if (sample.valid() && sample.shouldSend(sentFov, now - sentFovTick)) {
                 PacketDistributor.sendToServer(sample);
                 sentFov = sample;
+                sentFovTick = now;
             }
         } else {
             sentFov = null;
@@ -242,7 +254,7 @@ public final class FairPlayClient {
 
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
-        applyPolicy(false, false, false);
+        applyPolicy(false, false, false, false);
         FootstepWire.resetLocal();
     }
 }
