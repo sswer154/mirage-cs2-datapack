@@ -616,7 +616,7 @@ final class Deathmatch {
         }
     }
 
-    private record Spawn(ServerLevel level, Vec3 position, float yaw, float pitch) {
+    record Spawn(ServerLevel level, Vec3 position, float yaw, float pitch) {
         static CompoundTag capture(ServerPlayer player) {
             var tag = new CompoundTag();
             tag.putString("dimension", player.level().dimension().location().toString());

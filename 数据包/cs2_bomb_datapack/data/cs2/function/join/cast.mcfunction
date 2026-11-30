@@ -1,6 +1,7 @@
 scoreboard players reset @s cs2_join_cast
 scoreboard players enable @s cs2_join_cast
 execute if score @s cs2_dm matches 1 run return run tellraw @s {"text":"请先退出死斗，再转为解说。","color":"red"}
+execute if score @s cs2_pve matches 1 run return run tellraw @s {"text":"请先退出挑战，再转为解说。","color":"red"}
 # 只有非参赛者才能转解说，避免从 T/CT 拉人影响回合人数/胜负
 execute if score @s cs2_inmatch matches 1 run tellraw @s {"text":"你正在参加比赛，不能直接转为解说。请先结束/离开当前对局。","color":"red"}
 execute if score @s cs2_inmatch matches 1 run return 0

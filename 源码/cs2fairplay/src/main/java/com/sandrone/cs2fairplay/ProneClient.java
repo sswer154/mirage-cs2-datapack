@@ -8,6 +8,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
@@ -42,6 +43,7 @@ public final class ProneClient {
             if (previous == null || previous.phase != phase || !phase.transitioning()) pendingUntil = 0;
             if (phase.transitioning() && (previous == null || previous.phase != phase)) {
                 ProneTaCZ.clientAimOff(local);
+                if (phase.blocksMovement()) local.setDeltaMovement(Vec3.ZERO);
             }
             if (phase.low()) {
                 setPose(Pose.SWIMMING);
@@ -78,6 +80,10 @@ public final class ProneClient {
     public static boolean blocksHands(LivingEntity player) {
         return controlled(player) && (Util.getMillis() < pendingUntil
                 || own.phase.blocksHands(own.phase == Phase.PRONE && moving()));
+    }
+
+    public static boolean blocksMovement(LivingEntity player) {
+        return controlled(player) && own.phase.blocksMovement();
     }
 
     static boolean blocksWatchedHands(LivingEntity player) {
@@ -141,6 +147,14 @@ public final class ProneClient {
         if (!controlled(event.getEntity())) return;
         updateMoving();
         var input = event.getInput();
+        if (own.phase.blocksMovement()) {
+            input.leftImpulse = 0;
+            input.forwardImpulse = 0;
+            input.up = false;
+            input.down = false;
+            input.left = false;
+            input.right = false;
+        }
         boolean held = input.jumping;
         if (!held) holdJump = false;
         if (held && own.phase == Phase.PRONE && !jumpDown && !holdJump) request(local, false);

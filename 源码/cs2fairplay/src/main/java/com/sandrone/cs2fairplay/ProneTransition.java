@@ -32,6 +32,10 @@ record ProneTransition(Phase phase, int deadline) {
             return this == RECOVERY || this == PRONE || this == RISING;
         }
 
+        boolean blocksMovement() {
+            return this == RECOVERY;
+        }
+
         boolean blocksHands(boolean moving) {
             return transitioning() || this == PRONE && moving;
         }

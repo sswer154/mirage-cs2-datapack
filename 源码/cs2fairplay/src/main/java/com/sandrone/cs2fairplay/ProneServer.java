@@ -5,6 +5,7 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
@@ -53,9 +54,8 @@ public final class ProneServer {
     public static boolean controlled(ServerPlayer player) {
         var server = player.getServer();
         if (server == null || !player.isAlive() || player.isSpectator()) return false;
-        int phase = MatchFairPlay.state(server, "#state", "cs2_state");
-        return phase == 8 ? MatchFairPlay.score(server, player, "cs2_dm") == 1
-                : phase >= 1 && phase <= 6 && MatchFairPlay.participant(player);
+        return MatchFairPlay.onTeam(player) || (MatchFairPlay.state(server, "#state", "cs2_state") == 8
+                && MatchFairPlay.score(server, player, "cs2_dm") == 1);
     }
 
     public static boolean nativeRequest(ServerPlayer player, boolean down) {
@@ -68,6 +68,11 @@ public final class ProneServer {
     public static boolean blocksJump(ServerPlayer player) {
         var entry = ACTIVE.get(player);
         return entry != null && entry.transition.phase().low();
+    }
+
+    public static boolean blocksMovement(ServerPlayer player) {
+        var entry = ACTIVE.get(player);
+        return entry != null && entry.transition.phase().blocksMovement() && controlled(player);
     }
 
     public static boolean blocksHands(ServerPlayer player) {
@@ -97,7 +102,10 @@ public final class ProneServer {
         if (next != entry.transition) {
             entry.transition = next;
             ProneTaCZ.serverAimOff(player);
-            if (down) applyPose(player, entry, true);
+            if (down) {
+                player.setDeltaMovement(Vec3.ZERO);
+                applyPose(player, entry, true);
+            }
         }
         // A rejected input also acknowledges any client-side input lock.
         send(player, seen(player, entry, now), SELF, true, now, true);
