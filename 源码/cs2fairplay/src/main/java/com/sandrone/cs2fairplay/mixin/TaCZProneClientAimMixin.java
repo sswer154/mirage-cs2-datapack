@@ -21,8 +21,4 @@ abstract class TaCZProneClientAimMixin {
         if (aim && ProneClient.blocksHands(player)) ci.cancel();
     }
 
-    @Inject(method = "getClientAimingProgress(F)F", at = @At("HEAD"), cancellable = true)
-    private void cs2fairplay$clearScope(float partialTick, CallbackInfoReturnable<Float> ci) {
-        if (ProneClient.blocksHands(player)) ci.setReturnValue(0f);
-    }
 }
