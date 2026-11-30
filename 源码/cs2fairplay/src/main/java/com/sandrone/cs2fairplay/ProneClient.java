@@ -38,7 +38,7 @@ public final class ProneClient {
     private static boolean holdJump;
     private static boolean proneMoving;
     private static int transitionHudTop = HUD_TOP;
-    /** 起身音效延后 0.3 秒播放，0 表示没有待播。 */
+    /** 起身音效在起身结束前 0.35 秒播放，0 表示没有待播。 */
     private static long riseSoundAt;
 
     private ProneClient() {}
@@ -58,7 +58,7 @@ public final class ProneClient {
             if (phase.transitioning() && (previous == null || previous.phase != phase)) {
                 ProneTaCZ.clientAimOff(local);
                 if (phase == Phase.RISING) {
-                    riseSoundAt = Util.getMillis() + 300;
+                    riseSoundAt = Util.getMillis() + Math.max(0, packet.remaining() - 350);
                 } else {
                     playProneSound(false);
                 }
