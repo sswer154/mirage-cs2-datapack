@@ -3,20 +3,28 @@ package com.sandrone.cs2fairplay;
 import com.sandrone.cs2fairplay.ProneTransition.Phase;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.CustomizeGuiOverlayEvent;
 import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
 public final class ProneClient {
+    private static final int HUD_TOP = 24;
+    private static final int PROGRESS_WIDTH = 56;
     private static ClientPacketListener connection;
     private static LocalPlayer local;
     private static View own;
@@ -26,6 +34,7 @@ public final class ProneClient {
     private static boolean jumpDown;
     private static boolean holdJump;
     private static boolean proneMoving;
+    private static int transitionHudTop = HUD_TOP;
 
     private ProneClient() {}
 
@@ -165,21 +174,56 @@ public final class ProneClient {
         }
     }
 
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void resetHudPosition(RenderGuiEvent.Pre event) {
+        transitionHudTop = HUD_TOP;
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void reserveBossBarSpace(CustomizeGuiOverlayEvent.BossEventProgress event) {
+        // The vanilla boss bar is 5 pixels high. Leave another 5 pixels below it.
+        transitionHudTop = Math.max(transitionHudTop, event.getY() + 10);
+    }
+
     @SubscribeEvent
-    public static void drawTransition(RenderGuiEvent.Post event) {
+    public static void drawTransitionHud(RenderGuiEvent.Post event) {
         var mc = Minecraft.getInstance();
+        if (!(mc.screen instanceof ChatScreen)) drawTransition(mc, event.getGuiGraphics());
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void drawTransitionOverChat(ScreenEvent.Render.Post event) {
+        if (!(event.getScreen() instanceof ChatScreen)) return;
+        var graphics = event.getGuiGraphics();
+        var pose = graphics.pose();
+        pose.pushPose();
+        try {
+            // Chat suggestions render at z=200. The GUI pass runs before ChatScreen.
+            pose.translate(0, 0, 400);
+            drawTransition(Minecraft.getInstance(), graphics);
+        } finally {
+            pose.popPose();
+        }
+    }
+
+    private static void drawTransition(Minecraft mc, GuiGraphics graphics) {
+        if (mc.options.hideGui) return;
         var camera = mc.getCameraEntity();
         var view = camera == local ? own : watched;
         if (camera == null || view == null || view.subject != camera.getId() || !view.phase.transitioning()) return;
+
         int duration = view.phase == Phase.RECOVERY ? ProneTransition.RECOVERY_TICKS : ProneTransition.RISING_TICKS;
-        float remaining = Math.max(0, view.remaining - (Util.getMillis() - view.received) / 50f);
-        var graphics = event.getGuiGraphics();
+        float remaining = view.remaining - (Util.getMillis() - view.received) / 50f;
+        float progress = Mth.clamp(1 - remaining / duration, 0, 1);
+        String label = view.phase == Phase.RECOVERY ? "趴下后摇" : "正在起身";
         int center = graphics.guiWidth() / 2;
-        int y = graphics.guiHeight() - 62;
-        graphics.drawCenteredString(mc.font, view.phase == Phase.RECOVERY ? "趴下后摇" : "正在起身", center, y, 0xFFFFFF);
-        graphics.fill(center - 28, y + 11, center + 28, y + 13, 0xA0000000);
-        graphics.fill(center - 28, y + 11, center - 28 + Math.round(56 * (1 - remaining / duration)),
-                y + 13, 0xFFF7D478);
+        int top = transitionHudTop;
+        int halfWidth = Math.max(PROGRESS_WIDTH, mc.font.width(label)) / 2 + 5;
+        int left = center - PROGRESS_WIDTH / 2;
+        graphics.fill(center - halfWidth, top, center + halfWidth, top + 19, 0xED181A20);
+        graphics.drawCenteredString(mc.font, label, center, top + 3, 0xFFFFFF);
+        graphics.fill(left, top + 14, left + PROGRESS_WIDTH, top + 16, 0xFF343640);
+        graphics.fill(left, top + 14, left + Math.round(PROGRESS_WIDTH * progress), top + 16, 0xFFF7D478);
     }
 
     private record View(int subject, Phase phase, int remaining, long received, boolean moving) {}
