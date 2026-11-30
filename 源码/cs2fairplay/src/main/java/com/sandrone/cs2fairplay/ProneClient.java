@@ -58,7 +58,8 @@ public final class ProneClient {
             if (phase.transitioning() && (previous == null || previous.phase != phase)) {
                 ProneTaCZ.clientAimOff(local);
                 if (phase == Phase.RISING) {
-                    riseSoundAt = Util.getMillis() + Math.max(0, packet.remaining() - 350);
+                    // remaining 是 tick 数：还剩 7 tick（0.35 秒）时播放
+                riseSoundAt = Util.getMillis() + Math.max(0, packet.remaining() - 7) * 50L;
                 } else {
                     playProneSound(false);
                 }
