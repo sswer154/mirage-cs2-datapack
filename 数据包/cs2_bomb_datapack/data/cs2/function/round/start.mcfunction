@@ -1,6 +1,6 @@
 # 回合开始：冻结阶段
 scoreboard players set #state cs2_state 2
-execute as @a[predicate=cs2:match_audio] run function cs2:music/stop
+execute as @a[predicate=cs2:music_audio] run function cs2:music/stop
 function cs2:pvp/off
 # 投票重开可以跳过回合结算，先清掉上一轮已安放的 C4。
 kill @e[tag=cs2_bomb]

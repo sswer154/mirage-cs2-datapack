@@ -68,8 +68,8 @@
 | 安装位置 | 文件 | 生效方式 |
 | --- | --- | --- |
 | 服务端数据包目录 | [cs2_bomb_datapack.zip](数据包/cs2_bomb_datapack.zip) | 替换后执行 `/reload` |
-| 服务端模组目录 | [cs2fairplay-0.1.21.jar](模组/mods/服务端模组/cs2fairplay-0.1.21.jar)、[cs2grenade-0.1.3.jar](模组/mods/服务端模组/cs2grenade-0.1.3.jar)、[cs2shop-0.1.2.jar](模组/mods/服务端模组/cs2shop-0.1.2.jar)、[cs2taczcompat-0.1.0.jar](模组/mods/服务端模组/cs2taczcompat-0.1.0.jar) | 移除对应旧版 JAR，放入新版并重启服务端 |
-| 客户端模组目录 | [cs2fairplay-0.1.21.jar](模组/mods/客户端模组/cs2fairplay-0.1.21.jar)、[cs2footsteps-0.1.29.jar](模组/mods/客户端模组/cs2footsteps-0.1.29.jar) | 移除对应旧版 JAR，放入新版并重启客户端 |
+| 服务端模组目录 | [cs2fairplay-0.1.24.jar](模组/mods/服务端模组/cs2fairplay-0.1.24.jar)、[cs2grenade-0.1.3.jar](模组/mods/服务端模组/cs2grenade-0.1.3.jar)、[cs2shop-0.1.4.jar](模组/mods/服务端模组/cs2shop-0.1.4.jar)、[cs2taczcompat-0.1.0.jar](模组/mods/服务端模组/cs2taczcompat-0.1.0.jar) | 移除对应旧版 JAR，放入新版并重启服务端 |
+| 客户端模组目录 | [cs2fairplay-0.1.24.jar](模组/mods/客户端模组/cs2fairplay-0.1.24.jar)、[cs2footsteps-0.1.29.jar](模组/mods/客户端模组/cs2footsteps-0.1.29.jar) | 移除对应旧版 JAR，放入新版并重启客户端 |
 | 客户端资源包目录 | [cs2_bomb_resourcepack.zip](资源包/cs2_bomb_resourcepack.zip) | 替换并启用后按 `F3+T` 重载 |
 
 公平模组要求服务端与客户端版本一致；脚步模组按版本门槛（0.1.2 及以上）注册通道。数据包、模组与资源包联动的更新应一起替换。

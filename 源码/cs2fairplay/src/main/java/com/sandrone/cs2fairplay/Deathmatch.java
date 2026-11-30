@@ -373,6 +373,7 @@ final class Deathmatch {
         var deathmatch = game(victim.getServer());
         var entry = deathmatch.participant(victim);
         if (entry == null) return false;
+        if (!deathmatch.finished(victim.getServer().getTickCount())) entry.deaths++;
         entry.loadout = victim.getInventory().save(new ListTag());
         entry.breakProtection(victim.getServer().getTickCount());
         Entity attacker = attributedAttacker != null ? attributedAttacker : attacker(source);
@@ -426,6 +427,13 @@ final class Deathmatch {
     private void finish(MinecraftServer server, boolean scoreMatch) {
         var result = Component.literal(!scoreMatch ? modeName() + "已停止。"
                 : teams == null ? soloResult() : teams.result());
+        if (scoreMatch) {
+            String mode = teams == null ? "deathmatch" : "team_deathmatch";
+            int best = participants.values().stream().filter(entry -> !entry.withdrawn)
+                    .mapToInt(entry -> entry.kills).max().orElse(0);
+            participants.forEach((id, entry) -> MatchStats.recordResult(server, mode, id, entry.kills, entry.deaths,
+                    !entry.withdrawn && best > 0 && entry.kills == best));
+        }
         running = false;
         for (var player : server.getPlayerList().getPlayers()) {
             if (!participants.containsKey(player.getUUID())) continue;
@@ -585,6 +593,7 @@ final class Deathmatch {
         final String name;
         Side side;
         int kills;
+        int deaths;
         int protectedUntil;
         boolean withdrawn;
         ListTag loadout;

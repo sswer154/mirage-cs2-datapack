@@ -19,7 +19,7 @@ final class ProneWire {
     }
 
     record Request(boolean down) implements CustomPacketPayload {
-        static final Type<Request> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "prone_request"));
+        static final Type<Request> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "prone_request_v2"));
         static final StreamCodec<ByteBuf, Request> CODEC = ByteBufCodecs.BOOL.map(Request::new, Request::down);
 
         @Override
@@ -29,7 +29,7 @@ final class ProneWire {
     }
 
     record View(int subject, int phase, int remaining, boolean own, boolean moving) implements CustomPacketPayload {
-        static final Type<View> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "prone_view"));
+        static final Type<View> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "prone_view_v2"));
         static final StreamCodec<ByteBuf, View> CODEC = StreamCodec.composite(
                 ByteBufCodecs.VAR_INT, View::subject, ByteBufCodecs.VAR_INT, View::phase,
                 ByteBufCodecs.VAR_INT, View::remaining, ByteBufCodecs.BOOL, View::own,

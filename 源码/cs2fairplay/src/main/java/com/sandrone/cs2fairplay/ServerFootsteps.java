@@ -32,9 +32,9 @@ public final class ServerFootsteps {
         return ALLOWED.contains(player.getUUID());
     }
 
-    /** 参赛者，或被单独开启的玩家；仍要求存活且非旁观。 */
+    /** 比赛队伍成员，或被单独开启的玩家；仍要求存活且非旁观。 */
     public static boolean customSource(ServerPlayer player) {
-        return (MatchFairPlay.participant(player) || allowed(player)) && player.isAlive() && !player.isSpectator()
+        return (onTeam(player) || allowed(player)) && player.isAlive() && !player.isSpectator()
                 && Cs2FairPlay.supportsFootsteps(player);
     }
 

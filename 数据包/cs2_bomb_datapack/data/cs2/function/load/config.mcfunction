@@ -6,7 +6,7 @@ execute unless score #freeze25 cs2_const matches 1 run scoreboard players set fr
 execute unless score #freeze25 cs2_const matches 1 run scoreboard players set #freeze25 cs2_const 1
 
 # 迁移旧的第 1 首默认预设；之后可以手动设回 1。保留 0 和其他手动预设。
-execute unless score #music_preset cs2_cfg = #music_preset cs2_cfg run scoreboard players set #music_preset cs2_cfg 8
+execute unless score #music_preset cs2_cfg matches 0..8 run scoreboard players set #music_preset cs2_cfg 8
 execute unless score #music_rotate cs2_const matches 1 if score #music_preset cs2_cfg matches 1 run scoreboard players set #music_preset cs2_cfg 8
 scoreboard players set #music_rotate cs2_const 1
 

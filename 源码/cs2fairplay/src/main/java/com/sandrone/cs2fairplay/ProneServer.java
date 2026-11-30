@@ -5,7 +5,6 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Pose;
-import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
@@ -68,14 +67,24 @@ public final class ProneServer {
 
     public static boolean blocksJump(ServerPlayer player) {
         var entry = ACTIVE.get(player);
-        return entry != null && entry.transition.phase().blocksJump();
+        return entry != null && entry.transition.phase().low();
     }
 
     public static boolean blocksHands(ServerPlayer player) {
         var entry = ACTIVE.get(player);
         if (entry == null) return false;
         var phase = entry.transition.phase();
-        return phase.blocksHands(phase == Phase.PRONE && trackMotion(player, entry, player.getServer().getTickCount()));
+        if (phase != Phase.PRONE) return phase.transitioning();
+        int now = player.getServer().getTickCount();
+        updateMotion(player, entry, now);
+        return phase.blocksHands(entry.motion.moving(now));
+    }
+
+    public static void moved(ServerPlayer player) {
+        var entry = ACTIVE.get(player);
+        if (entry != null && entry.motion != null) {
+            updateMotion(player, entry, player.getServer().getTickCount());
+        }
     }
 
     public static void request(ServerPlayer player, boolean down) {
@@ -88,9 +97,7 @@ public final class ProneServer {
         if (next != entry.transition) {
             entry.transition = next;
             ProneTaCZ.serverAimOff(player);
-            if (down) {
-                forcePose(player, entry, player.isCrouching() ? Pose.CROUCHING : Pose.STANDING);
-            }
+            if (down) applyPose(player, entry, true);
         }
         // A rejected input also acknowledges any client-side input lock.
         send(player, seen(player, entry, now), SELF, true, now, true);
@@ -122,12 +129,14 @@ public final class ProneServer {
             }
             var entry = entryFor(player);
             var current = entry.transition;
-            if (current.phase() == Phase.PRONE) trackMotion(player, entry, now);
+            if (current.phase().low()) updateMotion(player, entry, now);
             var next = current.tick(now, current.phase() != Phase.RISING || headroom(player));
             if (current == next) continue;
             entry.transition = next;
-            if (next == ProneTransition.STANDING) player.setShiftKeyDown(false);
-            applyPose(player, entry, next.phase().low());
+            if (next == ProneTransition.STANDING) {
+                player.setShiftKeyDown(false);
+                applyPose(player, entry, false);
+            }
         }
         for (var viewer : players) {
             send(viewer, seen(viewer, ACTIVE.get(viewer), now), SELF, true, now, now % 40 == 0 && ACTIVE.containsKey(viewer));
@@ -150,13 +159,13 @@ public final class ProneServer {
         }
         if (prone) {
             forcePose(player, entry, Pose.SWIMMING);
-            entry.lastPronePosition = player.position();
-            entry.lastMovingTick = player.getServer().getTickCount() - 1;
+            entry.motion = new ProneMotion(player.position(), player.getServer().getTickCount());
         } else if (entry.forced != null) {
             if (player.getForcedPose() == entry.forced) player.setForcedPose(null);
             entry.forced = null;
             if (!player.isInWater()) player.setPose(Pose.STANDING);
         }
+        if (!prone) entry.motion = null;
     }
 
     private static void forcePose(ServerPlayer player, Entry entry, Pose pose) {
@@ -172,16 +181,10 @@ public final class ProneServer {
         ACTIVE.remove(player);
     }
 
-    private static boolean trackMotion(ServerPlayer player, Entry entry, int now) {
-        var position = player.position();
-        if (!player.onGround() || position.distanceToSqr(entry.lastPronePosition) > ProneTransition.MOTION_EPSILON_SQUARED) {
-            entry.lastPronePosition = position;
-            if (entry.lastMovingTick != now) {
-                entry.lastMovingTick = now;
-                ProneTaCZ.serverAimOff(player);
-            }
+    private static void updateMotion(ServerPlayer player, Entry entry, int now) {
+        if (entry.motion.observe(player.position(), player.onGround(), now)) {
+            ProneTaCZ.serverAimOff(player);
         }
-        return entry.lastMovingTick == now;
     }
 
     private static Seen seen(ServerPlayer player, Entry entry, int now) {
@@ -189,7 +192,7 @@ public final class ProneServer {
         var transition = entry.transition;
         var phase = transition.phase();
         if (phase == Phase.STANDING && player.isCrouching()) phase = Phase.CROUCHING;
-        return new Seen(player.getId(), phase, transition.deadline(), phase == Phase.PRONE && entry.lastMovingTick == now);
+        return new Seen(player.getId(), phase, transition.deadline(), entry.motion != null && entry.motion.moving(now));
     }
 
     private static void send(ServerPlayer viewer, Seen next, Map<ServerPlayer, Seen> sent,
@@ -205,8 +208,7 @@ public final class ProneServer {
         private ProneTransition transition = ProneTransition.STANDING;
         private boolean applying;
         private Pose forced;
-        private Vec3 lastPronePosition;
-        private int lastMovingTick;
+        private ProneMotion motion;
     }
 
     private record Seen(int subject, Phase phase, int deadline, boolean moving) {}

@@ -7,6 +7,7 @@ import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.player.Player;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
@@ -44,9 +45,7 @@ public final class ProneClient {
             }
             if (phase.low()) {
                 setPose(Pose.SWIMMING);
-            } else if (phase == Phase.LOWERING && (previous == null || previous.phase != phase)) {
-                setPose(local.isCrouching() ? Pose.CROUCHING : Pose.STANDING);
-            } else if (!phase.transitioning() && forced != null) {
+            } else if (forced != null) {
                 if (local.getForcedPose() == forced) local.setForcedPose(null);
                 forced = null;
                 if (!local.isInWater() && previous != null && previous.phase.low()) local.setPose(Pose.STANDING);
@@ -78,20 +77,30 @@ public final class ProneClient {
 
     public static boolean blocksHands(LivingEntity player) {
         return controlled(player) && (Util.getMillis() < pendingUntil
-                || own.phase.blocksHands(own.phase == Phase.PRONE && (own.moving || isMoving())));
+                || own.phase.blocksHands(own.phase == Phase.PRONE && moving()));
     }
 
     static boolean blocksWatchedHands(LivingEntity player) {
         return watched != null && watched.subject == player.getId() && watched.phase.blocksHands(watched.moving);
     }
 
-    private static boolean isMoving() {
-        return !local.onGround() || local.input.leftImpulse != 0 || local.input.forwardImpulse != 0
-                || local.getDeltaMovement().horizontalDistanceSqr() > ProneTransition.MOTION_EPSILON_SQUARED;
+    private static boolean moving() {
+        return own.moving || !local.onGround() || local.input.leftImpulse != 0 || local.input.forwardImpulse != 0
+                || local.getDeltaMovement().horizontalDistanceSqr() > ProneMotion.EPSILON_SQUARED;
+    }
+
+    private static void updateMoving() {
+        boolean moving = controlled(local) && own.phase == Phase.PRONE && moving();
+        if (moving && !proneMoving) ProneTaCZ.clientAimOff(local);
+        proneMoving = moving;
     }
 
     public static boolean blocksLocalJump(LivingEntity player) {
-        return controlled(player) && (own.phase.blocksJump() || Util.getMillis() < pendingUntil || holdJump);
+        return controlled(player) && (own.phase.low() || Util.getMillis() < pendingUntil || holdJump);
+    }
+
+    public static boolean requestFromKey(Player player, boolean down) {
+        return local != null && local == player && request(local, down);
     }
 
     public static boolean request(LocalPlayer player, boolean down) {
@@ -110,6 +119,7 @@ public final class ProneClient {
     @SubscribeEvent
     public static void clientTick(ClientTickEvent.Post event) {
         refreshConnection();
+        updateMoving();
     }
 
     private static void refreshConnection() {
@@ -129,9 +139,7 @@ public final class ProneClient {
     @SubscribeEvent
     public static void movement(MovementInputUpdateEvent event) {
         if (!controlled(event.getEntity())) return;
-        boolean moving = own.phase == Phase.PRONE && isMoving();
-        if (moving && !proneMoving) ProneTaCZ.clientAimOff(local);
-        proneMoving = moving;
+        updateMoving();
         var input = event.getInput();
         boolean held = input.jumping;
         if (!held) holdJump = false;
@@ -149,12 +157,12 @@ public final class ProneClient {
         var camera = mc.getCameraEntity();
         var view = camera == local ? own : watched;
         if (camera == null || view == null || view.subject != camera.getId() || !view.phase.transitioning()) return;
-        int duration = view.phase == Phase.LOWERING ? ProneTransition.LOWERING_TICKS : ProneTransition.RISING_TICKS;
+        int duration = view.phase == Phase.RECOVERY ? ProneTransition.RECOVERY_TICKS : ProneTransition.RISING_TICKS;
         float remaining = Math.max(0, view.remaining - (Util.getMillis() - view.received) / 50f);
         var graphics = event.getGuiGraphics();
         int center = graphics.guiWidth() / 2;
         int y = graphics.guiHeight() - 62;
-        graphics.drawCenteredString(mc.font, view.phase == Phase.LOWERING ? "正在趴下" : "正在起身", center, y, 0xFFFFFF);
+        graphics.drawCenteredString(mc.font, view.phase == Phase.RECOVERY ? "趴下后摇" : "正在起身", center, y, 0xFFFFFF);
         graphics.fill(center - 28, y + 11, center + 28, y + 13, 0xA0000000);
         graphics.fill(center - 28, y + 11, center - 28 + Math.round(56 * (1 - remaining / duration)),
                 y + 13, 0xFFF7D478);
