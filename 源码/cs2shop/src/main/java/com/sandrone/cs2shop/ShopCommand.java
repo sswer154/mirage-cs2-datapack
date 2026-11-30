@@ -31,6 +31,8 @@ public final class ShopCommand {
                         .executes(ctx -> MatchLoot.dropOnDeath(ctx.getSource().getPlayerOrException(), false)))
                 .then(Commands.literal("deathmatch").executes(ctx -> open(ctx.getSource().getPlayerOrException(),
                         ResourceLocation.fromNamespaceAndPath("cs2", "deathmatch/main"))))
+                .then(Commands.literal("challenge").executes(ctx -> open(ctx.getSource().getPlayerOrException(),
+                        ResourceLocation.fromNamespaceAndPath("cs2", "challenge/main"))))
                 .then(Commands.literal("open")
                         .then(Commands.argument("id", StringArgumentType.greedyString())
                                 .executes(ctx -> {
@@ -117,7 +119,7 @@ public final class ShopCommand {
 
     private static ShopDefinition definition(ServerPlayer player, ResourceLocation id) {
         if (id == null) return null;
-        if (DeathmatchShop.isPage(id)) return DeathmatchShop.allowed(player) ? DeathmatchShop.page(id) : null;
+        if (DeathmatchShop.isPage(id)) return DeathmatchShop.menuAllowed(player, id) ? DeathmatchShop.page(id) : null;
         return ShopLoader.get(id);
     }
 

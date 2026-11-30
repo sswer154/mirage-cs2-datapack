@@ -21,6 +21,16 @@
 
 部署时一起更新数据包、双端 `cs2fairplay` 和服务端 `cs2shop`。死斗和爆破共用地图，不能同时开赛。
 
+## 合作挑战模式
+
+1–4 人在同一张地图合作抵御 10 波敌人。第 5 波有精英，第 10 波有最终首领。首领会预警重击和冲锋，攻击结束后短暂易伤。清完一波后休整 15 秒，阵亡队友可以回场。全队阵亡或离场即失败。结算显示本场击杀、助攻和首领伤害。
+
+1. 管理员先切换到命名地图，在场内用 `/cs2challenge point player` 添加玩家点，用 `/cs2challenge point enemy` 添加多个敌人点。`/cs2challenge point list` 查看点位数量，靠近点位后可用对应指令加 `remove` 删除。
+2. 玩家用 `/cs2challenge join` 入队，管理员用 `/cs2challenge start` 开局。用 `/cs2challenge leave` 退场，管理员可以用 `/cs2challenge stop` 停止。
+3. 休整时用 `/cs2challenge shop` 或 `/trigger cs2_shop` 购买枪械、弹药和护甲。过波奖励发给全队，补给积分在本场使用。
+
+用支持挑战的双端 `cs2fairplay`、服务端 `cs2shop` 和数据包一起测试。刷怪点和复活点应设在同一维度的可通行区域。
+
 ## 1. 特性
 
 - **MR12**：先到 13 分获胜；第 12 回合结束换边；12:12 进入加时，加时先到 16，15:15 后突然死亡。
