@@ -29,6 +29,8 @@ public final class ShopCommand {
                         .executes(ctx -> MatchLoot.dropOnDeath(ctx.getSource().getPlayerOrException(), true)))
                 .then(Commands.literal("drop_death_gun")
                         .executes(ctx -> MatchLoot.dropOnDeath(ctx.getSource().getPlayerOrException(), false)))
+                .then(Commands.literal("deathmatch").executes(ctx -> open(ctx.getSource().getPlayerOrException(),
+                        ResourceLocation.fromNamespaceAndPath("cs2", "deathmatch/main"))))
                 .then(Commands.literal("open")
                         .then(Commands.argument("id", StringArgumentType.greedyString())
                                 .executes(ctx -> {
@@ -58,7 +60,7 @@ public final class ShopCommand {
                             ResourceLocation id = raw.contains(":")
                                     ? ResourceLocation.tryParse(raw)
                                     : ResourceLocation.fromNamespaceAndPath("cs2", raw);
-                            ShopDefinition def = ShopLoader.get(id);
+                            ShopDefinition def = definition(player, id);
                             if (def == null) {
                                 ctx.getSource().sendFailure(Component.literal("找不到菜单: " + raw));
                                 return 0;
@@ -105,12 +107,18 @@ public final class ShopCommand {
     /** 给玩家打开某个菜单。 */
     public static int open(ServerPlayer player, ResourceLocation id) {
         Cs2Shop.debug("请求打开 {} -> {}", player.getScoreboardName(), id);
-        ShopDefinition def = ShopLoader.get(id);
+        ShopDefinition def = definition(player, id);
         if (def == null) {
             player.sendSystemMessage(Component.literal("找不到菜单: " + id));
             return 0;
         }
         return open(player, def);
+    }
+
+    private static ShopDefinition definition(ServerPlayer player, ResourceLocation id) {
+        if (id == null) return null;
+        if (DeathmatchShop.isPage(id)) return DeathmatchShop.allowed(player) ? DeathmatchShop.page(id) : null;
+        return ShopLoader.get(id);
     }
 
     static int open(ServerPlayer player, ShopDefinition def) {

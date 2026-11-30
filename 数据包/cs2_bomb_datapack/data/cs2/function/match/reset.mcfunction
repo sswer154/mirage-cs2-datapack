@@ -1,3 +1,4 @@
+execute if score #state cs2_state matches 8 run return run cs2dm stop
 # 只重置比赛状态，不动地图 marker 和配置
 scoreboard players set #state cs2_state 0
 schedule clear cs2:round/play_ct_win

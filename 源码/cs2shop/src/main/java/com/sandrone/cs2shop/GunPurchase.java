@@ -60,7 +60,8 @@ final class GunPurchase {
         var board = player.getScoreboard();
         var money = board.getObjective("cs2_money");
         var balance = money == null ? null : board.getPlayerScoreInfo(player, money);
-        if (balance == null) {
+        boolean free = DeathmatchShop.allowed(player);
+        if (!free && (balance == null || DeathmatchShop.isRunning(player))) {
             return 0;
         }
 
@@ -88,7 +89,7 @@ final class GunPurchase {
             }
         }
 
-        long remaining = (long) balance.value() + refund - price;
+        long remaining = free ? 0 : (long) balance.value() + refund - price;
         if (remaining < 0) {
             player.sendSystemMessage(Component.literal("资金不足：新枪售价 $" + price + "，旧枪可退 $" + refund + "。"));
             return 0;
@@ -103,18 +104,22 @@ final class GunPurchase {
             return 0;
         }
         int newBalance = Math.toIntExact(remaining);
-        CustomData.update(DataComponents.CUSTOM_DATA, gun, tag -> {
-            tag.putInt(PURCHASE_PRICE, price);
-            tag.putUUID(PURCHASE_OWNER, player.getUUID());
-        });
+        if (free) {
+            clearPurchase(gun);
+        } else {
+            CustomData.update(DataComponents.CUSTOM_DATA, gun, tag -> {
+                tag.putInt(PURCHASE_PRICE, price);
+                tag.putUUID(PURCHASE_OWNER, player.getUUID());
+            });
+        }
         for (int index : replaced) {
             inventory.setItem(index, ItemStack.EMPTY);
         }
         inventory.setItem(target, gun);
         inventory.setChanged();
-        board.getOrCreatePlayerScore(player, money).set(newBalance);
-        if (refund > 0) {
-            player.sendSystemMessage(Component.literal("旧枪退款 $" + refund + "。"));
+        if (!free) {
+            board.getOrCreatePlayerScore(player, money).set(newBalance);
+            if (refund > 0) player.sendSystemMessage(Component.literal("旧枪退款 $" + refund + "。"));
         }
         return 1;
     }

@@ -1,3 +1,4 @@
+execute if score #state cs2_state matches 8 run return run cs2dm stop
 # 比赛结束：按比分决定胜者（含平局），参赛者离队但不强制清包/传送
 function cs2:practice/cleanup
 cs2audit_lifecycle finish
