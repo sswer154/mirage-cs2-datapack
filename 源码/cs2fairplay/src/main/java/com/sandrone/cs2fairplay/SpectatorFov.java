@@ -13,8 +13,10 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 
 final class SpectatorFov {
+    static final int UPDATE_INTERVAL = 2;
+    private static final float IMMEDIATE_CHANGE = 12;
     private static final Map<ServerPlayer, Sample> SAMPLES = new IdentityHashMap<>();
-    private static final Map<ServerPlayer, Observed> SENT = new IdentityHashMap<>();
+    private static final Map<ServerPlayer, Delivery> SENT = new IdentityHashMap<>();
 
     private SpectatorFov() {}
 
@@ -34,7 +36,13 @@ final class SpectatorFov {
             return;
         }
         var observed = new Observed(target.getId(), sample);
-        if (!observed.equals(SENT.put(viewer, observed))) PacketDistributor.sendToPlayer(viewer, observed);
+        var previous = SENT.get(viewer);
+        int now = viewer.getServer().getTickCount();
+        if (previous == null || previous.observed.target() != target.getId()
+                || sample.shouldSend(previous.observed.fov(), now - previous.tick)) {
+            SENT.put(viewer, new Delivery(observed, now));
+            PacketDistributor.sendToPlayer(viewer, observed);
+        }
     }
 
     static void forget(ServerPlayer player) {
@@ -47,6 +55,8 @@ final class SpectatorFov {
         SENT.clear();
     }
 
+    private record Delivery(Observed observed, int tick) {}
+
     record Sample(float world, float hands, float aspect) implements CustomPacketPayload {
         static final Type<Sample> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "view_sample"));
         static final StreamCodec<ByteBuf, Sample> CODEC = StreamCodec.composite(
@@ -55,6 +65,14 @@ final class SpectatorFov {
 
         boolean valid() {
             return world >= 1 && world <= 175 && hands >= 1 && hands <= 175 && aspect >= 0.25f && aspect <= 8;
+        }
+
+        boolean shouldSend(Sample previous, int ticksSinceLast) {
+            if (previous == null) return true;
+            if (equals(previous)) return false;
+            return previous.aspect != aspect || ticksSinceLast >= UPDATE_INTERVAL
+                    || Math.abs(previous.world - world) >= IMMEDIATE_CHANGE
+                    || Math.abs(previous.hands - hands) >= IMMEDIATE_CHANGE;
         }
 
         double worldForAspect(float viewerAspect) {

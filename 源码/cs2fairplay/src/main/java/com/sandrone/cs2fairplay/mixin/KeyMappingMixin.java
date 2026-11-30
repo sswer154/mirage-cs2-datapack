@@ -1,5 +1,6 @@
 package com.sandrone.cs2fairplay.mixin;
 
+import com.sandrone.cs2fairplay.AmmoBoxSwap;
 import com.sandrone.cs2fairplay.FairPlayClient;
 import com.sandrone.cs2fairplay.TaCZKeyBindings;
 import net.minecraft.client.KeyMapping;
@@ -43,7 +44,11 @@ abstract class KeyMappingMixin {
         if (!FairPlayClient.locksMatchInput()) return false;
         var binding = (KeyMapping) (Object) this;
         var options = Minecraft.getInstance().options;
-        if (options != null && binding == options.keySwapOffhand) return true;
+        if (options != null && binding == options.keySwapOffhand) {
+            var player = Minecraft.getInstance().player;
+            return player == null || !FairPlayClient.inPreparation()
+                    || !AmmoBoxSwap.allowed(player.getMainHandItem(), player.getOffhandItem());
+        }
 
         // Preserve the actual game bindings even when their constructor was called through another mod.
         if (cs2fairplay$allowed || TaCZKeyBindings.isAimOrFire(binding)) return false;
