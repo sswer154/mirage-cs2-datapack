@@ -266,7 +266,7 @@ public final class ClientFootsteps {
         boolean prone = p.getPose() == Pose.SWIMMING && !p.isInWater();
         if (prone != st.wasProne) {
             st.wasProne = prone;
-            playBody(p, level, st, prone ? "prone_down" : "prone_up");
+            if (!fairplayOwnsProneSounds()) playBody(p, level, st, prone ? "prone_down" : "prone_up");
         }
         if (prone) {
             state = "prone";
@@ -363,6 +363,20 @@ public final class ClientFootsteps {
         BlockPos feet = p.blockPosition();
         return !level.getBlockState(feet).getFluidState().isEmpty()
                 || !level.getBlockState(feet.above()).getFluidState().isEmpty();
+    }
+
+    /** cs2fairplay 0.2.0 起接管趴下/起身音效，并在切换开始时播放。 */
+    private static boolean fairplayOwnsProneSounds() {
+        var container = net.neoforged.fml.ModList.get().getModContainerById("cs2fairplay");
+        if (container.isEmpty()) return false;
+        String[] parts = container.get().getModInfo().getVersion().toString().split("\\.");
+        try {
+            int major = Integer.parseInt(parts[0]);
+            int minor = Integer.parseInt(parts[1]);
+            return major > 0 || minor >= 2;
+        } catch (RuntimeException error) {
+            return false;
+        }
     }
 
     private static void playBody(Player p, ClientLevel level, State st, String kind) {

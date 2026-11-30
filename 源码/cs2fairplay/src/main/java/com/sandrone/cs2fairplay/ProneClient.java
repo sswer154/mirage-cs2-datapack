@@ -7,6 +7,9 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Pose;
@@ -52,6 +55,7 @@ public final class ProneClient {
             if (previous == null || previous.phase != phase || !phase.transitioning()) pendingUntil = 0;
             if (phase.transitioning() && (previous == null || previous.phase != phase)) {
                 ProneTaCZ.clientAimOff(local);
+                playTransition(phase);
                 if (phase.blocksMovement()) local.setDeltaMovement(Vec3.ZERO);
             }
             if (phase.low()) {
@@ -64,6 +68,14 @@ public final class ProneClient {
         } else {
             watched = view;
         }
+    }
+
+    private static void playTransition(Phase phase) {
+        if (local == null || local.level() == null) return;
+        String name = phase == Phase.RISING ? "body.prone_up" : "body.prone_down";
+        SoundEvent event = SoundEvent.createVariableRangeEvent(
+                ResourceLocation.fromNamespaceAndPath("cs2footsteps", name));
+        local.level().playLocalSound(local.getX(), local.getY(), local.getZ(), event, SoundSource.PLAYERS, 0.9f, 1f, false);
     }
 
     private static void setPose(Pose pose) {

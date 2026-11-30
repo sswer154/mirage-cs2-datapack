@@ -33,7 +33,7 @@ record ProneTransition(Phase phase, int deadline) {
         }
 
         boolean blocksMovement() {
-            return this == RECOVERY;
+            return this == RECOVERY || this == RISING;
         }
 
         boolean blocksHands(boolean moving) {
