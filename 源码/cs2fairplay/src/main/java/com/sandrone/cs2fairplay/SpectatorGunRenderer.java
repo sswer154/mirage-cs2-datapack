@@ -177,7 +177,7 @@ final class SpectatorGunRenderer {
                 shot = null;
             }
             float aim = state.aim(target);
-            boolean switchedGun = posedDisplay != data;
+            boolean switchedGun = posedDisplay != data || actor != target;
             if (switchedGun) {
                 clips.clear();
                 posedDisplay = data;
@@ -196,22 +196,26 @@ final class SpectatorGunRenderer {
             var skin = (ResourceLocation) texture.invoke(data);
             var type = (boolean) transparent.invoke(data) ? RenderType.entityTranslucent(skin) : RenderType.entityCutout(skin);
             boolean handsVisible = (boolean) getHands.invoke(viewModel);
+            float interpolatedAim = Mth.lerp(partialTick, previousAim, currentAim);
             pose.pushPose();
             try {
+                restorePose.invoke(viewModel);
                 if (idle != null) {
                     animation.sample(idle, 0);
                     animate(target, stack, data);
                 }
                 pose.translate(0, 1.5, 0);
                 pose.mulPose(Axis.ZP.rotationDegrees(180));
-                position(pose, viewModel, stack, (float) Mth.smoothstep(Mth.lerp(partialTick, previousAim, currentAim)));
+                position(pose, viewModel, stack, (float) Mth.smoothstep(interpolatedAim));
                 setHands.invoke(viewModel, idle != null);
+                SpectatorHands.setScopeAim(interpolatedAim);
                 draw.invoke(viewModel, pose, stack, ItemDisplayContext.FIRST_PERSON_RIGHT_HAND,
                         type, light, OverlayTexture.NO_OVERLAY);
             } finally {
+                SpectatorHands.setScopeAim(Float.NaN);
                 pose.popPose();
                 setHands.invoke(viewModel, handsVisible);
-                if (idle != null) restorePose.invoke(viewModel);
+                restorePose.invoke(viewModel);
             }
             return true;
         }

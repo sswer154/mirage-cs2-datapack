@@ -121,6 +121,8 @@ import net.minecraft.world.scores.Objective;
 import net.minecraft.world.scores.ScoreHolder;
 
 public final class GrenadeManager {
+    private static final ResourceLocation MEDIA_MASK_CHANNEL =
+            ResourceLocation.fromNamespaceAndPath("phantom_projection", "media_control");
     static final ResourceKey<DamageType> FIRE_DAMAGE_TYPE = ResourceKey.create(Registries.DAMAGE_TYPE, ResourceLocation.fromNamespaceAndPath("cs2", "fire"));
     private static final List<Grenade> ACTIVE = new ArrayList<Grenade>();
     private static final String GRENADE_TAG = "cs2_grenade_visual";
@@ -167,6 +169,7 @@ public final class GrenadeManager {
 
     public static void cleanupOrphans(MinecraftServer server) {
         serverRef = server;
+        PENDING_MASKS.clear();
         int entities = 0;
         int fires = 0;
         for (ServerLevel level : server.getAllLevels()) {
@@ -391,9 +394,23 @@ public final class GrenadeManager {
         PENDING_MASKS.computeIfPresent(player.getUUID(), (id, mask) -> mask.clearNow());
     }
 
+    /** Authoritative visual timeline for a currently alive player. */
+    public record FlashView(int color, int alpha, int holdEnd, int fadeTicks, long fadeStarted) {}
+
+    public static FlashView currentFlash(ServerPlayer player) {
+        var mask = PENDING_MASKS.get(player.getUUID());
+        if (mask == null || mask.immediate() || !player.isAlive() || player.isSpectator() || !inMatch(player)
+                || player.connection == null
+                || !net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(player.connection, MEDIA_MASK_CHANNEL)) {
+            return null;
+        }
+        return mask.view();
+    }
+
     private static void processMasks() {
         if (PENDING_MASKS.isEmpty() || serverRef == null) return;
         int now = serverRef.getTickCount();
+        long nowMillis = Util.getMillis();
         var pending = PENDING_MASKS.entrySet().iterator();
         while (pending.hasNext()) {
             var entry = pending.next();
@@ -402,13 +419,22 @@ public final class GrenadeManager {
             if (player == null || player.connection == null) continue;
             var mask = entry.getValue();
             boolean clearNow = mask.immediate() || player.isSpectator() || !player.isAlive() || !inMatch(player);
-            if (!clearNow && now < mask.expireTick()) continue;
-            var source = player.createCommandSourceStack().withPermission(4).withSuppressedOutput();
-            int fadeTicks = clearNow ? 0 : mask.fadeTicks();
-            serverRef.getCommands().performPrefixedCommand(source,
-                    "media mask " + mask.color() + " 0 " + fadeTicks + " @s");
-            pending.remove();
+            if (clearNow) {
+                setFlashMask(player, mask.color(), 0, 0);
+                pending.remove();
+            } else if (mask.view().fadeStarted() >= 0) {
+                if (nowMillis - mask.view().fadeStarted() >= mask.view().fadeTicks() * 50L) pending.remove();
+            } else if (now >= mask.view().holdEnd()) {
+                setFlashMask(player, mask.color(), 0, mask.view().fadeTicks());
+                entry.setValue(mask.beginFade(nowMillis));
+            }
         }
+    }
+
+    private static void setFlashMask(ServerPlayer player, String color, int alpha, int transition) {
+        var source = player.createCommandSourceStack().withPermission(4).withSuppressedOutput();
+        player.getServer().getCommands().performPrefixedCommand(source,
+                "media mask " + color + " " + alpha + " " + transition + " @s");
     }
 
     static void tick(boolean paused) {
@@ -1669,20 +1695,25 @@ public final class GrenadeManager {
                 stopRingSounds(p);
                 RING_STATE.put(p.getUUID(), new Ring(ringNow + ticks, fadeTicks, 0, ringVolume, 0));
             }
-            String who = p.getGameProfile().getName();
             PendingMask current = PENDING_MASKS.get(p.getUUID());
             if (current != null && !current.immediate()) {
                 int nowTick0 = serverRef == null ? 0 : serverRef.getTickCount();
-                int remainingHold = current.expireTick() - nowTick0;
+                int remainingHold = current.view().holdEnd() - nowTick0;
                 if (remainingHold > 0 && ticks <= remainingHold) continue;
             }
-            MinecraftServer server = level.getServer();
-            CommandSourceStack src = server.createCommandSourceStack().withPermission(4).withSuppressedOutput();
-            String maskCmd = "execute as " + who + " run media mask " + g.type.maskColor() + " " + alpha + " 0 @s";
-            server.getCommands().performPrefixedCommand(src, maskCmd);
-            if (ticks <= 0) continue;
-            PENDING_MASKS.put(p.getUUID(), new PendingMask(g.type.maskColor(), server.getTickCount() + ticks,
-                    Math.max(20, (int)Math.round(100.0 * intensity)), false));
+            String color = g.type.maskColor();
+            String hex = color.startsWith("#") ? color.substring(1) : color;
+            if (hex.length() != 6) continue;
+            int rgb;
+            try {
+                rgb = java.util.HexFormat.fromHexDigits(hex);
+            } catch (IllegalArgumentException e) {
+                continue;
+            }
+            setFlashMask(p, hex, alpha, 0);
+            var view = new FlashView(rgb, alpha, level.getServer().getTickCount() + ticks,
+                    Math.max(20, fadeTicks), -1);
+            PENDING_MASKS.put(p.getUUID(), new PendingMask(hex, view, false));
         }
         level.sendParticles((ParticleOptions)ParticleTypes.END_ROD, pos.x, pos.y, pos.z, 40, 0.6, 0.6, 0.6, 0.25);
         if (g.display != null) {
@@ -1840,8 +1871,12 @@ public final class GrenadeManager {
         }
     }
 
-    private record PendingMask(String color, int expireTick, int fadeTicks, boolean immediate) {
-        PendingMask clearNow() { return immediate ? this : new PendingMask(color, expireTick, fadeTicks, true); }
+    private record PendingMask(String color, FlashView view, boolean immediate) {
+        PendingMask clearNow() { return immediate ? this : new PendingMask(color, view, true); }
+
+        PendingMask beginFade(long now) {
+            return new PendingMask(color, new FlashView(view.color(), view.alpha(), view.holdEnd(), view.fadeTicks(), now), false);
+        }
     }
 
     private record PendingThrow(int endTick, int slot, String util) {

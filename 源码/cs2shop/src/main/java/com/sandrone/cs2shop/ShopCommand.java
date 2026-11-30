@@ -110,6 +110,10 @@ public final class ShopCommand {
             player.sendSystemMessage(Component.literal("找不到菜单: " + id));
             return 0;
         }
+        return open(player, def);
+    }
+
+    static int open(ServerPlayer player, ShopDefinition def) {
         player.openMenu(new SimpleMenuProvider(
                 (containerId, inv, p) -> new ShopMenu(containerId, inv, def, player),
                 Component.literal(def.title())));
