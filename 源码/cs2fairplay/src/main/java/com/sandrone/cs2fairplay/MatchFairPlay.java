@@ -92,8 +92,7 @@ public final class MatchFairPlay {
     }
 
     static boolean publishesSpectatorFov(ServerPlayer player) {
-        var server = player.getServer();
-        return (followPhase(server) || formal(server)) && livingParticipant(player);
+        return active(player.getServer()) && livingParticipant(player);
     }
 
     private static int startCast(ServerPlayer viewer, ServerPlayer target) {
@@ -231,8 +230,10 @@ public final class MatchFairPlay {
                 boolean sampleView = publishesSpectatorFov(player);
                 if (!sampleView) SpectatorFov.clearSample(player);
                 boolean watchingBomb = BombSpectator.watching(player, player.getCamera());
-                var policy = new Cs2FairPlay.Policy((restricted && !waitingInLobby) || casting || watchingBomb,
-                        (watching || watchingBomb) && player.isSpectator(), casting, inPreparation(player),
+                boolean watchingTeam = watching && player.isSpectator();
+                var policy = new Cs2FairPlay.Policy((restricted && !waitingInLobby)
+                        || casting || watchingTeam || watchingBomb,
+                        watchingTeam || watchingBomb, casting, inPreparation(player),
                         sampleView, watchingBomb);
                 if (!policy.equals(SENT.put(player, policy))) {
                     PacketDistributor.sendToPlayer(player, policy);
@@ -441,8 +442,9 @@ public final class MatchFairPlay {
 
     private static boolean isTeamViewer(ServerPlayer player) {
         MinecraftServer server = player.getServer();
-        return formal(server) && participant(player)
-                && score(server, player, "cs2_alive") == 0;
+        if (!active(server) || !participant(player) || score(server, player, "cs2_alive") != 0) return false;
+        int mode = score(server, SOLO, "cs2_counts");
+        return mode == 0 || ((mode == 1 || mode == 2) && Cs2FairPlay.ready(player));
     }
 
     private static boolean queuedViewer(ServerPlayer player) {
