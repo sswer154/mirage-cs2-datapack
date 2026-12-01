@@ -1,5 +1,10 @@
 {
   "hud.cs2fairplay.dead_spectator": "阵亡观战",
   "hud.cs2fairplay.waiting": "等待下一回合",
-  "hud.cs2fairplay.controls": "左键 上一名   ·   右键 下一名"
+  "hud.cs2fairplay.watch_keys": "%s 上一名   ·   %s 下一名",
+  "hud.cs2fairplay.watch_exit": "%s 退出",
+  "key.categories.cs2fairplay.watch": "CS2 观战",
+  "key.cs2fairplay.watch_previous": "上一名观战目标",
+  "key.cs2fairplay.watch_next": "下一名观战目标",
+  "key.cs2fairplay.watch_exit": "解说退出附身"
 }

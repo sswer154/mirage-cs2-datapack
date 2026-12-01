@@ -1,5 +1,10 @@
 {
   "hud.cs2fairplay.dead_spectator": "Spectating after death",
   "hud.cs2fairplay.waiting": "Waiting for the next round",
-  "hud.cs2fairplay.controls": "Left click Previous   ·   Right click Next"
+  "hud.cs2fairplay.watch_keys": "%s Previous   ·   %s Next",
+  "hud.cs2fairplay.watch_exit": "%s Exit",
+  "key.categories.cs2fairplay.watch": "CS2 Spectating",
+  "key.cs2fairplay.watch_previous": "Previous spectator target",
+  "key.cs2fairplay.watch_next": "Next spectator target",
+  "key.cs2fairplay.watch_exit": "Stop following as caster"
 }
