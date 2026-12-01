@@ -15,5 +15,7 @@ clear @s tacz:modern_kinetic_gun[minecraft:custom_data~{GunId:"tacz:glock_17"}]
 clear @s tacz:modern_kinetic_gun[minecraft:custom_data~{GunId:"tacz:m9a4"}]
 scoreboard players set @s cs2_secondary 0
 scoreboard players set @s cs2_needs_default 1
+scoreboard players add #ot_reset cs2_side_epoch 0
 execute if score @s cs2_side_epoch < #halftime cs2_side_epoch run function cs2:econ/halftime_player
+execute if score @s cs2_side_epoch < #ot_reset cs2_side_epoch run scoreboard players set @s cs2_money 9000
 scoreboard players operation @s cs2_side_epoch = #swap cs2_side_epoch
