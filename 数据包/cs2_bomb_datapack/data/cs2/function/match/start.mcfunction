@@ -41,6 +41,7 @@ execute as @a[team=cs2_ct] if function cs2:player/save_inventory run scoreboard 
 scoreboard players reset * cs2_side_epoch
 scoreboard players set #swap cs2_side_epoch 0
 scoreboard players set #halftime cs2_side_epoch 0
+scoreboard players set #ot_reset cs2_side_epoch 0
 scoreboard players set #side_mod cs2_side_epoch 2
 scoreboard players set #transition cs2_formal_epoch 0
 execute unless entity @a[scores={cs2_inmatch=1}] run return fail
