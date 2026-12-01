@@ -12,7 +12,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * C4 拆除读条：右键点一次开始，站定读完进度后判定拆除成功。
+ * C4 拆除读条：右键开始，读条期间的重复点击不影响进度。
  * 时长沿用数据包 cs2_cfg 的 defuse / kit_time / kit，带钳子时缩短。
  */
 public final class C4Defuse {
@@ -47,9 +47,8 @@ public final class C4Defuse {
         return CHANNELS.containsKey(player.getUUID());
     }
 
-    public static void toggle(ServerPlayer player) {
+    static void start(ServerPlayer player) {
         if (CHANNELS.containsKey(player.getUUID())) {
-            cancel(player);
             return;
         }
         // 蹲下才能开始，减少误触
