@@ -2867,7 +2867,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/glass_walk_1",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -2875,7 +2875,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/glass_walk_2",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -2883,7 +2883,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/glass_walk_3",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -2891,7 +2891,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/glass_walk_4",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -2899,7 +2899,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/wood_walk_1",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -2907,7 +2907,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/wood_walk_2",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -2915,7 +2915,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/wood_walk_3",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -2923,7 +2923,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/wood_walk_4",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -2931,7 +2931,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/gravel_walk_1",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -2939,7 +2939,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/gravel_walk_2",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -2947,7 +2947,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/gravel_walk_3",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -2955,7 +2955,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/gravel_walk_4",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -2963,7 +2963,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/dirt_walk_1",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -2971,7 +2971,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/dirt_walk_2",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -2979,7 +2979,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/dirt_walk_3",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -2987,7 +2987,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/dirt_walk_4",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -2995,7 +2995,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/fabric_walk_1",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3003,7 +3003,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/fabric_walk_2",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3011,7 +3011,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/fabric_walk_3",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3019,7 +3019,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/fabric_walk_4",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3027,7 +3027,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/grass_walk_1",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3035,7 +3035,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/grass_walk_2",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3043,7 +3043,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/grass_walk_3",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3051,7 +3051,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/grass_walk_4",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3059,7 +3059,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/wood_thin_walk_1",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3067,7 +3067,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/wood_thin_walk_2",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3075,7 +3075,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/wood_thin_walk_3",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3083,7 +3083,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/wood_thin_walk_4",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3091,7 +3091,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/metal_walk_1",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3099,7 +3099,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/metal_walk_2",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3107,7 +3107,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/metal_walk_3",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3115,7 +3115,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/metal_walk_4",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3123,7 +3123,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/snow_walk_1",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3131,7 +3131,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/snow_walk_2",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3139,7 +3139,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/snow_walk_3",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3147,7 +3147,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/snow_walk_4",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3155,7 +3155,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/water_walk_1",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3163,7 +3163,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/water_walk_2",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3171,7 +3171,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/water_walk_3",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3179,7 +3179,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/water_walk_4",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3187,7 +3187,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/stone_walk_1",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3195,7 +3195,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/stone_walk_2",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3203,7 +3203,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/stone_walk_3",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3211,7 +3211,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/stone_walk_4",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3219,7 +3219,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/metal_thin_walk_1",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3227,7 +3227,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/metal_thin_walk_2",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3235,7 +3235,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/metal_thin_walk_3",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3243,7 +3243,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/metal_thin_walk_4",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3251,7 +3251,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/metal2_walk_1",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3259,7 +3259,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/metal3_walk_1",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3267,7 +3267,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/grasslow_walk_1",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3275,7 +3275,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/grasslow_walk_2",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3283,7 +3283,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/grasslow_walk_3",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3291,7 +3291,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/grasslow_walk_4",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3299,7 +3299,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/sand_walk_1",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3307,7 +3307,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/sand_walk_2",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3315,7 +3315,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/sand_walk_3",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3323,7 +3323,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/sand_walk_4",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3331,7 +3331,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/whole_glass_walk_1",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3339,7 +3339,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/whole_glass_walk_2",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3347,7 +3347,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/whole_glass_walk_3",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3355,7 +3355,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/whole_glass_walk_4",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3363,7 +3363,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/dry_leaves_walk_1",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3371,7 +3371,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/dry_leaves_walk_2",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3379,7 +3379,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/dry_leaves_walk_3",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3387,7 +3387,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/dry_leaves_walk_4",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3395,7 +3395,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/mud_walk_1",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3403,7 +3403,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/mud_walk_2",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3411,7 +3411,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/mud_walk_3",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  },
@@ -3419,7 +3419,7 @@
   "sounds": [
    {
     "name": "cs2footsteps:step/mud_walk_4",
-    "attenuation_distance": 9
+    "attenuation_distance": 4
    }
   ]
  }
