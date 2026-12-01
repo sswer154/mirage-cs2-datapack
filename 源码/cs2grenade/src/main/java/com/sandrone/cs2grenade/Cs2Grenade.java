@@ -186,7 +186,7 @@ public class Cs2Grenade {
         if (!player.isShiftKeyDown()) {
             return false;
         }
-        C4Defuse.toggle(player);
+        C4Defuse.start(player);
         return true;
     }
 
