@@ -289,6 +289,7 @@ public final class MatchFairPlay {
     }
 
     static boolean watch(ServerPlayer viewer, int direction) {
+        if (isCaster(viewer)) return cycleCast(viewer, direction);
         if (!viewer.isSpectator() || (!isTeamViewer(viewer) && !queuedViewer(viewer))) return false;
         var candidates = candidates(viewer);
         if (candidates.isEmpty()) {
@@ -313,6 +314,26 @@ public final class MatchFairPlay {
         return true;
     }
 
+    /** 解说按左右键：在全部存活参赛者中轮换，不限阵营。 */
+    private static boolean cycleCast(ServerPlayer viewer, int direction) {
+        var pool = viewer.getServer().getPlayerList().getPlayers().stream()
+                .filter(target -> canFollow(viewer, target))
+                .sorted(Comparator.comparing(ServerPlayer::getUUID)).toList();
+        if (pool.isEmpty()) return false;
+        int current = pool.indexOf(CAST_TARGETS.get(viewer));
+        int index = direction == 0 ? (current < 0 ? 0 : current)
+                : Math.floorMod(current + direction, pool.size());
+        var target = pool.get(index);
+        CAST_TARGETS.put(viewer, target);
+        viewer.setCamera(target);
+        return true;
+    }
+
+    /** 解说按键退出附身。 */
+    static void exitFollow(ServerPlayer viewer) {
+        if (isCaster(viewer)) stopCast(viewer);
+    }
+
     public static boolean allowCamera(ServerPlayer viewer, Entity target) {
         if (isCaster(viewer)) return castCamera(viewer, target);
         var castTarget = CAST_TARGETS.get(viewer);
@@ -326,8 +347,11 @@ public final class MatchFairPlay {
     private static boolean castCamera(ServerPlayer viewer, Entity target) {
         if (target instanceof ServerPlayer player) {
             if (canFollow(viewer, player)) {
-                CAST_TARGETS.put(viewer, player);
-                viewer.sendSystemMessage(Component.literal("正在跟随 " + player.getGameProfile().getName() + "。使用 /cs2watch stop 退出。"));
+                var previous = CAST_TARGETS.put(viewer, player);
+                if (previous != player) {
+                    viewer.sendSystemMessage(Component.literal("正在跟随 " + player.getGameProfile().getName()
+                            + "。使用 /cs2watch stop 或 Shift 退出。"));
+                }
                 return true;
             }
             viewer.displayClientMessage(Component.literal("只能附身本回合存活的参赛者"), true);

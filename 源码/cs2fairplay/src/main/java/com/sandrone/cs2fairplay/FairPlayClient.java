@@ -116,6 +116,13 @@ public final class FairPlayClient {
         if (locked && !mc.options.getCameraType().isFirstPerson()) {
             mc.options.setCameraType(CameraType.FIRST_PERSON);
         }
+        if (watchingCast && mc.player != null && mc.player.isSpectator() && mc.screen == null
+                && mc.options.keyShift.consumeClick()) {
+            var net = mc.getConnection();
+            if (net != null && NetworkRegistry.hasChannel(net, Cs2FairPlay.ExitFollow.TYPE.id())) {
+                PacketDistributor.sendToServer(new Cs2FairPlay.ExitFollow());
+            }
+        }
         var connection = mc.getConnection();
         if (locked && mc.player != null && !mc.player.isSpectator() && connection != null
                 && NetworkRegistry.hasChannel(connection, SpectatorFov.Sample.TYPE.id())) {
@@ -198,7 +205,7 @@ public final class FairPlayClient {
     public static void mouse(InputEvent.MouseButton.Pre event) {
         var mc = Minecraft.getInstance();
         int button = event.getButton();
-        if (!watchingTeam || mc.player == null || !mc.player.isSpectator() || mc.screen != null
+        if (!followingPlayer() || mc.player == null || !mc.player.isSpectator() || mc.screen != null
                 || (button != GLFW.GLFW_MOUSE_BUTTON_LEFT && button != GLFW.GLFW_MOUSE_BUTTON_RIGHT)) return;
         event.setCanceled(true);
         if (event.getAction() == GLFW.GLFW_PRESS && watchedPlayer(mc) != null && mc.getConnection() != null) {
@@ -230,7 +237,10 @@ public final class FairPlayClient {
         var title = watchingCast ? Component.literal("解说跟随") : Component.translatable("hud.cs2fairplay.dead_spectator");
         var detail = target == null ? Component.translatable("hud.cs2fairplay.waiting")
                 : target.getDisplayName();
-        var controls = watchingCast ? Component.literal("/cs2watch stop 退出")
+        if (watchingCast && target instanceof Player watched) {
+            detail = Component.literal(watched.getDisplayName().getString() + " · " + sideOf(watched));
+        }
+        var controls = watchingCast ? Component.literal("Shift 退出 · /cs2watch stop")
                 : Component.translatable("hud.cs2fairplay.controls");
         int width = Math.max(mc.font.width(title), mc.font.width(detail));
         if (target != null) width = Math.max(width, mc.font.width(controls));
@@ -243,6 +253,17 @@ public final class FairPlayClient {
         graphics.drawCenteredString(mc.font, title, x, top + 4, 0xFFFFBE64);
         graphics.drawCenteredString(mc.font, detail, x, top + 15, 0xFFFFFFFF);
         if (target != null) graphics.drawCenteredString(mc.font, controls, x, top + 26, 0xFFCACCD2);
+    }
+
+    private static String sideOf(Player player) {
+        var team = player.getTeam();
+        if (team == null) return "?";
+        return switch (team.getName()) {
+            case "cs2_t" -> "T";
+            case "cs2_ct" -> "CT";
+            case "cs2_cast" -> "解说";
+            default -> team.getName();
+        };
     }
 
     static Player watchedPlayer(Minecraft mc) {
