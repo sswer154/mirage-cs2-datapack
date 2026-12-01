@@ -5,6 +5,7 @@ gamerule keepInventory true
 function cs2:practice/cleanup
 cs2audit_lifecycle finish
 cs2history abort
+cs2stats abort
 execute if score #boom_armed cs2_counts matches 1.. run stopsound @a player cs2:c4.explosion
 function cs2:match/reset
 function cs2:bomb/clear

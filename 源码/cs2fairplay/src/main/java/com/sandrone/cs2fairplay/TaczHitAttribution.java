@@ -55,6 +55,11 @@ final class TaczHitAttribution {
         }
     }
 
+    static Hit peek(ServerPlayer victim, DamageSource source) {
+        Hit hit = PENDING.get(victim);
+        return hit != null && (hit.normal() == source || hit.armorPiercing() == source) ? hit : null;
+    }
+
     static Hit consume(ServerPlayer victim, DamageSource source) {
         Hit hit = PENDING.remove(victim);
         return hit != null && (hit.normal() == source || hit.armorPiercing() == source) ? hit : null;
