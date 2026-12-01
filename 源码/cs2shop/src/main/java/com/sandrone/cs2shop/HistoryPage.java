@@ -42,9 +42,9 @@ final class HistoryPage {
         String ratio = stats.deaths() == 0 ? (stats.kills() == 0 ? "0.00" : "—（零死亡）")
                 : String.format(Locale.ROOT, "%.2f", (double) stats.kills() / stats.deaths());
         var entries = new ArrayList<ShopDefinition.ShopEntry>();
-        entries.add(selector(0, "all", "全部", mode == null));
+        entries.add(selector(0, "all", "全部", mode == null, null));
         int button = 2;
-        for (var option : Mode.values()) entries.add(selector(button++, option.id, option.label, option == mode));
+        for (var option : Mode.values()) entries.add(selector(button++, option.id, option.label, option == mode, icon(option)));
         entries.add(card(11, Items.BOOK, "参赛场次", "已结算 " + stats.matches() + " 场"));
         entries.add(card(13, Items.IRON_SWORD, "击杀与死亡",
                 "击杀 " + stats.kills() + "    死亡 " + stats.deaths(), "K/D  " + ratio));
@@ -64,8 +64,17 @@ final class HistoryPage {
         return new ShopDefinition(PAGE_ID, "个人战绩", 4, -1, entries);
     }
 
-    private static ShopDefinition.ShopEntry selector(int slot, String id, String label, boolean selected) {
-        var display = new ItemStack(selected ? Items.LIME_STAINED_GLASS_PANE : Items.GRAY_STAINED_GLASS_PANE);
+    private static Item icon(Mode option) {
+        return switch (option) {
+            case BOMB -> Items.TNT;
+            case CHALLENGE -> Items.ZOMBIE_HEAD;
+            default -> null;
+        };
+    }
+
+    private static ShopDefinition.ShopEntry selector(int slot, String id, String label, boolean selected, Item icon) {
+        var display = new ItemStack(selected ? Items.LIME_STAINED_GLASS_PANE
+                : icon != null ? icon : Items.GRAY_STAINED_GLASS_PANE);
         display.set(DataComponents.CUSTOM_NAME, Component.literal(label + (selected ? "（当前）" : ""))
                 .withStyle(selected ? ChatFormatting.GREEN : ChatFormatting.WHITE));
         return new ShopDefinition.ShopEntry(slot, display, List.of("cs2history mode " + id), List.of(), 0, "");
