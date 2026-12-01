@@ -4,7 +4,7 @@ scoreboard players set #break_type cs2_counts 3
 scoreboard players set #ot_half cs2_bomb_state 1
 scoreboard players set #timer cs2_timer 200
 bossbar set cs2:round visible false
-bossbar set cs2:bomb visible false
+execute unless score #bomb cs2_bomb_state matches 3 run bossbar set cs2:bomb visible false
 function cs2:join/swap
 function cs2:round/swap_state
 execute if entity @e[type=marker,tag=cs2_lobby] run tp @a[scores={cs2_team=1..2}] @e[type=marker,tag=cs2_lobby,limit=1]

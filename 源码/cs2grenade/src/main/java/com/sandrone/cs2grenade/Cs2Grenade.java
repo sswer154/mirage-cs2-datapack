@@ -121,7 +121,8 @@ public class Cs2Grenade {
         var state = stateObjective == null ? null : scoreboard.getPlayerScoreInfo(
                 ScoreHolder.forNameOnly("#state"), stateObjective);
         boolean roundIsLive = state != null && (state.value() == 3 || state.value() == 4);
-        c4Objective.tick(server, state != null && state.value() == 3);
+        boolean bombPlanted = C4Objective.isPlanted(scoreboard);
+        c4Objective.tick(server, !bombPlanted && C4Objective.canUseUnplantedBomb(scoreboard));
         if (roundWasLive && !roundIsLive) {
             GrenadeManager.clearRoundGrenades(server);
         }
@@ -131,7 +132,7 @@ public class Cs2Grenade {
         boolean paused = pause != null && pause.value() == 1;
         GrenadeManager.tick(paused);
         if (event.getServer() != null) {
-            c4Sfx.tick(server, state != null && state.value() == 4, paused);
+            c4Sfx.tick(server, bombPlanted && state != null && state.value() >= 4 && state.value() <= 6, paused);
             int now = event.getServer().getTickCount();
             for (net.minecraft.server.level.ServerPlayer p : event.getServer().getPlayerList().getPlayers()) {
                 GrenadeManager.playerTick(p, now);
@@ -211,7 +212,7 @@ public class Cs2Grenade {
         var stack = event.getItemStack();
         var data = stack.get(net.minecraft.core.component.DataComponents.CUSTOM_DATA);
         if (data != null && data.contains("cs2_bomb")) {
-            // C4：点一次开始/取消读条，不走食物消耗
+            // C4：右键开始读条，不走食物消耗。
             C4Plant.toggle(player, PLANT_SECONDS.get());
             event.setCanceled(true);
             return;
