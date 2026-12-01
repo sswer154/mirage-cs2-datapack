@@ -1,7 +1,7 @@
 {
   "hud.cs2fairplay.dead_spectator": "Spectating after death",
   "hud.cs2fairplay.waiting": "Waiting for the next round",
-  "hud.cs2fairplay.bomb_camera": "Planted C4 camera",
+  "hud.cs2fairplay.bomb_camera": "Planted C4 camera · Move mouse to orbit",
   "hud.cs2fairplay.watch_keys": "%s Previous   ·   %s Next",
   "hud.cs2fairplay.watch_exit": "%s Exit",
   "key.categories.cs2fairplay.watch": "CS2 Spectating",
