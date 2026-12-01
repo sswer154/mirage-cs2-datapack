@@ -4,7 +4,11 @@ execute if score @s cs2_inmatch matches 1 run function cs2:join/sync_side
 execute if score @s cs2_inmatch matches 1 if score @s cs2_team = @s cs2_queued_team run return run function cs2:join/clear_queue
 
 execute unless score @s cs2_inmatch matches 1 run scoreboard players set @s cs2_kills 0
+execute unless score @s cs2_inmatch matches 1 run scoreboard players set @s cs2_grenade_kills 0
+execute unless score @s cs2_inmatch matches 1 run scoreboard players set @s cs2_melee_kills 0
+execute unless score @s cs2_inmatch matches 1 run scoreboard players set @s cs2_headshot_kills 0
 execute unless score @s cs2_inmatch matches 1 run scoreboard players reset @s cs2_deaths
+execute if score @s cs2_carrier matches 1 unless score @s cs2_queued_team matches 1 run function cs2:bomb/transfer_on_switch
 scoreboard players operation @s cs2_team = @s cs2_queued_team
 execute if score @s cs2_team matches 1 run team join cs2_t @s
 execute if score @s cs2_team matches 2 run team join cs2_ct @s

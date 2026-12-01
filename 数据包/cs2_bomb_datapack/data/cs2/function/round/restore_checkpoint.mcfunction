@@ -1,2 +1,3 @@
 cs2roundstate restore
+cs2stats round_rollback
 function cs2:shop/snapshot_carry

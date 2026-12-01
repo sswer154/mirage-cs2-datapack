@@ -12,6 +12,7 @@ execute unless score #bomb cs2_bomb_state matches 3 run bossbar set cs2:bomb vis
 function cs2:econ/round_end
 function cs2:stats/round_highlights
 cs2history round_end
+cs2stats round_end
 
 # 只切换存活玩家；阵亡玩家保持观战，直到下一回合初始化。
 gamemode adventure @a[scores={cs2_inmatch=1,cs2_team=1..2,cs2_alive=1}]

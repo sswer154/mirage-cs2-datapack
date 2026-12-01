@@ -2,8 +2,10 @@ package com.sandrone.cs2shop;
 
 import com.mojang.brigadier.arguments.BoolArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.commands.Commands;
@@ -12,6 +14,7 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.datafix.DataFixTypes;
@@ -23,10 +26,12 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
 /** Career totals and the currently open competitive match, stored with the world. */
 final class MatchHistory extends SavedData {
     private static final Factory<MatchHistory> FACTORY = new Factory<>(MatchHistory::new, MatchHistory::load, DataFixTypes.LEVEL);
+    private static final ResourceLocation SNAPSHOT_STORAGE = ResourceLocation.fromNamespaceAndPath("cs2", "match_stats_snapshot");
     private static final ScoreHolder SOLO = ScoreHolder.forNameOnly("#solo");
     private static final ScoreHolder WINNER = ScoreHolder.forNameOnly("#winner");
     private final Map<UUID, EnumMap<Mode, Totals>> totals = new HashMap<>();
     private final Map<UUID, Participant> participants = new HashMap<>();
+    private final Map<UUID, LastMatch> lastBombMatches = new HashMap<>();
     private boolean active;
 
     static void register(RegisterCommandsEvent event) {
@@ -41,7 +46,7 @@ final class MatchHistory extends SavedData {
                             .then(Commands.argument("deaths", IntegerArgumentType.integer(0))
                                     .then(Commands.argument("top_kills", BoolArgumentType.bool()).executes(ctx -> {
                                         get(ctx.getSource().getServer()).record(UuidArgument.getUuid(ctx, "player"), mode,
-                                                new Totals(1, IntegerArgumentType.getInteger(ctx, "kills"),
+                                                Totals.basic(1, IntegerArgumentType.getInteger(ctx, "kills"),
                                                         IntegerArgumentType.getInteger(ctx, "deaths"), 0, 0,
                                                         BoolArgumentType.getBool(ctx, "top_kills") ? 1 : 0));
                                         return 1;
@@ -66,6 +71,11 @@ final class MatchHistory extends SavedData {
                         .executes(ctx -> finish(ctx.getSource().getServer())))
                 .then(Commands.literal("abort").requires(source -> source.hasPermission(2))
                         .executes(ctx -> get(ctx.getSource().getServer()).reset(false))));
+    }
+
+    /** Exposed for HistoryPage (#513) to inspect the player's latest bomb match snapshot. */
+    static LastMatch lastBombMatch(MinecraftServer server, UUID player) {
+        return get(server).lastBombMatches.getOrDefault(player, LastMatch.EMPTY);
     }
 
     private static int show(ServerPlayer player, Mode mode) {
@@ -143,24 +153,119 @@ final class MatchHistory extends SavedData {
         var data = get(server);
         if (!data.active) return 0;
         var board = server.getScoreboard();
+        Map<UUID, CompoundTag> snapshotByPlayer = readSnapshot(server);
         var inMatch = board.getObjective("cs2_inmatch");
-        int best = inMatch == null ? 0 : board.listPlayerScores(inMatch).stream()
+        int fallbackBestKills = inMatch == null ? 0 : board.listPlayerScores(inMatch).stream()
                 .filter(entry -> entry.value() == 1 && !entry.owner().startsWith("#"))
                 .mapToInt(entry -> score(board, ScoreHolder.forNameOnly(entry.owner()), "cs2_kills"))
                 .max().orElse(0);
+
         for (var result : data.participants.entrySet()) {
+            UUID playerId = result.getKey();
             var entry = result.getValue();
-            var name = ScoreHolder.forNameOnly(entry.name);
-            boolean top = best > 0 && score(board, name, "cs2_inmatch") == 1
-                    && score(board, name, "cs2_kills") == best;
+            var holder = ScoreHolder.forNameOnly(entry.name);
             entry.close(board);
-            var match = new Totals(1, entry.kills, entry.deaths, entry.roundWins, entry.roundLosses, top ? 1 : 0);
-            data.record(result.getKey(), Mode.BOMB, match);
+            CompoundTag snap = snapshotByPlayer.get(playerId);
+            boolean topKills = snap != null ? snap.getBoolean("TopKills")
+                    : (fallbackBestKills >= 3 && score(board, holder, "cs2_inmatch") == 1
+                    && score(board, holder, "cs2_kills") == fallbackBestKills);
+
+            long grenadeKills = snap != null ? snap.getLong("GrenadeKills") : 0L;
+            long meleeKills = snap != null ? snap.getLong("MeleeKills") : 0L;
+            long headshotKills = snap != null ? snap.getLong("HeadshotKills") : 0L;
+            long firstKills = snap != null ? snap.getLong("FirstKills") : 0L;
+            long firstDeaths = snap != null ? snap.getLong("FirstDeaths") : 0L;
+            long multi2k = snap != null ? snap.getLong("Multi2k") : 0L;
+            long multi3k = snap != null ? snap.getLong("Multi3k") : 0L;
+            long multi4k = snap != null ? snap.getLong("Multi4k") : 0L;
+            long ace = snap != null ? snap.getLong("Ace") : 0L;
+            long c1a = snap != null ? snap.getLong("Clutch1v1Attempts") : 0L;
+            long c1w = snap != null ? snap.getLong("Clutch1v1Wins") : 0L;
+            long c2a = snap != null ? snap.getLong("Clutch1v2Attempts") : 0L;
+            long c2w = snap != null ? snap.getLong("Clutch1v2Wins") : 0L;
+            long c3a = snap != null ? snap.getLong("Clutch1v3Attempts") : 0L;
+            long c3w = snap != null ? snap.getLong("Clutch1v3Wins") : 0L;
+            long c4a = snap != null ? snap.getLong("Clutch1v4PlusAttempts") : 0L;
+            long c4w = snap != null ? snap.getLong("Clutch1v4PlusWins") : 0L;
+            double totalDamage = snap != null ? snap.getDouble("TotalDamage") : 0.0;
+            long roundsPlayed = snap != null && snap.getLong("RoundsPlayed") > 0
+                    ? snap.getLong("RoundsPlayed") : (entry.roundWins + entry.roundLosses);
+            long teamKills = snap != null ? snap.getLong("TeamKills") : 0L;
+            Map<String, Long> weaponUses = snap != null ? readLongMap(snap.getCompound("WeaponUses")) : Map.of();
+            Map<String, Long> tkVictims = snap != null ? readLongMap(snap.getCompound("TkVictims")) : Map.of();
+
+            boolean topGrenade = snap != null && snap.getBoolean("TopGrenade");
+            boolean topMelee = snap != null && snap.getBoolean("TopMelee");
+            boolean topHeadshot = snap != null && snap.getBoolean("TopHeadshot");
+            boolean topFirstKill = snap != null && snap.getBoolean("TopFirstKill");
+            boolean topMultiKill = snap != null && snap.getBoolean("TopMultiKill");
+            boolean topClutch = snap != null && snap.getBoolean("TopClutch");
+            boolean topAdr = snap != null && snap.getBoolean("TopAdr");
+            boolean topTk = snap != null && snap.getBoolean("TopTk");
+            boolean allRounder = snap != null && snap.getBoolean("AllRounder");
+
+            var match = new Totals(
+                    1, entry.kills, entry.deaths, entry.roundWins, entry.roundLosses, topKills ? 1 : 0,
+                    grenadeKills, meleeKills, headshotKills, firstKills, firstDeaths,
+                    multi2k, multi3k, multi4k, ace,
+                    c1a, c1w, c2a, c2w, c3a, c3w, c4a, c4w,
+                    totalDamage, roundsPlayed, teamKills, weaponUses, tkVictims,
+                    topGrenade ? 1 : 0, topMelee ? 1 : 0, topHeadshot ? 1 : 0,
+                    topFirstKill ? 1 : 0, topMultiKill ? 1 : 0, topClutch ? 1 : 0,
+                    topAdr ? 1 : 0, topTk ? 1 : 0, allRounder ? 1 : 0);
+            data.record(playerId, Mode.BOMB, match);
+            data.lastBombMatches.put(playerId, new LastMatch(
+                    entry.kills, entry.deaths, entry.roundWins, entry.roundLosses,
+                    grenadeKills, meleeKills, headshotKills, firstKills, firstDeaths,
+                    multi2k, multi3k, multi4k, ace,
+                    c1a, c1w, c2a, c2w, c3a, c3w, c4a, c4w,
+                    totalDamage, roundsPlayed, teamKills, weaponUses, tkVictims,
+                    topKills, topGrenade, topMelee, topHeadshot, topFirstKill,
+                    topMultiKill, topClutch, topAdr, topTk, allRounder));
         }
         int recorded = data.participants.size();
         data.reset(false);
         server.overworld().getDataStorage().save();
         return recorded;
+    }
+
+    private static Map<UUID, CompoundTag> readSnapshot(MinecraftServer server) {
+        CompoundTag root = server.getCommandStorage().get(SNAPSHOT_STORAGE);
+        Map<UUID, CompoundTag> map = new HashMap<>();
+        if (root == null || !root.contains("Players", Tag.TAG_LIST)) return map;
+        for (Tag tag : root.getList("Players", Tag.TAG_COMPOUND)) {
+            CompoundTag row = (CompoundTag) tag;
+            if (row.hasUUID("Player")) {
+                map.put(row.getUUID("Player"), row);
+            }
+        }
+        return map;
+    }
+
+    private static Map<String, Long> readLongMap(CompoundTag tag) {
+        if (tag == null || tag.isEmpty()) return Map.of();
+        Map<String, Long> out = new LinkedHashMap<>();
+        for (String key : tag.getAllKeys()) {
+            long val = tag.getLong(key);
+            if (val > 0) out.put(key, val);
+        }
+        return Collections.unmodifiableMap(out);
+    }
+
+    private static CompoundTag writeLongMap(Map<String, Long> map) {
+        CompoundTag tag = new CompoundTag();
+        map.forEach((k, v) -> {
+            if (v != null && v > 0) tag.putLong(k, v);
+        });
+        return tag;
+    }
+
+    private static Map<String, Long> mergeMaps(Map<String, Long> a, Map<String, Long> b) {
+        if (a.isEmpty()) return b;
+        if (b.isEmpty()) return a;
+        Map<String, Long> merged = new LinkedHashMap<>(a);
+        b.forEach((k, v) -> merged.merge(k, v, Long::sum));
+        return Collections.unmodifiableMap(merged);
     }
 
     private static int score(Scoreboard board, ScoreHolder holder, String name) {
@@ -185,6 +290,10 @@ final class MatchHistory extends SavedData {
             var row = (CompoundTag) tag;
             if (row.hasUUID("Player")) data.participants.put(row.getUUID("Player"), Participant.load(row));
         }
+        for (Tag tag : root.getList("LastBombMatches", Tag.TAG_COMPOUND)) {
+            var row = (CompoundTag) tag;
+            if (row.hasUUID("Player")) data.lastBombMatches.put(row.getUUID("Player"), LastMatch.load(row));
+        }
         return data;
     }
 
@@ -197,6 +306,9 @@ final class MatchHistory extends SavedData {
         var savedParticipants = new ListTag();
         participants.forEach((id, value) -> savedParticipants.add(value.save(id)));
         root.put("Participants", savedParticipants);
+        var savedLast = new ListTag();
+        lastBombMatches.forEach((id, value) -> savedLast.add(value.save(id)));
+        root.put("LastBombMatches", savedLast);
         return root;
     }
 
@@ -220,17 +332,79 @@ final class MatchHistory extends SavedData {
         }
     }
 
-    record Totals(long matches, long kills, long deaths, long roundWins, long roundLosses, long topKills) {
-        static final Totals EMPTY = new Totals(0, 0, 0, 0, 0, 0);
+    record Totals(
+            long matches, long kills, long deaths, long roundWins, long roundLosses, long topKills,
+            long grenadeKills, long meleeKills, long headshotKills, long firstKills, long firstDeaths,
+            long multi2k, long multi3k, long multi4k, long ace,
+            long clutch1v1Attempts, long clutch1v1Wins,
+            long clutch1v2Attempts, long clutch1v2Wins,
+            long clutch1v3Attempts, long clutch1v3Wins,
+            long clutch1v4PlusAttempts, long clutch1v4PlusWins,
+            double totalDamage, long roundsPlayed, long teamKills,
+            Map<String, Long> weaponUses, Map<String, Long> tkVictims,
+            long topGrenade, long topMelee, long topHeadshot,
+            long topFirstKill, long topMultiKill, long topClutch,
+            long topAdr, long topTk, long allRounder) {
+
+        static final Totals EMPTY = basic(0, 0, 0, 0, 0, 0);
+
+        static Totals basic(long matches, long kills, long deaths, long roundWins, long roundLosses, long topKills) {
+            return new Totals(matches, kills, deaths, roundWins, roundLosses, topKills,
+                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                    0.0, 0, 0, Map.of(), Map.of(), 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        }
+
+        long multiKillsTotal() {
+            return multi2k + multi3k + multi4k + ace;
+        }
+
+        long clutchAttemptsTotal() {
+            return clutch1v1Attempts + clutch1v2Attempts + clutch1v3Attempts + clutch1v4PlusAttempts;
+        }
+
+        long clutchWinsTotal() {
+            return clutch1v1Wins + clutch1v2Wins + clutch1v3Wins + clutch1v4PlusWins;
+        }
+
+        double adr() {
+            long denom = roundsPlayed > 0 ? roundsPlayed : (roundWins + roundLosses);
+            return denom > 0 ? totalDamage / denom : 0.0;
+        }
 
         Totals plus(Totals other) {
-            return new Totals(matches + other.matches, kills + other.kills, deaths + other.deaths,
-                    roundWins + other.roundWins, roundLosses + other.roundLosses, topKills + other.topKills);
+            return new Totals(
+                    matches + other.matches, kills + other.kills, deaths + other.deaths,
+                    roundWins + other.roundWins, roundLosses + other.roundLosses, topKills + other.topKills,
+                    grenadeKills + other.grenadeKills, meleeKills + other.meleeKills, headshotKills + other.headshotKills,
+                    firstKills + other.firstKills, firstDeaths + other.firstDeaths,
+                    multi2k + other.multi2k, multi3k + other.multi3k, multi4k + other.multi4k, ace + other.ace,
+                    clutch1v1Attempts + other.clutch1v1Attempts, clutch1v1Wins + other.clutch1v1Wins,
+                    clutch1v2Attempts + other.clutch1v2Attempts, clutch1v2Wins + other.clutch1v2Wins,
+                    clutch1v3Attempts + other.clutch1v3Attempts, clutch1v3Wins + other.clutch1v3Wins,
+                    clutch1v4PlusAttempts + other.clutch1v4PlusAttempts, clutch1v4PlusWins + other.clutch1v4PlusWins,
+                    totalDamage + other.totalDamage, roundsPlayed + other.roundsPlayed, teamKills + other.teamKills,
+                    mergeMaps(weaponUses, other.weaponUses), mergeMaps(tkVictims, other.tkVictims),
+                    topGrenade + other.topGrenade, topMelee + other.topMelee, topHeadshot + other.topHeadshot,
+                    topFirstKill + other.topFirstKill, topMultiKill + other.topMultiKill, topClutch + other.topClutch,
+                    topAdr + other.topAdr, topTk + other.topTk, allRounder + other.allRounder);
         }
 
         static Totals load(CompoundTag row) {
-            return new Totals(row.getLong("Matches"), row.getLong("Kills"), row.getLong("Deaths"),
-                    row.getLong("RoundWins"), row.getLong("RoundLosses"), row.getLong("TopKills"));
+            return new Totals(
+                    row.getLong("Matches"), row.getLong("Kills"), row.getLong("Deaths"),
+                    row.getLong("RoundWins"), row.getLong("RoundLosses"), row.getLong("TopKills"),
+                    row.getLong("GrenadeKills"), row.getLong("MeleeKills"), row.getLong("HeadshotKills"),
+                    row.getLong("FirstKills"), row.getLong("FirstDeaths"),
+                    row.getLong("Multi2k"), row.getLong("Multi3k"), row.getLong("Multi4k"), row.getLong("Ace"),
+                    row.getLong("Clutch1v1Attempts"), row.getLong("Clutch1v1Wins"),
+                    row.getLong("Clutch1v2Attempts"), row.getLong("Clutch1v2Wins"),
+                    row.getLong("Clutch1v3Attempts"), row.getLong("Clutch1v3Wins"),
+                    row.getLong("Clutch1v4PlusAttempts"), row.getLong("Clutch1v4PlusWins"),
+                    row.getDouble("TotalDamage"), row.getLong("RoundsPlayed"), row.getLong("TeamKills"),
+                    readLongMap(row.getCompound("WeaponUses")), readLongMap(row.getCompound("TkVictims")),
+                    row.getLong("TopGrenade"), row.getLong("TopMelee"), row.getLong("TopHeadshot"),
+                    row.getLong("TopFirstKill"), row.getLong("TopMultiKill"), row.getLong("TopClutch"),
+                    row.getLong("TopAdr"), row.getLong("TopTk"), row.getLong("AllRounder"));
         }
 
         CompoundTag save(UUID player, Mode mode) {
@@ -243,6 +417,122 @@ final class MatchHistory extends SavedData {
             row.putLong("RoundWins", roundWins);
             row.putLong("RoundLosses", roundLosses);
             row.putLong("TopKills", topKills);
+            row.putLong("GrenadeKills", grenadeKills);
+            row.putLong("MeleeKills", meleeKills);
+            row.putLong("HeadshotKills", headshotKills);
+            row.putLong("FirstKills", firstKills);
+            row.putLong("FirstDeaths", firstDeaths);
+            row.putLong("Multi2k", multi2k);
+            row.putLong("Multi3k", multi3k);
+            row.putLong("Multi4k", multi4k);
+            row.putLong("Ace", ace);
+            row.putLong("Clutch1v1Attempts", clutch1v1Attempts);
+            row.putLong("Clutch1v1Wins", clutch1v1Wins);
+            row.putLong("Clutch1v2Attempts", clutch1v2Attempts);
+            row.putLong("Clutch1v2Wins", clutch1v2Wins);
+            row.putLong("Clutch1v3Attempts", clutch1v3Attempts);
+            row.putLong("Clutch1v3Wins", clutch1v3Wins);
+            row.putLong("Clutch1v4PlusAttempts", clutch1v4PlusAttempts);
+            row.putLong("Clutch1v4PlusWins", clutch1v4PlusWins);
+            row.putDouble("TotalDamage", totalDamage);
+            row.putLong("RoundsPlayed", roundsPlayed);
+            row.putLong("TeamKills", teamKills);
+            row.put("WeaponUses", writeLongMap(weaponUses));
+            row.put("TkVictims", writeLongMap(tkVictims));
+            row.putLong("TopGrenade", topGrenade);
+            row.putLong("TopMelee", topMelee);
+            row.putLong("TopHeadshot", topHeadshot);
+            row.putLong("TopFirstKill", topFirstKill);
+            row.putLong("TopMultiKill", topMultiKill);
+            row.putLong("TopClutch", topClutch);
+            row.putLong("TopAdr", topAdr);
+            row.putLong("TopTk", topTk);
+            row.putLong("AllRounder", allRounder);
+            return row;
+        }
+    }
+
+    record LastMatch(
+            long kills, long deaths, long roundWins, long roundLosses,
+            long grenadeKills, long meleeKills, long headshotKills, long firstKills, long firstDeaths,
+            long multi2k, long multi3k, long multi4k, long ace,
+            long clutch1v1Attempts, long clutch1v1Wins,
+            long clutch1v2Attempts, long clutch1v2Wins,
+            long clutch1v3Attempts, long clutch1v3Wins,
+            long clutch1v4PlusAttempts, long clutch1v4PlusWins,
+            double totalDamage, long roundsPlayed, long teamKills,
+            Map<String, Long> weaponUses, Map<String, Long> tkVictims,
+            boolean topKills, boolean topGrenade, boolean topMelee, boolean topHeadshot,
+            boolean topFirstKill, boolean topMultiKill, boolean topClutch,
+            boolean topAdr, boolean topTk, boolean allRounder) {
+
+        static final LastMatch EMPTY = new LastMatch(
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0, 0.0, 0, 0, Map.of(), Map.of(),
+                false, false, false, false, false, false, false, false, false, false);
+
+        double adr() {
+            long denom = roundsPlayed > 0 ? roundsPlayed : (roundWins + roundLosses);
+            return denom > 0 ? totalDamage / denom : 0.0;
+        }
+
+        static LastMatch load(CompoundTag row) {
+            return new LastMatch(
+                    row.getLong("Kills"), row.getLong("Deaths"), row.getLong("RoundWins"), row.getLong("RoundLosses"),
+                    row.getLong("GrenadeKills"), row.getLong("MeleeKills"), row.getLong("HeadshotKills"),
+                    row.getLong("FirstKills"), row.getLong("FirstDeaths"),
+                    row.getLong("Multi2k"), row.getLong("Multi3k"), row.getLong("Multi4k"), row.getLong("Ace"),
+                    row.getLong("Clutch1v1Attempts"), row.getLong("Clutch1v1Wins"),
+                    row.getLong("Clutch1v2Attempts"), row.getLong("Clutch1v2Wins"),
+                    row.getLong("Clutch1v3Attempts"), row.getLong("Clutch1v3Wins"),
+                    row.getLong("Clutch1v4PlusAttempts"), row.getLong("Clutch1v4PlusWins"),
+                    row.getDouble("TotalDamage"), row.getLong("RoundsPlayed"), row.getLong("TeamKills"),
+                    readLongMap(row.getCompound("WeaponUses")), readLongMap(row.getCompound("TkVictims")),
+                    row.getBoolean("TopKills"), row.getBoolean("TopGrenade"), row.getBoolean("TopMelee"),
+                    row.getBoolean("TopHeadshot"), row.getBoolean("TopFirstKill"), row.getBoolean("TopMultiKill"),
+                    row.getBoolean("TopClutch"), row.getBoolean("TopAdr"), row.getBoolean("TopTk"),
+                    row.getBoolean("AllRounder"));
+        }
+
+        CompoundTag save(UUID player) {
+            var row = new CompoundTag();
+            row.putUUID("Player", player);
+            row.putLong("Kills", kills);
+            row.putLong("Deaths", deaths);
+            row.putLong("RoundWins", roundWins);
+            row.putLong("RoundLosses", roundLosses);
+            row.putLong("GrenadeKills", grenadeKills);
+            row.putLong("MeleeKills", meleeKills);
+            row.putLong("HeadshotKills", headshotKills);
+            row.putLong("FirstKills", firstKills);
+            row.putLong("FirstDeaths", firstDeaths);
+            row.putLong("Multi2k", multi2k);
+            row.putLong("Multi3k", multi3k);
+            row.putLong("Multi4k", multi4k);
+            row.putLong("Ace", ace);
+            row.putLong("Clutch1v1Attempts", clutch1v1Attempts);
+            row.putLong("Clutch1v1Wins", clutch1v1Wins);
+            row.putLong("Clutch1v2Attempts", clutch1v2Attempts);
+            row.putLong("Clutch1v2Wins", clutch1v2Wins);
+            row.putLong("Clutch1v3Attempts", clutch1v3Attempts);
+            row.putLong("Clutch1v3Wins", clutch1v3Wins);
+            row.putLong("Clutch1v4PlusAttempts", clutch1v4PlusAttempts);
+            row.putLong("Clutch1v4PlusWins", clutch1v4PlusWins);
+            row.putDouble("TotalDamage", totalDamage);
+            row.putLong("RoundsPlayed", roundsPlayed);
+            row.putLong("TeamKills", teamKills);
+            row.put("WeaponUses", writeLongMap(weaponUses));
+            row.put("TkVictims", writeLongMap(tkVictims));
+            row.putBoolean("TopKills", topKills);
+            row.putBoolean("TopGrenade", topGrenade);
+            row.putBoolean("TopMelee", topMelee);
+            row.putBoolean("TopHeadshot", topHeadshot);
+            row.putBoolean("TopFirstKill", topFirstKill);
+            row.putBoolean("TopMultiKill", topMultiKill);
+            row.putBoolean("TopClutch", topClutch);
+            row.putBoolean("TopAdr", topAdr);
+            row.putBoolean("TopTk", topTk);
+            row.putBoolean("AllRounder", allRounder);
             return row;
         }
     }

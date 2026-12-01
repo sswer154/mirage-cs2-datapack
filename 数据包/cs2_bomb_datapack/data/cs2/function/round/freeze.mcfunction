@@ -38,8 +38,8 @@ tellraw @a[scores={cs2_inmatch=1}] [{"text":"[战术菜单]","color":"aqua","cli
 execute as @a[scores={cs2_inmatch=1}] run function cs2:util/speed
 execute as @a[scores={cs2_inmatch=1}] run function cs2:util/freeze_lock
 
-gamemode adventure @a[team=cs2_t,scores={cs2_inmatch=1}]
-gamemode adventure @a[team=cs2_ct,scores={cs2_inmatch=1}]
+gamemode adventure @a[team=cs2_t,scores={cs2_inmatch=1,cs2_alive=1}]
+gamemode adventure @a[team=cs2_ct,scores={cs2_inmatch=1,cs2_alive=1}]
 playsound minecraft:block.note_block.pling master @a[scores={cs2_inmatch=1}]
 
 # 单人测试局：额外发一个测试商店

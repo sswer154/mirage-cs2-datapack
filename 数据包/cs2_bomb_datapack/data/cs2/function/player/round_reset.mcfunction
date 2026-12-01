@@ -10,6 +10,7 @@ execute if score @s cs2_team matches 2 run team join cs2_ct @s
 
 execute if score @s cs2_team matches 1..2 run scoreboard players set @s cs2_alive 1
 execute unless score @s cs2_team matches 1..2 run scoreboard players set @s cs2_alive 0
+scoreboard players set @s cs2_dead_round 0
 
 # 回合计时/炸弹相关的临时状态，每回合都清
 scoreboard players set @s cs2_carrier 0

@@ -44,7 +44,7 @@ final class TaczHitAttribution {
             Class<?> part = Class.forName(API + "GunDamageSourcePart");
             Reader reader = new Reader(event.getMethod("getLogicalSide"), event.getMethod("getHurtEntity"),
                     event.getMethod("getAttacker"), event.getMethod("getBullet"), event.getMethod("getGunId"),
-                    event.getMethod("getDamageSource", part),
+                    event.getMethod("getDamageSource", part), event.getMethod("isHeadShot"),
                     part.getField("NON_ARMOR_PIERCING").get(null), part.getField("ARMOR_PIERCING").get(null));
             // Read the selected sources after other handlers have had a chance to replace them.
             bus.addListener(EventPriority.LOWEST, pre, reader::onPre);
@@ -53,6 +53,11 @@ final class TaczHitAttribution {
         } catch (ReflectiveOperationException | LinkageError | ClassCastException e) {
             Cs2FairPlay.LOGGER.warn("[cs2] 无法读取 TaCZ 命中事件，保留伤害源枪械识别", e);
         }
+    }
+
+    static Hit peek(ServerPlayer victim, DamageSource source) {
+        Hit hit = PENDING.get(victim);
+        return hit != null && (hit.normal() == source || hit.armorPiercing() == source) ? hit : null;
     }
 
     static Hit consume(ServerPlayer victim, DamageSource source) {
@@ -92,11 +97,11 @@ final class TaczHitAttribution {
     }
 
     record Hit(Entity bullet, ServerPlayer attacker, ResourceLocation gunId,
-               DamageSource normal, DamageSource armorPiercing) {
+               DamageSource normal, DamageSource armorPiercing, boolean headshot) {
     }
 
     private record Reader(Method side, Method target, Method attacker, Method bullet, Method gunId,
-                          Method source, Object normalPart, Object armorPiercingPart) {
+                          Method source, Method headShot, Object normalPart, Object armorPiercingPart) {
         void onPre(Event event) {
             try {
                 if (side.invoke(event) != LogicalSide.SERVER || !(target.invoke(event) instanceof ServerPlayer victim)
@@ -106,8 +111,9 @@ final class TaczHitAttribution {
                 }
                 DamageSource normal = (DamageSource) source.invoke(event, normalPart);
                 DamageSource armorPiercing = (DamageSource) source.invoke(event, armorPiercingPart);
+                boolean hs = Boolean.TRUE.equals(headShot.invoke(event));
                 if (normal != null || armorPiercing != null) {
-                    PENDING.put(victim, new Hit(projectile, shooter, id, normal, armorPiercing));
+                    PENDING.put(victim, new Hit(projectile, shooter, id, normal, armorPiercing, hs));
                 }
             } catch (ReflectiveOperationException | ClassCastException e) {
                 Cs2FairPlay.LOGGER.debug("TaCZ 命中事件读取失败", e);

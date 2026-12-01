@@ -100,6 +100,19 @@ public final class KillFeedHandler {
             // 友伤保留播报，只有击杀敌方参赛者计入击杀统计。
             command(server, "scoreboard players add " + killer.getScoreboardName() + " cs2_kills 1");
             command(server, "scoreboard players add " + killer.getScoreboardName() + " cs2_round_kills 1");
+            boolean grenadeKill = isGrenadeDamage(source);
+            boolean headshotKill = !grenadeKill && gunHit != null && gunHit.headshot();
+            boolean meleeKill = !grenadeKill && gunHit == null && gunId == null
+                    && source.getDirectEntity() == killer && weapon != null && !weapon.isEmpty();
+            if (grenadeKill) {
+                command(server, "scoreboard players add " + killer.getScoreboardName() + " cs2_grenade_kills 1");
+            } else if (headshotKill) {
+                command(server, "scoreboard players add " + killer.getScoreboardName() + " cs2_headshot_kills 1");
+            } else if (meleeKill) {
+                command(server, "scoreboard players add " + killer.getScoreboardName() + " cs2_melee_kills 1");
+            }
+            BombMatchTracker.recordEnemyKill(server, killer, victim, killerTeam, victimTeam,
+                    grenadeKill, meleeKill, headshotKill);
             // 击杀奖金/CT 团队击杀仍由数据包计算；同队击杀不会获得奖金。
             String rewardCommand;
             if (isGrenadeDamage(source)) {
@@ -121,10 +134,13 @@ public final class KillFeedHandler {
                     rewardCommand
             );
         } else if (playerKill) {
+            BombMatchTracker.recordTeamKill(server, killer, victim, killerTeam);
             server.getCommands().performPrefixedCommand(
                     killer.createCommandSourceStack().withPermission(4).withSuppressedOutput(),
                     "function cs2:econ/kill/team_kill_penalty"
             );
+        } else {
+            BombMatchTracker.recordOtherDeath(server, victim, victimTeam);
         }
     }
 
@@ -203,6 +219,18 @@ public final class KillFeedHandler {
             // A different TaCZ build can still have a usable projectile ID.
         }
         return Component.literal(gunId.toString());
+    }
+
+    static ResourceLocation resolveGunId(DamageSource source, ItemStack weapon) {
+        return lethalGunId(source, weapon);
+    }
+
+    static boolean isHighExplosiveDamage(DamageSource source) {
+        return isHighExplosive(source);
+    }
+
+    static boolean isFireDamage(DamageSource source) {
+        return source.is(FIRE_DAMAGE);
     }
 
     private static boolean isGrenadeDamage(DamageSource source) {

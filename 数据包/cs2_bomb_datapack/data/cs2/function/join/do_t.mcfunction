@@ -18,6 +18,9 @@ scoreboard players set @s cs2_util_flash 0
 scoreboard players set @s cs2_util_fire 0
 scoreboard players set @s cs2_wclass 1
 scoreboard players set @s cs2_kills 0
+scoreboard players set @s cs2_grenade_kills 0
+scoreboard players set @s cs2_melee_kills 0
+scoreboard players set @s cs2_headshot_kills 0
 scoreboard players reset @s cs2_deaths
 scoreboard players set @s cs2_prev_deaths 0
 scoreboard players set @s cs2_death_pending 0

@@ -199,11 +199,19 @@ final class C4Objective {
             dropped = null;
         }
         if (bombState == 1) {
+            ServerPlayer strayCarrier = null;
             for (ServerPlayer player : server.getPlayerList().getPlayers()) {
                 if (isActiveCarrier(player) && !carriedBomb(player).isEmpty()) {
                     target = player;
                     break;
                 }
+                if (score(board, player, CARRIER) == 1 && !isT(player)) {
+                    strayCarrier = player;
+                }
+            }
+            if (target == null && strayCarrier != null) {
+                target = recoverSwitchedCarrier(server, board, strayCarrier);
+                bombState = score(board, BOMB, BOMB_STATE);
             }
         }
 
@@ -231,6 +239,32 @@ final class C4Objective {
                 }
             }
         }
+    }
+
+    private Entity recoverSwitchedCarrier(MinecraftServer server, Scoreboard board, ServerPlayer former) {
+        ItemStack carried = carriedBomb(former);
+        ItemStack bombCopy = carried.isEmpty() ? ItemStack.EMPTY : carried.copy();
+        if (!carried.isEmpty()) {
+            carried.setCount(0);
+            former.getInventory().setChanged();
+        }
+        write(board, former, CARRIER, 0);
+        List<ServerPlayer> livingTs = server.getPlayerList().getPlayers().stream()
+                .filter(p -> isT(p) && p.isAlive() && !p.isSpectator() && score(board, p, "cs2_alive") == 1)
+                .toList();
+        if (!livingTs.isEmpty()) {
+            write(board, BOMB, BOMB_STATE, 0);
+            ServerPlayer receiver = livingTs.get(former.getRandom().nextInt(livingTs.size()));
+            server.getCommands().performPrefixedCommand(
+                    server.createCommandSourceStack().withPermission(4).withSuppressedOutput(),
+                    "execute as " + receiver.getScoreboardName() + " run function cs2:loadout/bomb_item");
+            return receiver;
+        }
+        if (!bombCopy.isEmpty() && spawnDrop(former, bombCopy)) {
+            return dropped;
+        }
+        write(board, BOMB, BOMB_STATE, 0);
+        return null;
     }
 
     private static Component label(ServerPlayer player, Entity target) {
