@@ -72,6 +72,11 @@ public final class Cs2FairPlay {
                 MatchFairPlay.watch(player, payload.previous() ? -1 : 1);
             }
         });
+        protocol.playToServer(ExitFollow.TYPE, ExitFollow.CODEC, (payload, context) -> {
+            if (context.player() instanceof ServerPlayer player && ready(player)) {
+                MatchFairPlay.exitFollow(player);
+            }
+        });
     }
 
     static boolean ready(ServerPlayer player) {
@@ -134,6 +139,17 @@ public final class Cs2FairPlay {
 
         @Override
         public Type<Policy> type() {
+            return TYPE;
+        }
+    }
+
+    public record ExitFollow() implements CustomPacketPayload {
+        static final Type<ExitFollow> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(MOD_ID, "exit_follow_v1"));
+        static final StreamCodec<io.netty.buffer.ByteBuf, ExitFollow> CODEC =
+                StreamCodec.unit(new ExitFollow());
+
+        @Override
+        public Type<ExitFollow> type() {
             return TYPE;
         }
     }
