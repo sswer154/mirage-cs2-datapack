@@ -67,7 +67,7 @@ public final class Cs2FairPlay {
         AuditWire.register(event.registrar("1").optional());
         protocol.playToClient(Policy.TYPE, Policy.CODEC, (payload, context) ->
                 FairPlayClient.applyPolicy(payload.firstPerson(), payload.watchingTeam(), payload.watchingCast(),
-                        payload.preparation(), payload.sampleView()));
+                        payload.preparation(), payload.sampleView(), payload.watchingBomb()));
         protocol.playToServer(CycleTarget.TYPE, CycleTarget.CODEC, (payload, context) -> {
             if (context.player() instanceof ServerPlayer player && ready(player)) {
                 MatchFairPlay.watch(player, payload.previous() ? -1 : 1);
@@ -132,12 +132,13 @@ public final class Cs2FairPlay {
     }
 
     public record Policy(boolean firstPerson, boolean watchingTeam, boolean watchingCast, boolean preparation,
-                         boolean sampleView) implements CustomPacketPayload {
-        static final Type<Policy> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(MOD_ID, "policy_v6"));
+                         boolean sampleView, boolean watchingBomb) implements CustomPacketPayload {
+        static final Type<Policy> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(MOD_ID, "policy_v7"));
         static final StreamCodec<io.netty.buffer.ByteBuf, Policy> CODEC =
                 StreamCodec.composite(ByteBufCodecs.BOOL, Policy::firstPerson, ByteBufCodecs.BOOL,
                         Policy::watchingTeam, ByteBufCodecs.BOOL, Policy::watchingCast,
-                        ByteBufCodecs.BOOL, Policy::preparation, ByteBufCodecs.BOOL, Policy::sampleView, Policy::new);
+                        ByteBufCodecs.BOOL, Policy::preparation, ByteBufCodecs.BOOL, Policy::sampleView,
+                        ByteBufCodecs.BOOL, Policy::watchingBomb, Policy::new);
 
         @Override
         public Type<Policy> type() {

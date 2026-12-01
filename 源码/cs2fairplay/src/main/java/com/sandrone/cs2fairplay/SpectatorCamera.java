@@ -2,7 +2,9 @@ package com.sandrone.cs2fairplay;
 
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
@@ -18,6 +20,14 @@ public final class SpectatorCamera {
     public static Player target(Camera camera) {
         var player = FairPlayClient.watchedPlayer(Minecraft.getInstance());
         return player != null && player == camera.getEntity() && !camera.isDetached() ? player : null;
+    }
+
+    public static Vec3 bombEye(BlockGetter level, Entity anchor) {
+        var center = anchor.position().add(0, 0.3, 0);
+        var overhead = center.add(0, 1.5, 0);
+        var ceiling = level.clip(new ClipContext(center, overhead, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, anchor));
+        if (ceiling.getType() == HitResult.Type.MISS) return overhead;
+        return new Vec3(center.x, Math.max(center.y, ceiling.getLocation().y - 0.15), center.z);
     }
 
     public static Vec3 eyePosition(Player target, Vec3 interpolated) {
