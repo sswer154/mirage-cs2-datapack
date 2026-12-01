@@ -8,6 +8,7 @@ function cs2:panel/reset
 gamerule keepInventory true
 function cs2:pvp/on
 bossbar set cs2:round visible false
+execute if score #boom_armed cs2_counts matches 1.. run stopsound @a player cs2:c4.explosion
 function cs2:bomb/clear
 scoreboard players set #c4_sfx cs2_sfx 0
 kill @e[type=item,tag=cs2_util_projectile]

@@ -2,6 +2,7 @@
 scoreboard players set #state cs2_state 2
 function cs2:pvp/off
 # 自然换局和投票重开都清除上一回合的 C4。
+execute if score #boom_armed cs2_counts matches 1.. run stopsound @a player cs2:c4.explosion
 function cs2:bomb/clear
 scoreboard players set #c4_sfx cs2_sfx 0
 scoreboard players set #site cs2_site 0
