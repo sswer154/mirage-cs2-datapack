@@ -83,8 +83,7 @@ public final class MatchFairPlay {
 
     private static boolean canFollow(ServerPlayer viewer, ServerPlayer target) {
         int phase = score(viewer.getServer(), STATE, "cs2_state");
-        return isCaster(viewer) && formal(viewer.getServer()) && phase >= 2 && phase <= 4
-                && livingParticipant(target);
+        return isCaster(viewer) && phase >= 2 && phase <= 4 && livingParticipant(target);
     }
 
     private static int startCast(ServerPlayer viewer, ServerPlayer target) {
@@ -315,11 +314,31 @@ public final class MatchFairPlay {
     }
 
     public static boolean allowCamera(ServerPlayer viewer, Entity target) {
+        if (isCaster(viewer)) return castCamera(viewer, target);
         var castTarget = CAST_TARGETS.get(viewer);
         if (castTarget != null) return target == castTarget;
         if (!blocksSpectatorTeleport(viewer)) return true;
         if (target == null || target == viewer) return candidates(viewer).isEmpty();
         return target instanceof ServerPlayer player && validTarget(viewer, player);
+    }
+
+    /** 旁观 UI 点选：直接登记为解说跟随目标，非法目标取消相机并提示。 */
+    private static boolean castCamera(ServerPlayer viewer, Entity target) {
+        if (target instanceof ServerPlayer player) {
+            if (canFollow(viewer, player)) {
+                CAST_TARGETS.put(viewer, player);
+                viewer.sendSystemMessage(Component.literal("正在跟随 " + player.getGameProfile().getName() + "。使用 /cs2watch stop 退出。"));
+                return true;
+            }
+            viewer.displayClientMessage(Component.literal("只能附身本回合存活的参赛者"), true);
+            return false;
+        }
+        if (target == null || target == viewer) {
+            CAST_TARGETS.remove(viewer);
+            SpectatorFov.forget(viewer);
+            return true;
+        }
+        return false;
     }
 
     public static boolean blocksSpectatorTeleport(ServerPlayer viewer) {
