@@ -41,6 +41,8 @@ public final class FairPlayClient {
     private static boolean watchingTeam;
     private static boolean watchingCast;
     private static boolean watchingBomb;
+    private static float bombYaw;
+    private static float bombPitch = 50f;
     private static boolean preparing;
     private static boolean sampleView;
     private static CameraType previous;
@@ -99,29 +101,37 @@ public final class FairPlayClient {
     static void applyPolicy(boolean lock, boolean watchTeam, boolean watchCast, boolean preparation, boolean publishView,
                             boolean watchBomb) {
         var options = Minecraft.getInstance().options;
+        boolean bombViewChanged = watchingBomb != watchBomb;
         watchingTeam = watchTeam;
         watchingCast = watchCast;
         watchingBomb = watchBomb;
+        if (bombViewChanged) {
+            bombYaw = 0;
+            bombPitch = 50f;
+        }
         preparing = preparation;
         if (publishView != sampleView) {
             sampleView = publishView;
             sentFov = null;
             worldFov = handsFov = 0;
         }
-        if (!followingPlayer()) {
+        if (bombViewChanged || !followingPlayer()) {
             SpectatorHands.reset();
             SpectatorFlashClient.clear();
             observedFov = null;
             previousFov = null;
         }
-        if (lock == locked) return;
+        if (lock == locked) {
+            if (locked && bombViewChanged) options.setCameraType(lockedCameraType());
+            return;
+        }
         locked = lock;
         sentFov = null;
         worldFov = handsFov = 0;
         KeyMapping.releaseAll();
         if (lock) {
             previous = options.getCameraType();
-            options.setCameraType(CameraType.FIRST_PERSON);
+            options.setCameraType(lockedCameraType());
         } else if (previous != null) {
             options.setCameraType(previous);
             previous = null;
@@ -140,6 +150,27 @@ public final class FairPlayClient {
         return watchingBomb && target instanceof ArmorStand;
     }
 
+    public static CameraType lockedCameraType() {
+        return bombCamera(Minecraft.getInstance().getCameraEntity())
+                ? CameraType.THIRD_PERSON_BACK : CameraType.FIRST_PERSON;
+    }
+
+    public static boolean turnBombCamera(double horizontal, double vertical) {
+        if (!bombCamera(Minecraft.getInstance().getCameraEntity())) return false;
+        // MouseHandler has already applied sensitivity and inverted-mouse settings.
+        bombYaw = Mth.wrapDegrees(bombYaw + (float) (horizontal * 0.15));
+        bombPitch = Mth.clamp(bombPitch + (float) (vertical * 0.15), 10f, 80f);
+        return true;
+    }
+
+    public static float bombYaw() {
+        return bombYaw;
+    }
+
+    public static float bombPitch() {
+        return bombPitch;
+    }
+
     public static boolean locksMatchInput() {
         return locked && !watchingCast;
     }
@@ -155,8 +186,8 @@ public final class FairPlayClient {
     @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
         var mc = Minecraft.getInstance();
-        if (locked && !mc.options.getCameraType().isFirstPerson()) {
-            mc.options.setCameraType(CameraType.FIRST_PERSON);
+        if (locked && mc.options.getCameraType() != lockedCameraType()) {
+            mc.options.setCameraType(lockedCameraType());
         }
         var connection = mc.getConnection();
         if (sampleView && mc.player != null && !mc.player.isSpectator() && connection != null
@@ -200,7 +231,7 @@ public final class FairPlayClient {
     public static void fov(ViewportEvent.ComputeFov event) {
         var mc = Minecraft.getInstance();
         if (bombCamera(event.getCamera().getEntity())) {
-            event.setFOV(55);
+            event.setFOV(mc.options.fov().get());
             return;
         }
         if (sampleView && mc.player != null && !mc.player.isSpectator() && event.getCamera().getEntity() == mc.player) {
@@ -270,7 +301,8 @@ public final class FairPlayClient {
 
     @SubscribeEvent
     public static void suppressVanillaFollowInteraction(InputEvent.InteractionKeyMappingTriggered event) {
-        if (watchControlsActive(Minecraft.getInstance()) && (event.isAttack() || event.isUseItem())) {
+        var mc = Minecraft.getInstance();
+        if ((watchControlsActive(mc) || bombCamera(mc.getCameraEntity())) && (event.isAttack() || event.isUseItem())) {
             event.setSwingHand(false);
             event.setCanceled(true);
         }

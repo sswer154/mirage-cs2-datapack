@@ -14,6 +14,8 @@ public final class SpectatorCamera {
     private static final double CLEARANCE = 0.0001;
     private static final double MAX_CLIP_SEARCH = 0.5;
     private static final float MIN_NEAR = 0.004f;
+    private static final double BOMB_RADIUS = 2.5;
+    private static final double BOMB_COLLISION_MARGIN = 0.1;
 
     private SpectatorCamera() {}
 
@@ -22,12 +24,31 @@ public final class SpectatorCamera {
         return player != null && player == camera.getEntity() && !camera.isDetached() ? player : null;
     }
 
-    public static Vec3 bombEye(BlockGetter level, Entity anchor) {
+    public static Entity projectionTarget(Camera camera) {
+        var entity = camera.getEntity();
+        return FairPlayClient.bombCamera(entity) ? entity : target(camera);
+    }
+
+    public static Vec3 bombOrbitPosition(BlockGetter level, Entity anchor, float yaw, float pitch) {
         var center = anchor.position().add(0, 0.3, 0);
-        var overhead = center.add(0, 1.5, 0);
-        var ceiling = level.clip(new ClipContext(center, overhead, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, anchor));
-        if (ceiling.getType() == HitResult.Type.MISS) return overhead;
-        return new Vec3(center.x, Math.max(center.y, ceiling.getLocation().y - 0.15), center.z);
+        var direction = Vec3.directionFromRotation(pitch, yaw).normalize().scale(-1);
+        double distance = clipBombOrbit(level, anchor, center, direction, BOMB_RADIUS);
+        // Check the camera volume as well as the center ray, so nearby corners cannot enter the view.
+        for (int corner = 0; corner < 8 && distance > 0; corner++) {
+            double x = (corner & 1) == 0 ? -BOMB_COLLISION_MARGIN : BOMB_COLLISION_MARGIN;
+            double y = (corner & 2) == 0 ? -BOMB_COLLISION_MARGIN : BOMB_COLLISION_MARGIN;
+            double z = (corner & 4) == 0 ? -BOMB_COLLISION_MARGIN : BOMB_COLLISION_MARGIN;
+            distance = clipBombOrbit(level, anchor, center.add(x, y, z), direction, distance);
+        }
+        return center.add(direction.scale(distance));
+    }
+
+    private static double clipBombOrbit(BlockGetter level, Entity anchor, Vec3 start, Vec3 direction, double distance) {
+        var path = new ClipContext(start, start.add(direction.scale(distance)),
+                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, anchor);
+        var hit = level.clip(path);
+        return hit.getType() == HitResult.Type.MISS ? distance
+                : Math.max(0, Math.min(distance, direction.dot(hit.getLocation().subtract(start)) - BOMB_COLLISION_MARGIN));
     }
 
     public static Vec3 eyePosition(Player target, Vec3 interpolated) {
@@ -43,7 +64,7 @@ public final class SpectatorCamera {
     }
 
     /** Returns zero when the watched eye has too little clearance to render the scene safely. */
-    public static float nearDistance(Camera camera, Player target, float verticalFov, float aspect, float originalNear) {
+    public static float nearDistance(Camera camera, Entity target, float verticalFov, float aspect, float originalNear) {
         double vertical = Math.tan(verticalFov / 2.0);
         double horizontal = vertical * aspect;
         double corner = Math.sqrt(1.0 + vertical * vertical + horizontal * horizontal);

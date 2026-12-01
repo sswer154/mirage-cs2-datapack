@@ -46,7 +46,7 @@ abstract class SpectatorCameraProjectionMixin {
     private void cs2fairplay$fitNearPlaneToWall(Args args) {
         if (!cs2fairplay$worldProjection) return;
         var camera = ((GameRenderer) (Object) this).getMainCamera();
-        var target = SpectatorCamera.target(camera);
+        var target = SpectatorCamera.projectionTarget(camera);
         if (target == null) return;
         float originalNear = args.get(2);
         float near = SpectatorCamera.nearDistance(camera, target, args.get(0), args.get(1), originalNear);

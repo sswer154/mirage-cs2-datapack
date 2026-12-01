@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 @Mixin(Options.class)
 abstract class ClientCameraMixin {
     @ModifyVariable(method = "setCameraType", at = @At("HEAD"), argsOnly = true)
-    private CameraType cs2fairplay$keepFirstPerson(CameraType wanted) {
-        return FairPlayClient.locked() ? CameraType.FIRST_PERSON : wanted;
+    private CameraType cs2fairplay$keepSpectatorCameraType(CameraType wanted) {
+        return FairPlayClient.locked() ? FairPlayClient.lockedCameraType() : wanted;
     }
 }
