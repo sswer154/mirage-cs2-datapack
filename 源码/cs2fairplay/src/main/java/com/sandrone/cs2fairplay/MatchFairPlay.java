@@ -82,25 +82,33 @@ public final class MatchFairPlay {
     }
 
     private static boolean canFollow(ServerPlayer viewer, ServerPlayer target) {
-        int phase = score(viewer.getServer(), STATE, "cs2_state");
-        return isCaster(viewer) && phase >= 2 && phase <= 4 && livingParticipant(target);
+        return isCaster(viewer) && followPhase(viewer.getServer()) && Cs2FairPlay.ready(viewer)
+                && livingParticipant(target);
+    }
+
+    private static boolean followPhase(MinecraftServer server) {
+        int phase = score(server, STATE, "cs2_state");
+        return phase >= 2 && phase <= 4;
+    }
+
+    static boolean publishesSpectatorFov(ServerPlayer player) {
+        var server = player.getServer();
+        return (followPhase(server) || formal(server)) && livingParticipant(player);
     }
 
     private static int startCast(ServerPlayer viewer, ServerPlayer target) {
-        if (!Cs2FairPlay.ready(viewer) || !canFollow(viewer, target)) {
+        if (!canFollow(viewer, target)) {
             viewer.sendSystemMessage(Component.literal("请使用服务端同版的公平模组，并选择本回合存活的参赛者。"));
             return 0;
         }
-        CAST_TARGETS.put(viewer, target);
         viewer.setCamera(target);
-        viewer.sendSystemMessage(Component.literal("正在跟随 " + target.getGameProfile().getName() + "。使用 /cs2watch stop 退出。"));
         return 1;
     }
 
     private static void stopCast(ServerPlayer viewer) {
         CAST_TARGETS.remove(viewer);
         viewer.setCamera(null);
-        SpectatorFov.forget(viewer);
+        SpectatorFov.clearViewer(viewer);
     }
 
     private static int returnCast(MinecraftServer server) {
@@ -210,15 +218,17 @@ public final class MatchFairPlay {
                 WAITING.remove(player);
             }
             var castTarget = CAST_TARGETS.get(player);
-            if (castTarget != null && !canFollow(player, castTarget)) {
+            if (castTarget != null && (player.getCamera() != castTarget || !canFollow(player, castTarget))) {
                 stopCast(player);
                 castTarget = null;
             }
             boolean casting = castTarget != null;
             if (Cs2FairPlay.ready(player)) {
                 boolean waitingInLobby = WAITING.contains(player) && !player.isSpectator();
+                boolean sampleView = publishesSpectatorFov(player);
+                if (!sampleView) SpectatorFov.clearSample(player);
                 var policy = new Cs2FairPlay.Policy((restricted && !waitingInLobby) || casting,
-                        watching && player.isSpectator(), casting, inPreparation(player));
+                        watching && player.isSpectator(), casting, inPreparation(player), sampleView);
                 if (!policy.equals(SENT.put(player, policy))) {
                     PacketDistributor.sendToPlayer(player, policy);
                 }
@@ -228,9 +238,11 @@ public final class MatchFairPlay {
                     SpectatorFlash.update(player, target);
                 } else {
                     SpectatorFlash.clear(player);
-                    if (!policy.firstPerson() || policy.watchingTeam() || casting) SpectatorFov.forget(player);
+                    SpectatorFov.clearViewer(player);
                 }
             } else {
+                SENT.remove(player);
+                SpectatorFov.forget(player);
                 SpectatorFlash.logout(player);
             }
         }
@@ -291,6 +303,7 @@ public final class MatchFairPlay {
     static boolean watch(ServerPlayer viewer, int direction) {
         if (isCaster(viewer)) return cycleCast(viewer, direction);
         if (!viewer.isSpectator() || (!isTeamViewer(viewer) && !queuedViewer(viewer))) return false;
+        if (direction != 0 && viewer.getCamera() == viewer) return false;
         var candidates = candidates(viewer);
         if (candidates.isEmpty()) {
             if (WAITING.add(viewer)) {
@@ -308,30 +321,33 @@ public final class MatchFairPlay {
         WAITING.remove(viewer);
         int current = candidates.indexOf(viewer.getCamera());
         if (direction != 0 || current < 0) {
-            int index = current < 0 ? 0 : Math.floorMod(current + direction, candidates.size());
+            int index = cycleIndex(current, direction, candidates.size());
             viewer.setCamera(candidates.get(index));
         }
         return true;
     }
 
-    /** 解说按左右键：在全部存活参赛者中轮换，不限阵营。 */
     private static boolean cycleCast(ServerPlayer viewer, int direction) {
+        var current = CAST_TARGETS.get(viewer);
+        if (current == null || viewer.getCamera() != current || direction == 0) return false;
         var pool = viewer.getServer().getPlayerList().getPlayers().stream()
                 .filter(target -> canFollow(viewer, target))
                 .sorted(Comparator.comparing(ServerPlayer::getUUID)).toList();
         if (pool.isEmpty()) return false;
-        int current = pool.indexOf(CAST_TARGETS.get(viewer));
-        int index = direction == 0 ? (current < 0 ? 0 : current)
-                : Math.floorMod(current + direction, pool.size());
-        var target = pool.get(index);
-        CAST_TARGETS.put(viewer, target);
-        viewer.setCamera(target);
+        var target = pool.get(cycleIndex(pool.indexOf(current), direction, pool.size()));
+        if (target != current) viewer.setCamera(target);
         return true;
     }
 
-    /** 解说按键退出附身。 */
+    static int cycleIndex(int current, int direction, int size) {
+        if (current < 0) return direction < 0 ? size - 1 : 0;
+        return Math.floorMod(current + direction, size);
+    }
+
     static void exitFollow(ServerPlayer viewer) {
-        if (isCaster(viewer)) stopCast(viewer);
+        if (isCaster(viewer) && CAST_TARGETS.get(viewer) == viewer.getCamera()) {
+            stopCast(viewer);
+        }
     }
 
     public static boolean allowCamera(ServerPlayer viewer, Entity target) {
@@ -343,24 +359,24 @@ public final class MatchFairPlay {
         return target instanceof ServerPlayer player && validTarget(viewer, player);
     }
 
-    /** 旁观 UI 点选：直接登记为解说跟随目标，非法目标取消相机并提示。 */
     private static boolean castCamera(ServerPlayer viewer, Entity target) {
+        if (target == null || target == viewer) {
+            CAST_TARGETS.remove(viewer);
+            SpectatorFov.clearViewer(viewer);
+            return true;
+        }
         if (target instanceof ServerPlayer player) {
             if (canFollow(viewer, player)) {
                 var previous = CAST_TARGETS.put(viewer, player);
                 if (previous != player) {
                     viewer.sendSystemMessage(Component.literal("正在跟随 " + player.getGameProfile().getName()
-                            + "。使用 /cs2watch stop 或 Shift 退出。"));
+                            + "。也可使用 /cs2watch stop 退出。"));
                 }
                 return true;
             }
-            viewer.displayClientMessage(Component.literal("只能附身本回合存活的参赛者"), true);
-            return false;
-        }
-        if (target == null || target == viewer) {
-            CAST_TARGETS.remove(viewer);
-            SpectatorFov.forget(viewer);
-            return true;
+            viewer.displayClientMessage(Component.literal(!Cs2FairPlay.ready(viewer)
+                    ? "附身需要使用与服务端同版的公平模组。"
+                    : "只能附身本回合存活的参赛者"), true);
         }
         return false;
     }

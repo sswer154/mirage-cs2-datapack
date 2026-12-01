@@ -23,8 +23,7 @@ final class SpectatorFov {
     static void register(PayloadRegistrar protocol) {
         protocol.playToServer(Sample.TYPE, Sample.CODEC, (sample, context) -> {
             if (context.player() instanceof ServerPlayer player && Cs2FairPlay.ready(player)
-                    && MatchFairPlay.formal(player.getServer()) && MatchFairPlay.participant(player)
-                    && !player.isSpectator() && sample.valid()) SAMPLES.put(player, sample);
+                    && MatchFairPlay.publishesSpectatorFov(player) && sample.valid()) SAMPLES.put(player, sample);
         });
         protocol.playToClient(Observed.TYPE, Observed.CODEC, (sample, context) -> FairPlayClient.acceptFov(sample));
     }
@@ -46,7 +45,15 @@ final class SpectatorFov {
     }
 
     static void forget(ServerPlayer player) {
+        clearSample(player);
+        clearViewer(player);
+    }
+
+    static void clearSample(ServerPlayer player) {
         SAMPLES.remove(player);
+    }
+
+    static void clearViewer(ServerPlayer player) {
         SENT.remove(player);
     }
 
