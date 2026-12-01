@@ -209,13 +209,16 @@ public final class MatchFairPlay {
         WAITING.removeIf(player -> playerList.getPlayer(player.getUUID()) != player);
         SENT.keySet().removeIf(player -> playerList.getPlayer(player.getUUID()) != player);
         CAST_TARGETS.keySet().removeIf(player -> playerList.getPlayer(player.getUUID()) != player);
+        BombSpectator.prune(playerList);
         for (var player : playerList.getPlayers()) {
             boolean restricted = restrictsPlayerInput(player);
             boolean watching = isTeamViewer(player);
-            if (watching || queuedViewer(player)) {
+            if (watching || queuedViewer(player) || BombSpectator.eligible(player)) {
                 watch(player, 0);
             } else {
                 WAITING.remove(player);
+                if (BombSpectator.release(player) && player.isSpectator() && participant(player)
+                        && score(player.getServer(), player, "cs2_alive") == 0) sendToLobby(player);
             }
             var castTarget = CAST_TARGETS.get(player);
             if (castTarget != null && (player.getCamera() != castTarget || !canFollow(player, castTarget))) {
@@ -227,8 +230,10 @@ public final class MatchFairPlay {
                 boolean waitingInLobby = WAITING.contains(player) && !player.isSpectator();
                 boolean sampleView = publishesSpectatorFov(player);
                 if (!sampleView) SpectatorFov.clearSample(player);
-                var policy = new Cs2FairPlay.Policy((restricted && !waitingInLobby) || casting,
-                        watching && player.isSpectator(), casting, inPreparation(player), sampleView);
+                boolean watchingBomb = BombSpectator.watching(player, player.getCamera());
+                var policy = new Cs2FairPlay.Policy((restricted && !waitingInLobby) || casting || watchingBomb,
+                        (watching || watchingBomb) && player.isSpectator(), casting, inPreparation(player),
+                        sampleView, watchingBomb);
                 if (!policy.equals(SENT.put(player, policy))) {
                     PacketDistributor.sendToPlayer(player, policy);
                 }
@@ -267,8 +272,9 @@ public final class MatchFairPlay {
 
     @SubscribeEvent
     public static void startTracking(PlayerEvent.StartTracking event) {
-        if (event.getEntity() instanceof ServerPlayer viewer && event.getTarget() instanceof ServerPlayer target
-                && isWatchingPlayer(viewer, target)) {
+        var target = event.getTarget();
+        if (event.getEntity() instanceof ServerPlayer viewer && (BombSpectator.watching(viewer, target)
+                || target instanceof ServerPlayer targetPlayer && isWatchingPlayer(viewer, targetPlayer))) {
             // Vanilla ignores an early camera packet if the target has not spawned on the client yet.
             viewer.connection.send(new ClientboundSetCameraPacket(target));
         }
@@ -286,6 +292,7 @@ public final class MatchFairPlay {
             WAITING.remove(player);
             SENT.remove(player);
             CAST_TARGETS.remove(player);
+            BombSpectator.discard(player);
             SpectatorFov.forget(player);
             SpectatorFlash.logout(player);
         }
@@ -296,15 +303,31 @@ public final class MatchFairPlay {
         WAITING.clear();
         SENT.clear();
         CAST_TARGETS.clear();
+        BombSpectator.stop();
         SpectatorFov.stop();
         SpectatorFlash.stop();
     }
 
     static boolean watch(ServerPlayer viewer, int direction) {
         if (isCaster(viewer)) return cycleCast(viewer, direction);
-        if (!viewer.isSpectator() || (!isTeamViewer(viewer) && !queuedViewer(viewer))) return false;
-        if (direction != 0 && viewer.getCamera() == viewer) return false;
+        if (!viewer.isSpectator()) return false;
+        boolean teamWatch = isTeamViewer(viewer) || queuedViewer(viewer);
+        boolean bombWatch = BombSpectator.eligible(viewer);
+        if (!teamWatch && !bombWatch) return false;
+        if (direction != 0 && (viewer.getCamera() == viewer || BombSpectator.target(viewer) != null)) return false;
         var candidates = candidates(viewer);
+        if (bombWatch && candidates.isEmpty() && BombSpectator.follow(viewer)) {
+            WAITING.remove(viewer);
+            return true;
+        }
+        boolean wasWatchingBomb = BombSpectator.release(viewer);
+        if (!teamWatch) {
+            if (wasWatchingBomb) {
+                if (candidates.isEmpty()) sendToLobby(viewer);
+                else viewer.setCamera(candidates.getFirst());
+            }
+            return false;
+        }
         if (candidates.isEmpty()) {
             if (WAITING.add(viewer)) {
                 viewer.setCamera(null);
@@ -351,6 +374,8 @@ public final class MatchFairPlay {
     }
 
     public static boolean allowCamera(ServerPlayer viewer, Entity target) {
+        var bombTarget = BombSpectator.target(viewer);
+        if (bombTarget != null) return target == bombTarget;
         if (isCaster(viewer)) return castCamera(viewer, target);
         var castTarget = CAST_TARGETS.get(viewer);
         if (castTarget != null) return target == castTarget;
@@ -382,7 +407,8 @@ public final class MatchFairPlay {
     }
 
     public static boolean blocksSpectatorTeleport(ServerPlayer viewer) {
-        return viewer.isSpectator() && (isTeamViewer(viewer) || queuedViewer(viewer) || CAST_TARGETS.containsKey(viewer));
+        return viewer.isSpectator() && (isTeamViewer(viewer) || queuedViewer(viewer) || CAST_TARGETS.containsKey(viewer)
+                || BombSpectator.target(viewer) != null);
     }
 
     private static List<ServerPlayer> candidates(ServerPlayer viewer) {

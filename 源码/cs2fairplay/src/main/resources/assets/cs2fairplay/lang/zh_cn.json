@@ -1,6 +1,7 @@
 {
   "hud.cs2fairplay.dead_spectator": "阵亡观战",
   "hud.cs2fairplay.waiting": "等待下一回合",
+  "hud.cs2fairplay.bomb_camera": "雷包视角",
   "hud.cs2fairplay.watch_keys": "%s 上一名   ·   %s 下一名",
   "hud.cs2fairplay.watch_exit": "%s 退出",
   "key.categories.cs2fairplay.watch": "CS2 观战",

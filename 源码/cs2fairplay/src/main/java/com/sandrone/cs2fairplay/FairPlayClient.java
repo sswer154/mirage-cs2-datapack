@@ -12,6 +12,8 @@ import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -38,6 +40,7 @@ public final class FairPlayClient {
     private static boolean locked;
     private static boolean watchingTeam;
     private static boolean watchingCast;
+    private static boolean watchingBomb;
     private static boolean preparing;
     private static boolean sampleView;
     private static CameraType previous;
@@ -93,10 +96,12 @@ public final class FairPlayClient {
         if (viewer != null && viewer.isSpectator()) event.setCanceled(true);
     }
 
-    static void applyPolicy(boolean lock, boolean watchTeam, boolean watchCast, boolean preparation, boolean publishView) {
+    static void applyPolicy(boolean lock, boolean watchTeam, boolean watchCast, boolean preparation, boolean publishView,
+                            boolean watchBomb) {
         var options = Minecraft.getInstance().options;
         watchingTeam = watchTeam;
         watchingCast = watchCast;
+        watchingBomb = watchBomb;
         preparing = preparation;
         if (publishView != sampleView) {
             sampleView = publishView;
@@ -129,6 +134,10 @@ public final class FairPlayClient {
 
     public static boolean followingPlayer() {
         return watchingTeam || watchingCast;
+    }
+
+    public static boolean bombCamera(Entity target) {
+        return watchingBomb && target instanceof ArmorStand;
     }
 
     public static boolean locksMatchInput() {
@@ -190,6 +199,10 @@ public final class FairPlayClient {
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void fov(ViewportEvent.ComputeFov event) {
         var mc = Minecraft.getInstance();
+        if (bombCamera(event.getCamera().getEntity())) {
+            event.setFOV(55);
+            return;
+        }
         if (sampleView && mc.player != null && !mc.player.isSpectator() && event.getCamera().getEntity() == mc.player) {
             float value = Math.round((float) event.getFOV() * 20) / 20f;
             if (event.usedConfiguredFov()) worldFov = value;
@@ -303,8 +316,8 @@ public final class FairPlayClient {
                 || mc.screen instanceof ChatScreen) return;
         var target = watchedPlayer(mc);
         var title = watchingCast ? Component.literal("解说跟随") : Component.translatable("hud.cs2fairplay.dead_spectator");
-        var detail = target == null ? Component.translatable("hud.cs2fairplay.waiting")
-                : target.getDisplayName();
+        var detail = bombCamera(mc.getCameraEntity()) ? Component.translatable("hud.cs2fairplay.bomb_camera")
+                : target == null ? Component.translatable("hud.cs2fairplay.waiting") : target.getDisplayName();
         if (watchingCast && target != null) {
             detail = detail.copy().append(" · " + sideOf(target));
         }
@@ -345,7 +358,7 @@ public final class FairPlayClient {
 
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
-        applyPolicy(false, false, false, false, false);
+        applyPolicy(false, false, false, false, false, false);
         FootstepWire.resetLocal();
     }
 }
