@@ -32,6 +32,7 @@ import net.neoforged.neoforge.event.entity.player.ItemEntityPickupEvent;
 /** Owns the unplanted ground item and the T-only objective display. */
 final class C4Objective {
     private static final ScoreHolder STATE = ScoreHolder.forNameOnly("#state");
+    private static final ScoreHolder WINNER = ScoreHolder.forNameOnly("#winner");
     private static final ScoreHolder BOMB = ScoreHolder.forNameOnly("#bomb");
     private static final ScoreHolder EPOCH = ScoreHolder.forNameOnly("#epoch");
     private static final String BOMB_STATE = "cs2_bomb_state";
@@ -142,7 +143,7 @@ final class C4Objective {
         Scoreboard board = level.getScoreboard();
         int state = score(board, BOMB, BOMB_STATE);
         boolean validState = event.loadedFromDisk() ? state == 2 : state == 0 || state == 1;
-        if (phase(board) != 3 || !validState || !belongsToRound(item, board)
+        if (!canUseUnplantedBomb(board) || !validState || !belongsToRound(item, board)
                 || (usableDrop(board) && !dropped.getUUID().equals(item.getUUID()))) {
             event.setCanceled(true);
             return;
@@ -156,7 +157,7 @@ final class C4Objective {
             return;
         }
         Scoreboard board = player.getScoreboard();
-        boolean allowed = item == dropped && phase(board) == 3 && score(board, BOMB, BOMB_STATE) == 2
+        boolean allowed = item == dropped && canUseUnplantedBomb(board) && score(board, BOMB, BOMB_STATE) == 2
                 && belongsToRound(item, board) && isT(player) && player.isAlive() && !player.isSpectator()
                 && score(board, player, "cs2_alive") == 1 && carriedBomb(player).isEmpty()
                 && player.serverLevel().getGameTime() >= item.getPersistentData().getLong(PICKUP_AT);
@@ -270,10 +271,19 @@ final class C4Objective {
         write(board, BOMB, BOMB_STATE, 2);
     }
 
-    private static boolean isActiveCarrier(ServerPlayer player) {
+    static boolean isActiveCarrier(ServerPlayer player) {
         Scoreboard board = player.getScoreboard();
-        return phase(board) == 3 && score(board, BOMB, BOMB_STATE) == 1
+        return canUseUnplantedBomb(board) && score(board, BOMB, BOMB_STATE) == 1
                 && isT(player) && score(board, player, CARRIER) == 1;
+    }
+
+    static boolean canUseUnplantedBomb(Scoreboard board) {
+        int phase = phase(board);
+        return phase == 3 || phase == 5 && score(board, WINNER, "cs2_counts") == 1;
+    }
+
+    static boolean isPlanted(Scoreboard board) {
+        return score(board, BOMB, BOMB_STATE) == 3;
     }
 
     private static boolean isT(ServerPlayer player) {
@@ -302,7 +312,7 @@ final class C4Objective {
         return score(board, STATE, "cs2_state");
     }
 
-    private static int round(Scoreboard board) {
+    static int round(Scoreboard board) {
         return score(board, EPOCH, "cs2_health_round");
     }
 
