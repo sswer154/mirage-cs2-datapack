@@ -243,6 +243,11 @@ final class HistoryPage {
         return open(player, Map.of(), current(player), 3);
     }
 
+    private static ItemStack hideTooltip(ItemStack stack) {
+        stack.set(DataComponents.ATTRIBUTE_MODIFIERS, new ItemAttributeModifiers(List.of(), false));
+        return stack;
+    }
+
     private static ItemStack weaponStack(String key) {
         if (WEAPON_LOOKUP == null) {
             var map = new java.util.HashMap<String, ItemStack>();
@@ -260,7 +265,7 @@ final class HistoryPage {
             WEAPON_LOOKUP = map;
         }
         var found = WEAPON_LOOKUP.get(key);
-        if (found != null) return found.copy();
+        if (found != null) return hideTooltip(found.copy());
         var fallback = new ItemStack(Items.PAPER);
         fallback.set(DataComponents.CUSTOM_NAME, Component.literal(key));
         return fallback;
@@ -314,7 +319,7 @@ final class HistoryPage {
 
     private static ShopDefinition.ShopEntry nav(int slot, net.minecraft.world.item.Item item, String label, String hint, String command) {
         var display = new ItemStack(item);
-        display.set(DataComponents.ATTRIBUTE_MODIFIERS, ItemAttributeModifiers.EMPTY);
+        display.set(DataComponents.ATTRIBUTE_MODIFIERS, new ItemAttributeModifiers(List.of(), false));
         display.set(DataComponents.CUSTOM_NAME, Component.literal(label).withStyle(ChatFormatting.AQUA));
         display.set(DataComponents.LORE, new ItemLore(List.of(Component.literal(hint).withStyle(ChatFormatting.GRAY))));
         return new ShopDefinition.ShopEntry(slot, display, List.of(command), List.of(), 0, "");
@@ -322,7 +327,7 @@ final class HistoryPage {
 
     private static ShopDefinition.ShopEntry card(int slot, net.minecraft.world.item.Item item, String label, String... values) {
         var display = new ItemStack(item);
-        display.set(DataComponents.ATTRIBUTE_MODIFIERS, ItemAttributeModifiers.EMPTY);
+        display.set(DataComponents.ATTRIBUTE_MODIFIERS, new ItemAttributeModifiers(List.of(), false));
         display.set(DataComponents.CUSTOM_NAME, Component.literal(label).withStyle(ChatFormatting.GOLD));
         var lore = new ArrayList<Component>(values.length);
         for (String value : values) lore.add(Component.literal(value).withStyle(ChatFormatting.GRAY));
