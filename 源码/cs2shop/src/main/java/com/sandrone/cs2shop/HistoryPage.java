@@ -3,24 +3,38 @@ package com.sandrone.cs2shop;
 import com.sandrone.cs2shop.MatchHistory.Mode;
 import com.sandrone.cs2shop.MatchHistory.Totals;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.WeakHashMap;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.item.component.ItemLore;
+import net.minecraft.world.item.component.ResolvableProfile;
 
+/** 战绩商店两页：总览与细节。 */
 final class HistoryPage {
     private static final ResourceLocation PAGE_ID = ResourceLocation.fromNamespaceAndPath("cs2", "career_history");
+    private static final ResourceLocation DETAIL_ID = ResourceLocation.fromNamespaceAndPath("cs2", "career_detail");
+    private static final ResourceLocation WEAPON_ID = ResourceLocation.fromNamespaceAndPath("cs2", "career_weapons");
+    private static final ResourceLocation RECENT_ID = ResourceLocation.fromNamespaceAndPath("cs2", "career_recent");
+    private static final ResourceLocation RECENT_DETAIL_ID = ResourceLocation.fromNamespaceAndPath("cs2", "career_recent_detail");
     private static final Map<ServerGamePacketListenerImpl, Mode> FILTERS = new WeakHashMap<>();
+    private static final Map<ServerGamePacketListenerImpl, Integer> SELECTED = new WeakHashMap<>();
+    private static final Map<ServerGamePacketListenerImpl, Integer> RECENT_PAGE = new WeakHashMap<>();
+    private static final Map<ServerGamePacketListenerImpl, Integer> WEAPON_PAGE = new WeakHashMap<>();
+    private static final Map<ServerGamePacketListenerImpl, Integer> WEAPON_MATCH = new WeakHashMap<>();
+    private static Map<String, ItemStack> WEAPON_LOOKUP;
 
     private HistoryPage() {}
 
@@ -28,62 +42,289 @@ final class HistoryPage {
         return FILTERS.get(player.connection);
     }
 
-    static int open(ServerPlayer player, Map<Mode, Totals> byMode, Mode mode) {
+    static int open(ServerPlayer player, Map<Mode, Totals> byMode, Mode mode, int page) {
         if (mode == null) FILTERS.remove(player.connection);
         else FILTERS.put(player.connection, mode);
-        var def = definition(byMode, mode);
-        if (player.containerMenu instanceof ShopMenu menu && menu.displays(PAGE_ID) && menu.switchTo(def)) return 1;
+        var def = definition(player, byMode, mode, page);
+        if (player.containerMenu instanceof ShopMenu menu
+                && (menu.displays(PAGE_ID) || menu.displays(DETAIL_ID) || menu.displays(WEAPON_ID)
+                        || menu.displays(RECENT_ID) || menu.displays(RECENT_DETAIL_ID))
+                && menu.switchTo(def)) return 1;
         return ShopCommand.open(player, def);
     }
 
-    static ShopDefinition definition(Map<Mode, Totals> byMode, Mode mode) {
-        var stats = mode == null ? byMode.values().stream().reduce(Totals.EMPTY, Totals::plus)
-                : byMode.getOrDefault(mode, Totals.EMPTY);
-        String ratio = stats.deaths() == 0 ? (stats.kills() == 0 ? "0.00" : "—（零死亡）")
-                : String.format(Locale.ROOT, "%.2f", (double) stats.kills() / stats.deaths());
-        var entries = new ArrayList<ShopDefinition.ShopEntry>();
-        entries.add(selector(0, "all", "全部", mode == null, null));
-        int button = 2;
-        for (var option : Mode.values()) entries.add(selector(button++, option.id, option.label, option == mode, icon(option)));
-        entries.add(card(11, Items.BOOK, "参赛场次", "已结算 " + stats.matches() + " 场"));
-        entries.add(card(13, Items.IRON_SWORD, "击杀与死亡",
-                "击杀 " + stats.kills() + "    死亡 " + stats.deaths(), "K/D  " + ratio));
-        entries.add(card(15, Items.GOLDEN_HELMET, "击杀王", "获得 " + stats.topKills() + " 次"));
-        if (mode == null || mode == Mode.BOMB) {
-            entries.add(card(22, Items.MAP, "爆破回合胜负", "获胜 " + stats.roundWins() + "    落败 " + stats.roundLosses()));
-        }
-        if (mode == null) {
-            int slot = 28;
-            for (var option : Mode.values()) {
-                var part = byMode.getOrDefault(option, Totals.EMPTY);
-                entries.add(card(slot, Items.PAPER, option.label, "场次 " + part.matches(),
-                        "击杀 " + part.kills() + "    死亡 " + part.deaths()));
-                slot += 2;
-            }
-        }
-        return new ShopDefinition(PAGE_ID, "个人战绩", 4, -1, entries);
-    }
-
-    private static Item icon(Mode option) {
-        return switch (option) {
-            case BOMB -> Items.TNT;
-            case CHALLENGE -> Items.ZOMBIE_HEAD;
-            default -> null;
+    private static ShopDefinition definition(ServerPlayer viewer, Map<Mode, Totals> byMode, Mode mode, int page) {
+        return switch (page) {
+            case 2 -> detail(viewer, byMode, mode);
+            case 3 -> weapons(viewer, byMode, mode);
+            case 4 -> recentList(viewer, mode);
+            case 5 -> recentDetail(viewer, mode);
+            default -> overview(viewer, byMode, mode);
         };
     }
 
-    private static ShopDefinition.ShopEntry selector(int slot, String id, String label, boolean selected, Item icon) {
-        var display = new ItemStack(selected ? Items.LIME_STAINED_GLASS_PANE
-                : icon != null ? icon : Items.GRAY_STAINED_GLASS_PANE);
-        display.set(DataComponents.CUSTOM_NAME, Component.literal(label + (selected ? "（当前）" : ""))
-                .withStyle(selected ? ChatFormatting.GREEN : ChatFormatting.WHITE));
-        return new ShopDefinition.ShopEntry(slot, display, List.of("cs2history mode " + id), List.of(), 0, "");
+    private static ShopDefinition overview(ServerPlayer viewer, Map<Mode, Totals> byMode, Mode mode) {
+        var stats = totals(byMode, mode);
+        String ratio = ratio(stats);
+        long rounds = stats.roundWins() + stats.roundLosses();
+        String winRate = rounds == 0 ? "0%" : String.format(Locale.ROOT, "%.0f%%", stats.roundWins() * 100.0 / rounds);
+        var entries = new ArrayList<ShopDefinition.ShopEntry>();
+        entries.add(selector(0, "all", "全部", mode == null, new ItemStack(Items.COMPASS), 1));
+        int button = 2;
+        for (var option : Mode.values()) entries.add(selector(button++, option.id, option.label, option == mode, icon(option, viewer), 1));
+        entries.add(nav(10, Items.BOOK, "参赛场次", "已结算 " + stats.matches() + " 场，点击查看最近比赛", "cs2history page 4"));
+        entries.add(card(12, Items.IRON_SWORD, "击杀与死亡",
+                "击杀 " + stats.kills() + "    死亡 " + stats.deaths(), "K/D  " + ratio));
+        entries.add(card(14, Items.GOLDEN_HELMET, "击杀王", "获得 " + stats.topKills() + " 次"));
+        if (mode != Mode.DEATHMATCH) {
+            entries.add(card(16, Items.PIGLIN_HEAD, "队友杀手", "获得 " + stats.topTk() + " 次"));
+        }
+        entries.add(card(22, Items.MAP, "胜负场次", "胜 " + stats.roundWins() + "    负 " + stats.roundLosses(), "胜率 " + winRate));
+        entries.add(nav(35, Items.OAK_HANGING_SIGN, "更多数据", "查看击杀方式、残局、武器分布与称号", "cs2history page 2"));
+        return new ShopDefinition(PAGE_ID, "个人战绩", 4, -1, entries);
     }
 
-    private static ShopDefinition.ShopEntry card(int slot, Item item, String label, String... values) {
+    private static ShopDefinition detail(ServerPlayer viewer, Map<Mode, Totals> byMode, Mode mode) {
+        var stats = totals(byMode, mode);
+        var entries = new ArrayList<ShopDefinition.ShopEntry>();
+        entries.add(nav(0, Items.BARRIER, "返回", "回到总览", "cs2history page 1"));
+        entries.add(selector(2, "all", "全部", mode == null, new ItemStack(Items.COMPASS), 2));
+        int button = 3;
+        for (var option : Mode.values()) entries.add(selector(button++, option.id, option.label, option == mode, icon(option, viewer), 2));
+        entries.add(card(9, Items.SNOWBALL, "击杀方式",
+                "投掷物 " + stats.grenadeKills() + "    近战 " + stats.meleeKills(), "TK " + stats.teamKills()));
+        long kills = Math.max(0, stats.kills());
+        String hsRate = kills == 0 ? "0%" : String.format(Locale.ROOT, "%.1f%%", stats.headshotKills() * 100.0 / kills);
+        entries.add(card(11, Items.IRON_HELMET, "爆头", "爆头 " + stats.headshotKills() + "    爆头率 " + hsRate));
+        entries.add(card(13, Items.TOTEM_OF_UNDYING, "残局",
+                "1v1 进 " + stats.clutch1v1Attempts() + " 胜 " + stats.clutch1v1Wins(),
+                "1v2 进 " + stats.clutch1v2Attempts() + " 胜 " + stats.clutch1v2Wins(),
+                "1v3 进 " + stats.clutch1v3Attempts() + " 胜 " + stats.clutch1v3Wins(),
+                "1v4+ 进 " + stats.clutch1v4PlusAttempts() + " 胜 " + stats.clutch1v4PlusWins()));
+        entries.add(card(15, Items.ARROW, "首杀与首死", "首杀 " + stats.firstKills() + " 次", "首死 " + stats.firstDeaths() + " 次"));
+        entries.add(card(17, Items.MACE, "多杀",
+                "2K " + stats.multi2k() + "    3K " + stats.multi3k(), "4K " + stats.multi4k() + "    ACE " + stats.ace()));
+        String adr = stats.roundsPlayed() == 0 ? "0.0" : String.format(Locale.ROOT, "%.1f", stats.totalDamage() / stats.roundsPlayed());
+        entries.add(card(18, Items.BLAZE_POWDER, "伤害与 ADR", "ADR " + adr, "总伤害 " + Math.round(stats.totalDamage())));
+        entries.add(card(20, Items.NETHER_STAR, "称号（一）",
+                "最佳掷弹兵 " + stats.topGrenade(), "近战之王 " + stats.topMelee(),
+                "枪王之王 " + stats.topHeadshot(), "首杀王 " + stats.topFirstKill(),
+                "多杀之王 " + stats.topMultiKill()));
+        entries.add(card(22, Items.NETHER_STAR, "称号（二）",
+                "残局大师 " + stats.topClutch(), "伤害王 " + stats.topAdr(),
+                "全能战士 " + stats.allRounder()));
+        entries.add(nav(35, Items.DIAMOND_SWORD, "武器使用分布", "点击查看全部武器数据", "cs2history page 3"));
+        return new ShopDefinition(DETAIL_ID, "个人战绩 · 细节", 4, -1, entries);
+    }
+
+    private static String titles(Totals t) {
+        var got = new ArrayList<String>();
+        if (t.topGrenade() > 0) got.add("最佳掷弹兵");
+        if (t.topMelee() > 0) got.add("近战之王");
+        if (t.topHeadshot() > 0) got.add("枪王之王");
+        if (t.topFirstKill() > 0) got.add("首杀王");
+        if (t.topMultiKill() > 0) got.add("多杀之王");
+        if (t.topClutch() > 0) got.add("残局大师");
+        if (t.topAdr() > 0) got.add("伤害王");
+        if (t.topTk() > 0) got.add("队友杀手");
+        if (t.allRounder() > 0) got.add("全能战士");
+        return got.isEmpty() ? "无" : String.join("、", got);
+    }
+
+    private static Totals totals(Map<Mode, Totals> byMode, Mode mode) {
+        return mode == null ? byMode.values().stream().reduce(Totals.EMPTY, Totals::plus)
+                : byMode.getOrDefault(mode, Totals.EMPTY);
+    }
+
+    private static String ratio(Totals stats) {
+        return stats.deaths() == 0 ? (stats.kills() == 0 ? "0.00" : "—（零死亡）")
+                : String.format(Locale.ROOT, "%.2f", (double) stats.kills() / stats.deaths());
+    }
+
+    private static ItemStack icon(Mode option, ServerPlayer viewer) {
+        var stack = switch (option) {
+            case BOMB -> new ItemStack(Items.TNT);
+            case TEAM_DEATHMATCH -> new ItemStack(Items.PLAYER_HEAD);
+            case DEATHMATCH -> new ItemStack(Items.PLAYER_HEAD);
+            case CHALLENGE -> new ItemStack(Items.ZOMBIE_HEAD);
+        };
+        if (option == Mode.DEATHMATCH) {
+            var profile = viewer.getGameProfile();
+            if (profile != null && !profile.getProperties().get("textures").isEmpty()) {
+                stack.set(DataComponents.PROFILE, new ResolvableProfile(profile));
+            } else {
+                stack = new ItemStack(Items.SKELETON_SKULL);
+            }
+        }
+        return stack;
+    }
+
+    static int openMatch(ServerPlayer player, int index) {
+        SELECTED.put(player.connection, index);
+        return open(player, Map.of(), current(player), 5);
+    }
+
+    static int openRecent(ServerPlayer player, int page) {
+        RECENT_PAGE.put(player.connection, Math.max(0, page));
+        return open(player, Map.of(), current(player), 4);
+    }
+
+    private static ShopDefinition recentList(ServerPlayer viewer, Mode mode) {
+        var entries = new ArrayList<ShopDefinition.ShopEntry>();
+        entries.add(nav(0, Items.BARRIER, "返回", "回到总览", "cs2history page 1"));
+        entries.add(selector(2, "all", "全部", mode == null, new ItemStack(Items.COMPASS), 4));
+        int button = 3;
+        for (var option : Mode.values()) entries.add(selector(button++, option.id, option.label, option == mode, icon(option, viewer), 4));
+        var all = MatchHistory.recentMatches(viewer.getServer(), viewer.getUUID());
+        var filtered = new ArrayList<MatchHistory.Recent>();
+        for (var recent : all) if (mode == null || recent.mode() == mode) filtered.add(recent);
+        int page = RECENT_PAGE.getOrDefault(viewer.connection, 0);
+        int from = page * 18;
+        int slot = 9;
+        for (int i = from; i < filtered.size() && slot <= 26; i++) {
+            var recent = filtered.get(i);
+            var t = recent.totals();
+            String time = java.time.Instant.ofEpochMilli(recent.time())
+                    .atZone(java.time.ZoneId.systemDefault())
+                    .format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm"));
+            entries.add(nav(slot++, Items.PAPER, recent.mode().label + "  " + time,
+                    "击杀 " + t.kills() + "    死亡 " + t.deaths(), "cs2history match " + i));
+        }
+        if (filtered.isEmpty()) entries.add(card(11, Items.PAPER, "暂无比赛记录", "打完一局并结算后会出现"));
+        if (page > 0) entries.add(nav(27, Items.ARROW, "上一页", "第 " + page + " 页", "cs2history recentpage " + (page - 1)));
+        if (from + 18 < filtered.size()) entries.add(nav(35, Items.ARROW, "下一页", "第 " + (page + 2) + " 页", "cs2history recentpage " + (page + 1)));
+        return new ShopDefinition(RECENT_ID, "个人战绩 · 最近比赛", 4, -1, entries);
+    }
+
+    private static ShopDefinition recentDetail(ServerPlayer viewer, Mode mode) {
+        var entries = new ArrayList<ShopDefinition.ShopEntry>();
+        entries.add(nav(0, Items.BARRIER, "返回", "回到最近比赛", "cs2history page 4"));
+        int index = SELECTED.getOrDefault(viewer.connection, 0);
+        var list = MatchHistory.recentMatches(viewer.getServer(), viewer.getUUID());
+        if (index >= list.size()) {
+            entries.add(card(11, Items.PAPER, "记录不存在", "返回上一页重新选择"));
+            return new ShopDefinition(RECENT_DETAIL_ID, "个人战绩 · 比赛结算", 4, -1, entries);
+        }
+        var recent = list.get(index);
+        var t = recent.totals();
+        String time = java.time.Instant.ofEpochMilli(recent.time())
+                .atZone(java.time.ZoneId.systemDefault())
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+        entries.add(card(4, Items.CLOCK, time, recent.mode().label));
+        entries.add(card(10, Items.IRON_SWORD, "击杀与死亡", "击杀 " + t.kills() + "    死亡 " + t.deaths()));
+        entries.add(card(12, Items.IRON_HELMET, "爆头", "爆头 " + t.headshotKills()));
+        entries.add(card(14, Items.ARROW, "首杀与首死", "首杀 " + t.firstKills() + "    首死 " + t.firstDeaths()));
+        entries.add(card(16, Items.DIAMOND_SWORD, "多杀",
+                "2K " + t.multi2k() + "    3K " + t.multi3k(), "4K " + t.multi4k() + "    ACE " + t.ace()));
+        entries.add(card(20, Items.TOTEM_OF_UNDYING, "残局",
+                "1v1 " + t.clutch1v1Wins() + "/" + t.clutch1v1Attempts(),
+                "1v2 " + t.clutch1v2Wins() + "/" + t.clutch1v2Attempts(),
+                "1v3 " + t.clutch1v3Wins() + "/" + t.clutch1v3Attempts(),
+                "1v4+ " + t.clutch1v4PlusWins() + "/" + t.clutch1v4PlusAttempts()));
+        String adr = t.roundsPlayed() == 0 ? "0.0" : String.format(Locale.ROOT, "%.1f", t.totalDamage() / t.roundsPlayed());
+        entries.add(card(22, Items.BLAZE_POWDER, "伤害", "ADR " + adr, "总伤害 " + Math.round(t.totalDamage())));
+        entries.add(card(24, Items.SNOWBALL, "击杀方式",
+                "投掷物 " + t.grenadeKills() + "    近战 " + t.meleeKills(), "TK " + t.teamKills()));
+        entries.add(card(29, Items.MAP, "回合", "胜 " + t.roundWins() + "    负 " + t.roundLosses()));
+        entries.add(nav(31, Items.DIAMOND, "武器种类", "本场使用 " + t.weaponUses().size() + " 种，点击查看", "cs2history matchweapons " + index));
+        entries.add(card(33, Items.NETHER_STAR, "本场称号", titles(t)));
+        return new ShopDefinition(RECENT_DETAIL_ID, "个人战绩 · 比赛结算", 4, -1, entries);
+    }
+
+    static int openWeapons(ServerPlayer player, int page) {
+        WEAPON_MATCH.put(player.connection, -1);
+        WEAPON_PAGE.put(player.connection, Math.max(0, page));
+        return open(player, Map.of(), current(player), 3);
+    }
+
+    static int openMatchWeapons(ServerPlayer player, int index) {
+        WEAPON_MATCH.put(player.connection, index);
+        WEAPON_PAGE.put(player.connection, 0);
+        return open(player, Map.of(), current(player), 3);
+    }
+
+    private static ItemStack weaponStack(String key) {
+        if (WEAPON_LOOKUP == null) {
+            var map = new java.util.HashMap<String, ItemStack>();
+            for (var def : ShopLoader.all().values()) {
+                for (var entry : def.entries()) {
+                    var stack = entry.display();
+                    if (stack == null || stack.isEmpty()) continue;
+                    var custom = stack.get(DataComponents.CUSTOM_DATA);
+                    String gunId = custom == null ? null : custom.copyTag().getString("GunId");
+                    if (gunId != null && !gunId.isEmpty()) map.putIfAbsent(gunId, stack);
+                    var itemId = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+                    map.putIfAbsent(itemId, stack);
+                }
+            }
+            WEAPON_LOOKUP = map;
+        }
+        var found = WEAPON_LOOKUP.get(key);
+        if (found != null) return found.copy();
+        var fallback = new ItemStack(Items.PAPER);
+        fallback.set(DataComponents.CUSTOM_NAME, Component.literal(key));
+        return fallback;
+    }
+
+    private static ShopDefinition weapons(ServerPlayer viewer, Map<Mode, Totals> byMode, Mode mode) {
+        int matchIndex = WEAPON_MATCH.getOrDefault(viewer.connection, -1);
+        Totals stats;
+        boolean fromMatch = false;
+        if (matchIndex >= 0) {
+            var list = MatchHistory.recentMatches(viewer.getServer(), viewer.getUUID());
+            stats = matchIndex < list.size() ? list.get(matchIndex).totals() : Totals.EMPTY;
+            fromMatch = true;
+        } else {
+            stats = totals(byMode, mode);
+        }
+        var entries = new ArrayList<ShopDefinition.ShopEntry>();
+        entries.add(nav(0, Items.BARRIER, "返回", fromMatch ? "回到比赛结算" : "回到细节", fromMatch ? "cs2history page 5" : "cs2history page 2"));
+        if (!fromMatch) {
+            entries.add(selector(2, "all", "全部", mode == null, new ItemStack(Items.COMPASS), 3));
+            int b = 3;
+            for (var option : Mode.values()) entries.add(selector(b++, option.id, option.label, option == mode, icon(option, viewer), 3));
+        }
+        var uses = new ArrayList<>(stats.weaponUses().entrySet());
+        uses.sort(Comparator.comparingLong((Map.Entry<String, Long> e) -> e.getValue()).reversed());
+        long total = uses.stream().mapToLong(Map.Entry::getValue).sum();
+        int page = WEAPON_PAGE.getOrDefault(viewer.connection, 0);
+        int from = page * 18;
+        int slot = 9;
+        for (int i = from; i < uses.size() && slot <= 26; i++) {
+            var entry = uses.get(i);
+            double share = total == 0 ? 0 : entry.getValue() * 100.0 / total;
+            var display = weaponStack(entry.getKey());
+            display.set(DataComponents.LORE, new ItemLore(List.of(
+                    Component.literal("使用 " + entry.getValue() + " 次").withStyle(ChatFormatting.GRAY),
+                    Component.literal(String.format(Locale.ROOT, "占比 %.1f%%", share)).withStyle(ChatFormatting.GRAY))));
+            entries.add(new ShopDefinition.ShopEntry(slot++, display, List.of(), List.of(), 0, ""));
+        }
+        if (uses.isEmpty()) entries.add(card(9, Items.PAPER, "暂无武器记录", "打一场比赛后就会出现在这里"));
+        if (page > 0) entries.add(nav(27, Items.ARROW, "上一页", "第 " + page + " 页", "cs2history weaponpage " + (page - 1)));
+        if (from + 18 < uses.size()) entries.add(nav(35, Items.ARROW, "下一页", "第 " + (page + 2) + " 页", "cs2history weaponpage " + (page + 1)));
+        return new ShopDefinition(WEAPON_ID, "个人战绩 · 武器", 4, -1, entries);
+    }
+
+    private static ShopDefinition.ShopEntry selector(int slot, String id, String label, boolean selected, ItemStack icon, int page) {
+        var display = selected ? new ItemStack(Items.LIME_STAINED_GLASS_PANE) : icon;
+        display.set(DataComponents.CUSTOM_NAME, Component.literal(label + (selected ? "（当前）" : ""))
+                .withStyle(selected ? ChatFormatting.GREEN : ChatFormatting.WHITE));
+        return new ShopDefinition.ShopEntry(slot, display, List.of("cs2history mode " + id + " " + page), List.of(), 0, "");
+    }
+
+    private static ShopDefinition.ShopEntry nav(int slot, net.minecraft.world.item.Item item, String label, String hint, String command) {
         var display = new ItemStack(item);
+        display.set(DataComponents.ATTRIBUTE_MODIFIERS, ItemAttributeModifiers.EMPTY);
+        display.set(DataComponents.CUSTOM_NAME, Component.literal(label).withStyle(ChatFormatting.AQUA));
+        display.set(DataComponents.LORE, new ItemLore(List.of(Component.literal(hint).withStyle(ChatFormatting.GRAY))));
+        return new ShopDefinition.ShopEntry(slot, display, List.of(command), List.of(), 0, "");
+    }
+
+    private static ShopDefinition.ShopEntry card(int slot, net.minecraft.world.item.Item item, String label, String... values) {
+        var display = new ItemStack(item);
+        display.set(DataComponents.ATTRIBUTE_MODIFIERS, ItemAttributeModifiers.EMPTY);
         display.set(DataComponents.CUSTOM_NAME, Component.literal(label).withStyle(ChatFormatting.GOLD));
-        var lore = new java.util.ArrayList<Component>(values.length);
+        var lore = new ArrayList<Component>(values.length);
         for (String value : values) lore.add(Component.literal(value).withStyle(ChatFormatting.GRAY));
         display.set(DataComponents.LORE, new ItemLore(lore));
         return new ShopDefinition.ShopEntry(slot, display, List.of(), List.of(), 0, "");

@@ -2,10 +2,12 @@ package com.sandrone.cs2shop;
 
 import com.mojang.brigadier.arguments.BoolArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.commands.Commands;
@@ -32,14 +34,22 @@ final class MatchHistory extends SavedData {
     private final Map<UUID, EnumMap<Mode, Totals>> totals = new HashMap<>();
     private final Map<UUID, Participant> participants = new HashMap<>();
     private final Map<UUID, LastMatch> lastBombMatches = new HashMap<>();
+    private final Map<UUID, List<Recent>> recent = new HashMap<>();
+    private static final int RECENT_LIMIT = 20;
     private boolean active;
 
     static void register(RegisterCommandsEvent event) {
         var query = Commands.literal("mode").then(Commands.literal("all")
-                .executes(ctx -> show(ctx.getSource().getPlayerOrException(), null)));
+                .executes(ctx -> show(ctx.getSource().getPlayerOrException(), null))
+                .then(Commands.argument("page", IntegerArgumentType.integer(1, 5))
+                        .executes(ctx -> showAt(ctx.getSource().getPlayerOrException(), null,
+                                IntegerArgumentType.getInteger(ctx, "page")))));
         var record = Commands.literal("record").requires(source -> source.hasPermission(2));
         for (var mode : Mode.values()) {
-            query.then(Commands.literal(mode.id).executes(ctx -> show(ctx.getSource().getPlayerOrException(), mode)));
+            query.then(Commands.literal(mode.id).executes(ctx -> show(ctx.getSource().getPlayerOrException(), mode))
+                    .then(Commands.argument("page", IntegerArgumentType.integer(1, 5))
+                            .executes(ctx -> showAt(ctx.getSource().getPlayerOrException(), mode,
+                                    IntegerArgumentType.getInteger(ctx, "page")))));
             if (mode == Mode.BOMB) continue;
             record.then(Commands.literal(mode.id).then(Commands.argument("player", UuidArgument.uuid())
                     .then(Commands.argument("kills", IntegerArgumentType.integer(0))
@@ -59,6 +69,26 @@ final class MatchHistory extends SavedData {
                 })
                 .then(query)
                 .then(record)
+                .then(Commands.literal("matchweapons")
+                        .then(Commands.argument("index", IntegerArgumentType.integer(0, RECENT_LIMIT - 1))
+                                .executes(ctx -> HistoryPage.openMatchWeapons(ctx.getSource().getPlayerOrException(),
+                                        IntegerArgumentType.getInteger(ctx, "index")))))
+                .then(Commands.literal("weaponpage")
+                        .then(Commands.argument("page", IntegerArgumentType.integer(0, 9))
+                                .executes(ctx -> HistoryPage.openWeapons(ctx.getSource().getPlayerOrException(),
+                                        IntegerArgumentType.getInteger(ctx, "page")))))
+                .then(Commands.literal("recentpage")
+                        .then(Commands.argument("page", IntegerArgumentType.integer(0, 9))
+                                .executes(ctx -> HistoryPage.openRecent(ctx.getSource().getPlayerOrException(),
+                                        IntegerArgumentType.getInteger(ctx, "page")))))
+                .then(Commands.literal("match")
+                        .then(Commands.argument("index", IntegerArgumentType.integer(0, RECENT_LIMIT - 1))
+                                .executes(ctx -> HistoryPage.openMatch(ctx.getSource().getPlayerOrException(),
+                                        IntegerArgumentType.getInteger(ctx, "index")))))
+                .then(Commands.literal("page")
+                        .then(Commands.argument("page", IntegerArgumentType.integer(1, 5))
+                                .executes(ctx -> showPage(ctx.getSource().getPlayerOrException(),
+                                        IntegerArgumentType.getInteger(ctx, "page")))))
                 .then(Commands.literal("begin").requires(source -> source.hasPermission(2))
                         .executes(ctx -> begin(ctx.getSource().getServer())))
                 .then(Commands.literal("round_start").requires(source -> source.hasPermission(2))
@@ -79,13 +109,33 @@ final class MatchHistory extends SavedData {
     }
 
     private static int show(ServerPlayer player, Mode mode) {
-        return HistoryPage.open(player, get(player.server).totals.getOrDefault(player.getUUID(), new EnumMap<>(Mode.class)), mode);
+        return HistoryPage.open(player, get(player.server).totals.getOrDefault(player.getUUID(), new EnumMap<>(Mode.class)),
+                mode, 1);
+    }
+
+    private static int showPage(ServerPlayer player, int page) {
+        return HistoryPage.open(player, get(player.server).totals.getOrDefault(player.getUUID(), new EnumMap<>(Mode.class)),
+                HistoryPage.current(player), page);
+    }
+
+    private static int showAt(ServerPlayer player, Mode mode, int page) {
+        return HistoryPage.open(player, get(player.server).totals.getOrDefault(player.getUUID(), new EnumMap<>(Mode.class)),
+                mode, page);
     }
 
     private void record(UUID player, Mode mode, Totals result) {
         totals.computeIfAbsent(player, id -> new EnumMap<>(Mode.class)).merge(mode, result, Totals::plus);
+        var list = recent.computeIfAbsent(player, id -> new ArrayList<>());
+        list.add(0, new Recent(mode, System.currentTimeMillis(), result));
+        if (list.size() > RECENT_LIMIT) list.subList(RECENT_LIMIT, list.size()).clear();
         setDirty();
     }
+
+    static List<Recent> recentMatches(MinecraftServer server, UUID player) {
+        return get(server).recent.getOrDefault(player, List.of());
+    }
+
+    record Recent(Mode mode, long time, Totals totals) {}
 
     private static MatchHistory get(MinecraftServer server) {
         return server.overworld().getDataStorage().computeIfAbsent(FACTORY, "cs2_match_history");
@@ -290,6 +340,16 @@ final class MatchHistory extends SavedData {
             var row = (CompoundTag) tag;
             if (row.hasUUID("Player")) data.participants.put(row.getUUID("Player"), Participant.load(row));
         }
+        for (Tag tag : root.getList("RecentMatches", Tag.TAG_COMPOUND)) {
+            var row = (CompoundTag) tag;
+            if (row.hasUUID("Player")) {
+                var mode = Mode.read(row.getString("Mode"));
+                if (mode != null) {
+                    data.recent.computeIfAbsent(row.getUUID("Player"), id -> new ArrayList<>())
+                            .add(new Recent(mode, row.getLong("Time"), Totals.load(row)));
+                }
+            }
+        }
         for (Tag tag : root.getList("LastBombMatches", Tag.TAG_COMPOUND)) {
             var row = (CompoundTag) tag;
             if (row.hasUUID("Player")) data.lastBombMatches.put(row.getUUID("Player"), LastMatch.load(row));
@@ -309,6 +369,15 @@ final class MatchHistory extends SavedData {
         var savedLast = new ListTag();
         lastBombMatches.forEach((id, value) -> savedLast.add(value.save(id)));
         root.put("LastBombMatches", savedLast);
+        var savedRecent = new ListTag();
+        recent.forEach((id, list) -> {
+            for (var entry : list) {
+                var row = entry.totals().save(id, entry.mode());
+                row.putLong("Time", entry.time());
+                savedRecent.add(row);
+            }
+        });
+        root.put("RecentMatches", savedRecent);
         return root;
     }
 
