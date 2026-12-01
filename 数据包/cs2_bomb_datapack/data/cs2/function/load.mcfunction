@@ -55,6 +55,7 @@ execute unless score #match_ready cs2_const matches 1 run scoreboard objectives 
 execute unless score #match_ready cs2_const matches 1 run scoreboard objectives add cs2_needs_default dummy
 execute unless score #match_ready cs2_const matches 1 run scoreboard objectives add cs2_was_alive dummy
 execute unless score #match_ready cs2_const matches 1 run scoreboard players set #match_ready cs2_const 1
+scoreboard objectives add cs2_dead_round dummy
 
 # K/D 统计与击杀播报：老存档首次 reload 时补建
 execute unless score #stats_ready cs2_const matches 1 run scoreboard objectives add cs2_kills dummy
@@ -62,6 +63,9 @@ execute unless score #stats_ready cs2_const matches 1 run scoreboard objectives 
 execute unless score #stats_ready cs2_const matches 1 run scoreboard objectives add cs2_killer_timer dummy
 execute unless score #stats_ready cs2_const matches 1 run scoreboard objectives add cs2_stats trigger
 execute unless score #stats_ready cs2_const matches 1 run scoreboard players set #stats_ready cs2_const 1
+scoreboard objectives add cs2_grenade_kills dummy
+scoreboard objectives add cs2_melee_kills dummy
+scoreboard objectives add cs2_headshot_kills dummy
 
 # 回合高光统计：每回合击杀/燃烧伤害/手雷伤害
 execute unless score #highlight_ready cs2_const matches 1 run scoreboard objectives add cs2_round_kills dummy

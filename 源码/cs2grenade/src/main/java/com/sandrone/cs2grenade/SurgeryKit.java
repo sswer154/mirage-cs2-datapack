@@ -195,9 +195,14 @@ public final class SurgeryKit {
             }
             WAS_HOLDING.put(p.getUUID(), holding);
             Integer drawAt = DRAW_READY.get(p.getUUID());
-            if (holding && drawAt != null && nowTick < drawAt && !CHANNELS.containsKey(p.getUUID())) {
-                p.displayClientMessage(net.minecraft.network.chat.Component.literal(
-                        "§e拔出中 " + bar(drawAt - nowTick, CANCEL_TICKS, "\u00A7e")), true);
+            if (drawAt != null && !CHANNELS.containsKey(p.getUUID())) {
+                if (holding && nowTick < drawAt) {
+                    p.displayClientMessage(net.minecraft.network.chat.Component.literal(
+                            "§e拔出中 " + bar(drawAt - nowTick, CANCEL_TICKS, "\u00A7e")), true);
+                } else {
+                    DRAW_READY.remove(p.getUUID());
+                    p.displayClientMessage(net.minecraft.network.chat.Component.empty(), true);
+                }
             }
         }
         if (CHANNELS.isEmpty()) {
@@ -275,14 +280,14 @@ public final class SurgeryKit {
                 if (profileOf(player.getMainHandItem()) != null) {
                     applySharedCooldown(player, player.getMainHandItem(), ch.profile.cooldownTicks);
                 }
-                player.displayClientMessage(net.minecraft.network.chat.Component.literal("§c已打断"), true);
+                player.displayClientMessage(net.minecraft.network.chat.Component.empty(), true);
                 finished.add(ch.uuid);
                 continue;
             }
             if (ch.cancelAt == 0 && nowTick - ch.startTick >= ch.profile.channelTicks) {
                 complete(player, held, ch, nowTick);
                 dropIfExhausted(player, ch);
-                player.displayClientMessage(net.minecraft.network.chat.Component.literal("§a治疗完成"), true);
+                player.displayClientMessage(net.minecraft.network.chat.Component.empty(), true);
                 finished.add(ch.uuid);
             }
         }
@@ -364,16 +369,24 @@ public final class SurgeryKit {
 
     /** 自定义音效只存在于资源包，必须直接发声音包，走注册表会拿到空 Holder 并崩服。 */
     private static void playSound(ServerPlayer player, String id) {
-        if (id == null || id.isEmpty() || player.connection == null) {
+        if (id == null || id.isEmpty() || player.level().isClientSide()) {
             return;
         }
         Cs2Grenade.debug("播放医疗音效 {} ({})", id, player.getScoreboardName());
         var loc = net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("cs2", id);
-        var sound = net.minecraft.sounds.SoundEvent.createVariableRangeEvent(loc);
-        player.connection.send(new net.minecraft.network.protocol.game.ClientboundSoundPacket(
-                net.minecraft.core.Holder.direct(sound), net.minecraft.sounds.SoundSource.PLAYERS,
-                player.getX(), player.getY(), player.getZ(), 0.9f, 1.0f,
-                player.level().getRandom().nextLong()));
+        var holder = net.minecraft.core.Holder.direct(net.minecraft.sounds.SoundEvent.createVariableRangeEvent(loc));
+        var level = player.serverLevel();
+        long seed = level.getRandom().nextLong();
+        final double maxDistSq = 16.0 * 16.0;
+        for (ServerPlayer listener : level.players()) {
+            if (listener.connection == null) {
+                continue;
+            }
+            if (listener == player || listener.distanceToSqr(player) <= maxDistSq) {
+                listener.connection.send(new net.minecraft.network.protocol.game.ClientboundSoundEntityPacket(
+                        holder, net.minecraft.sounds.SoundSource.PLAYERS, player, 0.9f, 1.0f, seed));
+            }
+        }
     }
 
     private static String bar(int passed, int total, String color) {

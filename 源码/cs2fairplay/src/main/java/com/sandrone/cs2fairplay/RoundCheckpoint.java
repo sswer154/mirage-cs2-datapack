@@ -27,7 +27,7 @@ final class RoundCheckpoint {
     private static final ScoreHolder BASELINE = ScoreHolder.forNameOnly("#checkpoint");
     private static final List<String> SCORES = List.of(
             "cs2_money", "cs2_primary", "cs2_secondary", "cs2_armor", "cs2_kit", "cs2_wclass",
-            "cs2_kills", "cs2_deaths");
+            "cs2_kills", "cs2_deaths", "cs2_grenade_kills", "cs2_melee_kills", "cs2_headshot_kills");
 
     private RoundCheckpoint() {
     }

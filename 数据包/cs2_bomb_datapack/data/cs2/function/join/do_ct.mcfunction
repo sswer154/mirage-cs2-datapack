@@ -1,7 +1,7 @@
 execute unless function cs2:player/save_inventory run return fail
 function cs2:join/clear_queue
-# 如果身上有炸弹，先按掉落处理
-execute if score @s cs2_carrier matches 1 run function cs2:bomb/carrier_lost
+# 如果身上有炸弹，先转交存活 T 或按掉落处理
+execute if score @s cs2_carrier matches 1 run function cs2:bomb/transfer_on_switch
 clear @s minecraft:nautilus_shell[minecraft:custom_data={cs2_bomb:1b}]
 team join cs2_ct @s
 scoreboard players set @s cs2_team 2
@@ -21,6 +21,9 @@ scoreboard players set @s cs2_util_flash 0
 scoreboard players set @s cs2_util_fire 0
 scoreboard players set @s cs2_wclass 1
 scoreboard players set @s cs2_kills 0
+scoreboard players set @s cs2_grenade_kills 0
+scoreboard players set @s cs2_melee_kills 0
+scoreboard players set @s cs2_headshot_kills 0
 scoreboard players reset @s cs2_deaths
 scoreboard players set @s cs2_prev_deaths 0
 scoreboard players set @s cs2_death_pending 0

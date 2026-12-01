@@ -2,6 +2,7 @@
 scoreboard players set @s cs2_init 1
 scoreboard players set @s cs2_team 0
 scoreboard players set @s cs2_alive 0
+scoreboard players set @s cs2_dead_round 0
 scoreboard players set @s cs2_carrier 0
 scoreboard players set @s cs2_kit 0
 scoreboard players set @s cs2_defuse 0
@@ -20,6 +21,9 @@ scoreboard players set @s cs2_inmatch 0
 scoreboard players set @s cs2_needs_default 1
 scoreboard players set @s cs2_was_alive 0
 scoreboard players set @s cs2_kills 0
+scoreboard players set @s cs2_grenade_kills 0
+scoreboard players set @s cs2_melee_kills 0
+scoreboard players set @s cs2_headshot_kills 0
 scoreboard players set @s cs2_round_kills 0
 scoreboard players set @s cs2_fire_dmg 0
 scoreboard players set @s cs2_grenade_dmg 0

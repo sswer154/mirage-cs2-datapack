@@ -1,5 +1,8 @@
 # 准备阶段重连：已参赛且已有装备的玩家保留背包/效果，只回出生点
-execute if score @s cs2_inmatch matches 1 if score @s cs2_health_round = #epoch cs2_health_round unless score @s cs2_alive matches 1 run return run function cs2:player/make_spec
+execute if score @s cs2_inmatch matches 1 if score @s cs2_dead_round = #epoch cs2_health_round run scoreboard players set @s cs2_alive 0
+execute if score @s cs2_inmatch matches 1 if score @s cs2_health_round = #epoch cs2_health_round unless score @s cs2_alive matches 1 run function cs2:player/make_spec
+execute if score @s cs2_inmatch matches 1 if score @s cs2_health_round = #epoch cs2_health_round unless score @s cs2_alive matches 1 run cs2fairplay watch
+execute if score @s cs2_inmatch matches 1 if score @s cs2_health_round = #epoch cs2_health_round unless score @s cs2_alive matches 1 run return 0
 # 补入队时由 freeze_join 完成传送和准备状态。
 execute unless score @s cs2_inmatch matches 1 run return run function cs2:join/freeze_join
 execute unless score @s cs2_needs_default matches 0 run return run function cs2:join/freeze_join

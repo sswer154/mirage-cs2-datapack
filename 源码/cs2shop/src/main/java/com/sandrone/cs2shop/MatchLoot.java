@@ -20,8 +20,10 @@ final class MatchLoot {
     private static final String HANDOFF_TAG = "cs2_gun_handoff";
     private static final String LOOT_ROUND = "cs2:loot_round";
     private static final String DROPPED_ROUND = "cs2:loot_dropped_round";
+    private static final int MAX_FORMAL_UTILS = 5;
     private static final ScoreHolder ROUND = ScoreHolder.forNameOnly("#epoch");
     private static final ScoreHolder STATE = ScoreHolder.forNameOnly("#state");
+    private static final ScoreHolder SOLO = ScoreHolder.forNameOnly("#solo");
 
     private MatchLoot() {}
 
@@ -98,8 +100,13 @@ final class MatchLoot {
 
     static void onToss(ItemTossEvent event) {
         if (!(event.getPlayer() instanceof ServerPlayer player) || !isRoundParticipant(player)
-                || !player.isAlive() || player.isSpectator() || score(player, STATE, "cs2_state") != 2
-                || GunPurchase.slotOf(event.getEntity().getItem()) == null) {
+                || !player.isAlive() || player.isSpectator() || score(player, STATE, "cs2_state") != 2) {
+            return;
+        }
+        ItemStack stack = event.getEntity().getItem();
+        boolean gun = GunPurchase.slotOf(stack) != null;
+        boolean util = !utilType(stack).isEmpty();
+        if (!gun && !util) {
             return;
         }
         int round = score(player, ROUND, "cs2_health_round");
@@ -107,6 +114,9 @@ final class MatchLoot {
             ItemEntity item = event.getEntity();
             markRoundLoot(item, round);
             item.addTag(HANDOFF_TAG);
+        }
+        if (util) {
+            releaseRoundUtilQuota(player, stack.getCount());
         }
     }
 
@@ -136,6 +146,13 @@ final class MatchLoot {
             }
         }
         ItemStack stack = item.getItem();
+        if (isFormalMatch(player) && !utilType(stack).isEmpty()) {
+            int held = countUtils(player);
+            if (!activePlayer || held >= MAX_FORMAL_UTILS || held + stack.getCount() > MAX_FORMAL_UTILS) {
+                event.setCanPickup(TriState.FALSE);
+                return;
+            }
+        }
         GunPurchase.Slot slot = GunPurchase.slotOf(stack);
         if (!activePlayer || slot == null) {
             return;
@@ -173,6 +190,63 @@ final class MatchLoot {
             if (slot != null && !findGun(carriedBy(player), slot).isEmpty()) {
                 setGunScore(player, slot, true);
             }
+            if (score(player, STATE, "cs2_state") == 2 && !utilType(event.getOriginalStack()).isEmpty()) {
+                int picked = Math.max(0, event.getOriginalStack().getCount() - event.getItemEntity().getItem().getCount());
+                if (picked > 0) {
+                    addScore(player, "cs2_item_count", picked);
+                }
+            }
+        }
+    }
+
+    private static String utilType(ItemStack stack) {
+        if (stack.isEmpty()) {
+            return "";
+        }
+        var data = stack.get(DataComponents.CUSTOM_DATA);
+        return data == null ? "" : data.copyTag().getString("cs2_util");
+    }
+
+    private static int countUtils(ServerPlayer player) {
+        int total = 0;
+        for (ItemStack stack : carriedBy(player)) {
+            if (!utilType(stack).isEmpty()) {
+                total += stack.getCount();
+            }
+        }
+        return total;
+    }
+
+    private static boolean isFormalMatch(ServerPlayer player) {
+        int phase = score(player, STATE, "cs2_state");
+        return phase >= 1 && phase <= 6 && score(player, SOLO, "cs2_counts") == 0;
+    }
+
+    private static void releaseRoundUtilQuota(ServerPlayer player, int count) {
+        if (count <= 0) {
+            return;
+        }
+        int bought = score(player, player, "cs2_item_count");
+        int usedBought = Math.min(bought, count);
+        if (usedBought > 0) {
+            setScore(player, "cs2_item_count", bought - usedBought);
+        }
+        int remaining = count - usedBought;
+        if (remaining > 0) {
+            int carry = score(player, player, "cs2_carry_start");
+            setScore(player, "cs2_carry_start", Math.max(0, carry - remaining));
+        }
+    }
+
+    private static void addScore(ServerPlayer player, String name, int delta) {
+        setScore(player, name, score(player, player, name) + delta);
+    }
+
+    private static void setScore(ServerPlayer player, String name, int value) {
+        var board = player.getScoreboard();
+        var objective = board.getObjective(name);
+        if (objective != null) {
+            board.getOrCreatePlayerScore(player, objective).set(value);
         }
     }
 
