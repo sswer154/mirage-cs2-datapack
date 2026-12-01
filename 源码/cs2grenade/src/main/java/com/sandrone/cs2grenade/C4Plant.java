@@ -24,6 +24,7 @@ public final class C4Plant {
         final ServerPlayer player;
         final Vec3 start;
         final int totalTicks;
+        final int round;
         final BossEvent bar;
         int ticks;
 
@@ -31,6 +32,7 @@ public final class C4Plant {
             this.player = player;
             this.start = player.position();
             this.totalTicks = Math.max(10, totalTicks);
+            this.round = C4Objective.round(player.getScoreboard());
             this.bar = new net.minecraft.server.level.ServerBossEvent(
                     Component.literal("安放 C4"),
                     BossEvent.BossBarColor.RED,
@@ -51,24 +53,13 @@ public final class C4Plant {
         return CHANNELS.containsKey(player.getUUID());
     }
 
-    /** 右键点一次：开始或取消读条。 */
+    /** 右键开始安包读条。 */
     public static void toggle(ServerPlayer player, double seconds) {
         if (CHANNELS.containsKey(player.getUUID())) {
             // 已在读条时再点右键不重播、也不打断，避免每点一次响一声
             return;
         }
-        if (!isCarryingC4(player)) {
-            return;
-        }
-        // 只有正式阶段、T 阵营、存活、且是携带者才能开始
-        if (score(player, "cs2_inmatch") != 1 || score(player, "cs2_team") != 1
-                || score(player, "cs2_alive") != 1 || score(player, "cs2_carrier") != 1) {
-            return;
-        }
-        if (fake("#state", "cs2_state", player) != 3) {
-            return;
-        }
-        if (!nearBombSite(player, BOMB_SITE_RADIUS)) {
+        if (!canPlant(player)) {
             return;
         }
         int ticks = (int) Math.round(Math.max(0.6, seconds) * 20.0);
@@ -96,13 +87,8 @@ public final class C4Plant {
             return;
         }
         // 失效条件：死了、手里没 C4、走开、离开包点
-        boolean invalid = !player.isAlive()
-                || fake("#state", "cs2_state", player) != 3
-                || score(player, "cs2_inmatch") != 1 || score(player, "cs2_alive") != 1
-                || score(player, "cs2_carrier") != 1
-                || !isCarryingC4(player)
-                || player.position().distanceToSqr(ch.start) > 0.8 * 0.8
-                || !nearBombSite(player, BOMB_SITE_RADIUS);
+        boolean invalid = ch.round != C4Objective.round(player.getScoreboard())
+                || player.position().distanceToSqr(ch.start) > 0.8 * 0.8 || !canPlant(player);
         if (invalid) {
             cancel(player, false);
             return;
@@ -137,14 +123,10 @@ public final class C4Plant {
                 net.minecraft.world.scores.ScoreHolder.forNameOnly(player.getScoreboardName()), obj).get();
     }
 
-    private static int fake(String name, String objective, ServerPlayer player) {
-        var sb = player.getServer().getScoreboard();
-        var obj = sb.getObjective(objective);
-        if (obj == null) {
-            return 0;
-        }
-        return sb.getOrCreatePlayerScore(
-                net.minecraft.world.scores.ScoreHolder.forNameOnly(name), obj).get();
+    private static boolean canPlant(ServerPlayer player) {
+        return player.isAlive() && !player.isSpectator() && isCarryingC4(player)
+                && C4Objective.isActiveCarrier(player) && score(player, "cs2_team") == 1
+                && score(player, "cs2_alive") == 1 && nearBombSite(player, BOMB_SITE_RADIUS);
     }
 
     private static boolean nearBombSite(ServerPlayer player, double range) {

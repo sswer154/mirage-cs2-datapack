@@ -1,6 +1,9 @@
-scoreboard players set #state cs2_state 4
+execute if score #state cs2_state matches 3 run scoreboard players set #state cs2_state 4
 scoreboard players set #bomb cs2_bomb_state 3
 scoreboard players set @s cs2_planter 1
+# 结算后的安包直接发给本人，本回合的经济结算已经结束。
+execute if score #state cs2_state matches 5 run scoreboard players add @s cs2_money 300
+execute if score #state cs2_state matches 5 run function cs2:econ/planter
 scoreboard players operation #bomb_timer cs2_bomb_timer = bomb cs2_cfg
 scoreboard players operation #bomb_timer cs2_bomb_timer *= #20 cs2_const
 # 记录安放时的人数劣势：安放方参赛人数比对方少 1 人及以上
@@ -36,9 +39,9 @@ execute store result bossbar cs2:bomb max run scoreboard players get #bomb_timer
 execute store result bossbar cs2:bomb value run scoreboard players get #bomb_timer cs2_bomb_timer
 
 function cs2:util/feed_target
-title @a[tag=cs2_feed_target,scores={cs2_hud=1}] times 10 40 10
-title @a[tag=cs2_feed_target,scores={cs2_hud=1}] subtitle {"text":""}
-title @a[tag=cs2_feed_target,scores={cs2_hud=1}] title {"text":"炸弹已安放","color":"red","bold":true}
+execute if score #state cs2_state matches 4 run title @a[tag=cs2_feed_target,scores={cs2_hud=1}] times 10 40 10
+execute if score #state cs2_state matches 4 run title @a[tag=cs2_feed_target,scores={cs2_hud=1}] subtitle {"text":""}
+execute if score #state cs2_state matches 4 run title @a[tag=cs2_feed_target,scores={cs2_hud=1}] title {"text":"炸弹已安放","color":"red","bold":true}
 tellraw @a[tag=cs2_feed_target] [{"text":"炸弹已安放","color":"red"},{"text":"，","color":"gray"},{"score":{"name":"bomb","objective":"cs2_cfg"},"color":"yellow"},{"text":" 秒后爆炸。","color":"gray"}]
 playsound minecraft:block.respawn_anchor.set_spawn master @a
 # 安包提示音：只给参赛者与解说

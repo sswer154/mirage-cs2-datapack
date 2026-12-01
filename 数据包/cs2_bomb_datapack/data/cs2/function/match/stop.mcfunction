@@ -5,14 +5,13 @@ gamerule keepInventory true
 function cs2:practice/cleanup
 cs2audit_lifecycle finish
 cs2history abort
+execute if score #boom_armed cs2_counts matches 1.. run stopsound @a player cs2:c4.explosion
 function cs2:match/reset
-kill @e[tag=cs2_bomb]
-kill @e[type=item_display,tag=cs2_c4_display]
-kill @e[type=armor_stand,tag=cs2_c4_hit]
+function cs2:bomb/clear
+scoreboard players set #c4_sfx cs2_sfx 0
 kill @e[type=item,tag=cs2_util_projectile]
 kill @e[type=marker,tag=cs2_smoke]
 kill @e[type=marker,tag=cs2_fire]
-execute as @e[type=item] if data entity @s Item.components."minecraft:custom_data".cs2_bomb run kill @s
 function cs2:pvp/on
 
 # 先向参赛者播报，再把他们转回大厅；无关人员保持原状态

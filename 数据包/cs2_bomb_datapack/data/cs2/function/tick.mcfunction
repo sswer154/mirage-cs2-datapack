@@ -58,7 +58,7 @@ execute if score #state cs2_state matches 2 if score #solo cs2_counts matches 1.
 execute if score #state cs2_state matches 1 run function cs2:round/warmup_tick
 execute if score #state cs2_state matches 2 run function cs2:round/freeze_tick
 execute if score #state cs2_state matches 3 run function cs2:round/live_tick
-execute if score #state cs2_state matches 4 run function cs2:bomb/tick
+execute if score #state cs2_state matches 4..6 if score #bomb cs2_bomb_state matches 3 run function cs2:bomb/tick
 execute if score #state cs2_state matches 5 run function cs2:round/end_tick
 execute if score #state cs2_state matches 6 run function cs2:round/break_tick
 
