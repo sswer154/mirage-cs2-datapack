@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.nbt.CompoundTag;
@@ -36,12 +37,16 @@ final class SpectatorGunRenderer {
     private static Object posedDisplay;
     private static final Map<String, Clip> clips = new HashMap<>();
     private static AbstractClientPlayer actor;
+    private static int actorSlot = -1;
+    private static long idleStart = System.nanoTime();
     private static Shot shot;
+    private static MeleeSwing meleeSwing;
     private static float previousAim;
     private static float currentAim;
     private static int aimTick;
     private static Clip action;
     private static long actionStart;
+    private static long lastDrawRemaining;
 
     private SpectatorGunRenderer() {}
 
@@ -58,7 +63,7 @@ final class SpectatorGunRenderer {
                     var target = SpectatorHands.target(Minecraft.getInstance());
                     if (target != null && shooter.invoke(notice) == target && loadAdapter()) {
                         var stack = (ItemStack) gun.invoke(notice);
-                        shot = new Shot(target, adapter.gunId.invoke(stack.getItem(), stack), System.nanoTime());
+                        recordShot(target, stack);
                     }
                 } catch (ReflectiveOperationException exception) {
                     com.mojang.logging.LogUtils.getLogger().warn("Could not read observed TaCZ shot", exception);
@@ -67,6 +72,77 @@ final class SpectatorGunRenderer {
         } catch (ReflectiveOperationException | LinkageError exception) {
             com.mojang.logging.LogUtils.getLogger().warn("TaCZ spectator shooting event is unavailable", exception);
         }
+    }
+
+    static boolean isGun(ItemStack stack) {
+        return !stack.isEmpty() && loadAdapter() && adapter.gun.isInstance(stack.getItem());
+    }
+
+    static float localAimProgress(LocalPlayer player, float partialTick) {
+        if (player == null || !isGun(player.getMainHandItem()) || adapter.clientAim == null) return 0f;
+        try {
+            Object op = adapter.clientOperator.invoke(null, player);
+            if (op == null) return 0f;
+            return Mth.clamp((float) adapter.clientAim.invoke(op, partialTick), 0f, 1f);
+        } catch (ReflectiveOperationException | LinkageError exception) {
+            return 0f;
+        }
+    }
+
+    static void onObservedAction(AbstractClientPlayer target, byte kind) {
+        if (target == null || !loadAdapter()) return;
+        ItemStack stack = target.getMainHandItem();
+        if (!adapter.gun.isInstance(stack.getItem())) return;
+        try {
+            switch (kind) {
+                case SpectatorFov.ACTION_FIRE -> recordShot(target, stack);
+                case SpectatorFov.ACTION_MELEE -> meleeSwing = new MeleeSwing(target, System.nanoTime());
+                case SpectatorFov.ACTION_RELOAD, SpectatorFov.ACTION_DRAW -> {
+                    // Force fresh start timing when a new reload or draw begins on the server.
+                    action = null;
+                    lastDrawRemaining = 0;
+                }
+                default -> {}
+            }
+        } catch (ReflectiveOperationException | LinkageError ignored) {
+        }
+    }
+
+    private static void recordShot(AbstractClientPlayer target, ItemStack stack) throws ReflectiveOperationException {
+        if (!adapter.gun.isInstance(stack.getItem())) return;
+        shot = new Shot(target, adapter.gunId.invoke(stack.getItem(), stack), System.nanoTime());
+    }
+
+    static boolean shouldShowCrosshair(AbstractClientPlayer target) {
+        if (target == null || !loadAdapter()) return false;
+        ItemStack stack = target.getMainHandItem();
+        if (!adapter.gun.isInstance(stack.getItem())) return false;
+        try {
+            Object reload = adapter.state.reload.invoke(target);
+            Enum<?> mode = (Enum<?>) adapter.state.type.invoke(reload);
+            if (!"NOT_RELOADING".equals(mode.name())) return false;
+            if ((long) adapter.state.draw.invoke(target) > 0) return false;
+            float aim = effectiveAim(target, 1.0f);
+            return aim < 0.5f;
+        } catch (ReflectiveOperationException | LinkageError exception) {
+            return false;
+        }
+    }
+
+    static ResourceLocation crosshairTexture() {
+        if (!loadAdapter() || adapter.crosshair == null) return null;
+        try {
+            return adapter.crosshair.texture();
+        } catch (ReflectiveOperationException | LinkageError exception) {
+            return null;
+        }
+    }
+
+    private static float effectiveAim(AbstractClientPlayer target, float partialTick) throws ReflectiveOperationException {
+        if (ProneClient.blocksWatchedHands(target)) return 0f;
+        float synced = FairPlayClient.observedAim(target);
+        if (Float.isFinite(synced)) return Mth.clamp(synced, 0f, 1f);
+        return adapter.state.aim(target);
     }
 
     static boolean render(AbstractClientPlayer target, ItemStack stack, PoseStack pose, int light, float partialTick) {
@@ -97,14 +173,23 @@ final class SpectatorGunRenderer {
         posedDisplay = null;
         clips.clear();
         actor = null;
+        actorSlot = -1;
         shot = null;
+        meleeSwing = null;
         action = null;
+        lastDrawRemaining = 0;
+        previousAim = 0;
+        currentAim = 0;
     }
 
-    static SpectatorHands.ObservedShot shotSound(ItemStack stack, ResourceLocation played) {
+    static SpectatorHands.ObservedShot shotSound(AbstractClientPlayer target, ItemStack stack, ResourceLocation played) {
         if (!loadAdapter() || !adapter.gun.isInstance(stack.getItem())) return null;
         try {
-            return adapter.shotSound(stack, played);
+            var observed = adapter.shotSound(stack, played);
+            if (observed != null && target != null) {
+                recordShot(target, stack);
+            }
+            return observed;
         } catch (ReflectiveOperationException | LinkageError exception) {
             return null;
         }
@@ -112,13 +197,38 @@ final class SpectatorGunRenderer {
 
     private record Shot(AbstractClientPlayer shooter, Object gunId, long start) {}
 
+    private record MeleeSwing(AbstractClientPlayer actor, long start) {}
+
     private record Clip(Object pose, float duration) {}
+
+    private record Crosshair(Field configValue, Method getValue, Method textureLocation) {
+        static Crosshair load() {
+            try {
+                Class<?> renderConfig = Class.forName(TACZ + "config.client.RenderConfig");
+                Field field = renderConfig.getField("CROSSHAIR_TYPE");
+                Object specVal = field.get(null);
+                Method get = specVal.getClass().getMethod("get");
+                Class<?> typeClass = Class.forName(TACZ + "client.renderer.crosshair.CrosshairType");
+                Method tex = typeClass.getMethod("getTextureLocation", typeClass);
+                return new Crosshair(field, get, tex);
+            } catch (ReflectiveOperationException | LinkageError exception) {
+                return null;
+            }
+        }
+
+        ResourceLocation texture() throws ReflectiveOperationException {
+            Object spec = configValue.get(null);
+            Object type = getValue.invoke(spec);
+            return type == null ? null : (ResourceLocation) textureLocation.invoke(null, type);
+        }
+    }
 
     private record Adapter(Class<?> gun, Method gunId, Method display, Method model, Method texture,
                            Method transparent, Method idlePath, Method ironPath, Method inverse,
-                           Method matrixLerp, Method getHands, Method setHands,
+                           Method applyConstraint, Method matrixLerp, Method getHands, Method setHands,
                            Method draw, Method restorePose, Animation animation, GunState state, Optics optics,
-                           Method sound, String fire3p, String fire1p, String silence3p, String silence1p) {
+                           Method sound, String fire3p, String fire1p, String silence3p, String silence1p,
+                           Method clientOperator, Method clientAim, Crosshair crosshair) {
         static Adapter load() {
             if (!ModList.get().isLoaded("tacz")) return null;
             try {
@@ -128,6 +238,20 @@ final class SpectatorGunRenderer {
                 Class<?> renderer = Class.forName(TACZ + "client.event.FirstPersonRenderGunEvent");
                 Method inverse = renderer.getDeclaredMethod("getPositioningNodeInverse", List.class);
                 if (!inverse.trySetAccessible()) return null;
+                Method applyConstraint = null;
+                try {
+                    applyConstraint = renderer.getMethod("applyAnimationConstraintTransform",
+                            PoseStack.class, gunModel, float.class);
+                } catch (NoSuchMethodException ignored) {
+                }
+                Method clientOperator = null;
+                Method clientAim = null;
+                try {
+                    Class<?> clientOp = Class.forName(TACZ + "api.client.gameplay.IClientPlayerGunOperator");
+                    clientOperator = clientOp.getMethod("fromLocalPlayer", LocalPlayer.class);
+                    clientAim = clientOp.getMethod("getClientAimingProgress", float.class);
+                } catch (ReflectiveOperationException ignored) {
+                }
                 Class<?> sounds = Class.forName(TACZ + "sound.SoundManager");
                 return new Adapter(
                         gunItem, gunItem.getMethod("getGunId", ItemStack.class),
@@ -135,7 +259,7 @@ final class SpectatorGunRenderer {
                         data.getMethod("getGunModel"), data.getMethod("getModelTexture"),
                         data.getMethod("enablesTransparency"),
                         gunModel.getMethod("getIdleSightPath"), gunModel.getMethod("getIronSightPath"),
-                        inverse,
+                        inverse, applyConstraint,
                         Class.forName(TACZ + "util.math.MathUtil").getMethod("applyMatrixLerp",
                                 Matrix4f.class, Matrix4f.class, Matrix4f.class, float.class),
                         gunModel.getMethod("getRenderHand"), gunModel.getMethod("setRenderHand", boolean.class),
@@ -144,7 +268,8 @@ final class SpectatorGunRenderer {
                         gunModel.getMethod("cleanAnimationTransform"), Animation.load(data), GunState.load(),
                         Optics.load(gunItem, gunModel), data.getMethod("getSounds", String.class),
                         (String) sounds.getField("SHOOT_3P_SOUND").get(null), (String) sounds.getField("SHOOT_SOUND").get(null),
-                        (String) sounds.getField("SILENCE_3P_SOUND").get(null), (String) sounds.getField("SILENCE_SOUND").get(null));
+                        (String) sounds.getField("SILENCE_3P_SOUND").get(null), (String) sounds.getField("SILENCE_SOUND").get(null),
+                        clientOperator, clientAim, Crosshair.load());
             } catch (ReflectiveOperationException | LinkageError exception) {
                 com.mojang.logging.LogUtils.getLogger().warn("TaCZ spectator view model is unavailable", exception);
                 return null;
@@ -176,16 +301,24 @@ final class SpectatorGunRenderer {
             if (shot != null && (shot.shooter != target || !Objects.equals(shot.gunId, gunId.invoke(stack.getItem(), stack)))) {
                 shot = null;
             }
+            if (meleeSwing != null && meleeSwing.actor != target) {
+                meleeSwing = null;
+            }
             boolean aimingBlocked = ProneClient.blocksWatchedHands(target);
-            float aim = aimingBlocked ? 0 : state.aim(target);
-            boolean switchedGun = posedDisplay != data || actor != target;
+            float syncedAim = FairPlayClient.observedAim(target);
+            boolean hasSyncedAim = !aimingBlocked && Float.isFinite(syncedAim);
+            float aim = aimingBlocked ? 0f : (hasSyncedAim ? syncedAim : state.aim(target));
+            boolean switchedGun = posedDisplay != data || actor != target || actorSlot != target.getInventory().selected;
             if (switchedGun) {
                 clips.clear();
                 posedDisplay = data;
+                actorSlot = target.getInventory().selected;
+                idleStart = System.nanoTime();
+                action = null;
+                lastDrawRemaining = 0;
             }
             if (actor != target || switchedGun || target.tickCount > aimTick + 1) {
                 previousAim = aim;
-                if (actor != target || switchedGun) action = null;
             } else if (target.tickCount != aimTick) {
                 previousAim = currentAim;
             }
@@ -197,17 +330,23 @@ final class SpectatorGunRenderer {
             var skin = (ResourceLocation) texture.invoke(data);
             var type = (boolean) transparent.invoke(data) ? RenderType.entityTranslucent(skin) : RenderType.entityCutout(skin);
             boolean handsVisible = (boolean) getHands.invoke(viewModel);
-            float interpolatedAim = aimingBlocked ? 0 : Mth.lerp(partialTick, previousAim, currentAim);
+            float interpolatedAim = aimingBlocked ? 0f : (hasSyncedAim ? syncedAim : Mth.lerp(partialTick, previousAim, currentAim));
+            float smoothAim = (float) Mth.smoothstep(Mth.clamp(interpolatedAim, 0f, 1f));
             pose.pushPose();
             try {
                 restorePose.invoke(viewModel);
                 if (idle != null) {
-                    animation.sample(idle, 0);
+                    float idleTime = idle.duration > 0.01f
+                            ? (float) (((System.nanoTime() - idleStart) / 1_000_000_000.0) % idle.duration) : 0f;
+                    animation.sample(idle, idleTime);
                     animate(target, stack, data);
                 }
                 pose.translate(0, 1.5, 0);
                 pose.mulPose(Axis.ZP.rotationDegrees(180));
-                position(pose, viewModel, stack, (float) Mth.smoothstep(interpolatedAim));
+                position(pose, viewModel, stack, smoothAim);
+                if (applyConstraint != null) {
+                    applyConstraint.invoke(null, pose, viewModel, smoothAim);
+                }
                 setHands.invoke(viewModel, idle != null);
                 SpectatorHands.setScopeAim(interpolatedAim);
                 draw.invoke(viewModel, pose, stack, ItemDisplayContext.FIRST_PERSON_RIGHT_HAND,
@@ -243,28 +382,57 @@ final class SpectatorGunRenderer {
             return clips.get(name);
         }
 
+        private Clip firstClip(Object data, String... names) throws ReflectiveOperationException {
+            for (String name : names) {
+                Clip found = clip(data, name);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
         private void animate(AbstractClientPlayer target, ItemStack stack, Object data)
                 throws ReflectiveOperationException {
             Object reload = state.reload.invoke(target);
             Enum<?> mode = (Enum<?>) state.type.invoke(reload);
             if (!mode.name().equals("NOT_RELOADING")) {
-                String name = mode.name().startsWith("EMPTY_") ? "reload_empty" : "reload_tactical";
-                Clip reloadClip = optics.extendedMagazine(stack) ? clip(data, name + "_xmag") : null;
-                sampleAction(reloadClip != null ? reloadClip : clip(data, name), (long) state.remaining.invoke(reload));
+                boolean empty = mode.name().startsWith("EMPTY_");
+                String primary = empty ? "reload_empty" : "reload_tactical";
+                Clip reloadClip = optics.extendedMagazine(stack)
+                        ? firstClip(data, primary + "_xmag", primary, "reload")
+                        : firstClip(data, primary, "reload");
+                sampleAction(reloadClip, (long) state.remaining.invoke(reload));
                 return;
             }
             long drawing = (long) state.draw.invoke(target);
             if (drawing > 0) {
-                sampleAction(clip(data, "draw"), drawing);
+                if (drawing > lastDrawRemaining + 100) action = null;
+                lastDrawRemaining = drawing;
+                sampleAction(firstClip(data, "draw", "put_away"), drawing);
                 return;
             }
+            lastDrawRemaining = 0;
             if ((boolean) state.bolt.invoke(target)) {
                 sampleAction(clip(data, "bolt"), -1);
                 return;
             }
+            long meleeCd = state.melee != null ? (long) state.melee.invoke(target) : 0L;
+            if (meleeCd > 0 || meleeSwing != null) {
+                Clip meleeClip = firstClip(data, "melee_bayonet_1", "melee_stock", "melee_push", "melee");
+                if (meleeSwing != null && meleeClip != null) {
+                    float elapsed = (System.nanoTime() - meleeSwing.start) / 1_000_000_000.0f;
+                    if (elapsed <= meleeClip.duration) {
+                        animation.sample(meleeClip, elapsed);
+                        return;
+                    }
+                    meleeSwing = null;
+                } else if (meleeCd > 0 && meleeClip != null) {
+                    sampleAction(meleeClip, meleeCd);
+                    return;
+                }
+            }
             action = null;
             if (shot != null) {
-                Clip shooting = clip(data, "shoot");
+                Clip shooting = firstClip(data, "shoot", "shoot_2", "shoot_3");
                 float elapsed = (System.nanoTime() - shot.start) / 1_000_000_000.0f;
                 if (shooting != null && elapsed <= shooting.duration) animation.sample(shooting, elapsed);
                 else shot = null;
@@ -333,13 +501,18 @@ final class SpectatorGunRenderer {
         }
     }
 
-    private record GunState(Method aiming, Method reload, Method type, Method remaining, Method draw, Method bolt) {
+    private record GunState(Method aiming, Method reload, Method type, Method remaining, Method draw, Method bolt, Method melee) {
         static GunState load() throws ReflectiveOperationException {
             Class<?> operator = Class.forName(TACZ + "api.entity.IGunOperator");
             Class<?> reload = Class.forName(TACZ + "api.entity.ReloadState");
+            Method melee = null;
+            try {
+                melee = operator.getMethod("getSynMeleeCoolDown");
+            } catch (NoSuchMethodException ignored) {
+            }
             return new GunState(operator.getMethod("getSynAimingProgress"), operator.getMethod("getSynReloadState"),
                     reload.getMethod("getStateType"), reload.getMethod("getCountDown"),
-                    operator.getMethod("getSynDrawCoolDown"), operator.getMethod("getSynIsBolting"));
+                    operator.getMethod("getSynDrawCoolDown"), operator.getMethod("getSynIsBolting"), melee);
         }
 
         float aim(LivingEntity entity) throws ReflectiveOperationException {

@@ -31,6 +31,13 @@ abstract class SpectatorCameraPositionMixin {
             return;
         }
         var target = SpectatorCamera.target(camera);
-        if (target != null) setPosition(SpectatorCamera.eyePosition(target, camera.getPosition()));
+        if (target != null) {
+            setPosition(SpectatorCamera.eyePosition(target, camera.getPosition()));
+            float yaw = FairPlayClient.observedYaw(target);
+            float pitch = FairPlayClient.observedPitch(target);
+            if (Float.isFinite(yaw) && Float.isFinite(pitch)) {
+                setRotation(yaw, pitch);
+            }
+        }
     }
 }
