@@ -34,6 +34,22 @@ final class HistoryPage {
     private static final Map<ServerGamePacketListenerImpl, Integer> RECENT_PAGE = new WeakHashMap<>();
     private static final Map<ServerGamePacketListenerImpl, Integer> WEAPON_PAGE = new WeakHashMap<>();
     private static final Map<ServerGamePacketListenerImpl, Integer> WEAPON_MATCH = new WeakHashMap<>();
+    private static final Map<ServerGamePacketListenerImpl, Target> TARGETS = new WeakHashMap<>();
+
+    record Target(java.util.UUID uuid, String name) {}
+
+    static Target target(ServerPlayer player) {
+        return TARGETS.getOrDefault(player.connection,
+                new Target(player.getUUID(), player.getGameProfile().getName()));
+    }
+
+    static void setTarget(ServerPlayer player, java.util.UUID uuid, String name) {
+        TARGETS.put(player.connection, new Target(uuid, name));
+    }
+
+    static void resetTarget(ServerPlayer player) {
+        TARGETS.remove(player.connection);
+    }
     private static Map<String, ItemStack> WEAPON_LOOKUP;
 
     private HistoryPage() {}
@@ -63,6 +79,22 @@ final class HistoryPage {
         };
     }
 
+        private static ItemStack headStack(ServerPlayer viewer, Target target) {
+        var online = viewer.getServer().getPlayerList().getPlayer(target.uuid());
+        var profile = online != null ? online.getGameProfile()
+                : viewer.getServer().getProfileCache().get(target.name()).orElse(null);
+        var stack = new ItemStack(Items.PLAYER_HEAD);
+        if (profile != null && !profile.getProperties().get("textures").isEmpty()) {
+            stack.set(DataComponents.PROFILE, new ResolvableProfile(profile));
+        } else {
+            stack = new ItemStack(Items.SKELETON_SKULL);
+        }
+        stack.set(DataComponents.CUSTOM_NAME, Component.literal(target.name()).withStyle(ChatFormatting.WHITE));
+        stack.set(DataComponents.LORE, new ItemLore(List.of(
+                Component.literal("当前查看的战绩").withStyle(ChatFormatting.GRAY))));
+        return stack;
+    }
+
     private static ShopDefinition overview(ServerPlayer viewer, Map<Mode, Totals> byMode, Mode mode) {
         var stats = totals(byMode, mode);
         String ratio = ratio(stats);
@@ -70,6 +102,8 @@ final class HistoryPage {
         String winRate = rounds == 0 ? "0%" : String.format(Locale.ROOT, "%.0f%%", stats.roundWins() * 100.0 / rounds);
         var entries = new ArrayList<ShopDefinition.ShopEntry>();
         entries.add(selector(0, "all", "全部", mode == null, new ItemStack(Items.COMPASS), 1));
+        var target = target(viewer);
+        entries.add(new ShopDefinition.ShopEntry(27, headStack(viewer, target), List.of(), List.of(), 0, ""));
         int button = 2;
         for (var option : Mode.values()) entries.add(selector(button++, option.id, option.label, option == mode, icon(option, viewer), 1));
         entries.add(nav(10, Items.BOOK, "参赛场次", "已结算 " + stats.matches() + " 场，点击查看最近比赛", "cs2history page 4"));
@@ -142,21 +176,12 @@ final class HistoryPage {
     }
 
     private static ItemStack icon(Mode option, ServerPlayer viewer) {
-        var stack = switch (option) {
+        return switch (option) {
             case BOMB -> new ItemStack(Items.TNT);
             case TEAM_DEATHMATCH -> new ItemStack(Items.PLAYER_HEAD);
-            case DEATHMATCH -> new ItemStack(Items.PLAYER_HEAD);
+            case DEATHMATCH -> new ItemStack(Items.SKELETON_SKULL);
             case CHALLENGE -> new ItemStack(Items.ZOMBIE_HEAD);
         };
-        if (option == Mode.DEATHMATCH) {
-            var profile = viewer.getGameProfile();
-            if (profile != null && !profile.getProperties().get("textures").isEmpty()) {
-                stack.set(DataComponents.PROFILE, new ResolvableProfile(profile));
-            } else {
-                stack = new ItemStack(Items.SKELETON_SKULL);
-            }
-        }
-        return stack;
     }
 
     static int openMatch(ServerPlayer player, int index) {
@@ -175,7 +200,7 @@ final class HistoryPage {
         entries.add(selector(2, "all", "全部", mode == null, new ItemStack(Items.COMPASS), 4));
         int button = 3;
         for (var option : Mode.values()) entries.add(selector(button++, option.id, option.label, option == mode, icon(option, viewer), 4));
-        var all = MatchHistory.recentMatches(viewer.getServer(), viewer.getUUID());
+        var all = MatchHistory.recentMatches(viewer.getServer(), target(viewer).uuid());
         var filtered = new ArrayList<MatchHistory.Recent>();
         for (var recent : all) if (mode == null || recent.mode() == mode) filtered.add(recent);
         int page = RECENT_PAGE.getOrDefault(viewer.connection, 0);
@@ -200,7 +225,7 @@ final class HistoryPage {
         var entries = new ArrayList<ShopDefinition.ShopEntry>();
         entries.add(nav(0, Items.BARRIER, "返回", "回到最近比赛", "cs2history page 4"));
         int index = SELECTED.getOrDefault(viewer.connection, 0);
-        var list = MatchHistory.recentMatches(viewer.getServer(), viewer.getUUID());
+        var list = MatchHistory.recentMatches(viewer.getServer(), target(viewer).uuid());
         if (index >= list.size()) {
             entries.add(card(11, Items.PAPER, "记录不存在", "返回上一页重新选择"));
             return new ShopDefinition(RECENT_DETAIL_ID, "个人战绩 · 比赛结算", 4, -1, entries);
@@ -276,7 +301,7 @@ final class HistoryPage {
         Totals stats;
         boolean fromMatch = false;
         if (matchIndex >= 0) {
-            var list = MatchHistory.recentMatches(viewer.getServer(), viewer.getUUID());
+            var list = MatchHistory.recentMatches(viewer.getServer(), target(viewer).uuid());
             stats = matchIndex < list.size() ? list.get(matchIndex).totals() : Totals.EMPTY;
             fromMatch = true;
         } else {

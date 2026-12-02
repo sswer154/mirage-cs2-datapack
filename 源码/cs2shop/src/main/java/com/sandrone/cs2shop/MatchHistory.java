@@ -2,6 +2,7 @@ package com.sandrone.cs2shop;
 
 import com.mojang.brigadier.arguments.BoolArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
@@ -65,10 +66,15 @@ final class MatchHistory extends SavedData {
         event.getDispatcher().register(Commands.literal("cs2history")
                 .executes(ctx -> {
                     var player = ctx.getSource().getPlayerOrException();
+                    HistoryPage.resetTarget(player);
                     return show(player, HistoryPage.current(player));
                 })
                 .then(query)
                 .then(record)
+                .then(Commands.literal("player").requires(source -> source.hasPermission(2))
+                        .then(Commands.argument("name", StringArgumentType.word())
+                                .executes(ctx -> openPlayer(ctx.getSource().getPlayerOrException(),
+                                        StringArgumentType.getString(ctx, "name")))))
                 .then(Commands.literal("matchweapons")
                         .then(Commands.argument("index", IntegerArgumentType.integer(0, RECENT_LIMIT - 1))
                                 .executes(ctx -> HistoryPage.openMatchWeapons(ctx.getSource().getPlayerOrException(),
@@ -109,18 +115,37 @@ final class MatchHistory extends SavedData {
     }
 
     private static int show(ServerPlayer player, Mode mode) {
-        return HistoryPage.open(player, get(player.server).totals.getOrDefault(player.getUUID(), new EnumMap<>(Mode.class)),
-                mode, 1);
+        return HistoryPage.open(player, totalsOf(player, HistoryPage.target(player).uuid()), mode, 1);
     }
 
     private static int showPage(ServerPlayer player, int page) {
-        return HistoryPage.open(player, get(player.server).totals.getOrDefault(player.getUUID(), new EnumMap<>(Mode.class)),
+        return HistoryPage.open(player, totalsOf(player, HistoryPage.target(player).uuid()),
                 HistoryPage.current(player), page);
     }
 
     private static int showAt(ServerPlayer player, Mode mode, int page) {
-        return HistoryPage.open(player, get(player.server).totals.getOrDefault(player.getUUID(), new EnumMap<>(Mode.class)),
-                mode, page);
+        return HistoryPage.open(player, totalsOf(player, HistoryPage.target(player).uuid()), mode, page);
+    }
+
+    static Map<Mode, Totals> totalsOf(ServerPlayer viewer, UUID target) {
+        return get(viewer.server).totals.getOrDefault(target, new EnumMap<>(Mode.class));
+    }
+
+    private static int openPlayer(ServerPlayer player, String name) {
+        var server = player.getServer();
+        var online = server.getPlayerList().getPlayerByName(name);
+        if (online != null) {
+            HistoryPage.setTarget(player, online.getUUID(), online.getGameProfile().getName());
+            return show(player, HistoryPage.current(player));
+        }
+        var cached = server.getProfileCache().get(name);
+        if (cached.isPresent()) {
+            HistoryPage.setTarget(player, cached.get().getId(), cached.get().getName());
+            return show(player, HistoryPage.current(player));
+        }
+        player.sendSystemMessage(net.minecraft.network.chat.Component.literal("找不到玩家 " + name + " 的战绩。")
+                .withStyle(net.minecraft.ChatFormatting.RED));
+        return 0;
     }
 
     private void record(UUID player, Mode mode, Totals result) {
