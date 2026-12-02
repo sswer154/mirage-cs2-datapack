@@ -7,7 +7,7 @@ bossbar set cs2:round visible false
 execute unless score #bomb cs2_bomb_state matches 3 run bossbar set cs2:bomb visible false
 function cs2:join/swap
 function cs2:round/swap_state
-execute if entity @e[type=marker,tag=cs2_lobby] run tp @a[scores={cs2_team=1..2}] @e[type=marker,tag=cs2_lobby,limit=1]
+execute as @a[scores={cs2_team=1..2}] run cs2fairplay lobby
 
 title @a[scores={cs2_team=1..2}] times 10 60 10
 title @a[scores={cs2_team=1..2,cs2_hud=1}] title {"text":"加时换边","color":"aqua","bold":true}

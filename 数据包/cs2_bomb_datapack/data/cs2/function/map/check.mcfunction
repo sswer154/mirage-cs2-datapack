@@ -12,6 +12,10 @@ $execute if entity @e[type=marker,tag=cs2_map_$(map)_site_a,limit=1] run tellraw
 $execute unless entity @e[type=marker,tag=cs2_map_$(map)_site_b,limit=1] run tellraw @s {"text":"B 包点：缺失","color":"red"}
 $execute if entity @e[type=marker,tag=cs2_map_$(map)_site_b,limit=1] run tellraw @s {"text":"B 包点：已设置","color":"green"}
 $execute unless entity @e[type=marker,tag=cs2_map_$(map)_lobby,limit=1] run tellraw @s {"text":"大厅：缺失","color":"red"}
+$execute unless entity @e[type=marker,tag=cs2_map_$(map)_lobby_t,limit=1] run tellraw @s {"text":"T 大厅：使用公共大厅","color":"yellow"}
+$execute unless entity @e[type=marker,tag=cs2_map_$(map)_lobby_ct,limit=1] run tellraw @s {"text":"CT 大厅：使用公共大厅","color":"yellow"}
 $execute if entity @e[type=marker,tag=cs2_map_$(map)_lobby,limit=1] run tellraw @s {"text":"大厅：已设置","color":"green"}
+$execute if entity @e[type=marker,tag=cs2_map_$(map)_lobby_t,limit=1] run tellraw @s {"text":"T 大厅：已设置","color":"green"}
+$execute if entity @e[type=marker,tag=cs2_map_$(map)_lobby_ct,limit=1] run tellraw @s {"text":"CT 大厅：已设置","color":"green"}
 $execute unless entity @e[type=text_display,tag=cs2_map_$(map)_site_a_text,limit=1] run tellraw @s {"text":"A 包点文字：缺失（不影响比赛）","color":"yellow"}
 $execute unless entity @e[type=text_display,tag=cs2_map_$(map)_site_b_text,limit=1] run tellraw @s {"text":"B 包点文字：缺失（不影响比赛）","color":"yellow"}

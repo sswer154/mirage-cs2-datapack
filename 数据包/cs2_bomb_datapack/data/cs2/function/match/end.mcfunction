@@ -35,7 +35,7 @@ function cs2:stats/match_end
 
 # 解说和参赛者回大厅，解说保留原身份与背包
 cs2fairplay return_cast
-execute if entity @e[type=marker,tag=cs2_lobby,limit=1] run tp @a[scores={cs2_inmatch=1}] @e[type=marker,tag=cs2_lobby,limit=1]
+execute as @a[scores={cs2_inmatch=1}] run cs2fairplay lobby
 # 在大厅位置播放结算音乐，再清除参赛身份。
 function cs2:music/play
 execute as @a[scores={cs2_inmatch=1}] run function cs2:join/to_lobby

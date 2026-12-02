@@ -123,7 +123,11 @@ require-resource-pack=false
 | CT 出生点 | `/function cs2:setup/spawn_ct` |
 | A 包点 | `/function cs2:setup/site_a` |
 | B 包点 | `/function cs2:setup/site_b` |
-| 大厅/集合点（热身用） | `/function cs2:setup/lobby` |
+| 公共大厅（必需） | `/function cs2:setup/lobby` |
+| T 大厅（可选） | `/function cs2:setup/lobby_t` |
+| CT 大厅（可选） | `/function cs2:setup/lobby_ct` |
+
+选队后按当前阵营进入大厅，换边后进入新阵营大厅。未分队者、排队等候者及解说使用公共大厅。某一方未设专用点时，该方也使用公共大厅。
 
 说明：
 
@@ -131,7 +135,7 @@ require-resource-pack=false
 - 包点判定半径为 **7 格**（固定值，见“已知限制”）。
 - 包点会额外生成一个悬浮的 `A 包点` / `B 包点` 文字。
 - 设置点时会自动 `forceload` 该区块，并把坐标写入 `cs2:map` 存储，避免远距离配置点所在区块卸载后，`match/start` 或 `map/switch` 找不到 marker。
-- 开赛时还会对五个关键点再次 `forceload`，确保比赛结束、换边时大厅/出生点 marker 仍在加载区块内；如果仍找不到大厅点，重新执行一次 `cs2:setup/lobby`。
+- 开赛时还会对已配置的关键点再次 `forceload`，确保比赛结束、换边时大厅/出生点 marker 仍在加载区块内；如果仍找不到大厅点，重新执行一次 `cs2:setup/lobby`。
 - 切换到命名地图后，可在出生点执行 `/cs2spawn add_t` 或 `/cs2spawn add_ct` 添加额外出生点。站在额外出生点两格内可执行 `/cs2spawn remove_t` 或 `/cs2spawn remove_ct` 移除。每回合优先随机分配未占用位置，名额不足时才复用。
 - 管理员可用 `/cs2spawn list` 查看当前地图两队的主出生点和额外出生点。加上 `t` 或 `ct` 只显示对应阵营。列表会显示各点的维度和方块坐标。
 - 如果升级前已经设置过出生点/包点，请先执行一次 `map/adopt` 把旧配置收编成命名地图（会补存坐标并 forceload）；或者站到对应位置重新执行一次设置命令。
@@ -158,9 +162,11 @@ require-resource-pack=false
 /function cs2:setup/map/site_a {map:"dust"}
 /function cs2:setup/map/site_b {map:"dust"}
 /function cs2:setup/map/lobby {map:"dust"}
+/function cs2:setup/map/lobby_t {map:"dust"}
+/function cs2:setup/map/lobby_ct {map:"dust"}
 ```
 
-五个点可以来自不同次执行，最后用 `map/check` 确认：
+五个必需点和两个可选阵营大厅可以分次设置，最后用 `map/check` 确认：
 
 ```mcfunction
 /function cs2:map/check {map:"dust"}
@@ -173,7 +179,7 @@ require-resource-pack=false
 /function cs2:map/status
 ```
 
-切换会把该地图的五个点启用为当前配置，并隐藏其他地图的 A/B 文字；当前地图名保存在 `cs2:map` 的 `active` 字段。
+切换会把该地图已配置的点启用为当前配置，并隐藏其他地图的 A/B 文字；当前地图名保存在 `cs2:map` 的 `active` 字段。
 
 **把旧配置收编成地图**：如果你已经用原来的 `cs2:setup/spawn_t` 等命令建好一套点，先执行：
 
@@ -181,7 +187,7 @@ require-resource-pack=false
 /function cs2:map/adopt {map:"旧地图名"}
 ```
 
-它会把当前启用的五个点标记成该地图名，同时把五个点的坐标写入 `cs2:map` 存储并补 `forceload`；之后即使区块卸载，`map/switch` 也能先按存储坐标加载，再切换。
+它会把当前启用的点标记成该地图名，同时把各点的坐标写入 `cs2:map` 存储并补 `forceload`；之后即使区块卸载，`map/switch` 也能先按存储坐标加载，再切换。
 
 **命令方块一键切换**：命令方块设为“需要红石”，旁边放按钮，命令写：
 

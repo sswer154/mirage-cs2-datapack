@@ -40,7 +40,7 @@ execute if score @s cs2_inmatch matches 1 run function cs2:util/speed
 function cs2:util/jump_unlock
 function cs2:player/tag
 gamemode adventure @s
-execute if entity @e[type=marker,tag=cs2_lobby] run tp @s @e[type=marker,tag=cs2_lobby,limit=1]
+cs2fairplay lobby
 tellraw @s {"text":"已加入 CT。","color":"blue"}
 
 # 中途加入/重连：重置本回合购买计数，并按当前背包快照计入上限

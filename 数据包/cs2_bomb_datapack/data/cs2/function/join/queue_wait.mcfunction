@@ -9,5 +9,5 @@ function cs2:player/tag
 clear @s
 effect clear @s
 function cs2:player/make_spec
-execute if entity @e[type=marker,tag=cs2_lobby,limit=1] run tp @s @e[type=marker,tag=cs2_lobby,limit=1]
+cs2fairplay lobby
 return 1

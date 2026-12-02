@@ -25,6 +25,8 @@ tag @e[type=marker] remove cs2_spawn_ct
 tag @e[type=marker] remove cs2_site_a
 tag @e[type=marker] remove cs2_site_b
 tag @e[type=marker] remove cs2_lobby
+tag @e[type=marker] remove cs2_lobby_t
+tag @e[type=marker] remove cs2_lobby_ct
 tag @e[type=text_display] remove cs2_site_a_text
 tag @e[type=text_display] remove cs2_site_b_text
 # 所有地图的包点文字先隐藏
@@ -36,6 +38,8 @@ $tag @e[type=marker,tag=cs2_map_$(map)_spawn_ct] add cs2_spawn_ct
 $tag @e[type=marker,tag=cs2_map_$(map)_site_a] add cs2_site_a
 $tag @e[type=marker,tag=cs2_map_$(map)_site_b] add cs2_site_b
 $tag @e[type=marker,tag=cs2_map_$(map)_lobby] add cs2_lobby
+$tag @e[type=marker,tag=cs2_map_$(map)_lobby_t] add cs2_lobby_t
+$tag @e[type=marker,tag=cs2_map_$(map)_lobby_ct] add cs2_lobby_ct
 $tag @e[type=text_display,tag=cs2_map_$(map)_site_a_text] add cs2_site_a_text
 $tag @e[type=text_display,tag=cs2_map_$(map)_site_b_text] add cs2_site_b_text
 
@@ -49,6 +53,8 @@ execute at @e[type=marker,tag=cs2_spawn_ct,limit=1] run cs2chunks retain ~ ~
 execute at @e[type=marker,tag=cs2_site_a,limit=1] run cs2chunks retain ~ ~
 execute at @e[type=marker,tag=cs2_site_b,limit=1] run cs2chunks retain ~ ~
 execute at @e[type=marker,tag=cs2_lobby,limit=1] run cs2chunks retain ~ ~
+execute at @e[type=marker,tag=cs2_lobby_t,limit=1] run cs2chunks retain ~ ~
+execute at @e[type=marker,tag=cs2_lobby_ct,limit=1] run cs2chunks retain ~ ~
 
 $data modify storage cs2:map active set value "$(map)"
 $tellraw @s {"text":"已切换到地图 $(map)。","color":"green"}
