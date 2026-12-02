@@ -127,8 +127,7 @@ final class HistoryPage {
         for (var option : Mode.values()) entries.add(selector(button++, option.id, option.label, option == mode, icon(option, viewer), 2));
         entries.add(card(9, Items.SNOWBALL, "击杀方式",
                 "投掷物 " + stats.grenadeKills() + "    近战 " + stats.meleeKills(), "TK " + stats.teamKills()));
-        long kills = Math.max(0, stats.kills());
-        String hsRate = kills == 0 ? "0%" : String.format(Locale.ROOT, "%.1f%%", stats.headshotKills() * 100.0 / kills);
+        String hsRate = percent(stats.headshotKills(), Math.max(0, stats.kills()));
         entries.add(card(11, Items.IRON_HELMET, "爆头", "爆头 " + stats.headshotKills() + "    爆头率 " + hsRate));
         entries.add(card(13, Items.TOTEM_OF_UNDYING, "残局",
                 "1v1 进 " + stats.clutch1v1Attempts() + " 胜 " + stats.clutch1v1Wins(),
@@ -240,21 +239,23 @@ final class HistoryPage {
                 .atZone(java.time.ZoneId.systemDefault())
                 .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
         entries.add(card(4, Items.CLOCK, time, recent.mode().label));
-        entries.add(card(10, Items.IRON_SWORD, "击杀与死亡", "击杀 " + t.kills() + "    死亡 " + t.deaths()));
-        entries.add(card(12, Items.IRON_HELMET, "爆头", "爆头 " + t.headshotKills()));
+        entries.add(card(10, Items.IRON_SWORD, "击杀与死亡",
+                "击杀 " + t.kills() + "    死亡 " + t.deaths(), "K/D  " + ratio(t)));
+        entries.add(card(12, Items.IRON_HELMET, "爆头",
+                "爆头 " + t.headshotKills() + "    爆头率 " + percent(t.headshotKills(), Math.max(0, t.kills()))));
         entries.add(card(14, Items.ARROW, "首杀与首死", "首杀 " + t.firstKills() + "    首死 " + t.firstDeaths()));
         entries.add(card(16, Items.DIAMOND_SWORD, "多杀",
                 "2K " + t.multi2k() + "    3K " + t.multi3k(), "4K " + t.multi4k() + "    ACE " + t.ace()));
-        entries.add(card(20, Items.TOTEM_OF_UNDYING, "残局",
+        entries.add(card(19, Items.TOTEM_OF_UNDYING, "残局",
                 "1v1 " + t.clutch1v1Wins() + "/" + t.clutch1v1Attempts(),
                 "1v2 " + t.clutch1v2Wins() + "/" + t.clutch1v2Attempts(),
                 "1v3 " + t.clutch1v3Wins() + "/" + t.clutch1v3Attempts(),
                 "1v4+ " + t.clutch1v4PlusWins() + "/" + t.clutch1v4PlusAttempts()));
         String adr = t.roundsPlayed() == 0 ? "0.0" : String.format(Locale.ROOT, "%.1f", t.totalDamage() / t.roundsPlayed());
-        entries.add(card(22, Items.BLAZE_POWDER, "伤害", "ADR " + adr, "总伤害 " + Math.round(t.totalDamage())));
-        entries.add(card(24, Items.SNOWBALL, "击杀方式",
+        entries.add(card(21, Items.BLAZE_POWDER, "伤害", "ADR " + adr, "总伤害 " + Math.round(t.totalDamage())));
+        entries.add(card(23, Items.SNOWBALL, "击杀方式",
                 "投掷物 " + t.grenadeKills() + "    近战 " + t.meleeKills(), "TK " + t.teamKills()));
-        entries.add(accuracy(26, t.weapons()));
+        entries.add(accuracy(25, t.weapons()));
         entries.add(card(29, Items.MAP, "回合", "胜 " + t.roundWins() + "    负 " + t.roundLosses()));
         entries.add(nav(31, Items.DIAMOND, "武器种类", "本场使用 " + t.weapons().entries().size() + " 种，点击查看", "cs2history matchweapons " + index));
         entries.add(card(33, Items.NETHER_STAR, "本场称号", titles(t)));
