@@ -1607,14 +1607,19 @@ public final class GrenadeManager {
 
     private static void flashExplode(Grenade g, Vec3 pos) {
         ServerLevel level = g.level;
-        double range = 40.0;
+        double range = g.type.radius() > 0.0 ? g.type.radius() : 50.0;
+        double fullDist = Math.max(5.0, range * 0.125);
+        double falloffSpan = Math.max(1.0, range - fullDist);
+        double nearSoundRange = range * 0.25;
+        double farSoundRange = range * 0.625;
         for (ServerPlayer p : level.players()) {
             if (p.position().distanceTo(pos) > range) continue;
             level.sendParticles(p, (ParticleOptions)ParticleTypes.FLASH, true, pos.x, pos.y, pos.z, 1, 0.0, 0.0, 0.0, 0.0);
         }
         java.util.Map<java.util.UUID, Double> flashPower = new java.util.HashMap<>();
         for (ServerPlayer pp : level.players()) {
-            if (pp.isSpectator() || !GrenadeManager.inMatch(pp) || pp.position().distanceTo(pos) > range) {
+            double dd = pp.position().distanceTo(pos);
+            if (pp.isSpectator() || !GrenadeManager.inMatch(pp) || dd > range) {
                 continue;
             }
             BlockHitResult h0 = level.clip(new ClipContext(pp.getEyePosition(), pos,
@@ -1624,8 +1629,7 @@ public final class GrenadeManager {
             if (blk) {
                 continue;
             }
-            double dd = pp.position().distanceTo(pos);
-            double df = dd <= 5.0 ? 1.0 : Math.max(0.2, 1.0 - 0.8 * (dd - 5.0) / (range - 5.0));
+            double df = dd <= fullDist ? 1.0 : Math.max(0.2, 1.0 - 0.8 * (dd - fullDist) / falloffSpan);
             Vec3 tf = pos.subtract(pp.getEyePosition()).normalize();
             double dt = tf.dot(pp.getLookAngle());
             double af = dt <= 0.0 ? 0.03 : dt * dt;
@@ -1636,7 +1640,7 @@ public final class GrenadeManager {
         }
         for (ServerPlayer p : level.players()) {
             double d = p.position().distanceTo(pos);
-            if (d > 40.0) {
+            if (d > range) {
                 continue;
             }
             // 被闪到的玩家也听得到这一发爆响，但按闪光强度衰减；耳鸣仍然盖在上面
@@ -1644,11 +1648,11 @@ public final class GrenadeManager {
             String layer;
             float loud;
             float pitch;
-            if (d < 10.0) {
+            if (d < nearSoundRange) {
                 layer = "grenade.flash_bang";
                 loud = 2.5f;
                 pitch = 1.15f;
-            } else if (d < 25.0) {
+            } else if (d < farSoundRange) {
                 layer = "flash.far";
                 loud = 2.0f;
                 pitch = 1.08f;
@@ -1666,20 +1670,9 @@ public final class GrenadeManager {
                     pos, loud, pitch, level.getRandom().nextLong());
         }
         for (ServerPlayer p : level.players()) {
-            Vec3 toFlash;
-            double dot;
-            double angleFactor;
-            double dist;
-            double distFactor;
-            double intensity;
-            boolean blocked;
-            if (p.isSpectator() || !GrenadeManager.inMatch(p) || p.position().distanceTo(pos) > range) continue;
-            BlockHitResult hit = level.clip(new ClipContext(p.getEyePosition(), pos, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, (Entity)p));
-            boolean bl = blocked = hit.getType() == HitResult.Type.BLOCK;
-            if (blocked && hit.getLocation().distanceTo(pos) < 0.6) {
-                blocked = false;
-            }
-            if (blocked || (intensity = Math.min(1.0, (distFactor = (dist = p.position().distanceTo(pos)) <= 5.0 ? 1.0 : Math.max(0.2, 1.0 - 0.8 * (dist - 5.0) / (range - 5.0))) * (angleFactor = (dot = (toFlash = pos.subtract(p.getEyePosition()).normalize()).dot(p.getLookAngle())) <= 0.0 ? 0.03 : dot * dot))) < 0.005) continue;
+            Double power = flashPower.get(p.getUUID());
+            if (power == null) continue;
+            double intensity = power;
             int alpha = 255;
             int ticks = Math.max(6, (int)Math.round((double)(g.type.maskSeconds() * 20) * intensity));
             int fadeTicks = Math.max(6, (int)Math.round(100.0 * intensity));
