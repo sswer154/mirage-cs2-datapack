@@ -256,7 +256,7 @@ final class BombMatchTracker {
             broadcastTitle(server, board, "近战之王：", topMelee.winners(), topMelee.value() + " 杀");
         }
         if (!topHeadshot.winners().isEmpty()) {
-            broadcastTitle(server, board, "枪王之王：", topHeadshot.winners(), topHeadshot.value() + " 杀");
+            broadcastTitle(server, board, "枪王之王：", topHeadshot.winners(), "爆头 " + topHeadshot.value() + " 个");
         }
         if (!topFirstKill.winners().isEmpty()) {
             broadcastTitle(server, board, "首杀王：", topFirstKill.winners(), topFirstKill.value() + " 次");
@@ -272,7 +272,7 @@ final class BombMatchTracker {
                     String.format(Locale.ROOT, "%.1f ADR", topAdr.adr()));
         }
         if (!topTk.winners().isEmpty()) {
-            broadcastTitle(server, board, "TK 之王：", topTk.winners(), topTk.value() + " 次");
+            broadcastTitle(server, board, "队友杀手：", topTk.winners(), topTk.value() + " 次");
         }
         if (!allRounder.winners().isEmpty()) {
             broadcastTitle(server, board, "全能战士：", allRounder.winners(), "综合名次和 " + allRounder.rankSum());
