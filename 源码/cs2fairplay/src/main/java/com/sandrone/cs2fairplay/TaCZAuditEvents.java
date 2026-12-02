@@ -19,6 +19,7 @@ final class TaCZAuditEvents {
         subscribe("GunFireEvent", "getShooter", "fire", false);
         subscribe("GunReloadEvent", "getEntity", "reload", false);
         subscribe("GunDrawEvent", "getEntity", "draw", false);
+        subscribe("GunMeleeEvent", "getShooter", "melee", false);
         subscribe("EntityHurtByGunEvent$Post", "getAttacker", "hit", true);
     }
 
@@ -40,6 +41,7 @@ final class TaCZAuditEvents {
             if (!(actor.invoke(event) instanceof LivingEntity shooter)) return;
             if (side.invoke(event) == LogicalSide.SERVER && shooter instanceof ServerPlayer player) {
                 if (action.equals("fire")) Deathmatch.releaseProtection(player);
+                if (amount == null) MatchFairPlay.broadcastGunAction(player, action);
                 InputAuditServer.action(player, action, amount == null ? "1" : String.valueOf(amount.invoke(event)));
             } else if (side.invoke(event) == LogicalSide.CLIENT && amount == null) {
                 InputAuditClient.weapon(shooter, action);

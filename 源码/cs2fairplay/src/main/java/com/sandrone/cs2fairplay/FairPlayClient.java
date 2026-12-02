@@ -1,6 +1,7 @@
 package com.sandrone.cs2fairplay;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.systems.RenderSystem;
 import java.util.List;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.DeltaTracker;
@@ -8,6 +9,7 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.ChatScreen;
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -17,18 +19,18 @@ import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
-import net.neoforged.bus.api.IEventBus;
 import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.IEventBus;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
-import net.neoforged.neoforge.client.event.ViewportEvent;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.RenderGuiLayerEvent;
 import net.neoforged.neoforge.client.event.RenderPlayerEvent;
+import net.neoforged.neoforge.client.event.ViewportEvent;
 import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
 import net.neoforged.neoforge.client.settings.IKeyConflictContext;
 import net.neoforged.neoforge.common.NeoForge;
@@ -41,6 +43,8 @@ public final class FairPlayClient {
     private static boolean watchingTeam;
     private static boolean watchingCast;
     private static boolean watchingBomb;
+    private static boolean matchActive;
+    private static boolean castHighlight;
     private static float bombYaw;
     private static float bombPitch = 50f;
     private static boolean preparing;
@@ -48,12 +52,15 @@ public final class FairPlayClient {
     private static CameraType previous;
     private static float worldFov;
     private static float handsFov;
+    private static double lastRenderedWorldFov;
+    private static double lastRenderedHandsFov;
     private static SpectatorFov.Sample sentFov;
     private static int sentFovTick;
     private static SpectatorFov.Observed observedFov;
     private static SpectatorFov.Sample previousFov;
     private static long fovReceived;
-    private static final long FOV_TRANSITION_NANOS = SpectatorFov.UPDATE_INTERVAL * 50_000_000L;
+    private static final long FOV_TRANSITION_NANOS = 50_000_000L;
+    private static final ResourceLocation VANILLA_CROSSHAIR = ResourceLocation.withDefaultNamespace("hud/crosshair");
     private static final ResourceLocation TACZ_GUN_HUD = ResourceLocation.fromNamespaceAndPath("tacz", "tac_gun_hud_overlay");
     private static final ResourceLocation TACZ_HEAT_BAR = ResourceLocation.fromNamespaceAndPath("tacz", "tac_heat_bar");
     private static final String WATCH_KEYS = "key.categories.cs2fairplay.watch";
@@ -68,13 +75,26 @@ public final class FairPlayClient {
             return other == this;
         }
     };
+    private static final IKeyConflictContext CASTER_CONTEXT = new IKeyConflictContext() {
+        @Override
+        public boolean isActive() {
+            return casterHighlightContextActive(Minecraft.getInstance());
+        }
+
+        @Override
+        public boolean conflicts(IKeyConflictContext other) {
+            return other == this;
+        }
+    };
     private static final KeyMapping WATCH_PREVIOUS = new KeyMapping("key.cs2fairplay.watch_previous",
             WATCH_CONTEXT, InputConstants.Type.MOUSE, GLFW.GLFW_MOUSE_BUTTON_LEFT, WATCH_KEYS);
     private static final KeyMapping WATCH_NEXT = new KeyMapping("key.cs2fairplay.watch_next",
             WATCH_CONTEXT, InputConstants.Type.MOUSE, GLFW.GLFW_MOUSE_BUTTON_RIGHT, WATCH_KEYS);
     private static final KeyMapping WATCH_EXIT = new KeyMapping("key.cs2fairplay.watch_exit",
             WATCH_CONTEXT, InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_SHIFT, WATCH_KEYS);
-    private static final List<KeyMapping> WATCH_BINDINGS = List.of(WATCH_PREVIOUS, WATCH_NEXT, WATCH_EXIT);
+    private static final KeyMapping CAST_HIGHLIGHT = new KeyMapping("key.cs2fairplay.cast_highlight",
+            CASTER_CONTEXT, InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_H, WATCH_KEYS);
+    private static final List<KeyMapping> WATCH_BINDINGS = List.of(WATCH_PREVIOUS, WATCH_NEXT, WATCH_EXIT, CAST_HIGHLIGHT);
 
     private FairPlayClient() {}
 
@@ -85,6 +105,9 @@ public final class FairPlayClient {
     }
 
     private static void registerHud(RegisterGuiLayersEvent event) {
+        event.registerAbove(VanillaGuiLayers.CROSSHAIR,
+                ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "spectator_crosshair"),
+                FairPlayClient::renderCrosshair);
         event.registerAbove(VanillaGuiLayers.CHAT,
                 ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "spectator"), FairPlayClient::render);
         event.registerAboveAll(ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "observed_flash"),
@@ -99,12 +122,16 @@ public final class FairPlayClient {
     }
 
     static void applyPolicy(boolean lock, boolean watchTeam, boolean watchCast, boolean preparation, boolean publishView,
-                            boolean watchBomb) {
+                            boolean watchBomb, boolean activeMatch) {
         var options = Minecraft.getInstance().options;
         boolean bombViewChanged = watchingBomb != watchBomb;
         watchingTeam = watchTeam;
         watchingCast = watchCast;
         watchingBomb = watchBomb;
+        matchActive = activeMatch;
+        if (!activeMatch) {
+            castHighlight = false;
+        }
         if (bombViewChanged) {
             bombYaw = 0;
             bombPitch = 50f;
@@ -120,6 +147,8 @@ public final class FairPlayClient {
             SpectatorFlashClient.clear();
             observedFov = null;
             previousFov = null;
+            lastRenderedWorldFov = 0;
+            lastRenderedHandsFov = 0;
         }
         if (lock == locked) {
             if (locked && bombViewChanged) options.setCameraType(lockedCameraType());
@@ -144,6 +173,30 @@ public final class FairPlayClient {
 
     public static boolean followingPlayer() {
         return watchingTeam || watchingCast;
+    }
+
+    public static boolean shouldHighlightMatchPlayer(Entity entity) {
+        if (!castHighlight || watchingTeam) return false;
+        var mc = Minecraft.getInstance();
+        if (mc.player == null || !isCasterClient(mc.player)) return false;
+        if (!(entity instanceof Player target) || target == mc.player || !target.isAlive() || target.isSpectator()) {
+            return false;
+        }
+        var team = target.getTeam();
+        if (team == null) return false;
+        String name = team.getName();
+        return "cs2_t".equals(name) || "cs2_ct".equals(name);
+    }
+
+    private static boolean isCasterClient(Player player) {
+        if (player == null || !player.isSpectator()) return false;
+        var team = player.getTeam();
+        return team != null && "cs2_cast".equals(team.getName());
+    }
+
+    private static boolean casterHighlightContextActive(Minecraft mc) {
+        return mc.screen == null && mc.getOverlay() == null && mc.mouseHandler.isMouseGrabbed()
+                && !watchingTeam && mc.player != null && isCasterClient(mc.player);
     }
 
     public static boolean bombCamera(Entity target) {
@@ -186,13 +239,20 @@ public final class FairPlayClient {
     @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
         var mc = Minecraft.getInstance();
+        if (castHighlight && (watchingTeam || mc.player == null || !isCasterClient(mc.player))) {
+            castHighlight = false;
+        }
         if (locked && mc.options.getCameraType() != lockedCameraType()) {
             mc.options.setCameraType(lockedCameraType());
         }
         var connection = mc.getConnection();
         if (sampleView && mc.player != null && !mc.player.isSpectator() && connection != null
                 && NetworkRegistry.hasChannel(connection, SpectatorFov.Sample.TYPE.id())) {
-            var sample = new SpectatorFov.Sample(worldFov, handsFov, aspect(mc));
+            float effectiveWorld = worldFov >= 1f ? worldFov : mc.options.fov().get().floatValue();
+            float effectiveHands = handsFov >= 1f ? handsFov : 70f;
+            float aim = SpectatorGunRenderer.localAimProgress(mc.player, 1.0f);
+            var sample = new SpectatorFov.Sample(effectiveWorld, effectiveHands, aspect(mc),
+                    mc.player.getYRot(), mc.player.getXRot(), aim);
             int now = mc.player.tickCount;
             if (sample.valid() && sample.shouldSend(sentFov, now - sentFovTick)) {
                 PacketDistributor.sendToServer(sample);
@@ -209,18 +269,57 @@ public final class FairPlayClient {
         var current = observedFov;
         if (current != null && current.target() == sample.target()) {
             var end = current.fov();
-            if (previousFov == null || previousFov.aspect() != end.aspect() || end.aspect() != sample.fov().aspect()) {
-                previousFov = end.aspect() == sample.fov().aspect() ? end : sample.fov();
+            if (previousFov == null) {
+                previousFov = end;
             } else {
                 float progress = fovProgress(now);
-                previousFov = new SpectatorFov.Sample(Mth.lerp(progress, previousFov.world(), end.world()),
-                        Mth.lerp(progress, previousFov.hands(), end.hands()), end.aspect());
+                previousFov = new SpectatorFov.Sample(
+                        Mth.lerp(progress, previousFov.world(), end.world()),
+                        Mth.lerp(progress, previousFov.hands(), end.hands()),
+                        sample.fov().aspect(),
+                        Mth.rotLerp(progress, previousFov.yRot(), end.yRot()),
+                        Mth.lerp(progress, previousFov.xRot(), end.xRot()),
+                        Mth.lerp(progress, previousFov.aim(), end.aim()));
             }
         } else {
-            previousFov = sample.fov();
+            // Transition smoothly over 50ms from the viewer's current rendered FOV to the new target's FOV,
+            // while snapping look rotation and aim cleanly to the new target without carrying over the old target's angles.
+            float startWorld = lastRenderedWorldFov >= 1.0 ? (float) lastRenderedWorldFov : sample.fov().world();
+            float startHands = lastRenderedHandsFov >= 1.0 ? (float) lastRenderedHandsFov : sample.fov().hands();
+            previousFov = new SpectatorFov.Sample(startWorld, startHands, sample.fov().aspect(),
+                    sample.fov().yRot(), sample.fov().xRot(), sample.fov().aim());
         }
         fovReceived = now;
         observedFov = sample;
+    }
+
+    static void acceptAction(SpectatorFov.Action action) {
+        var mc = Minecraft.getInstance();
+        var target = watchedPlayer(mc);
+        if (target instanceof AbstractClientPlayer clientTarget && target.getId() == action.target()) {
+            SpectatorGunRenderer.onObservedAction(clientTarget, action.kind());
+        }
+    }
+
+    public static float observedYaw(Player target) {
+        if (target == null || observedFov == null || observedFov.target() != target.getId()) return Float.NaN;
+        var end = observedFov.fov();
+        var start = previousFov != null ? previousFov : end;
+        return Mth.rotLerp(fovProgress(System.nanoTime()), start.yRot(), end.yRot());
+    }
+
+    public static float observedPitch(Player target) {
+        if (target == null || observedFov == null || observedFov.target() != target.getId()) return Float.NaN;
+        var end = observedFov.fov();
+        var start = previousFov != null ? previousFov : end;
+        return Mth.lerp(fovProgress(System.nanoTime()), start.xRot(), end.xRot());
+    }
+
+    static float observedAim(Player target) {
+        if (target == null || observedFov == null || observedFov.target() != target.getId()) return Float.NaN;
+        var end = observedFov.fov();
+        var start = previousFov != null ? previousFov : end;
+        return Mth.lerp(fovProgress(System.nanoTime()), start.aim(), end.aim());
     }
 
     private static float fovProgress(long now) {
@@ -244,16 +343,29 @@ public final class FairPlayClient {
         if (target == null || event.getCamera().getEntity() != target) return;
         if (observedFov != null && observedFov.target() == target.getId()) {
             var view = observedFov.fov();
-            var start = previousFov;
+            var start = previousFov != null ? previousFov : view;
             float progress = fovProgress(System.nanoTime());
             if (event.usedConfiguredFov()) {
                 float viewerAspect = aspect(mc);
-                event.setFOV(Mth.lerp(progress, start.worldForAspect(viewerAspect), view.worldForAspect(viewerAspect)));
+                boolean clamp = watchingTeam && !watchingCast;
+                double resolved = Mth.lerp(progress, start.worldForAspect(viewerAspect, clamp),
+                        view.worldForAspect(viewerAspect, clamp));
+                lastRenderedWorldFov = resolved;
+                event.setFOV(resolved);
             } else {
-                event.setFOV(Mth.lerp(progress, start.hands(), view.hands()));
+                double resolved = Mth.lerp(progress, start.hands(), view.hands());
+                lastRenderedHandsFov = resolved;
+                event.setFOV(resolved);
             }
         } else {
-            event.setFOV(20);
+            // Avoid collapsing FOV to 20° while awaiting the first sample after a target switch.
+            if (event.usedConfiguredFov()) {
+                double fallback = lastRenderedWorldFov >= 1.0 ? lastRenderedWorldFov : mc.options.fov().get();
+                event.setFOV(fallback);
+            } else {
+                double fallback = lastRenderedHandsFov >= 1.0 ? lastRenderedHandsFov : 70.0;
+                event.setFOV(fallback);
+            }
         }
     }
 
@@ -278,12 +390,19 @@ public final class FairPlayClient {
     public static void mouse(InputEvent.MouseButton.Pre event) {
         var mc = Minecraft.getInstance();
         int button = event.getButton();
-        if (event.getAction() != GLFW.GLFW_PRESS || !watchControlsActive(mc)) return;
+        if (event.getAction() != GLFW.GLFW_PRESS) return;
+        var key = InputConstants.Type.MOUSE.getOrCreate(button);
+        if (toggleCasterHighlight(mc, key)) {
+            event.setCanceled(true);
+            return;
+        }
+        if (!watchControlsActive(mc)) return;
         // A deliberate click on the ground exits cast follow. A miss still cycles to the previous player.
         boolean clickedGround = watchingCast && button == GLFW.GLFW_MOUSE_BUTTON_LEFT
+                && watchedPlayer(mc) != null
                 && mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
                 && hit.getDirection() == Direction.UP;
-        if (sendWatchInput(mc, InputConstants.Type.MOUSE.getOrCreate(button), clickedGround)) {
+        if (sendWatchInput(mc, key, clickedGround)) {
             event.setCanceled(true);
         }
     }
@@ -291,12 +410,29 @@ public final class FairPlayClient {
     @SubscribeEvent
     public static void key(InputEvent.Key event) {
         var mc = Minecraft.getInstance();
-        if (!watchControlsActive(mc)) return;
         var key = InputConstants.getKey(event.getKey(), event.getScanCode());
+        if (casterHighlightContextActive(mc) && CAST_HIGHLIGHT.isActiveAndMatches(key)) {
+            CAST_HIGHLIGHT.consumeClick();
+            if (event.getAction() == GLFW.GLFW_PRESS) {
+                toggleCasterHighlight(mc, key);
+                return;
+            }
+        }
+        if (!watchControlsActive(mc)) return;
         for (var binding : WATCH_BINDINGS) {
-            if (binding.isActiveAndMatches(key)) binding.consumeClick();
+            if (binding != CAST_HIGHLIGHT && binding.isActiveAndMatches(key)) binding.consumeClick();
         }
         if (event.getAction() == GLFW.GLFW_PRESS) sendWatchInput(mc, key, false);
+    }
+
+    private static boolean toggleCasterHighlight(Minecraft mc, InputConstants.Key key) {
+        if (!casterHighlightContextActive(mc) || !CAST_HIGHLIGHT.isActiveAndMatches(key)) return false;
+        castHighlight = !castHighlight;
+        if (mc.player != null) {
+            mc.player.displayClientMessage(Component.translatable(
+                    castHighlight ? "hud.cs2fairplay.cast_highlight_enabled" : "hud.cs2fairplay.cast_highlight_disabled"), true);
+        }
+        return true;
     }
 
     @SubscribeEvent
@@ -310,7 +446,7 @@ public final class FairPlayClient {
 
     private static boolean watchControlsActive(Minecraft mc) {
         return mc.screen == null && mc.getOverlay() == null && mc.mouseHandler.isMouseGrabbed()
-                && watchedPlayer(mc) != null && mc.getConnection() != null;
+                && (watchedPlayer(mc) != null || watchingCast) && mc.getConnection() != null;
     }
 
     private static boolean sendWatchInput(Minecraft mc, InputConstants.Key key, boolean clickedGround) {
@@ -342,10 +478,43 @@ public final class FairPlayClient {
         }
     }
 
+    private static void renderCrosshair(GuiGraphics graphics, DeltaTracker tick) {
+        var mc = Minecraft.getInstance();
+        if (mc.options.hideGui || mc.screen != null || !mc.options.getCameraType().isFirstPerson()) return;
+        var target = SpectatorHands.target(mc);
+        if (target == null || !SpectatorGunRenderer.shouldShowCrosshair(target)) return;
+        int cx = graphics.guiWidth() / 2;
+        int cy = graphics.guiHeight() / 2;
+        ResourceLocation taczCrosshair = SpectatorGunRenderer.crosshairTexture();
+        RenderSystem.enableBlend();
+        try {
+            if (taczCrosshair != null) {
+                graphics.blit(taczCrosshair, cx - 8, cy - 8, 0, 0, 16, 16, 16, 16);
+            } else {
+                graphics.blitSprite(VANILLA_CROSSHAIR, cx - 7, cy - 7, 15, 15);
+            }
+        } finally {
+            RenderSystem.disableBlend();
+        }
+    }
+
     private static void render(GuiGraphics graphics, DeltaTracker tick) {
         var mc = Minecraft.getInstance();
-        if (!followingPlayer() || mc.player == null || !mc.player.isSpectator() || mc.options.hideGui
+        if (mc.player == null || !mc.player.isSpectator() || mc.options.hideGui
                 || mc.screen instanceof ChatScreen) return;
+        if (!followingPlayer()) {
+            if (castHighlight && isCasterClient(mc.player)) {
+                var badge = Component.translatable("hud.cs2fairplay.cast_highlight_badge",
+                        CAST_HIGHLIGHT.getTranslatedKeyMessage());
+                int width = mc.font.width(badge);
+                int x = graphics.guiWidth() / 2;
+                int top = 8;
+                int half = (width + 16) / 2;
+                graphics.fill(x - half, top, x + half, top + 16, 0xB8181A20);
+                graphics.drawCenteredString(mc.font, badge, x, top + 4, 0xFF64E8FF);
+            }
+            return;
+        }
         var target = watchedPlayer(mc);
         var title = watchingCast ? Component.literal("解说跟随") : Component.translatable("hud.cs2fairplay.dead_spectator");
         var detail = bombCamera(mc.getCameraEntity()) ? Component.translatable("hud.cs2fairplay.bomb_camera")
@@ -357,17 +526,23 @@ public final class FairPlayClient {
                 WATCH_NEXT.getTranslatedKeyMessage());
         var controls = watchingCast ? watchKeys.append("   ·   ").append(Component.translatable(
                 "hud.cs2fairplay.watch_exit", WATCH_EXIT.getTranslatedKeyMessage())) : watchKeys;
+        if (watchingCast) {
+            controls = controls.copy().append("   ·   ").append(Component.translatable(
+                    castHighlight ? "hud.cs2fairplay.cast_highlight_on" : "hud.cs2fairplay.cast_highlight_off",
+                    CAST_HIGHLIGHT.getTranslatedKeyMessage()));
+        }
+        boolean showControls = target != null || watchingCast;
         int width = Math.max(mc.font.width(title), mc.font.width(detail));
-        if (target != null) width = Math.max(width, mc.font.width(controls));
+        if (showControls) width = Math.max(width, mc.font.width(controls));
         int x = graphics.guiWidth() / 2;
         // The data pack's score uses the vanilla action bar, including NeoForge's extra HUD height.
         int actionBarOffset = Math.max(68, Math.max(mc.gui.leftHeight, mc.gui.rightHeight) + 9);
         int top = graphics.guiHeight() - actionBarOffset + 8;
         int half = (width + 20) / 2;
-        graphics.fill(x - half, top, x + half, top + (target == null ? 26 : 37), 0xC0181A20);
+        graphics.fill(x - half, top, x + half, top + (showControls ? 37 : 26), 0xC0181A20);
         graphics.drawCenteredString(mc.font, title, x, top + 4, 0xFFFFBE64);
         graphics.drawCenteredString(mc.font, detail, x, top + 15, 0xFFFFFFFF);
-        if (target != null) graphics.drawCenteredString(mc.font, controls, x, top + 26, 0xFFCACCD2);
+        if (showControls) graphics.drawCenteredString(mc.font, controls, x, top + 26, 0xFFCACCD2);
     }
 
     private static String sideOf(Player player) {
@@ -390,7 +565,8 @@ public final class FairPlayClient {
 
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
-        applyPolicy(false, false, false, false, false, false);
+        castHighlight = false;
+        applyPolicy(false, false, false, false, false, false, false);
         FootstepWire.resetLocal();
     }
 }

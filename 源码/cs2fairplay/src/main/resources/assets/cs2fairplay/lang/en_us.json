@@ -4,8 +4,14 @@
   "hud.cs2fairplay.bomb_camera": "Planted C4 camera · Move mouse to orbit",
   "hud.cs2fairplay.watch_keys": "%s Previous   ·   %s Next",
   "hud.cs2fairplay.watch_exit": "%s Exit",
+  "hud.cs2fairplay.cast_highlight_on": "%s Highlight: ON",
+  "hud.cs2fairplay.cast_highlight_off": "%s Highlight: OFF",
+  "hud.cs2fairplay.cast_highlight_badge": "Caster Highlight: ON · Press %s to disable",
+  "hud.cs2fairplay.cast_highlight_enabled": "Caster player highlight: ON",
+  "hud.cs2fairplay.cast_highlight_disabled": "Caster player highlight: OFF",
   "key.categories.cs2fairplay.watch": "CS2 Spectating",
   "key.cs2fairplay.watch_previous": "Previous spectator target",
   "key.cs2fairplay.watch_next": "Next spectator target",
-  "key.cs2fairplay.watch_exit": "Stop following as caster"
+  "key.cs2fairplay.watch_exit": "Stop following as caster",
+  "key.cs2fairplay.cast_highlight": "Toggle caster highlight for match players"
 }
