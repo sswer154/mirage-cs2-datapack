@@ -7,7 +7,7 @@ execute if score @s cs2_inmatch matches 1 run tellraw @s {"text":"你正在参�
 execute if score @s cs2_inmatch matches 1 run return 0
 execute if entity @s[team=cs2_t] run team leave @s
 execute if entity @s[team=cs2_ct] run team leave @s
-team join cs2_cast @s
+execute unless entity @s[team=cs2_cast] run team join cs2_cast @s
 scoreboard players set @s cs2_team 3
 scoreboard players set @s cs2_alive 0
 scoreboard players set @s cs2_carrier 0

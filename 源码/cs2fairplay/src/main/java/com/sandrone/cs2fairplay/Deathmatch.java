@@ -375,13 +375,14 @@ final class Deathmatch {
         return participant != null && !game.finished(player.getServer().getTickCount()) ? participant.weapons : null;
     }
 
-    static boolean recordWeaponHit(ServerPlayer attacker, ServerPlayer victim, DamageSource source, TaczHitAttribution.Hit hit) {
+    static boolean recordWeaponHit(ServerPlayer attacker, ServerPlayer victim, DamageSource source,
+                                   TaczHitAttribution.Hit hit, float damage) {
         var game = game(victim.getServer());
         var target = game.participant(victim);
         if (target == null) return false;
         var shooter = game.participant(attacker);
         if (enemyOf(target, shooter) && !game.finished(victim.getServer().getTickCount())) {
-            shooter.weapons.hit(source, hit);
+            shooter.weapons.hit(source, hit, damage);
         }
         return true;
     }

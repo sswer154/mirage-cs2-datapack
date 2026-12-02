@@ -10,8 +10,8 @@ execute unless score @s cs2_inmatch matches 1 run scoreboard players set @s cs2_
 execute unless score @s cs2_inmatch matches 1 run scoreboard players reset @s cs2_deaths
 execute if score @s cs2_carrier matches 1 unless score @s cs2_queued_team matches 1 run function cs2:bomb/transfer_on_switch
 scoreboard players operation @s cs2_team = @s cs2_queued_team
-execute if score @s cs2_team matches 1 run team join cs2_t @s
-execute if score @s cs2_team matches 2 run team join cs2_ct @s
+execute if score @s cs2_team matches 1 unless entity @s[team=cs2_t] run team join cs2_t @s
+execute if score @s cs2_team matches 2 unless entity @s[team=cs2_ct] run team join cs2_ct @s
 scoreboard players operation @s cs2_side_epoch = #swap cs2_side_epoch
 execute if score #transition cs2_formal_epoch matches 1.. run scoreboard players operation @s cs2_formal_epoch = #transition cs2_formal_epoch
 scoreboard players set @s cs2_inmatch 1

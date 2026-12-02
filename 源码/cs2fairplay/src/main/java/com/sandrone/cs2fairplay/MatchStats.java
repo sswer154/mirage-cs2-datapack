@@ -11,6 +11,7 @@ final class MatchStats {
     private MatchStats() {}
 
     static void registerCommands(RegisterCommandsEvent event) {
+        MatchReview.register(event);
         event.getDispatcher().register(Commands.literal("cs2stats").requires(source -> source.hasPermission(2))
                 .then(Commands.literal("begin").executes(ctx -> BombMatchTracker.begin(ctx.getSource().getServer())))
                 .then(Commands.literal("round_start").executes(ctx -> BombMatchTracker.roundStart(ctx.getSource().getServer())))

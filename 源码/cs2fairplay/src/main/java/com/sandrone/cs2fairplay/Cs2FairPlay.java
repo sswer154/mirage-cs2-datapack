@@ -19,18 +19,15 @@ import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
-import java.util.Set;
 
 @Mod(Cs2FairPlay.MOD_ID)
 public final class Cs2FairPlay {
     public static final Logger LOGGER = LogUtils.getLogger();
     public static final String MOD_ID = "cs2fairplay";
     private static final TypeMarker INSTALLED = TypeMarker.named("installed");
-    private static final Set<String> MAP_MODS = Set.of(
-            "xaerominimap", "xaeroplus", "journeymap", "voxelmap", "map_atlases", "antiqueatlas");
-
     public Cs2FairPlay(IEventBus modBus) {
         modBus.addListener(this::registerPayloads);
+        modBus.addListener(ModAdmission::configure);
         MatchState.register(modBus);
         NeoForge.EVENT_BUS.register(MatchFairPlay.class);
         NeoForge.EVENT_BUS.register(MatchAudit.class);
@@ -51,6 +48,7 @@ public final class Cs2FairPlay {
         markers.playToServer(INSTALLED.type(), StreamCodec.unit(INSTALLED), (payload, context) -> {});
         markers.playToServer(current.type(), StreamCodec.unit(current), (payload, context) -> {});
         ProneWire.register(markers);
+        ModAdmission.register(markers);
 
         if (FMLEnvironment.dist == Dist.DEDICATED_SERVER || ModList.get().getModContainerById("cs2footsteps")
                 .filter(mod -> footstepsCompatible(mod.getModInfo().getVersion().toString())).isPresent()) {
@@ -58,7 +56,7 @@ public final class Cs2FairPlay {
         }
 
         // With a known map mod installed the client declines the competitive channel.
-        if (FMLEnvironment.dist == Dist.CLIENT && MAP_MODS.stream().anyMatch(ModList.get()::isLoaded)) {
+        if (FMLEnvironment.dist == Dist.CLIENT && ModAdmission.RESTRICTED.stream().anyMatch(ModList.get()::isLoaded)) {
             return;
         }
         var protocol = event.registrar("3").optional();

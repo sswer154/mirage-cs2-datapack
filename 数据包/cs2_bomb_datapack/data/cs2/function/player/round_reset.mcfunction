@@ -5,8 +5,8 @@ execute unless score @s cs2_inmatch matches 1 run return 0
 # 先保存上局是否存活，再覆盖 cs2_alive
 scoreboard players operation @s cs2_was_alive = @s cs2_alive
 
-execute if score @s cs2_team matches 1 run team join cs2_t @s
-execute if score @s cs2_team matches 2 run team join cs2_ct @s
+execute if score @s cs2_team matches 1 unless entity @s[team=cs2_t] run team join cs2_t @s
+execute if score @s cs2_team matches 2 unless entity @s[team=cs2_ct] run team join cs2_ct @s
 
 execute if score @s cs2_team matches 1..2 run scoreboard players set @s cs2_alive 1
 execute unless score @s cs2_team matches 1..2 run scoreboard players set @s cs2_alive 0

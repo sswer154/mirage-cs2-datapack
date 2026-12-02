@@ -52,6 +52,7 @@ public final class MatchFairPlay {
     @SubscribeEvent
     public static void register(RegisterCommandsEvent event) {
         var root = Commands.literal("cs2fairplay").requires(source -> source.hasPermission(2))
+                .then(ModAdmission.command())
                 .then(Commands.literal("ready").executes(context -> require(context.getSource().getPlayerOrException())))
                 .then(Commands.literal("check_start").executes(context -> checkStart(context.getSource())))
         .then(Commands.literal("footsteps_all")
@@ -232,23 +233,21 @@ public final class MatchFairPlay {
 
     private static int checkStart(CommandSourceStack source) {
         var online = source.getServer().getPlayerList().getPlayers();
-        var blocked = online.stream().filter(MatchFairPlay::onTeam).filter(player -> !Cs2FairPlay.ready(player)).toList();
+        Map<ServerPlayer, String> blocked = new java.util.LinkedHashMap<>();
+        for (var player : online) {
+            if (!onTeam(player)) continue;
+            String reason = admissionRestriction(player);
+            if (reason != null) blocked.put(player, reason);
+        }
         if (blocked.isEmpty()) return 1;
         var starter = source.getEntity();
         var recipients = online.stream().filter(player -> onTeam(player) || isCaster(player)
                 || player == starter || (!(starter instanceof ServerPlayer) && player.hasPermissions(2))).toList();
-        for (var player : blocked) {
-            String reason;
-            if (!Cs2FairPlay.installed(player)) {
-                reason = "未安装 cs2fairplay";
-            } else if (!Cs2FairPlay.versionMatches(player)) {
-                reason = "cs2fairplay 版本与服务器不一致（需要 " + Cs2FairPlay.version() + "）";
-            } else {
-                reason = "未通过 cs2fairplay 公平校验，请禁用受限地图模组";
-            }
-            var message = Component.literal("无法开始比赛：" + player.getGameProfile().getName() + " " + reason)
+        for (var entry : blocked.entrySet()) {
+            var player = entry.getKey();
+            ModAdmission.noteDeniedStart(player, entry.getValue());
+            var message = Component.literal("无法开始比赛：" + player.getGameProfile().getName() + " " + entry.getValue())
                     .withStyle(ChatFormatting.RED);
-            // A menu or command block can call the function without a player command source.
             for (var recipient : recipients) recipient.sendSystemMessage(message);
             if (!(starter instanceof ServerPlayer)) {
                 source.getServer().sendSystemMessage(message);
@@ -273,7 +272,7 @@ public final class MatchFairPlay {
     }
 
     private static int checkPlayers(CommandSourceStack source, List<ServerPlayer> players) {
-        var missing = players.stream().filter(p -> !Cs2FairPlay.ready(p)).toList();
+        var missing = players.stream().filter(p -> admissionRestriction(p) != null).toList();
         if (missing.isEmpty()) return 1;
         // The caller may retry the check every tick from the automatic training transition.
         if (!source.isSilent() || source.getServer().getTickCount() % 40 == 0) {
@@ -289,13 +288,22 @@ public final class MatchFairPlay {
     }
 
     private static int require(ServerPlayer player) {
-        if (Cs2FairPlay.ready(player)) return 1;
-        player.sendSystemMessage(Component.literal(REQUIREMENT));
+        String reason = admissionRestriction(player);
+        if (reason == null) return 1;
+        player.sendSystemMessage(Component.literal(reason));
         return 0;
+    }
+
+    private static String admissionRestriction(ServerPlayer player) {
+        if (!Cs2FairPlay.installed(player)) return "未安装 cs2fairplay";
+        if (!Cs2FairPlay.versionMatches(player)) return "cs2fairplay 版本与服务器不一致（需要 " + Cs2FairPlay.version() + "）";
+        String restriction = ModAdmission.restriction(player);
+        return restriction != null || Cs2FairPlay.ready(player) ? restriction : REQUIREMENT;
     }
 
     @SubscribeEvent
     public static void tick(ServerTickEvent.Post event) {
+        BombMatchTracker.sampleReview(event.getServer());
         var playerList = event.getServer().getPlayerList();
         WAITING.removeIf(player -> playerList.getPlayer(player.getUUID()) != player);
         SENT.keySet().removeIf(player -> playerList.getPlayer(player.getUUID()) != player);

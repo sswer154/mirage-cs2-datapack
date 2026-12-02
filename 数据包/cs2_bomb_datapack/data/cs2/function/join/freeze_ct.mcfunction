@@ -2,7 +2,7 @@ execute unless function cs2:player/save_inventory run return fail
 function cs2:join/clear_queue
 execute if score @s cs2_carrier matches 1 run function cs2:bomb/transfer_on_switch
 clear @s minecraft:nautilus_shell[minecraft:custom_data={cs2_bomb:1b}]
-team join cs2_ct @s
+execute unless entity @s[team=cs2_ct] run team join cs2_ct @s
 scoreboard players set @s cs2_team 2
 scoreboard players operation @s cs2_side_epoch = #swap cs2_side_epoch
 scoreboard players set @s cs2_alive 1

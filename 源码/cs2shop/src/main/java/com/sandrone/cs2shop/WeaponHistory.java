@@ -21,7 +21,11 @@ record WeaponHistory(Map<String, Weapon> entries) {
         }
     }
 
-    record Weapon(Kind kind, long uses, long shots, long hits, long headshots, long kills) {
+    record Weapon(Kind kind, long uses, long shots, long hits, long headshots, long kills,
+                  long carriedRounds, double damage, boolean flash, long flashHits, long flashTicks) {
+        long displayUses() {
+            return kind == Kind.GUN ? Math.max(0, carriedRounds) : uses;
+        }
         Weapon plus(Weapon other) {
             Kind merged = kind != Kind.LEGACY ? kind : other.kind;
             // Old grenade "uses" counted damage events, whereas new uses count actual throws.
@@ -29,12 +33,18 @@ record WeaponHistory(Map<String, Weapon> entries) {
                     ? (kind == Kind.LEGACY ? 0 : uses) + (other.kind == Kind.LEGACY ? 0 : other.uses)
                     : uses + other.uses;
             return new Weapon(merged, mergedUses, shots + other.shots, hits + other.hits,
-                    headshots + other.headshots, kills + other.kills);
+                    headshots + other.headshots, kills + other.kills,
+                    carriedRounds < 0 && other.carriedRounds < 0 ? -1
+                            : Math.max(carriedRounds, 0) + Math.max(other.carriedRounds, 0),
+                    damage < 0 && other.damage < 0 ? -1 : Math.max(damage, 0) + Math.max(other.damage, 0),
+                    flash || other.flash, flashHits + other.flashHits, flashTicks + other.flashTicks);
         }
 
         static Weapon load(CompoundTag row) {
             return new Weapon(Kind.read(row.getString("Kind")), row.getLong("Uses"), row.getLong("Shots"),
-                    row.getLong("Hits"), row.getLong("Headshots"), row.getLong("Kills"));
+                    row.getLong("Hits"), row.getLong("Headshots"), row.getLong("Kills"),
+                    row.contains("CarriedRounds") ? row.getLong("CarriedRounds") : -1,
+                    row.contains("Damage") ? row.getDouble("Damage") : -1, row.getBoolean("Flash"), row.getLong("FlashHits"), row.getLong("FlashTicks"));
         }
 
         CompoundTag save() {
@@ -45,6 +55,11 @@ record WeaponHistory(Map<String, Weapon> entries) {
             row.putLong("Hits", hits);
             row.putLong("Headshots", headshots);
             row.putLong("Kills", kills);
+            if (carriedRounds >= 0) row.putLong("CarriedRounds", carriedRounds);
+            if (damage >= 0) row.putDouble("Damage", damage);
+            row.putBoolean("Flash", flash);
+            row.putLong("FlashHits", flashHits);
+            row.putLong("FlashTicks", flashTicks);
             return row;
         }
     }
@@ -54,7 +69,7 @@ record WeaponHistory(Map<String, Weapon> entries) {
         var oldUses = row.getCompound("WeaponUses");
         for (String key : oldUses.getAllKeys()) {
             long uses = oldUses.getLong(key);
-            if (uses > 0) entries.put(key, new Weapon(Kind.LEGACY, uses, 0, 0, 0, 0));
+            if (uses > 0) entries.put(key, new Weapon(Kind.LEGACY, uses, 0, 0, 0, 0, -1, -1, false, 0, 0));
         }
         var data = row.getCompound("WeaponStats");
         for (String key : data.getAllKeys()) {

@@ -9,14 +9,17 @@ scoreboard players add #tick cs2_const 1
 scoreboard players add #item_tick cs2_counts 1
 execute if score #item_tick cs2_counts matches 5.. run function cs2:util/item_tick
 execute if score #item_tick cs2_counts matches 5.. run scoreboard players set #item_tick cs2_counts 0
-# 准备阶段持续维持冻结：医疗用品会清掉 slowness，这里每 tick 补回（跳跃锁走属性，不受影响）
-execute if score #state cs2_state matches 2 as @a[scores={cs2_inmatch=1}] run function cs2:util/freeze_lock
-# 准备阶段每 tick 幂等兜底：商店钻石 + 默认手枪，卡顿/重连后自动补发
-execute if score #state cs2_state matches 2 as @a[scores={cs2_inmatch=1}] run function cs2:shop/ensure_ready
 
 # 新玩家初始化
 execute as @a unless score @s cs2_init matches 1 run function cs2:player/init
 execute as @a[scores={cs2_init=1}] run function cs2:player/tick
+
+# 在商店和准备阶段倒计时前补做漏掉的回合初始化。
+execute if score #state cs2_state matches 2 if score #epoch cs2_health_round matches 1.. as @a[scores={cs2_inmatch=1,cs2_team=1..2}] unless score @s cs2_health_round = #epoch cs2_health_round run function cs2:player/recover_freeze
+execute if score #state cs2_state matches 2 if score #epoch cs2_health_round matches 1.. as @a[gamemode=spectator,scores={cs2_inmatch=1,cs2_team=1..2,cs2_alive=1}] if score @s cs2_health_round = #epoch cs2_health_round run function cs2:player/recover_freeze
+# 为完成本回合初始化的存活参赛者维持冻结，并补齐可用商店。
+execute if score #state cs2_state matches 2 as @a[gamemode=!spectator,scores={cs2_inmatch=1,cs2_team=1..2,cs2_alive=1}] run function cs2:util/freeze_lock
+execute if score #state cs2_state matches 2 as @a[gamemode=!spectator,scores={cs2_inmatch=1,cs2_team=1..2,cs2_alive=1}] run function cs2:shop/ensure_ready
 
 # /trigger 入队/离队
 execute as @a[scores={cs2_join_t=1..}] run function cs2:join/t

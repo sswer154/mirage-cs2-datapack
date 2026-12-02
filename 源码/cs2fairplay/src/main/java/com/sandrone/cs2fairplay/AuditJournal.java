@@ -11,13 +11,19 @@ import java.nio.file.StandardOpenOption;
 
 final class AuditJournal implements AutoCloseable {
     private final BufferedWriter writer;
+    private final long limit;
     private long size;
     private boolean full;
 
     AuditJournal(Path path) throws IOException {
+        this(path, AuditWire.MAX_FILE);
+    }
+
+    AuditJournal(Path path, long limit) throws IOException {
+        this.limit = limit;
         Files.createDirectories(path.getParent());
         size = Files.exists(path) ? Files.size(path) : 0;
-        full = size >= AuditWire.MAX_FILE - 64;
+        full = size >= limit - 64;
         writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE, StandardOpenOption.APPEND);
     }
@@ -27,7 +33,7 @@ final class AuditJournal implements AutoCloseable {
         String row = tick + "\t" + round + "\t" + kind + "\t" + data + "\n";
         int bytes = row.getBytes(StandardCharsets.UTF_8).length;
         try {
-            if (size + bytes > AuditWire.MAX_FILE - 64) {
+            if (size + bytes > limit - 64) {
                 writer.write(tick + "\t" + round + "\tlimit\tcap\n");
                 full = true;
                 return;
