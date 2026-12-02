@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.gradle.userdev' version '7.1.39'
 }
 
-version = '0.1.31'
+version = '0.1.32'
 group = 'com.sandrone.cs2footsteps'
 
 base {
@@ -37,7 +37,7 @@ repositories {
 }
 
 dependencies {
-    compileOnly files("../../模组/mods/客户端模组/cs2fairplay-0.2.13.jar")
+    compileOnly fileTree(dir: "../../模组/mods/客户端模组", include: "cs2fairplay-*.jar")
     implementation "net.neoforged:neoforge:21.1.250"
 }
 

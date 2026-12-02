@@ -9,6 +9,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.Block;
@@ -407,33 +408,20 @@ public final class ClientFootsteps {
                 || !level.getBlockState(pos.above()).getFluidState().isEmpty()) {
             return new MatInfo("water", 0.96f, 1.0f);
         }
-        if (sound == SoundType.METAL) {
-            if (path.contains("bars") || path.contains("chain") || path.contains("grate")
-                    || path.contains("rail")) {
-                return new MatInfo("metal_thin", 1.0f, 1.0f);
-            }
-            if (path.contains("copper")) {
-                return new MatInfo("metal3", 1.0f, 1.0f);
-            }
-            if (path.contains("anvil") || path.contains("hopper") || path.contains("cauldron")
-                    || path.contains("lantern") || path.contains("bell")) {
-                return new MatInfo("metal2", 1.0f, 1.0f);
-            }
+        if (sound == SoundType.CHAIN || sound == SoundType.COPPER_GRATE
+                || (sound == SoundType.METAL && (path.contains("bars") || path.contains("chain")
+                        || path.contains("grate") || path.contains("rail")))) {
+            return new MatInfo("metal_thin", 1.0f, 1.0f);
+        }
+        if (state.is(BlockTags.CAULDRONS) || sound == SoundType.METAL || sound == SoundType.ANVIL
+                || sound == SoundType.LANTERN
+                || sound == SoundType.NETHERITE_BLOCK || sound == SoundType.HEAVY_CORE
+                || sound == SoundType.VAULT || sound == SoundType.TRIAL_SPAWNER
+                || sound == SoundType.COPPER || sound == SoundType.COPPER_BULB) {
             return new MatInfo("metal", 1.0f, 1.0f);
         }
         if (sound == SoundType.LADDER || sound == SoundType.SCAFFOLDING) {
             return new MatInfo("wood_thin", 1.0f, 1.0f);
-        }
-        if (sound == SoundType.ANVIL || sound == SoundType.NETHERITE_BLOCK
-                || sound == SoundType.HEAVY_CORE || sound == SoundType.VAULT
-                || sound == SoundType.TRIAL_SPAWNER) {
-            return new MatInfo("metal2", 1.0f, 1.0f);
-        }
-        if (sound == SoundType.CHAIN || sound == SoundType.COPPER_GRATE) {
-            return new MatInfo("metal_thin", 1.0f, 1.0f);
-        }
-        if (sound == SoundType.COPPER || sound == SoundType.COPPER_BULB) {
-            return new MatInfo("metal3", 1.0f, 1.0f);
         }
         if (sound == SoundType.WOOD || sound == SoundType.BAMBOO || sound == SoundType.BAMBOO_WOOD
                 || sound == SoundType.CHERRY_WOOD || sound == SoundType.NETHER_WOOD) {
