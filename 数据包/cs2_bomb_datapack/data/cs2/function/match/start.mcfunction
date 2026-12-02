@@ -47,6 +47,7 @@ scoreboard players set #transition cs2_formal_epoch 0
 execute unless entity @a[scores={cs2_inmatch=1}] run return fail
 scoreboard players reset * cs2_ready_team
 function cs2:join/end_queue
+execute if score #solo cs2_counts matches 1..2 run function cs2:practice/cleanup
 function cs2:match/reset
 function cs2:stats/reset
 function cs2:econ/start

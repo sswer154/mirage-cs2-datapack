@@ -280,29 +280,36 @@ public final class GrenadeManager {
             Cs2Grenade.LOGGER.warn("\u6ca1\u6709\u627e\u5230\u6295\u63b7\u7269\u914d\u7f6e {}\uff0c\u6309\u9ed8\u8ba4\u53c2\u6570\u6295\u51fa", (Object)typeId);
             type = GrenadeType.fallback(typeId);
         }
-        if (!player.isCreative()) {
-            stack.shrink(1);
-        }
         Vec3 look = player.getLookAngle();
-        double speed = type.speed();
-        if (player.isShiftKeyDown()) {
-            speed = type.speed() * 0.45;
-        }
+        double speed = type.speed() * (player.isShiftKeyDown() ? 0.45 : 1.0);
         Vec3 pos = player.getEyePosition().add(look.scale(0.4));
-        ItemStack model = new ItemStack((ItemLike)Items.SNOWBALL);
+        Vec3 velocity = look.scale(speed).add(player.getDeltaMovement().scale(type.inheritVelocity()));
+        int fuse = Math.max(20, type.fuse() - heldTicks);
+        var launch = new PracticeGrenadeReplay.Launch(level2, pos, velocity, fuse, type);
+        if (!spawnGrenade(player, launch)) return false;
+
+        if (!player.isCreative()) stack.shrink(1);
+        if (player instanceof ServerPlayer thrower) {
+            PracticeGrenadeReplay.remember(thrower, launch);
+            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new GrenadeThrownEvent(thrower, type.id()));
+        }
+        return true;
+    }
+
+    static boolean spawnGrenade(Player player, PracticeGrenadeReplay.Launch launch) {
+        var level = launch.level();
+        var pos = launch.origin();
+        var type = launch.type();
+        ItemStack model = new ItemStack(Items.SNOWBALL);
         model.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(type.displayCmd() > 0 ? type.displayCmd() : type.modelCmd()));
-        Display.ItemDisplay display = new Display.ItemDisplay(EntityType.ITEM_DISPLAY, (Level)level2);
+        Display.ItemDisplay display = new Display.ItemDisplay(EntityType.ITEM_DISPLAY, level);
         display.setPos(pos.x, pos.y + type.renderOffsetY(), pos.z);
         display.getSlot(0).set(model);
         display.addTag(GRENADE_TAG);
-        level2.addFreshEntity((Entity)display);
-        Vec3 throwVel = look.scale(speed).add(player.getDeltaMovement().scale(type.inheritVelocity()));
-        int fuse = Math.max(20, type.fuse() - heldTicks);
-        ACTIVE.add(new Grenade(display, level2, player, throwVel, fuse, type));
-        if (player instanceof ServerPlayer thrower) {
-            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new GrenadeThrownEvent(thrower, type.id()));
-        }
-        level2.sendParticles((ParticleOptions)ParticleTypes.SMOKE, pos.x, pos.y, pos.z, 2, 0.05, 0.05, 0.05, 0.01);
+        if (!level.addFreshEntity(display)) return false;
+
+        ACTIVE.add(new Grenade(display, level, player, launch.velocity(), launch.fuse(), type));
+        level.sendParticles(ParticleTypes.SMOKE, pos.x, pos.y, pos.z, 2, 0.05, 0.05, 0.05, 0.01);
         return true;
     }
 

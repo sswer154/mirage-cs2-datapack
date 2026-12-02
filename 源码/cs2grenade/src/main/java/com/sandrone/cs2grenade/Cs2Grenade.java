@@ -34,6 +34,7 @@ public class Cs2Grenade {
     private final C4Sfx c4Sfx = new C4Sfx();
     private final C4Objective c4Objective = new C4Objective();
     private boolean roundWasLive;
+    private boolean practiceWasActive;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -60,6 +61,7 @@ public class Cs2Grenade {
         NeoForge.EVENT_BUS.addListener(this::onReload);
         NeoForge.EVENT_BUS.addListener(this::onChunkLoad);
         NeoForge.EVENT_BUS.addListener(this::onServerStarted);
+        NeoForge.EVENT_BUS.addListener(PracticeGrenadeReplay::register);
         LOGGER.info("[cs2] CS2 投掷物已加载（服务端专用）");
     }
 
@@ -71,6 +73,7 @@ public class Cs2Grenade {
     }
 
     private void onReload(net.neoforged.neoforge.event.AddReloadListenerEvent event) {
+        PracticeGrenadeReplay.clearRecords();
         C4Plant.clearAll();
         C4Defuse.clearAll();
         event.addListener(new GrenadeLoader());
@@ -79,6 +82,8 @@ public class Cs2Grenade {
 
     private void onServerStarted(net.neoforged.neoforge.event.server.ServerStartedEvent event) {
         roundWasLive = false;
+        practiceWasActive = false;
+        PracticeGrenadeReplay.clearRecords();
         c4Sfx.stopCountdown(event.getServer());
         GrenadeManager.cleanupOrphans(event.getServer());
         GrenadeManager.purgeTransientVisuals(net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer());
@@ -94,6 +99,7 @@ public class Cs2Grenade {
 
     private void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            PracticeGrenadeReplay.forget(player);
             c4Objective.onLogout(player);
             C4Plant.cancel(player, false);
             C4Defuse.cancel(player);
@@ -123,10 +129,14 @@ public class Cs2Grenade {
         boolean roundIsLive = state != null && (state.value() == 3 || state.value() == 4);
         boolean bombPlanted = C4Objective.isPlanted(scoreboard);
         c4Objective.tick(server, !bombPlanted && C4Objective.canUseUnplantedBomb(scoreboard));
-        if (roundWasLive && !roundIsLive) {
+        boolean practiceActive = PracticeGrenadeReplay.active(server);
+        if (practiceWasActive && !practiceActive) {
+            PracticeGrenadeReplay.clear(server);
+        } else if (roundWasLive && !roundIsLive) {
             GrenadeManager.clearRoundGrenades(server);
         }
         roundWasLive = roundIsLive;
+        practiceWasActive = practiceActive;
         var counts = scoreboard.getObjective("cs2_counts");
         var pause = counts == null ? null : scoreboard.getPlayerScoreInfo(ScoreHolder.forNameOnly("#paused"), counts);
         boolean paused = pause != null && pause.value() == 1;
