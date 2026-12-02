@@ -5,6 +5,8 @@ kill @e[type=marker,tag=cs2_spawn_ct]
 kill @e[type=marker,tag=cs2_site_a]
 kill @e[type=marker,tag=cs2_site_b]
 kill @e[type=marker,tag=cs2_lobby]
+kill @e[type=marker,tag=cs2_lobby_t]
+kill @e[type=marker,tag=cs2_lobby_ct]
 kill @e[type=text_display,tag=cs2_site_a_text]
 kill @e[type=text_display,tag=cs2_site_b_text]
 # 多地图：删除所有地图配置与包点文字

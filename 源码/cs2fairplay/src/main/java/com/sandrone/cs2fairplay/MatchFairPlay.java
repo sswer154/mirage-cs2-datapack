@@ -55,6 +55,8 @@ public final class MatchFairPlay {
                 .then(Commands.literal("check_formal").executes(context -> checkFormal(context.getSource())))
                 .then(Commands.literal("join_t").executes(context -> checkJoin(context.getSource(), "cs2_t")))
                 .then(Commands.literal("join_ct").executes(context -> checkJoin(context.getSource(), "cs2_ct")))
+                .then(Commands.literal("lobby").executes(context ->
+                        sendToLobby(context.getSource().getPlayerOrException()) ? 1 : 0))
                 .then(Commands.literal("return_cast").executes(context -> returnCast(context.getSource().getServer())))
                 .then(Commands.literal("detach_cast").executes(context -> {
                     var viewer = context.getSource().getPlayerOrException();
@@ -429,8 +431,18 @@ public final class MatchFairPlay {
     }
 
     private static boolean sendToLobby(ServerPlayer player) {
+        String teamLobby = switch (team(player)) {
+            case "cs2_t" -> "cs2_lobby_t";
+            case "cs2_ct" -> "cs2_lobby_ct";
+            default -> null;
+        };
+        if (teamLobby != null && teleportToMarker(player, teamLobby)) return true;
+        return teleportToMarker(player, "cs2_lobby");
+    }
+
+    private static boolean teleportToMarker(ServerPlayer player, String tag) {
         for (ServerLevel level : player.getServer().getAllLevels()) {
-            var points = level.getEntities(EntityType.MARKER, p -> p.getTags().contains("cs2_lobby"));
+            var points = level.getEntities(EntityType.MARKER, p -> p.getTags().contains(tag));
             if (!points.isEmpty()) {
                 var point = points.getFirst();
                 player.teleportTo(level, point.getX(), point.getY(), point.getZ(), point.getYRot(), point.getXRot());

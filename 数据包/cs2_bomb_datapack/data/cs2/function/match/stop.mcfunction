@@ -20,6 +20,7 @@ title @a[scores={cs2_inmatch=1,cs2_hud=1}] title {"text":"比赛已停止","colo
 tellraw @a[scores={cs2_inmatch=1}] {"text":"比赛已停止，参赛者已离开队伍。","color":"yellow"}
 playsound minecraft:block.note_block.bass master @a[scores={cs2_inmatch=1}]
 execute as @a[scores={cs2_inmatch=1}] run function cs2:music/stop
+execute as @a[scores={cs2_inmatch=1}] run cs2fairplay lobby
 execute as @a[scores={cs2_inmatch=1}] run function cs2:join/to_lobby
 cs2fairplay return_cast
 function cs2:join/end_queue
