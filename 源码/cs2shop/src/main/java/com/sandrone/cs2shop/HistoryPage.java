@@ -140,14 +140,15 @@ final class HistoryPage {
                 "2K " + stats.multi2k() + "    3K " + stats.multi3k(), "4K " + stats.multi4k() + "    ACE " + stats.ace()));
         String adr = stats.roundsPlayed() == 0 ? "0.0" : String.format(Locale.ROOT, "%.1f", stats.totalDamage() / stats.roundsPlayed());
         entries.add(card(18, Items.BLAZE_POWDER, "伤害与 ADR", "ADR " + adr, "总伤害 " + Math.round(stats.totalDamage())));
-        entries.add(card(20, Items.NETHER_STAR, "称号（一）",
+        entries.add(accuracy(20, stats.weapons()));
+        entries.add(card(22, Items.NETHER_STAR, "称号（一）",
                 "最佳掷弹兵 " + stats.topGrenade(), "近战之王 " + stats.topMelee(),
                 "枪王之王 " + stats.topHeadshot(), "首杀王 " + stats.topFirstKill(),
                 "多杀之王 " + stats.topMultiKill()));
-        entries.add(card(22, Items.NETHER_STAR, "称号（二）",
+        entries.add(card(24, Items.NETHER_STAR, "称号（二）",
                 "残局大师 " + stats.topClutch(), "伤害王 " + stats.topAdr(),
                 "全能战士 " + stats.allRounder()));
-        entries.add(nav(35, Items.DIAMOND_SWORD, "武器使用分布", "点击查看全部武器数据", "cs2history page 3"));
+        entries.add(nav(35, Items.DIAMOND_SWORD, "武器使用分布", "点击查看全部武器数据", "cs2history allweapons"));
         return new ShopDefinition(DETAIL_ID, "个人战绩 · 细节", 4, -1, entries);
     }
 
@@ -201,19 +202,22 @@ final class HistoryPage {
         int button = 3;
         for (var option : Mode.values()) entries.add(selector(button++, option.id, option.label, option == mode, icon(option, viewer), 4));
         var all = MatchHistory.recentMatches(viewer.getServer(), target(viewer).uuid());
-        var filtered = new ArrayList<MatchHistory.Recent>();
-        for (var recent : all) if (mode == null || recent.mode() == mode) filtered.add(recent);
+        var filtered = new ArrayList<Integer>();
+        for (int i = 0; i < all.size(); i++) {
+            if (mode == null || all.get(i).mode() == mode) filtered.add(i);
+        }
         int page = RECENT_PAGE.getOrDefault(viewer.connection, 0);
         int from = page * 18;
         int slot = 9;
         for (int i = from; i < filtered.size() && slot <= 26; i++) {
-            var recent = filtered.get(i);
+            int index = filtered.get(i);
+            var recent = all.get(index);
             var t = recent.totals();
             String time = java.time.Instant.ofEpochMilli(recent.time())
                     .atZone(java.time.ZoneId.systemDefault())
                     .format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm"));
             entries.add(nav(slot++, Items.PAPER, recent.mode().label + "  " + time,
-                    "击杀 " + t.kills() + "    死亡 " + t.deaths(), "cs2history match " + i));
+                    "击杀 " + t.kills() + "    死亡 " + t.deaths(), "cs2history match " + index));
         }
         if (filtered.isEmpty()) entries.add(card(11, Items.PAPER, "暂无比赛记录", "打完一局并结算后会出现"));
         if (page > 0) entries.add(nav(27, Items.ARROW, "上一页", "第 " + page + " 页", "cs2history recentpage " + (page - 1)));
@@ -250,22 +254,26 @@ final class HistoryPage {
         entries.add(card(22, Items.BLAZE_POWDER, "伤害", "ADR " + adr, "总伤害 " + Math.round(t.totalDamage())));
         entries.add(card(24, Items.SNOWBALL, "击杀方式",
                 "投掷物 " + t.grenadeKills() + "    近战 " + t.meleeKills(), "TK " + t.teamKills()));
+        entries.add(accuracy(26, t.weapons()));
         entries.add(card(29, Items.MAP, "回合", "胜 " + t.roundWins() + "    负 " + t.roundLosses()));
-        entries.add(nav(31, Items.DIAMOND, "武器种类", "本场使用 " + t.weaponUses().size() + " 种，点击查看", "cs2history matchweapons " + index));
+        entries.add(nav(31, Items.DIAMOND, "武器种类", "本场使用 " + t.weapons().entries().size() + " 种，点击查看", "cs2history matchweapons " + index));
         entries.add(card(33, Items.NETHER_STAR, "本场称号", titles(t)));
         return new ShopDefinition(RECENT_DETAIL_ID, "个人战绩 · 比赛结算", 4, -1, entries);
     }
 
-    static int openWeapons(ServerPlayer player, int page) {
-        WEAPON_MATCH.put(player.connection, -1);
+    static int openWeapons(ServerPlayer player) {
+        WEAPON_MATCH.remove(player.connection);
+        return openWeaponPage(player, 0);
+    }
+
+    static int openWeaponPage(ServerPlayer player, int page) {
         WEAPON_PAGE.put(player.connection, Math.max(0, page));
-        return open(player, Map.of(), current(player), 3);
+        return open(player, MatchHistory.totalsOf(player, target(player).uuid()), current(player), 3);
     }
 
     static int openMatchWeapons(ServerPlayer player, int index) {
         WEAPON_MATCH.put(player.connection, index);
-        WEAPON_PAGE.put(player.connection, 0);
-        return open(player, Map.of(), current(player), 3);
+        return openWeaponPage(player, 0);
     }
 
     private static ItemStack hideTooltip(ItemStack stack) {
@@ -283,6 +291,8 @@ final class HistoryPage {
                     var custom = stack.get(DataComponents.CUSTOM_DATA);
                     String gunId = custom == null ? null : custom.copyTag().getString("GunId");
                     if (gunId != null && !gunId.isEmpty()) map.putIfAbsent(gunId, stack);
+                    String grenadeId = custom == null ? "" : custom.copyTag().getString("cs2_util");
+                    if (!grenadeId.isEmpty()) map.putIfAbsent(grenadeId.contains(":") ? grenadeId : "cs2:" + grenadeId, stack);
                     var itemId = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
                     map.putIfAbsent(itemId, stack);
                 }
@@ -314,25 +324,55 @@ final class HistoryPage {
             int b = 3;
             for (var option : Mode.values()) entries.add(selector(b++, option.id, option.label, option == mode, icon(option, viewer), 3));
         }
-        var uses = new ArrayList<>(stats.weaponUses().entrySet());
-        uses.sort(Comparator.comparingLong((Map.Entry<String, Long> e) -> e.getValue()).reversed());
-        long total = uses.stream().mapToLong(Map.Entry::getValue).sum();
+        var uses = new ArrayList<>(stats.weapons().entries().entrySet());
+        uses.sort(Comparator.comparing((Map.Entry<String, WeaponHistory.Weapon> e) -> e.getValue().kind())
+                .thenComparing(Comparator.comparingLong((Map.Entry<String, WeaponHistory.Weapon> e) -> e.getValue().uses()).reversed())
+                .thenComparing(Map.Entry::getKey));
+        long total = uses.stream().mapToLong(e -> e.getValue().uses()).sum();
         int page = WEAPON_PAGE.getOrDefault(viewer.connection, 0);
         int from = page * 18;
         int slot = 9;
         for (int i = from; i < uses.size() && slot <= 26; i++) {
             var entry = uses.get(i);
-            double share = total == 0 ? 0 : entry.getValue() * 100.0 / total;
             var display = weaponStack(entry.getKey());
-            display.set(DataComponents.LORE, new ItemLore(List.of(
-                    Component.literal("使用 " + entry.getValue() + " 次").withStyle(ChatFormatting.GRAY),
-                    Component.literal(String.format(Locale.ROOT, "占比 %.1f%%", share)).withStyle(ChatFormatting.GRAY))));
+            display.set(DataComponents.LORE, new ItemLore(weaponLore(entry.getValue(), total).stream()
+                    .map(line -> (Component) Component.literal(line).withStyle(ChatFormatting.GRAY)).toList()));
             entries.add(new ShopDefinition.ShopEntry(slot++, display, List.of(), List.of(), 0, ""));
         }
         if (uses.isEmpty()) entries.add(card(9, Items.PAPER, "暂无武器记录", "打一场比赛后就会出现在这里"));
         if (page > 0) entries.add(nav(27, Items.ARROW, "上一页", "第 " + page + " 页", "cs2history weaponpage " + (page - 1)));
         if (from + 18 < uses.size()) entries.add(nav(35, Items.ARROW, "下一页", "第 " + (page + 2) + " 页", "cs2history weaponpage " + (page + 1)));
         return new ShopDefinition(WEAPON_ID, "个人战绩 · 武器", 4, -1, entries);
+    }
+
+    private static ShopDefinition.ShopEntry accuracy(int slot, WeaponHistory weapons) {
+        long shots = weapons.shots();
+        long hits = weapons.gunHits();
+        return card(slot, Items.TARGET, "命中率", "开枪 " + shots + " 发", "命中敌人 " + hits + " 次",
+                "命中率 " + percent(hits, shots));
+    }
+
+    private static String percent(long numerator, long denominator) {
+        return denominator == 0 ? "0%" : String.format(Locale.ROOT, "%.1f%%", numerator * 100.0 / denominator);
+    }
+
+    private static List<String> weaponLore(WeaponHistory.Weapon weapon, long totalUses) {
+        String kills = "击杀 " + weapon.kills() + " 人";
+        String hits = "命中 " + weapon.hits() + " 次";
+        if (weapon.kind() == WeaponHistory.Kind.MELEE) return List.of(kills, hits);
+
+        var lines = new ArrayList<>(List.of("使用 " + weapon.uses() + " 次", "占比 " + percent(weapon.uses(), totalUses)));
+        if (weapon.kind() == WeaponHistory.Kind.LEGACY) return lines;
+
+        lines.add(kills);
+        if (weapon.kind() == WeaponHistory.Kind.GUN) {
+            lines.add("开枪 " + weapon.shots() + " 发");
+            lines.add("命中率 " + percent(weapon.hits(), weapon.shots()));
+            lines.add("爆头率 " + percent(weapon.headshots(), weapon.hits()));
+        } else {
+            lines.add("造成伤害 " + weapon.hits() + " 次");
+        }
+        return lines;
     }
 
     private static ShopDefinition.ShopEntry selector(int slot, String id, String label, boolean selected, ItemStack icon, int page) {

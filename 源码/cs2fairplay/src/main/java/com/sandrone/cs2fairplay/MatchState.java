@@ -26,6 +26,7 @@ final class MatchState {
         var gameBus = NeoForge.EVENT_BUS;
         gameBus.addListener(MatchStats::registerCommands);
         TaczHitAttribution.register(gameBus);
+        WeaponStats.register(gameBus);
         gameBus.addListener(EventPriority.LOWEST, BombMatchTracker::onLivingDamagePost);
         gameBus.addListener(EventPriority.LOWEST, KillFeedHandler::onLivingDeath);
 

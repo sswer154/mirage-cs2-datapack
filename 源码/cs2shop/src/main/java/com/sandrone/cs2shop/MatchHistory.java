@@ -12,7 +12,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.UuidArgument;
+import net.minecraft.commands.arguments.CompoundTagArgument;
+import com.mojang.brigadier.context.CommandContext;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -55,13 +58,14 @@ final class MatchHistory extends SavedData {
             record.then(Commands.literal(mode.id).then(Commands.argument("player", UuidArgument.uuid())
                     .then(Commands.argument("kills", IntegerArgumentType.integer(0))
                             .then(Commands.argument("deaths", IntegerArgumentType.integer(0))
-                                    .then(Commands.argument("top_kills", BoolArgumentType.bool()).executes(ctx -> {
-                                        get(ctx.getSource().getServer()).record(UuidArgument.getUuid(ctx, "player"), mode,
-                                                Totals.basic(1, IntegerArgumentType.getInteger(ctx, "kills"),
-                                                        IntegerArgumentType.getInteger(ctx, "deaths"), 0, 0,
-                                                        BoolArgumentType.getBool(ctx, "top_kills") ? 1 : 0));
-                                        return 1;
-                                    }))))));
+                                    .then(Commands.argument("top_kills", BoolArgumentType.bool())
+                                            .executes(ctx -> recordCommand(ctx, mode, WeaponHistory.EMPTY))
+                                            .then(Commands.argument("weapon_stats", CompoundTagArgument.compoundTag())
+                                                    .executes(ctx -> {
+                                                        var row = new CompoundTag();
+                                                        row.put("WeaponStats", CompoundTagArgument.getCompoundTag(ctx, "weapon_stats"));
+                                                        return recordCommand(ctx, mode, WeaponHistory.load(row));
+                                                    })))))));
         }
         event.getDispatcher().register(Commands.literal("cs2history")
                 .executes(ctx -> {
@@ -79,9 +83,10 @@ final class MatchHistory extends SavedData {
                         .then(Commands.argument("index", IntegerArgumentType.integer(0, RECENT_LIMIT - 1))
                                 .executes(ctx -> HistoryPage.openMatchWeapons(ctx.getSource().getPlayerOrException(),
                                         IntegerArgumentType.getInteger(ctx, "index")))))
+                .then(Commands.literal("allweapons").executes(ctx -> HistoryPage.openWeapons(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("weaponpage")
                         .then(Commands.argument("page", IntegerArgumentType.integer(0, 9))
-                                .executes(ctx -> HistoryPage.openWeapons(ctx.getSource().getPlayerOrException(),
+                                .executes(ctx -> HistoryPage.openWeaponPage(ctx.getSource().getPlayerOrException(),
                                         IntegerArgumentType.getInteger(ctx, "page")))))
                 .then(Commands.literal("recentpage")
                         .then(Commands.argument("page", IntegerArgumentType.integer(0, 9))
@@ -107,6 +112,14 @@ final class MatchHistory extends SavedData {
                         .executes(ctx -> finish(ctx.getSource().getServer())))
                 .then(Commands.literal("abort").requires(source -> source.hasPermission(2))
                         .executes(ctx -> get(ctx.getSource().getServer()).reset(false))));
+    }
+
+    private static int recordCommand(CommandContext<CommandSourceStack> ctx, Mode mode,
+                                     WeaponHistory weapons) {
+        get(ctx.getSource().getServer()).record(UuidArgument.getUuid(ctx, "player"), mode,
+                Totals.basic(1, IntegerArgumentType.getInteger(ctx, "kills"), IntegerArgumentType.getInteger(ctx, "deaths"),
+                        0, 0, BoolArgumentType.getBool(ctx, "top_kills") ? 1 : 0, weapons));
+        return 1;
     }
 
     /** Exposed for HistoryPage (#513) to inspect the player's latest bomb match snapshot. */
@@ -266,7 +279,7 @@ final class MatchHistory extends SavedData {
             long roundsPlayed = snap != null && snap.getLong("RoundsPlayed") > 0
                     ? snap.getLong("RoundsPlayed") : (entry.roundWins + entry.roundLosses);
             long teamKills = snap != null ? snap.getLong("TeamKills") : 0L;
-            Map<String, Long> weaponUses = snap != null ? readLongMap(snap.getCompound("WeaponUses")) : Map.of();
+            WeaponHistory weapons = snap != null ? WeaponHistory.load(snap) : WeaponHistory.EMPTY;
             Map<String, Long> tkVictims = snap != null ? readLongMap(snap.getCompound("TkVictims")) : Map.of();
 
             boolean topGrenade = snap != null && snap.getBoolean("TopGrenade");
@@ -284,7 +297,7 @@ final class MatchHistory extends SavedData {
                     grenadeKills, meleeKills, headshotKills, firstKills, firstDeaths,
                     multi2k, multi3k, multi4k, ace,
                     c1a, c1w, c2a, c2w, c3a, c3w, c4a, c4w,
-                    totalDamage, roundsPlayed, teamKills, weaponUses, tkVictims,
+                    totalDamage, roundsPlayed, teamKills, weapons, tkVictims,
                     topGrenade ? 1 : 0, topMelee ? 1 : 0, topHeadshot ? 1 : 0,
                     topFirstKill ? 1 : 0, topMultiKill ? 1 : 0, topClutch ? 1 : 0,
                     topAdr ? 1 : 0, topTk ? 1 : 0, allRounder ? 1 : 0);
@@ -294,7 +307,7 @@ final class MatchHistory extends SavedData {
                     grenadeKills, meleeKills, headshotKills, firstKills, firstDeaths,
                     multi2k, multi3k, multi4k, ace,
                     c1a, c1w, c2a, c2w, c3a, c3w, c4a, c4w,
-                    totalDamage, roundsPlayed, teamKills, weaponUses, tkVictims,
+                    totalDamage, roundsPlayed, teamKills, weapons, tkVictims,
                     topKills, topGrenade, topMelee, topHeadshot, topFirstKill,
                     topMultiKill, topClutch, topAdr, topTk, allRounder));
         }
@@ -435,7 +448,7 @@ final class MatchHistory extends SavedData {
             long clutch1v3Attempts, long clutch1v3Wins,
             long clutch1v4PlusAttempts, long clutch1v4PlusWins,
             double totalDamage, long roundsPlayed, long teamKills,
-            Map<String, Long> weaponUses, Map<String, Long> tkVictims,
+            WeaponHistory weapons, Map<String, Long> tkVictims,
             long topGrenade, long topMelee, long topHeadshot,
             long topFirstKill, long topMultiKill, long topClutch,
             long topAdr, long topTk, long allRounder) {
@@ -443,9 +456,14 @@ final class MatchHistory extends SavedData {
         static final Totals EMPTY = basic(0, 0, 0, 0, 0, 0);
 
         static Totals basic(long matches, long kills, long deaths, long roundWins, long roundLosses, long topKills) {
+            return basic(matches, kills, deaths, roundWins, roundLosses, topKills, WeaponHistory.EMPTY);
+        }
+
+        static Totals basic(long matches, long kills, long deaths, long roundWins, long roundLosses, long topKills,
+                            WeaponHistory weapons) {
             return new Totals(matches, kills, deaths, roundWins, roundLosses, topKills,
                     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                    0.0, 0, 0, Map.of(), Map.of(), 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                    0.0, 0, 0, weapons, Map.of(), 0, 0, 0, 0, 0, 0, 0, 0, 0);
         }
 
         long multiKillsTotal() {
@@ -477,7 +495,7 @@ final class MatchHistory extends SavedData {
                     clutch1v3Attempts + other.clutch1v3Attempts, clutch1v3Wins + other.clutch1v3Wins,
                     clutch1v4PlusAttempts + other.clutch1v4PlusAttempts, clutch1v4PlusWins + other.clutch1v4PlusWins,
                     totalDamage + other.totalDamage, roundsPlayed + other.roundsPlayed, teamKills + other.teamKills,
-                    mergeMaps(weaponUses, other.weaponUses), mergeMaps(tkVictims, other.tkVictims),
+                    weapons.plus(other.weapons), mergeMaps(tkVictims, other.tkVictims),
                     topGrenade + other.topGrenade, topMelee + other.topMelee, topHeadshot + other.topHeadshot,
                     topFirstKill + other.topFirstKill, topMultiKill + other.topMultiKill, topClutch + other.topClutch,
                     topAdr + other.topAdr, topTk + other.topTk, allRounder + other.allRounder);
@@ -495,7 +513,7 @@ final class MatchHistory extends SavedData {
                     row.getLong("Clutch1v3Attempts"), row.getLong("Clutch1v3Wins"),
                     row.getLong("Clutch1v4PlusAttempts"), row.getLong("Clutch1v4PlusWins"),
                     row.getDouble("TotalDamage"), row.getLong("RoundsPlayed"), row.getLong("TeamKills"),
-                    readLongMap(row.getCompound("WeaponUses")), readLongMap(row.getCompound("TkVictims")),
+                    WeaponHistory.load(row), readLongMap(row.getCompound("TkVictims")),
                     row.getLong("TopGrenade"), row.getLong("TopMelee"), row.getLong("TopHeadshot"),
                     row.getLong("TopFirstKill"), row.getLong("TopMultiKill"), row.getLong("TopClutch"),
                     row.getLong("TopAdr"), row.getLong("TopTk"), row.getLong("AllRounder"));
@@ -531,7 +549,7 @@ final class MatchHistory extends SavedData {
             row.putDouble("TotalDamage", totalDamage);
             row.putLong("RoundsPlayed", roundsPlayed);
             row.putLong("TeamKills", teamKills);
-            row.put("WeaponUses", writeLongMap(weaponUses));
+            row.put("WeaponStats", weapons.save());
             row.put("TkVictims", writeLongMap(tkVictims));
             row.putLong("TopGrenade", topGrenade);
             row.putLong("TopMelee", topMelee);
@@ -555,14 +573,14 @@ final class MatchHistory extends SavedData {
             long clutch1v3Attempts, long clutch1v3Wins,
             long clutch1v4PlusAttempts, long clutch1v4PlusWins,
             double totalDamage, long roundsPlayed, long teamKills,
-            Map<String, Long> weaponUses, Map<String, Long> tkVictims,
+            WeaponHistory weapons, Map<String, Long> tkVictims,
             boolean topKills, boolean topGrenade, boolean topMelee, boolean topHeadshot,
             boolean topFirstKill, boolean topMultiKill, boolean topClutch,
             boolean topAdr, boolean topTk, boolean allRounder) {
 
         static final LastMatch EMPTY = new LastMatch(
                 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                0, 0, 0, 0, 0, 0, 0, 0, 0.0, 0, 0, Map.of(), Map.of(),
+                0, 0, 0, 0, 0, 0, 0, 0, 0.0, 0, 0, WeaponHistory.EMPTY, Map.of(),
                 false, false, false, false, false, false, false, false, false, false);
 
         double adr() {
@@ -581,7 +599,7 @@ final class MatchHistory extends SavedData {
                     row.getLong("Clutch1v3Attempts"), row.getLong("Clutch1v3Wins"),
                     row.getLong("Clutch1v4PlusAttempts"), row.getLong("Clutch1v4PlusWins"),
                     row.getDouble("TotalDamage"), row.getLong("RoundsPlayed"), row.getLong("TeamKills"),
-                    readLongMap(row.getCompound("WeaponUses")), readLongMap(row.getCompound("TkVictims")),
+                    WeaponHistory.load(row), readLongMap(row.getCompound("TkVictims")),
                     row.getBoolean("TopKills"), row.getBoolean("TopGrenade"), row.getBoolean("TopMelee"),
                     row.getBoolean("TopHeadshot"), row.getBoolean("TopFirstKill"), row.getBoolean("TopMultiKill"),
                     row.getBoolean("TopClutch"), row.getBoolean("TopAdr"), row.getBoolean("TopTk"),
@@ -615,7 +633,7 @@ final class MatchHistory extends SavedData {
             row.putDouble("TotalDamage", totalDamage);
             row.putLong("RoundsPlayed", roundsPlayed);
             row.putLong("TeamKills", teamKills);
-            row.put("WeaponUses", writeLongMap(weaponUses));
+            row.put("WeaponStats", weapons.save());
             row.put("TkVictims", writeLongMap(tkVictims));
             row.putBoolean("TopKills", topKills);
             row.putBoolean("TopGrenade", topGrenade);

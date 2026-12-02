@@ -14,7 +14,6 @@ import java.util.WeakHashMap;
 import java.util.function.ToDoubleFunction;
 import java.util.function.ToLongFunction;
 import net.minecraft.ChatFormatting;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.network.chat.Component;
@@ -23,7 +22,6 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.scores.Objective;
 import net.minecraft.world.scores.ScoreHolder;
 import net.minecraft.world.scores.Scoreboard;
@@ -116,22 +114,36 @@ final class BombMatchTracker {
         return 1;
     }
 
+    static WeaponStats weaponStatsForUse(ServerPlayer player) {
+        var server = player.getServer();
+        if (server == null || !MatchFairPlay.formal(server) || !isInMatch(server, player)) return null;
+        int state = score(server, "#state", "cs2_state");
+        if (state != 3 && state != 4) return null;
+        int team = team(server, player);
+        if (team != 1 && team != 2) return null;
+        var tracker = of(server);
+        return tracker.roundActive ? tracker.trackWeapons(player, team) : null;
+    }
+
+    private WeaponStats trackWeapons(ServerPlayer player, int team) {
+        ensurePlayer(player);
+        return currentRound.computeIfAbsent(player.getUUID(), id -> new RoundRow(team)).weapons;
+    }
+
     static void onLivingDamagePost(LivingDamageEvent.Post event) {
         if (!(event.getEntity() instanceof ServerPlayer victim) || event.getNewDamage() <= 0.0F) {
             return;
         }
         MinecraftServer server = victim.getServer();
-        if (server == null || !isInMatch(server, victim)) return;
-        int state = score(server, "#state", "cs2_state");
-        if (state != 3 && state != 4) return;
-
+        if (server == null) return;
         DamageSource source = event.getSource();
         TaczHitAttribution.Hit gunHit = TaczHitAttribution.peek(victim, source);
         Entity attackerEntity = gunHit != null ? gunHit.attacker()
                 : (source.getEntity() != null ? source.getEntity() : source.getDirectEntity());
-        if (!(attackerEntity instanceof ServerPlayer attacker) || attacker == victim || !isInMatch(server, attacker)) {
-            return;
-        }
+        if (!(attackerEntity instanceof ServerPlayer attacker) || attacker == victim) return;
+        if (Deathmatch.recordWeaponHit(attacker, victim, source, gunHit)) return;
+        int state = score(server, "#state", "cs2_state");
+        if ((state != 3 && state != 4) || !isInMatch(server, victim) || !isInMatch(server, attacker)) return;
         int attackerTeam = team(server, attacker);
         int victimTeam = team(server, victim);
         if ((attackerTeam != 1 && attackerTeam != 2) || (victimTeam != 1 && victimTeam != 2)
@@ -146,14 +158,12 @@ final class BombMatchTracker {
         RoundRow rd = tracker.currentRound.computeIfAbsent(attacker.getUUID(), id -> new RoundRow(attackerTeam));
         rd.damage += event.getNewDamage();
 
-        String weaponKey = resolveWeaponKey(source, gunHit);
-        if (!weaponKey.isEmpty()) {
-            rd.weaponUses.merge(weaponKey, 1L, Long::sum);
-        }
+        rd.weapons.hit(source, gunHit);
     }
 
     static void recordEnemyKill(MinecraftServer server, ServerPlayer killer, ServerPlayer victim,
-                                int killerTeam, int victimTeam, boolean grenade, boolean melee, boolean headshot) {
+                                int killerTeam, int victimTeam, boolean grenade, boolean melee, boolean headshot,
+                                DamageSource source, TaczHitAttribution.Hit gunHit) {
         var tracker = of(server);
         if (!tracker.active) tracker.active = true;
         if (!tracker.roundActive) tracker.roundActive = true;
@@ -162,6 +172,7 @@ final class BombMatchTracker {
         RoundRow killerRow = tracker.currentRound.computeIfAbsent(killer.getUUID(), id -> new RoundRow(killerTeam));
         RoundRow victimRow = tracker.currentRound.computeIfAbsent(victim.getUUID(), id -> new RoundRow(victimTeam));
         killerRow.kills++;
+        killerRow.weapons.kill(source, gunHit);
         if (grenade) killerRow.grenadeKills++;
         if (melee) killerRow.meleeKills++;
         if (headshot) killerRow.headshotKills++;
@@ -305,7 +316,7 @@ final class BombMatchTracker {
             row.firstKills += rd.firstKills;
             row.firstDeaths += rd.firstDeaths;
             row.totalDamage += rd.damage;
-            rd.weaponUses.forEach((weapon, count) -> row.weaponUses.merge(weapon, count, Long::sum));
+            row.weapons.add(rd.weapons);
             row.teamKills += rd.teamKills;
             rd.tkVictims.forEach((victim, count) -> row.tkVictims.merge(victim, count, Long::sum));
             if (rd.kills == 2) row.multi2k++;
@@ -364,27 +375,6 @@ final class BombMatchTracker {
             existing.name = player.getScoreboardName();
             return existing;
         });
-    }
-
-    private static String resolveWeaponKey(DamageSource source, TaczHitAttribution.Hit gunHit) {
-        if (gunHit != null && gunHit.gunId() != null) {
-            return gunHit.gunId().toString();
-        }
-        if (KillFeedHandler.isHighExplosiveDamage(source)) {
-            return "cs2:he";
-        }
-        if (KillFeedHandler.isFireDamage(source)) {
-            return "cs2:fire";
-        }
-        ItemStack weapon = source.getWeaponItem();
-        ResourceLocation gunId = KillFeedHandler.resolveGunId(source, weapon);
-        if (gunId != null) {
-            return gunId.toString();
-        }
-        if (weapon != null && !weapon.isEmpty()) {
-            return BuiltInRegistries.ITEM.getKey(weapon.getItem()).toString();
-        }
-        return "minecraft:hand";
     }
 
     private static TitleResult pickMaxLong(List<MatchRow> rows, ToLongFunction<MatchRow> extractor, long minVal) {
@@ -537,7 +527,7 @@ final class BombMatchTracker {
         int firstKills;
         int firstDeaths;
         double damage;
-        final Map<String, Long> weaponUses = new HashMap<>();
+        final WeaponStats weapons = new WeaponStats();
         int teamKills;
         final Map<String, Long> tkVictims = new HashMap<>();
         int clutchTier;
@@ -565,7 +555,7 @@ final class BombMatchTracker {
         final long[] clutchAttempts = new long[4];
         final long[] clutchWins = new long[4];
         double totalDamage;
-        final Map<String, Long> weaponUses = new HashMap<>();
+        final WeaponStats weapons = new WeaponStats();
         long teamKills;
         final Map<String, Long> tkVictims = new HashMap<>();
 
@@ -610,9 +600,7 @@ final class BombMatchTracker {
             tag.putLong("Clutch1v4PlusAttempts", clutchAttempts[3]);
             tag.putLong("Clutch1v4PlusWins", clutchWins[3]);
             tag.putDouble("TotalDamage", totalDamage);
-            CompoundTag weapons = new CompoundTag();
-            weaponUses.forEach(weapons::putLong);
-            tag.put("WeaponUses", weapons);
+            tag.put("WeaponStats", weapons.save());
             tag.putLong("TeamKills", teamKills);
             CompoundTag victims = new CompoundTag();
             tkVictims.forEach(victims::putLong);
