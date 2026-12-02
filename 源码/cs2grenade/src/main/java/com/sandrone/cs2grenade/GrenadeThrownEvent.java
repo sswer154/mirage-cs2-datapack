@@ -8,10 +8,12 @@ import net.neoforged.bus.api.Event;
 public final class GrenadeThrownEvent extends Event {
     private final ServerPlayer player;
     private final ResourceLocation grenadeId;
+    private final boolean flash;
 
-    GrenadeThrownEvent(ServerPlayer player, ResourceLocation grenadeId) {
+    GrenadeThrownEvent(ServerPlayer player, ResourceLocation grenadeId, boolean flash) {
         this.player = player;
         this.grenadeId = grenadeId;
+        this.flash = flash;
     }
 
     public ServerPlayer player() {
@@ -20,5 +22,9 @@ public final class GrenadeThrownEvent extends Event {
 
     public ResourceLocation grenadeId() {
         return grenadeId;
+    }
+
+    public boolean isFlash() {
+        return flash;
     }
 }

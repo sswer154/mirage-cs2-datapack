@@ -37,6 +37,7 @@ final class BombMatchTracker {
     private static final Map<MinecraftServer, BombMatchTracker> TRACKERS = new WeakHashMap<>();
 
     private boolean active;
+    private MatchReview.Config reviewConfig;
     private boolean roundActive;
     private boolean firstKillRecorded;
     private int roundStartedT;
@@ -59,11 +60,13 @@ final class BombMatchTracker {
         tracker.firstKillRecorded = false;
         tracker.roundStartedT = 0;
         tracker.roundStartedCT = 0;
+        tracker.reviewConfig = null;
         server.getCommandStorage().set(SNAPSHOT_STORAGE, new CompoundTag());
         return 1;
     }
 
     static int abort(MinecraftServer server) {
+        InputAuditServer.discardPendingReview();
         var tracker = of(server);
         tracker.players.clear();
         tracker.currentRound.clear();
@@ -92,7 +95,9 @@ final class BombMatchTracker {
                 if (team == 1) tracker.roundStartedT++;
                 else tracker.roundStartedCT++;
                 tracker.ensurePlayer(player);
-                tracker.currentRound.put(player.getUUID(), new RoundRow(team));
+                var row = new RoundRow(team);
+                if (!player.isSpectator()) row.weapons.recordStartingLoadout(player);
+                tracker.currentRound.put(player.getUUID(), row);
             }
         }
         return 1;
@@ -141,7 +146,7 @@ final class BombMatchTracker {
         Entity attackerEntity = gunHit != null ? gunHit.attacker()
                 : (source.getEntity() != null ? source.getEntity() : source.getDirectEntity());
         if (!(attackerEntity instanceof ServerPlayer attacker) || attacker == victim) return;
-        if (Deathmatch.recordWeaponHit(attacker, victim, source, gunHit)) return;
+        if (Deathmatch.recordWeaponHit(attacker, victim, source, gunHit, event.getNewDamage())) return;
         int state = score(server, "#state", "cs2_state");
         if ((state != 3 && state != 4) || !isInMatch(server, victim) || !isInMatch(server, attacker)) return;
         int attackerTeam = team(server, attacker);
@@ -158,7 +163,7 @@ final class BombMatchTracker {
         RoundRow rd = tracker.currentRound.computeIfAbsent(attacker.getUUID(), id -> new RoundRow(attackerTeam));
         rd.damage += event.getNewDamage();
 
-        rd.weapons.hit(source, gunHit);
+        rd.weapons.hit(source, gunHit, event.getNewDamage());
     }
 
     static void recordEnemyKill(MinecraftServer server, ServerPlayer killer, ServerPlayer victim,
@@ -298,8 +303,63 @@ final class BombMatchTracker {
         snapshot.put("Players", list);
         server.getCommandStorage().set(SNAPSHOT_STORAGE, snapshot);
 
+        if (tracker.active && score(server, "#state", "cs2_state") == 7
+                && score(server, "#solo", "cs2_counts") == 0) tracker.writeReview(server, participants);
         tracker.active = false;
         return topKills.winners().size();
+    }
+
+    static void sampleReview(MinecraftServer server) {
+        int tick = server.getTickCount();
+        if (tick % OccludedTracking.INTERVAL != 0 || !MatchFairPlay.formal(server)) return;
+        var tracker = TRACKERS.get(server);
+        if (tracker == null || !tracker.active || !tracker.roundActive) return;
+        if (!reviewCombat(server)) return;
+        var config = tracker.reviewConfig();
+        if (!config.enabled()) return;
+        var players = server.getPlayerList().getPlayers().stream()
+                .filter(MatchFairPlay::participant)
+                .filter(player -> player.isAlive() && !player.isSpectator()
+                        && score(server, player.getScoreboardName(), "cs2_alive") == 1)
+                .toList();
+        for (var player : players) {
+            var row = tracker.currentRound.get(player.getUUID());
+            if (row != null) row.occludedTracking.sample(player, players, tick, config);
+        }
+    }
+
+    static boolean reviewCombat(MinecraftServer server) {
+        int phase = score(server, "#state", "cs2_state");
+        return (phase == 3 || phase == 4) && score(server, "#paused", "cs2_counts") != 1;
+    }
+
+    private MatchReview.Config reviewConfig() {
+        if (reviewConfig == null) reviewConfig = MatchReview.loadConfig();
+        return reviewConfig;
+    }
+
+    private void writeReview(MinecraftServer server, List<MatchRow> participants) {
+        try {
+            var match = InputAuditServer.takeReviewMatch(server);
+            var config = reviewConfig();
+            var findings = new ArrayList<MatchReview.Subject>();
+            for (var row : participants) {
+                if (!config.enabled() || row.occludedTracking.size() < config.minEpisodes()) continue;
+                var files = new ArrayList<String>();
+                String playerId = AuditCompare.filePlayerId(row.name);
+                for (String suffix : List.of(".server.tsv", ".client.tsv", ".review.txt")) {
+                    var path = AuditCompare.file(match.path, row.uuid, playerId, suffix);
+                    if (java.nio.file.Files.isRegularFile(path) || (match.upload && !suffix.equals(".server.tsv"))) {
+                        files.add(path.getFileName().toString());
+                    }
+                }
+                findings.add(new MatchReview.Subject(row.uuid, row.name, "occluded_target_tracking",
+                        List.copyOf(row.occludedTracking), List.copyOf(files)));
+            }
+            MatchReview.write(match.path, match.start, config, findings, match.evidenceFiles());
+        } catch (java.io.IOException error) {
+            Cs2FairPlay.LOGGER.warn("Could not prepare CS2 match review directory", error);
+        }
     }
 
     private void commitCurrentRound(MinecraftServer server, int winner, boolean countRound) {
@@ -317,6 +377,10 @@ final class BombMatchTracker {
             row.firstDeaths += rd.firstDeaths;
             row.totalDamage += rd.damage;
             row.weapons.add(rd.weapons);
+            for (var episode : rd.occludedTracking.evidence()) {
+                if (row.occludedTracking.size() == OccludedTracking.MAX_EVIDENCE) break;
+                row.occludedTracking.add(episode);
+            }
             row.teamKills += rd.teamKills;
             rd.tkVictims.forEach((victim, count) -> row.tkVictims.merge(victim, count, Long::sum));
             if (rd.kills == 2) row.multi2k++;
@@ -520,6 +584,7 @@ final class BombMatchTracker {
 
     private static final class RoundRow {
         final int team;
+        final OccludedTracking occludedTracking = new OccludedTracking();
         int kills;
         int grenadeKills;
         int meleeKills;
@@ -540,6 +605,7 @@ final class BombMatchTracker {
 
     private static final class MatchRow {
         final UUID uuid;
+        final List<OccludedTracking.Episode> occludedTracking = new ArrayList<>();
         String name;
         long roundsPlayed;
         long kills;

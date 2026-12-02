@@ -22,6 +22,11 @@ final class AuditWire {
         protocol.playToServer(Part.TYPE, Part.CODEC, (msg, ctx) -> {
             if (ctx.player() instanceof ServerPlayer player) InputAuditServer.upload(player, msg);
         });
+        protocol.playToClient(EvidenceSession.TYPE, EvidenceSession.CODEC, (msg, ctx) -> InputAuditClient.evidenceSession(msg));
+        protocol.playToClient(EvidenceEnd.TYPE, EvidenceEnd.CODEC, (msg, ctx) -> InputAuditClient.evidenceEnd(msg));
+        protocol.playToServer(EvidenceBatch.TYPE, EvidenceBatch.CODEC, (msg, ctx) -> {
+            if (ctx.player() instanceof ServerPlayer player) InputAuditServer.evidence(player, msg);
+        });
     }
 
     private static <T extends CustomPacketPayload> CustomPacketPayload.Type<T> type(String name) {
@@ -59,5 +64,28 @@ final class AuditWire {
         static final Type<Ack> TYPE = AuditWire.type("audit_ack_v1");
         static final StreamCodec<ByteBuf, Ack> CODEC = UUIDUtil.STREAM_CODEC.map(Ack::new, Ack::match);
         public Type<Ack> type() { return TYPE; }
+    }
+
+    record EvidenceSession(UUID match, UUID connection, String name, int tick, int round, boolean combat) implements CustomPacketPayload {
+        static final Type<EvidenceSession> TYPE = AuditWire.type("evidence_session_v1");
+        static final StreamCodec<ByteBuf, EvidenceSession> CODEC = StreamCodec.composite(
+                UUIDUtil.STREAM_CODEC, EvidenceSession::match, UUIDUtil.STREAM_CODEC, EvidenceSession::connection,
+                ByteBufCodecs.stringUtf8(40), EvidenceSession::name, ByteBufCodecs.VAR_INT, EvidenceSession::tick,
+                ByteBufCodecs.VAR_INT, EvidenceSession::round, ByteBufCodecs.BOOL, EvidenceSession::combat, EvidenceSession::new);
+        public Type<EvidenceSession> type() { return TYPE; }
+    }
+
+    record EvidenceEnd(UUID connection) implements CustomPacketPayload {
+        static final Type<EvidenceEnd> TYPE = AuditWire.type("evidence_end_v1");
+        static final StreamCodec<ByteBuf, EvidenceEnd> CODEC = UUIDUtil.STREAM_CODEC.map(EvidenceEnd::new, EvidenceEnd::connection);
+        public Type<EvidenceEnd> type() { return TYPE; }
+    }
+
+    record EvidenceBatch(UUID connection, int sequence, String entries) implements CustomPacketPayload {
+        static final Type<EvidenceBatch> TYPE = AuditWire.type("evidence_batch_v1");
+        static final StreamCodec<ByteBuf, EvidenceBatch> CODEC = StreamCodec.composite(UUIDUtil.STREAM_CODEC,
+                EvidenceBatch::connection, ByteBufCodecs.VAR_INT, EvidenceBatch::sequence,
+                ByteBufCodecs.stringUtf8(6144), EvidenceBatch::entries, EvidenceBatch::new);
+        public Type<EvidenceBatch> type() { return TYPE; }
     }
 }

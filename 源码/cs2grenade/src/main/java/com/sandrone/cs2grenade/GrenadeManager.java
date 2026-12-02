@@ -291,7 +291,7 @@ public final class GrenadeManager {
         if (!player.isCreative()) stack.shrink(1);
         if (player instanceof ServerPlayer thrower) {
             PracticeGrenadeReplay.remember(thrower, launch);
-            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new GrenadeThrownEvent(thrower, type.id()));
+            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new GrenadeThrownEvent(thrower, type.id(), "flash".equals(type.effect())));
         }
         return true;
     }
@@ -1717,6 +1717,10 @@ public final class GrenadeManager {
             var view = new FlashView(rgb, alpha, level.getServer().getTickCount() + ticks,
                     Math.max(20, fadeTicks), -1);
             PENDING_MASKS.put(p.getUUID(), new PendingMask(hex, view, false));
+            if (g.thrower instanceof ServerPlayer thrower && thrower != p) {
+                net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(
+                        new FlashAppliedEvent(thrower, p, g.type.id(), ticks + view.fadeTicks()));
+            }
         }
         level.sendParticles((ParticleOptions)ParticleTypes.END_ROD, pos.x, pos.y, pos.z, 40, 0.6, 0.6, 0.6, 0.25);
         if (g.display != null) {

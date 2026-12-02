@@ -1,0 +1,302 @@
+package com.sandrone.cs2fairplay;
+
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.phys.Vec3;
+
+final class VisibilityStudy {
+    static final String FILE = "visibility-study.tsv";
+    private static final int INTERVAL = 5;
+    private static final int HOLD_TICKS = 10;
+    private static final int MAX_SAMPLE_GAP = 15;
+    private static final int CACHE_TICKS = 10;
+    private static final int MAX_PAIRS_PER_PASS = 64;
+    private static final long PASS_BUDGET_NANOS = 1_500_000;
+    private static final long SLOW_TICK_NANOS = 80_000_000;
+    private static final long HIGH_MSPT_NANOS = 45_000_000;
+    private static final int MAX_RTT_MILLIS = 150;
+    private static final int MAX_FILTERED_PAIRS = 50;
+    private static final Vec3 JUMP_MARGIN = new Vec3(0, 0.7, 0);
+
+    enum Mode { OFF, SHADOW, FILTER }
+    enum Geometry { OPEN, MARGIN_OPEN, WALL, UNAVAILABLE }
+
+    private record Pair(UUID viewer, UUID target) {}
+    private record TrackedPair(ServerPlayer viewer, ServerPlayer target) {}
+    private record CellGeometry(BlockPos viewer, BlockPos target, int expires) {}
+
+    static final class Window {
+        private int lastTick = -MAX_SAMPLE_GAP - 1;
+        private int blockedSince;
+        private int blockedSamples;
+        private boolean candidate;
+
+        boolean observe(Geometry geometry, int tick) {
+            boolean consecutive = tick - lastTick <= MAX_SAMPLE_GAP;
+            boolean blocked = geometry == Geometry.WALL;
+            if (!blocked || !consecutive || blockedSamples == 0) {
+                blockedSince = tick;
+                blockedSamples = 0;
+            }
+            if (blocked) blockedSamples++;
+            candidate = blockedSamples >= 3 && tick - blockedSince >= HOLD_TICKS;
+            lastTick = tick;
+            return candidate;
+        }
+    }
+
+    private static final class PairState {
+        final Window window = new Window();
+        CellGeometry margin;
+        Geometry lastGeometry;
+    }
+
+    private final AuditJournal journal;
+    private final Path pendingFile;
+    private final Mode mode;
+    private final Map<Pair, PairState> studies = new HashMap<>();
+    private final Map<Pair, TrackedPair> filtered = new HashMap<>();
+    private int cursor;
+    private int round = -1;
+    private int passes;
+    private int clippedPasses;
+    private long pairs;
+    private long candidates;
+    private long unavailable;
+    private long directOpenAfterCandidate;
+    private long totalNanos;
+    private long maxNanos;
+    private long lastTickNanos;
+    private int resumeAt;
+    private long filteredStarts;
+    private long filteredRestores;
+
+    VisibilityStudy(Path directory, Mode mode) throws IOException {
+        this.mode = mode;
+        pendingFile = directory.resolve(FILE + ".pending");
+        journal = new AuditJournal(pendingFile, 4L * 1024 * 1024);
+        journal.write(0, 0, "mode", mode.name().toLowerCase(Locale.ROOT)
+                + " interval_ticks=5 hold_ticks=10 range_blocks=" + range() + " pass_budget_us=1500");
+    }
+
+    static LiteralArgumentBuilder<CommandSourceStack> command() {
+        return Commands.literal("visibility")
+                .then(Commands.literal("on").executes(c -> InputAuditServer.setVisibilityStudy(c.getSource(), Mode.SHADOW)))
+                .then(Commands.literal("filter").requires(source -> source.hasPermission(4))
+                        .executes(c -> InputAuditServer.setVisibilityStudy(c.getSource(), Mode.FILTER)))
+                .then(Commands.literal("off").executes(c -> InputAuditServer.setVisibilityStudy(c.getSource(), Mode.OFF)))
+                .then(Commands.literal("status").executes(c -> InputAuditServer.visibilityStudyStatus(c.getSource())));
+    }
+
+    Mode mode() { return mode; }
+
+    boolean blocks(ServerPlayer viewer, ServerPlayer target) {
+        if (filtered.isEmpty()) return false;
+        var value = filtered.get(new Pair(viewer.getUUID(), target.getUUID()));
+        return value != null && value.viewer() == viewer && value.target() == target && canFilter(viewer, target);
+    }
+
+    void tick(MinecraftServer server, int tick, int currentRound, boolean combat) {
+        if (!combat || round != currentRound) {
+            restoreAll(tick, "phase");
+            studies.clear();
+            cursor = 0;
+            round = currentRound;
+        }
+        long start = System.nanoTime();
+        boolean tickGap = lastTickNanos != 0 && start - lastTickNanos >= SLOW_TICK_NANOS;
+        lastTickNanos = start;
+        if (!combat) return;
+
+        boolean applyFilter = mode == Mode.FILTER;
+        if (applyFilter && (tickGap || server.getAverageTickTimeNanos() >= HIGH_MSPT_NANOS)) {
+            if (tick >= resumeAt || !filtered.isEmpty()) journal.write(tick, round, "fail_open", "server_slow");
+            resumeAt = tick + 20;
+            restoreAll(tick, "server_slow");
+            studies.clear();
+        }
+        applyFilter = applyFilter && tick >= resumeAt;
+        if (applyFilter) recheckFiltered(tick, start);
+        if (tick % INTERVAL != 0) return;
+
+        List<ServerPlayer> players = server.getPlayerList().getPlayers().stream()
+                .filter(MatchFairPlay::participant)
+                .filter(p -> p.isAlive() && !p.isSpectator() && MatchFairPlay.score(server, p, "cs2_alive") == 1)
+                .toList();
+        int count = players.size();
+        if (count < 2) return;
+        int combinations = count * count;
+        int inspected = 0;
+        for (; inspected < Math.min(combinations, MAX_PAIRS_PER_PASS); inspected++) {
+            if (System.nanoTime() - start >= PASS_BUDGET_NANOS) break;
+            int index = cursor++ % combinations;
+            var viewer = players.get(index / count);
+            var target = players.get(index % count);
+            if (viewer.getTeam() == target.getTeam() || viewer.level() != target.level()
+                    || viewer.distanceToSqr(target) > range() * range()) continue;
+            sample(viewer, target, tick, currentRound, applyFilter);
+        }
+        cursor %= combinations;
+        studies.values().removeIf(s -> tick - s.window.lastTick > MAX_SAMPLE_GAP);
+        long nanos = System.nanoTime() - start;
+        passes++;
+        if (inspected < combinations) clippedPasses++;
+        totalNanos += nanos;
+        maxNanos = Math.max(maxNanos, nanos);
+        if (tick % 100 == 0) {
+            journal.write(tick, round, "snapshot", stats() + " server_mspt=" + ms(server.getAverageTickTimeNanos()));
+            journal.flush();
+        }
+    }
+
+    private void sample(ServerPlayer viewer, ServerPlayer target, int tick, int round, boolean applyFilter) {
+        var pair = new Pair(viewer.getUUID(), target.getUUID());
+        boolean filteredNow = filtered.containsKey(pair);
+        if (!filteredNow && !viewer.serverLevel().getChunkSource().chunkMap.getPlayersWatching(target).contains(viewer)) {
+            studies.remove(pair);
+            return;
+        }
+        var state = studies.computeIfAbsent(pair, ignored -> new PairState());
+        Geometry geometry = filteredNow ? Geometry.WALL : geometry(viewer, target, state, tick);
+        boolean hadCandidate = state.window.candidate && tick - state.window.lastTick <= MAX_SAMPLE_GAP;
+        boolean candidate = state.window.observe(geometry, tick);
+        pairs++;
+        if (candidate) candidates++;
+        if (geometry == Geometry.UNAVAILABLE) unavailable++;
+        if (hadCandidate && geometry == Geometry.OPEN) directOpenAfterCandidate++;
+        if (state.lastGeometry != geometry || hadCandidate != candidate) {
+            journal.write(tick, round, "pair", viewer.getScoreboardName() + " " + viewer.getUUID()
+                    + " -> " + target.getScoreboardName() + " " + target.getUUID()
+                    + " " + geometry.name() + " candidate=" + candidate
+                    + " viewer_rtt_ms=" + viewer.connection.latency() + " target_rtt_ms=" + target.connection.latency());
+        }
+        state.lastGeometry = geometry;
+        if (applyFilter && candidate && !filteredNow && canFilter(viewer, target) && filtered.size() < MAX_FILTERED_PAIRS) {
+            filtered.put(pair, new TrackedPair(viewer, target));
+            VisibilityTracking.refresh(viewer, target);
+            filteredStarts++;
+            journal.write(tick, round, "filter_drop", viewer.getScoreboardName() + " -> " + target.getScoreboardName());
+        }
+    }
+
+    private int range() { return mode == Mode.FILTER ? 64 : 32; }
+
+    private boolean canFilter(ServerPlayer viewer, ServerPlayer target) {
+        if (viewer.connection == null || target.connection == null || viewer.level() != target.level()
+                || viewer.getCamera() != viewer || viewer.isSpectator() || target.isSpectator()
+                || !viewer.isAlive() || !target.isAlive() || viewer.getTeam() == target.getTeam()
+                || viewer.distanceToSqr(target) > range() * range()
+                || viewer.connection.latency() >= MAX_RTT_MILLIS || target.connection.latency() >= MAX_RTT_MILLIS) return false;
+        var server = viewer.getServer();
+        return MatchFairPlay.participant(viewer) && MatchFairPlay.participant(target)
+                && MatchFairPlay.score(server, viewer, "cs2_alive") == 1
+                && MatchFairPlay.score(server, target, "cs2_alive") == 1;
+    }
+
+    private void recheckFiltered(int tick, long start) {
+        var iterator = filtered.entrySet().iterator();
+        while (iterator.hasNext()) {
+            var entry = iterator.next();
+            var tracked = entry.getValue();
+            var state = studies.get(entry.getKey());
+            String reason;
+            if (System.nanoTime() - start >= PASS_BUDGET_NANOS) reason = "budget";
+            else if (state == null || !canFilter(tracked.viewer(), tracked.target())) reason = "unavailable";
+            else {
+                var geometry = geometry(tracked.viewer(), tracked.target(), state, tick);
+                if (geometry == Geometry.WALL) continue;
+                reason = geometry.name().toLowerCase(Locale.ROOT);
+            }
+            iterator.remove();
+            studies.remove(entry.getKey());
+            restore(tracked, tick, reason);
+        }
+    }
+
+    private void restoreAll(int tick, String reason) {
+        if (filtered.isEmpty()) return;
+        var previous = List.copyOf(filtered.values());
+        filtered.clear();
+        for (var tracked : previous) restore(tracked, tick, reason);
+    }
+
+    private void restore(TrackedPair tracked, int tick, String reason) {
+        VisibilityTracking.refresh(tracked.viewer(), tracked.target());
+        filteredRestores++;
+        journal.write(tick, round, "filter_restore", tracked.viewer().getScoreboardName()
+                + " -> " + tracked.target().getScoreboardName() + " reason=" + reason);
+    }
+
+    private Geometry geometry(ServerPlayer viewer, ServerPlayer target, PairState state, int tick) {
+        var eye = viewer.getEyePosition();
+        var head = target.getEyePosition();
+        var centre = target.getBoundingBox().getCenter();
+        var low = centre.lerp(target.position(), 0.6);
+        var level = viewer.serverLevel();
+        double sideMargin = mode == Mode.FILTER ? 2.0 : 1.5;
+        if (!level.hasChunksAt(BlockPos.containing(Math.min(eye.x, head.x) - sideMargin, Math.min(eye.y, head.y),
+                                                  Math.min(eye.z, head.z) - sideMargin),
+                               BlockPos.containing(Math.max(eye.x, head.x) + sideMargin, Math.max(eye.y, head.y),
+                                                  Math.max(eye.z, head.z) + sideMargin))) return Geometry.UNAVAILABLE;
+        if (!wall(viewer, eye, head) || !wall(viewer, eye, centre) || !wall(viewer, eye, low)) return Geometry.OPEN;
+
+        // Cache permissive results only. The exact view is always checked and a cached result never hides a target.
+        var a = cell(eye);
+        var b = cell(head);
+        var margin = state.margin;
+        if (margin != null && tick <= margin.expires() && a.equals(margin.viewer()) && b.equals(margin.target())) {
+            return Geometry.MARGIN_OPEN;
+        }
+        Vec3 sideways = new Vec3(head.z - eye.z, 0, eye.x - head.x).normalize().scale(sideMargin);
+        if (!wall(viewer, eye.add(sideways), head) || !wall(viewer, eye.subtract(sideways), head)
+                || !wall(viewer, eye, head.add(sideways)) || !wall(viewer, eye, head.subtract(sideways))
+                || !wall(viewer, eye.add(JUMP_MARGIN), head.add(JUMP_MARGIN))) {
+            state.margin = new CellGeometry(a, b, tick + CACHE_TICKS);
+            return Geometry.MARGIN_OPEN;
+        }
+        return Geometry.WALL;
+    }
+
+    private boolean wall(ServerPlayer viewer, Vec3 start, Vec3 end) {
+        return OccludedTracking.solidWallBetween(viewer, start, end, mode == Mode.FILTER);
+    }
+
+    private static BlockPos cell(Vec3 point) {
+        return BlockPos.containing(point.scale(0.5));
+    }
+
+    private static String ms(long nanos) {
+        return String.format(Locale.ROOT, "%.3f", nanos / 1_000_000.0);
+    }
+
+    private String stats() {
+        return "sampled_pairs=" + pairs + " candidate_pairs=" + candidates + " unavailable_pairs=" + unavailable
+                + " direct_open_after_candidate=" + directOpenAfterCandidate + " passes=" + passes
+                + " clipped_passes=" + clippedPasses + " mean_pass_ms=" + ms(passes == 0 ? 0 : totalNanos / passes)
+                + " max_pass_ms=" + ms(maxNanos) + " filter_drop=" + filteredStarts + " filter_restore=" + filteredRestores;
+    }
+
+    void finish(int tick, boolean restore) {
+        if (restore) restoreAll(tick, "study_finished");
+        journal.write(tick, round, "summary", stats());
+        journal.close();
+        try {
+            Files.move(pendingFile, pendingFile.resolveSibling(FILE));
+        } catch (IOException error) {
+            Cs2FairPlay.LOGGER.warn("Could not finalize CS2 visibility study {}", pendingFile, error);
+        }
+    }
+}

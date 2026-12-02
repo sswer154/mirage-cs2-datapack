@@ -31,21 +31,32 @@ import java.util.concurrent.CompletableFuture;
 
 public final class InputAuditServer {
     private static final int FINISHED_LIMIT = 8;
+    private static final long MAX_EVIDENCE_BYTES = 16L * 1024 * 1024;
+    private static final String EVIDENCE_SUFFIX = ".client-received.tsv";
     private static final Map<UUID, Match> FINISHED = new LinkedHashMap<>();
     private static boolean uploadEnabled;
+    private static VisibilityStudy.Mode visibilityMode = VisibilityStudy.Mode.OFF;
     private static Match active;
+    private static Match pendingReview;
 
-    private static final class Match {
+    static Path directory(MinecraftServer server) {
+        return server.getWorldPath(LevelResource.ROOT).resolve("cs2fairplay-audit");
+    }
+
+    static final class Match {
         final UUID id = UUID.randomUUID();
         final Path path;
         final String name;
         boolean upload;
         final int start;
         int lastRound = -1;
+        boolean lastCombat;
+        VisibilityStudy visibility;
+        AuditJournal admission;
         final Map<UUID, PlayerLog> players = new HashMap<>();
 
         Match(MinecraftServer server) throws IOException {
-            Path directory = server.getWorldPath(LevelResource.ROOT).resolve("cs2fairplay-audit");
+            Path directory = directory(server);
             Files.createDirectories(directory);
             var time = LocalDateTime.now();
             String day = time.format(DateTimeFormatter.BASIC_ISO_DATE);
@@ -64,6 +75,12 @@ public final class InputAuditServer {
         }
 
         int tick(MinecraftServer server) { return server.getTickCount() - start; }
+
+        java.util.List<String> evidenceFiles() {
+            return players.entrySet().stream()
+                    .map(entry -> AuditCompare.file(path, entry.getKey(), entry.getValue().playerId, EVIDENCE_SUFFIX))
+                    .filter(Files::isRegularFile).map(file -> file.getFileName().toString()).sorted().toList();
+        }
     }
 
     private static final class PlayerLog {
@@ -74,6 +91,7 @@ public final class InputAuditServer {
         }
 
         AuditJournal journal;
+        EvidenceReceipt evidence;
         int slot = -1;
         ByteArrayOutputStream partial;
         int total;
@@ -120,19 +138,73 @@ public final class InputAuditServer {
     private static int status(CommandSourceStack source) {
         String current = active == null ? "当前无正式赛" : "当前比赛客户端记录和上传" + (active.upload ? "开启" : "关闭");
         source.sendSuccess(() -> Component.literal(current + "，下一场客户端记录和上传" + (uploadEnabled ? "开启" : "关闭")
-                + "。服务端始终记录正式赛操作。"), false);
+                + "。正式赛反作弊记录始终开启。"), false);
         return uploadEnabled ? 1 : 0;
     }
 
     private static void begin(MinecraftServer server) {
         if (active != null || !MatchFairPlay.formal(server)
                 || server.getPlayerList().getPlayers().stream().noneMatch(MatchFairPlay::participant)) return;
+        pendingReview = null;
         try {
             active = new Match(server);
+            try {
+                active.admission = new AuditJournal(active.path.resolve(ModAdmission.FILE), 4L * 1024 * 1024);
+            } catch (IOException error) {
+                Cs2FairPlay.LOGGER.warn("Could not open CS2 mod admission journal", error);
+            }
+            if (visibilityMode != VisibilityStudy.Mode.OFF) {
+                try {
+                    active.visibility = new VisibilityStudy(active.path, visibilityMode);
+                } catch (IOException error) {
+                    Cs2FairPlay.LOGGER.warn("Could not start CS2 visibility study", error);
+                }
+            }
             sync(server);
         } catch (IOException e) {
             LogUtils.getLogger().error("Could not create CS2 input audit", e);
         }
+    }
+
+    static int setVisibilityStudy(CommandSourceStack source, VisibilityStudy.Mode mode) {
+        var server = source.getServer();
+        if (mode != VisibilityStudy.Mode.OFF && (active != null || MatchFairPlay.formal(server))) {
+            source.sendFailure(Component.literal("请在比赛之间开启可见性试验。"));
+            return 0;
+        }
+        if (mode == VisibilityStudy.Mode.OFF && active != null && active.visibility != null) {
+            if (active.visibility.mode() == VisibilityStudy.Mode.FILTER && !source.hasPermission(4)) {
+                source.sendFailure(Component.literal("关闭实体同步过滤需要 4 级权限。"));
+                return 0;
+            }
+            active.visibility.finish(active.tick(server), true);
+            active.visibility = null;
+        }
+        visibilityMode = mode;
+        visibilityStudyStatus(source);
+        return 1;
+    }
+
+    static int visibilityStudyStatus(CommandSourceStack source) {
+        String current = active == null ? "当前无正式赛"
+                : "本场 " + modeName(active.visibility == null ? VisibilityStudy.Mode.OFF : active.visibility.mode());
+        source.sendSuccess(() -> Component.literal("可见性试验 · " + current + " · 后续正式赛 " + modeName(visibilityMode)), false);
+        return visibilityMode == VisibilityStudy.Mode.OFF ? 0 : 1;
+    }
+
+    private static String modeName(VisibilityStudy.Mode mode) {
+        return switch (mode) {
+            case OFF -> "关闭";
+            case SHADOW -> "旁路记录";
+            case FILTER -> "实验性过滤";
+        };
+    }
+
+    public static boolean blockVisibility(ServerPlayer viewer, ServerPlayer target) {
+        var match = active;
+        if (match == null || match.visibility == null || !match.visibility.blocks(viewer, target)) return false;
+        var server = viewer.getServer();
+        return server != null && MatchFairPlay.formal(server) && BombMatchTracker.reviewCombat(server);
     }
 
     @SubscribeEvent
@@ -147,12 +219,19 @@ public final class InputAuditServer {
             return;
         }
         int tick = active.tick(server);
-        if (tick % 40 == 0 || active.lastRound != round(server)) sync(server);
+        int round = round(server);
+        boolean combat = BombMatchTracker.reviewCombat(server);
+        if (tick % 40 == 0 || active.lastRound != round || active.lastCombat != combat) sync(server);
+        if (active.visibility != null) active.visibility.tick(server, tick, round, combat);
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (!MatchFairPlay.participant(player)) continue;
             var recorded = active.players.get(player.getUUID());
             if (recorded == null || recorded.connection != player) attach(server, player);
             recorded = active.players.get(player.getUUID());
+            if (recorded != null && recorded.evidence != null) {
+                recorded.evidence.check(tick, round);
+                if (tick % 40 == 0) recorded.evidence.flush();
+            }
             if (recorded == null || recorded.journal == null || player.isSpectator()) continue;
             if (tick % 5 == 0) {
                 recorded.journal.write(tick, round(server), "move", sample(player));
@@ -166,7 +245,7 @@ public final class InputAuditServer {
         }
         for (PlayerLog log : active.players.values()) {
             if (log.connection != null && !MatchFairPlay.participant(log.connection)) {
-                closePlayer(active, log);
+                closePlayer(server, active, log);
             }
         }
     }
@@ -185,6 +264,7 @@ public final class InputAuditServer {
 
     private static void sync(MinecraftServer server) {
         active.lastRound = round(server);
+        active.lastCombat = BombMatchTracker.reviewCombat(server);
         for (var player : server.getPlayerList().getPlayers()) {
             if (MatchFairPlay.participant(player)) attach(server, player);
         }
@@ -196,7 +276,9 @@ public final class InputAuditServer {
         var log = match.players.computeIfAbsent(id, key -> new PlayerLog(player));
         if (log.connection != player) {
             if (log.journal != null) log.journal.close();
+            closeEvidence(server, match, log);
             log.connection = player;
+            if (match.admission != null) ModAdmission.record(match.admission, player, match.tick(server), round(server));
             try {
                 log.journal = new AuditJournal(AuditCompare.file(match.path, id, log.playerId, ".server.tsv"));
                 log.journal.write(match.tick(server), round(server), "session", "enter");
@@ -204,10 +286,34 @@ public final class InputAuditServer {
                 log.journal = null;
                 LogUtils.getLogger().warn("Could not open CS2 server input audit", e);
             }
+            try {
+                var journal = new AuditJournal(AuditCompare.file(match.path, id, log.playerId, EVIDENCE_SUFFIX), MAX_EVIDENCE_BYTES);
+                log.evidence = new EvidenceReceipt(journal, match.tick(server), round(server), evidenceChannel(player));
+            } catch (IOException error) {
+                LogUtils.getLogger().warn("Could not open CS2 client evidence receipt for {}", id, error);
+            }
             player.sendSystemMessage(Component.literal("本场比赛已" + (match.upload ? "开启" : "关闭") + "记录"));
         }
         if (channel(player, AuditWire.Clock.TYPE)) {
             PacketDistributor.sendToPlayer(player, new AuditWire.Clock(match.id, match.name, match.tick(server), round(server), match.upload));
+        }
+        if (log.evidence != null && evidenceChannel(player)) {
+            PacketDistributor.sendToPlayer(player, new AuditWire.EvidenceSession(match.id, log.evidence.token,
+                    match.name, match.tick(server), round(server), match.lastCombat));
+        }
+    }
+
+    private static boolean evidenceChannel(ServerPlayer player) {
+        return channel(player, AuditWire.EvidenceSession.TYPE) && channel(player, AuditWire.EvidenceEnd.TYPE)
+                && channel(player, AuditWire.EvidenceBatch.TYPE);
+    }
+
+    static void evidence(ServerPlayer player, AuditWire.EvidenceBatch batch) {
+        if (active == null || !MatchFairPlay.participant(player)) return;
+        var log = active.players.get(player.getUUID());
+        if (log != null && log.connection == player && log.evidence != null && evidenceChannel(player)) {
+            var server = player.getServer();
+            log.evidence.receive(batch, active.tick(server), round(server), sample(player));
         }
     }
 
@@ -216,7 +322,7 @@ public final class InputAuditServer {
         if (event.getEntity() instanceof ServerPlayer player) {
             if (active != null) {
                 var log = active.players.get(player.getUUID());
-                if (log != null) closePlayer(active, log);
+                if (log != null && log.connection == player) closePlayer(player.getServer(), active, log);
             }
             for (var match : FINISHED.values()) {
                 var log = match.players.get(player.getUUID());
@@ -242,7 +348,16 @@ public final class InputAuditServer {
         }
     }
 
-    private static void closePlayer(Match match, PlayerLog log) {
+    private static void closeEvidence(MinecraftServer server, Match match, PlayerLog log) {
+        if (log.evidence == null) return;
+        if (log.connection != null && channel(log.connection, AuditWire.EvidenceEnd.TYPE)) {
+            PacketDistributor.sendToPlayer(log.connection, new AuditWire.EvidenceEnd(log.evidence.token));
+        }
+        log.evidence.close(match.tick(server), round(server));
+        log.evidence = null;
+    }
+
+    private static void closePlayer(MinecraftServer server, Match match, PlayerLog log) {
         if (log.journal != null) {
             log.journal.close();
             log.journal = null;
@@ -250,6 +365,7 @@ public final class InputAuditServer {
         if (log.connection != null && channel(log.connection, AuditWire.Finish.TYPE)) {
             PacketDistributor.sendToPlayer(log.connection, new AuditWire.Finish(match.id, match.name, false));
         }
+        closeEvidence(server, match, log);
         log.connection = null;
         log.slot = -1;
     }
@@ -258,6 +374,15 @@ public final class InputAuditServer {
         var match = active;
         if (match == null) return;
         active = null;
+        pendingReview = match;
+        if (match.admission != null) {
+            match.admission.close();
+            match.admission = null;
+        }
+        if (match.visibility != null) {
+            match.visibility.finish(match.tick(server), true);
+            match.visibility = null;
+        }
         if (match.upload) {
             FINISHED.put(match.id, match);
             if (FINISHED.size() > FINISHED_LIMIT) FINISHED.remove(FINISHED.keySet().iterator().next());
@@ -267,6 +392,7 @@ public final class InputAuditServer {
             PlayerLog log = entry.getValue();
             if (log.journal != null) log.journal.close();
             log.journal = null;
+            closeEvidence(server, match, log);
             log.connection = null;
             writeStatus(match, id, log.playerId, match.upload ? "status=awaiting_client" : "status=upload_disabled");
             var player = server.getPlayerList().getPlayer(id);
@@ -279,11 +405,28 @@ public final class InputAuditServer {
     @SubscribeEvent
     public static void stopped(ServerStoppedEvent event) {
         if (active != null) {
-            for (var log : active.players.values()) if (log.journal != null) log.journal.close();
+            if (active.admission != null) active.admission.close();
+            if (active.visibility != null) active.visibility.finish(active.tick(event.getServer()), false);
+            for (var log : active.players.values()) {
+                if (log.journal != null) log.journal.close();
+                if (log.evidence != null) log.evidence.close(active.tick(event.getServer()), round(event.getServer()));
+            }
         }
         active = null;
         FINISHED.clear();
+        pendingReview = null;
         uploadEnabled = false;
+        visibilityMode = VisibilityStudy.Mode.OFF;
+    }
+
+    static void discardPendingReview() {
+        pendingReview = null;
+    }
+
+    static Match takeReviewMatch(MinecraftServer server) throws IOException {
+        var match = pendingReview;
+        pendingReview = null;
+        return match != null ? match : active != null ? active : new Match(server);
     }
 
     public static void action(ServerPlayer player, String kind, String data) {

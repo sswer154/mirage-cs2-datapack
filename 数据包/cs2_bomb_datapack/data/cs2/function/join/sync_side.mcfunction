@@ -8,8 +8,8 @@ scoreboard players operation #missed_swaps cs2_side_epoch %= #side_mod cs2_side_
 scoreboard players set #side cs2_side_epoch 3
 scoreboard players operation #side cs2_side_epoch -= @s cs2_team
 execute if score #missed_swaps cs2_side_epoch matches 1 run scoreboard players operation @s cs2_team = #side cs2_side_epoch
-execute if score @s cs2_team matches 1 run team join cs2_t @s
-execute if score @s cs2_team matches 2 run team join cs2_ct @s
+execute if score @s cs2_team matches 1 unless entity @s[team=cs2_t] run team join cs2_t @s
+execute if score @s cs2_team matches 2 unless entity @s[team=cs2_ct] run team join cs2_ct @s
 function cs2:player/tag
 clear @s tacz:modern_kinetic_gun[minecraft:custom_data~{GunId:"tacz:glock_17"}]
 clear @s tacz:modern_kinetic_gun[minecraft:custom_data~{GunId:"tacz:m9a4"}]

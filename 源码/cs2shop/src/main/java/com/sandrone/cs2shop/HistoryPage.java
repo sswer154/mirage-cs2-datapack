@@ -98,8 +98,10 @@ final class HistoryPage {
     private static ShopDefinition overview(ServerPlayer viewer, Map<Mode, Totals> byMode, Mode mode) {
         var stats = totals(byMode, mode);
         String ratio = ratio(stats);
-        long rounds = stats.roundWins() + stats.roundLosses();
-        String winRate = rounds == 0 ? "0%" : String.format(Locale.ROOT, "%.0f%%", stats.roundWins() * 100.0 / rounds);
+        long decidedMatches = stats.matchWins() + stats.matchLosses();
+        long trackedOutcomes = decidedMatches + stats.matchDraws();
+        String winRate = trackedOutcomes == 0 ? "—"
+                : String.format(Locale.ROOT, "%.0f%%", stats.matchWins() * 100.0 / trackedOutcomes);
         var entries = new ArrayList<ShopDefinition.ShopEntry>();
         entries.add(selector(0, "all", "全部", mode == null, new ItemStack(Items.COMPASS), 1));
         var target = target(viewer);
@@ -113,7 +115,11 @@ final class HistoryPage {
         if (mode != Mode.DEATHMATCH) {
             entries.add(card(16, Items.PIGLIN_HEAD, "队友杀手", "获得 " + stats.topTk() + " 次"));
         }
-        entries.add(card(22, Items.MAP, "胜负场次", "胜 " + stats.roundWins() + "    负 " + stats.roundLosses(), "胜率 " + winRate));
+        entries.add(trackedOutcomes == 0
+                ? card(22, Items.MAP, "胜负场次", "暂无整局胜负记录")
+                : card(22, Items.MAP, "胜负场次", "胜 " + stats.matchWins() + "    负 " + stats.matchLosses()
+                        + "    平 " + stats.matchDraws(), "胜率 " + winRate,
+                        "已记录整局结果 " + trackedOutcomes + " / " + stats.matches() + " 场"));
         entries.add(nav(35, Items.OAK_HANGING_SIGN, "更多数据", "查看击杀方式、残局、武器分布与称号", "cs2history page 2"));
         return new ShopDefinition(PAGE_ID, "个人战绩", 4, -1, entries);
     }
@@ -327,9 +333,10 @@ final class HistoryPage {
         }
         var uses = new ArrayList<>(stats.weapons().entries().entrySet());
         uses.sort(Comparator.comparing((Map.Entry<String, WeaponHistory.Weapon> e) -> e.getValue().kind())
-                .thenComparing(Comparator.comparingLong((Map.Entry<String, WeaponHistory.Weapon> e) -> e.getValue().uses()).reversed())
+                .thenComparing(Comparator.comparingLong((Map.Entry<String, WeaponHistory.Weapon> e) -> e.getValue().displayUses()).reversed())
                 .thenComparing(Map.Entry::getKey));
-        long total = uses.stream().mapToLong(e -> e.getValue().uses()).sum();
+        long total = uses.stream().map(Map.Entry::getValue).filter(w -> w.kind() == WeaponHistory.Kind.GUN)
+                .mapToLong(WeaponHistory.Weapon::displayUses).sum();
         int page = WEAPON_PAGE.getOrDefault(viewer.connection, 0);
         int from = page * 18;
         int slot = 9;
@@ -362,16 +369,31 @@ final class HistoryPage {
         String hits = "命中 " + weapon.hits() + " 次";
         if (weapon.kind() == WeaponHistory.Kind.MELEE) return List.of(kills, hits);
 
-        var lines = new ArrayList<>(List.of("使用 " + weapon.uses() + " 次", "占比 " + percent(weapon.uses(), totalUses)));
-        if (weapon.kind() == WeaponHistory.Kind.LEGACY) return lines;
+        if (weapon.kind() == WeaponHistory.Kind.LEGACY) return List.of("旧记录命中 " + weapon.uses() + " 次");
+        if (weapon.flash()) return List.of("投掷 " + weapon.uses() + " 次",
+                "有效致盲 " + weapon.flashHits() + " 人次",
+                String.format(Locale.ROOT, "累计致盲 %.1f 秒", weapon.flashTicks() / 20.0));
 
+        var lines = new ArrayList<String>();
+        if (weapon.kind() == WeaponHistory.Kind.GUN) {
+            if (weapon.carriedRounds() >= 0) {
+                lines.add("开局携带 " + weapon.carriedRounds() + " 回合");
+                lines.add("携带占比 " + percent(weapon.carriedRounds(), totalUses));
+            } else {
+                lines.add("暂无开局携带记录");
+            }
+        } else {
+            lines.add("投掷 " + weapon.uses() + " 次");
+        }
         lines.add(kills);
         if (weapon.kind() == WeaponHistory.Kind.GUN) {
             lines.add("开枪 " + weapon.shots() + " 发");
             lines.add("命中率 " + percent(weapon.hits(), weapon.shots()));
             lines.add("爆头率 " + percent(weapon.headshots(), weapon.hits()));
         } else {
-            lines.add("造成伤害 " + weapon.hits() + " 次");
+            lines.add(hits);
+            lines.add(weapon.damage() < 0 ? "暂无伤害量记录"
+                    : String.format(Locale.ROOT, "伤害量 %.1f", weapon.damage()));
         }
         return lines;
     }

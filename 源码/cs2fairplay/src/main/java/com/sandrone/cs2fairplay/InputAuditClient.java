@@ -5,6 +5,7 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
@@ -24,6 +25,7 @@ import java.util.UUID;
 public final class InputAuditClient {
     private static final ArrayDeque<UUID> QUEUE = new ArrayDeque<>();
     private static final Map<UUID, Path> AUTHORIZED = new HashMap<>();
+    private static final ClientEvidence EVIDENCE = new ClientEvidence();
     private static AuditJournal journal;
     private static AuditWire.Clock clock;
     private static int localTick;
@@ -43,6 +45,17 @@ public final class InputAuditClient {
     }
 
     private InputAuditClient() {}
+
+    static void evidenceSession(AuditWire.EvidenceSession event) {
+        if (!AuditWire.validName(event.name())) return;
+        String playerId = AuditCompare.filePlayerId(Minecraft.getInstance().getUser().getName());
+        Path file = auditDirectory().resolve(event.name() + "-" + playerId + "-" + event.match() + ".client-evidence.tsv");
+        EVIDENCE.sync(event, file, localTick);
+    }
+
+    static void evidenceEnd(AuditWire.EvidenceEnd event) {
+        EVIDENCE.end(event);
+    }
 
     static void clock(AuditWire.Clock next) {
         if (!AuditWire.validName(next.name())) return;
@@ -103,13 +116,14 @@ public final class InputAuditClient {
         localTick++;
         var mc = Minecraft.getInstance();
         if (inGame(mc)) {
-            if (localTick % 5 == 0) record("move", InputAuditServer.sample(mc.player));
+            if (journal != null && localTick % 5 == 0) recordLegacy("move", InputAuditServer.sample(mc.player));
             int slot = mc.player.getInventory().selected;
             if (selected != slot) {
                 selected = slot;
                 record("slot", Integer.toString(slot));
             }
         }
+        EVIDENCE.tick(mc, localTick);
         if (journal != null && localTick % 40 == 0) journal.flush();
         if (mc.getConnection() != null) sendNext();
     }
@@ -135,7 +149,7 @@ public final class InputAuditClient {
         if (end == sending.data.length) sending = null;
     }
 
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.HIGHEST, receiveCanceled = true)
     public static void keyboard(InputEvent.Key event) {
         var mc = Minecraft.getInstance();
         if (!inGame(mc) || (event.getAction() != GLFW.GLFW_PRESS && event.getAction() != GLFW.GLFW_RELEASE)) return;
@@ -155,17 +169,31 @@ public final class InputAuditClient {
 
     @SubscribeEvent
     public static void mouse(InputEvent.MouseButton.Post event) {
+        mouse(event.getButton(), event.getAction(), false);
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST, receiveCanceled = true)
+    public static void mouseEarly(InputEvent.MouseButton.Pre event) {
+        mouse(event.getButton(), event.getAction(), true);
+    }
+
+    private static void mouse(int button, int action, boolean evidence) {
         var mc = Minecraft.getInstance();
-        if (!inGame(mc) || (event.getAction() != GLFW.GLFW_PRESS && event.getAction() != GLFW.GLFW_RELEASE)) return;
-        String edge = event.getAction() == GLFW.GLFW_PRESS ? ":down" : ":up";
-        if (mc.options.keyAttack.matchesMouse(event.getButton())) record("input", "attack" + edge);
-        if (mc.options.keyUse.matchesMouse(event.getButton())) record("input", "use" + edge);
-        if (TaCZKeyBindings.RELOAD != null && TaCZKeyBindings.RELOAD.matchesMouse(event.getButton())) record("input", "tacz_reload" + edge);
-        if (TaCZKeyBindings.FIRE != null && TaCZKeyBindings.FIRE.matchesMouse(event.getButton())) record("input", "tacz_fire" + edge);
+        if (!inGame(mc) || (action != GLFW.GLFW_PRESS && action != GLFW.GLFW_RELEASE)) return;
+        String edge = action == GLFW.GLFW_PRESS ? ":down" : ":up";
+        if (mc.options.keyAttack.matchesMouse(button)) mouseRecord(evidence, "attack" + edge);
+        if (mc.options.keyUse.matchesMouse(button)) mouseRecord(evidence, "use" + edge);
+        if (TaCZKeyBindings.RELOAD != null && TaCZKeyBindings.RELOAD.matchesMouse(button)) mouseRecord(evidence, "tacz_reload" + edge);
+        if (TaCZKeyBindings.FIRE != null && TaCZKeyBindings.FIRE.matchesMouse(button)) mouseRecord(evidence, "tacz_fire" + edge);
+    }
+
+    private static void mouseRecord(boolean evidence, String data) {
+        if (evidence) EVIDENCE.record(localTick, "input", data);
+        else recordLegacy("input", data);
     }
 
     private static boolean inGame(Minecraft mc) {
-        return journal != null && clock != null && mc.isWindowActive() && mc.screen == null
+        return (journal != null || EVIDENCE.active()) && mc.isWindowActive() && mc.screen == null
                 && mc.player != null && !mc.player.isSpectator() && mc.player.isAlive();
     }
 
@@ -175,11 +203,17 @@ public final class InputAuditClient {
     }
 
     private static void record(String kind, String data) {
-        journal.write(clock.tick() + localTick - syncTick, clock.round(), kind, data);
+        EVIDENCE.record(localTick, kind, data);
+        recordLegacy(kind, data);
+    }
+
+    private static void recordLegacy(String kind, String data) {
+        if (journal != null) journal.write(clock.tick() + localTick - syncTick, clock.round(), kind, data);
     }
 
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
+        EVIDENCE.close();
         closeRecording();
         QUEUE.clear();
         AUTHORIZED.clear();
