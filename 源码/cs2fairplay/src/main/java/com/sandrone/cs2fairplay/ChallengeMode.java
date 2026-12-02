@@ -475,6 +475,11 @@ final class ChallengeMode {
         if (target == run.boss) entry.bossDamage += event.getNewDamage();
     }
 
+    static WeaponStats weaponStats(ServerPlayer player) {
+        var entry = game(player.getServer()).players.get(player.getUUID());
+        return entry != null && entry.alive ? entry.weapons : null;
+    }
+
     private static void death(LivingDeathEvent event) {
         var entity = event.getEntity();
         var server = entity.getServer();
@@ -489,7 +494,10 @@ final class ChallengeMode {
         } else if (mode.enemies.containsKey(entity.getUUID())
                 && event.getSource().getEntity() instanceof ServerPlayer killer) {
             var entry = mode.players.get(killer.getUUID());
-            if (entry != null) entry.kills++;
+            if (entry != null) {
+                entry.kills++;
+                entry.weapons.kill(event.getSource(), null);
+            }
             var players = mode.contributors.remove(entity.getUUID());
             if (entry != null && players != null) {
                 for (var id : players) {
@@ -629,7 +637,7 @@ final class ChallengeMode {
     private void recordResults(MinecraftServer server) {
         int best = players.values().stream().mapToInt(entry -> entry.kills).max().orElse(0);
         players.forEach((id, entry) -> MatchStats.recordResult(server, "challenge", id, entry.kills, entry.deaths,
-                best > 0 && entry.kills == best));
+                best > 0 && entry.kills == best, entry.weapons));
     }
 
     private List<ServerPlayer> online(MinecraftServer server) {
@@ -734,6 +742,7 @@ final class ChallengeMode {
     }
 
     private static final class PlayerRun {
+        final WeaponStats weapons = new WeaponStats();
         final String name;
         boolean alive = true;
         int kills;

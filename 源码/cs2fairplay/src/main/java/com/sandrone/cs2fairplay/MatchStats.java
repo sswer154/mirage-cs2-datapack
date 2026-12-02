@@ -21,9 +21,18 @@ final class MatchStats {
     }
 
     static void recordResult(MinecraftServer server, String mode, UUID player, int kills, int deaths, boolean topKills) {
+        recordResult(server, mode, player, kills, deaths, topKills, null);
+    }
+
+    static void recordResult(MinecraftServer server, String mode, UUID player, int kills, int deaths,
+                             boolean topKills, WeaponStats weapons) {
         var commands = server.getCommands();
         if (commands.getDispatcher().findNode(List.of("cs2history", "record", mode)) == null) return;
-        commands.performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(),
-                "cs2history record " + mode + " " + player + " " + kills + " " + deaths + " " + topKills);
+        String command = "cs2history record " + mode + " " + player + " " + kills + " " + deaths + " " + topKills;
+        if (weapons != null && commands.getDispatcher()
+                .findNode(List.of("cs2history", "record", mode, "player", "kills", "deaths", "top_kills", "weapon_stats")) != null) {
+            command += " " + weapons.save();
+        }
+        commands.performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), command);
     }
 }

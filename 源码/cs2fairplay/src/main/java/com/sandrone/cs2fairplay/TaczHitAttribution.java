@@ -96,8 +96,37 @@ final class TaczHitAttribution {
         PENDING.clear();
     }
 
-    record Hit(Entity bullet, ServerPlayer attacker, ResourceLocation gunId,
-               DamageSource normal, DamageSource armorPiercing, boolean headshot) {
+    static final class Hit {
+        private final Entity bullet;
+        private final ServerPlayer attacker;
+        private final ResourceLocation gunId;
+        private final DamageSource normal;
+        private final DamageSource armorPiercing;
+        private final boolean headshot;
+        private boolean counted;
+
+        Hit(Entity bullet, ServerPlayer attacker, ResourceLocation gunId,
+            DamageSource normal, DamageSource armorPiercing, boolean headshot) {
+            this.bullet = bullet;
+            this.attacker = attacker;
+            this.gunId = gunId;
+            this.normal = normal;
+            this.armorPiercing = armorPiercing;
+            this.headshot = headshot;
+        }
+
+        Entity bullet() { return bullet; }
+        ServerPlayer attacker() { return attacker; }
+        ResourceLocation gunId() { return gunId; }
+        DamageSource normal() { return normal; }
+        DamageSource armorPiercing() { return armorPiercing; }
+        boolean headshot() { return headshot; }
+
+        boolean countForStats() {
+            if (counted) return false;
+            counted = true;
+            return true;
+        }
     }
 
     private record Reader(Method side, Method target, Method attacker, Method bullet, Method gunId,

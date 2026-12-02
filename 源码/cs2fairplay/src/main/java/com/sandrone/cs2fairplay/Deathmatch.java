@@ -369,17 +369,38 @@ final class Deathmatch {
         }
     }
 
-    static boolean death(ServerPlayer victim, DamageSource source, Entity attributedAttacker) {
+    static WeaponStats weaponStats(ServerPlayer player) {
+        var game = game(player.getServer());
+        var participant = game.participant(player);
+        return participant != null && !game.finished(player.getServer().getTickCount()) ? participant.weapons : null;
+    }
+
+    static boolean recordWeaponHit(ServerPlayer attacker, ServerPlayer victim, DamageSource source, TaczHitAttribution.Hit hit) {
+        var game = game(victim.getServer());
+        var target = game.participant(victim);
+        if (target == null) return false;
+        var shooter = game.participant(attacker);
+        if (enemyOf(target, shooter) && !game.finished(victim.getServer().getTickCount())) {
+            shooter.weapons.hit(source, hit);
+        }
+        return true;
+    }
+
+    static boolean death(ServerPlayer victim, DamageSource source, TaczHitAttribution.Hit gunHit) {
         var deathmatch = game(victim.getServer());
         var entry = deathmatch.participant(victim);
         if (entry == null) return false;
         if (!deathmatch.finished(victim.getServer().getTickCount())) entry.deaths++;
         entry.loadout = victim.getInventory().save(new ListTag());
         entry.breakProtection(victim.getServer().getTickCount());
-        Entity attacker = attributedAttacker != null ? attributedAttacker : attacker(source);
+        Entity attacker = gunHit != null ? gunHit.attacker() : attacker(source);
         if (attacker instanceof ServerPlayer killer && killer != victim) {
             var scoring = deathmatch.participant(killer);
-            if (enemyOf(entry, scoring)) deathmatch.scoreKill(scoring, victim.getServer().getTickCount());
+            int now = victim.getServer().getTickCount();
+            if (enemyOf(entry, scoring) && !deathmatch.finished(now)) {
+                scoring.weapons.kill(source, gunHit);
+                deathmatch.scoreKill(scoring, now);
+            }
         }
         return true;
     }
@@ -432,7 +453,7 @@ final class Deathmatch {
             int best = participants.values().stream().filter(entry -> !entry.withdrawn)
                     .mapToInt(entry -> entry.kills).max().orElse(0);
             participants.forEach((id, entry) -> MatchStats.recordResult(server, mode, id, entry.kills, entry.deaths,
-                    !entry.withdrawn && best > 0 && entry.kills == best));
+                    !entry.withdrawn && best > 0 && entry.kills == best, entry.weapons));
         }
         running = false;
         for (var player : server.getPlayerList().getPlayers()) {
@@ -590,6 +611,7 @@ final class Deathmatch {
     }
 
     private static final class Participant {
+        final WeaponStats weapons = new WeaponStats();
         final String name;
         Side side;
         int kills;

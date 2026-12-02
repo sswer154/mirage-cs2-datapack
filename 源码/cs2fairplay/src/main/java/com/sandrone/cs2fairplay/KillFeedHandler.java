@@ -49,7 +49,7 @@ public final class KillFeedHandler {
         }
         DamageSource source = event.getSource();
         TaczHitAttribution.Hit gunHit = TaczHitAttribution.consume(victim, source);
-        if (Deathmatch.death(victim, source, gunHit == null ? null : gunHit.attacker())) {
+        if (Deathmatch.death(victim, source, gunHit)) {
             return;
         }
         MinecraftServer server = victim.getServer();
@@ -112,7 +112,7 @@ public final class KillFeedHandler {
                 command(server, "scoreboard players add " + killer.getScoreboardName() + " cs2_melee_kills 1");
             }
             BombMatchTracker.recordEnemyKill(server, killer, victim, killerTeam, victimTeam,
-                    grenadeKill, meleeKill, headshotKill);
+                    grenadeKill, meleeKill, headshotKill, source, gunHit);
             // 击杀奖金/CT 团队击杀仍由数据包计算；同队击杀不会获得奖金。
             String rewardCommand;
             if (isGrenadeDamage(source)) {

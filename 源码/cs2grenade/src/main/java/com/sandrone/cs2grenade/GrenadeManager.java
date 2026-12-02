@@ -299,6 +299,9 @@ public final class GrenadeManager {
         Vec3 throwVel = look.scale(speed).add(player.getDeltaMovement().scale(type.inheritVelocity()));
         int fuse = Math.max(20, type.fuse() - heldTicks);
         ACTIVE.add(new Grenade(display, level2, player, throwVel, fuse, type));
+        if (player instanceof ServerPlayer thrower) {
+            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new GrenadeThrownEvent(thrower, type.id()));
+        }
         level2.sendParticles((ParticleOptions)ParticleTypes.SMOKE, pos.x, pos.y, pos.z, 2, 0.05, 0.05, 0.05, 0.01);
         return true;
     }
@@ -1556,7 +1559,7 @@ public final class GrenadeManager {
         SMOKE_HISS_LISTENERS.clear();
     }
 
-    private static boolean fireFragment(ServerLevel level, Vec3 origin, Vec3 dir, float fragDamage, double fragInner, double fragOuter, Player thrower) {
+    private static boolean fireFragment(ServerLevel level, Vec3 origin, Vec3 dir, float fragDamage, double fragInner, double fragOuter, Player thrower, ResourceLocation grenadeId) {
         double segLen;
         Vec3 cur = origin;
         Vec3 d = dir.normalize();
@@ -1589,7 +1592,7 @@ public final class GrenadeManager {
                 if (dist <= fragOuter) {
                     float factor = dist <= fragInner ? 1.0f : (float)(1.0 - 0.25 * (dist - fragInner) / (fragOuter - fragInner));
                     victim.invulnerableTime = 0;
-                    if (victim.hurt(new GrenadeExplosionDamageSource(level, thrower), fragDamage * factor) && isEnemy(thrower, victim)) {
+                    if (victim.hurt(new GrenadeExplosionDamageSource(level, thrower, grenadeId), fragDamage * factor) && isEnemy(thrower, victim)) {
                         GrenadeManager.addDamageScore(thrower, "cs2_grenade_dmg", fragDamage * factor);
                     }
                 }
@@ -1745,7 +1748,7 @@ public final class GrenadeManager {
             Player p;
             if (e instanceof Player && (p = (Player)e).isSpectator() || (dist = e.position().distanceTo(pos)) > pierceOuter) continue;
             float factor = dist <= pierceInner ? 1.0f : (float)(1.0 - (dist - pierceInner) / (pierceOuter - pierceInner));
-            if (e.hurt(new GrenadeExplosionDamageSource(level, g.thrower), pierceDamage * factor) && isEnemy(g.thrower, e)) {
+            if (e.hurt(new GrenadeExplosionDamageSource(level, g.thrower, g.type.id()), pierceDamage * factor) && isEnemy(g.thrower, e)) {
                 GrenadeManager.addDamageScore(g.thrower, "cs2_grenade_dmg", pierceDamage * factor);
             }
         }
@@ -1759,7 +1762,7 @@ public final class GrenadeManager {
             double cosPhi = random.nextDouble() * 2.0 - 1.0;
             double sinPhi = Math.sqrt(1.0 - cosPhi * cosPhi);
             Vec3 dir = new Vec3(Math.cos(theta) * sinPhi, cosPhi, Math.sin(theta) * sinPhi);
-            GrenadeManager.fireFragment(level, pos, dir, fragDamage, fragInner, fragOuter, g.thrower);
+            GrenadeManager.fireFragment(level, pos, dir, fragDamage, fragInner, fragOuter, g.thrower, g.type.id());
         }
         for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, new AABB(pos, pos).inflate(fragOuter))) {
             Vec3 center;
@@ -1769,7 +1772,7 @@ public final class GrenadeManager {
             base = base.normalize();
             for (int k = 0; k < 2; ++k) {
                 Vec3 jitter = new Vec3(random.nextDouble() - 0.5, random.nextDouble() - 0.5, random.nextDouble() - 0.5).scale(0.12);
-                GrenadeManager.fireFragment(level, pos, base.add(jitter).normalize(), fragDamage, fragInner, fragOuter, g.thrower);
+                GrenadeManager.fireFragment(level, pos, base.add(jitter).normalize(), fragDamage, fragInner, fragOuter, g.thrower, g.type.id());
             }
         }
         for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, pierceBox)) {
