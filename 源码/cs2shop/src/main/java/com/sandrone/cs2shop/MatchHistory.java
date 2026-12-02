@@ -76,7 +76,7 @@ final class MatchHistory extends SavedData {
                 .then(query)
                 .then(record)
                 .then(Commands.literal("player").requires(source -> source.hasPermission(2))
-                        .then(Commands.argument("name", StringArgumentType.word())
+                        .then(Commands.argument("name", StringArgumentType.greedyString())
                                 .executes(ctx -> openPlayer(ctx.getSource().getPlayerOrException(),
                                         StringArgumentType.getString(ctx, "name")))))
                 .then(Commands.literal("matchweapons")
@@ -146,6 +146,11 @@ final class MatchHistory extends SavedData {
 
     private static int openPlayer(ServerPlayer player, String name) {
         var server = player.getServer();
+        // 支持 /execute as <player> 后接选择器：@s/@p/@r 都指向当前执行者
+        if (name.startsWith("@")) {
+            HistoryPage.setTarget(player, player.getUUID(), player.getGameProfile().getName());
+            return show(player, HistoryPage.current(player));
+        }
         var online = server.getPlayerList().getPlayerByName(name);
         if (online != null) {
             HistoryPage.setTarget(player, online.getUUID(), online.getGameProfile().getName());
