@@ -31,6 +31,11 @@ public final class SpectatorHands {
         return target != null && !game.options.hideGui && !target.isSleeping() ? target : null;
     }
 
+    public static boolean isHoldingGun(Minecraft game) {
+        var target = target(game);
+        return target != null && SpectatorGunRenderer.isGun(target.getMainHandItem());
+    }
+
     private static AbstractClientPlayer viewTarget(Minecraft game) {
         return game.options.getCameraType().isFirstPerson()
                 && FairPlayClient.watchedPlayer(game) instanceof AbstractClientPlayer target ? target : null;
@@ -38,7 +43,7 @@ public final class SpectatorHands {
 
     public static ObservedShot shotSound(Entity shooter, ResourceLocation playedSound) {
         return viewTarget(Minecraft.getInstance()) == shooter && shooter instanceof AbstractClientPlayer target
-                ? SpectatorGunRenderer.shotSound(target.getMainHandItem(), playedSound) : null;
+                ? SpectatorGunRenderer.shotSound(target, target.getMainHandItem(), playedSound) : null;
     }
 
     public record ObservedShot(ResourceLocation sound, float volume) {}
@@ -48,31 +53,38 @@ public final class SpectatorHands {
         if (proxy == null || proxy.target != target || proxy.connection != game.getConnection()) {
             proxy = new RenderPlayer(game, target);
         }
-        proxy.copyRenderState(partialTick);
+        ItemStack main = target.getMainHandItem();
+        boolean holdingGun = SpectatorGunRenderer.isGun(main);
+        proxy.copyRenderState(partialTick, holdingGun);
         int light = game.getEntityRenderDispatcher().getPackedLightCoords(target, partialTick);
         rendering = proxy;
         renderingBuffers = buffers;
         try {
             var hands = (SpectatorItemHandMixin) game.gameRenderer.itemInHandRenderer;
-            ItemStack main = target.getMainHandItem();
-            if (drawMain && !SpectatorGunRenderer.render(target, main, pose, light, partialTick)) {
-                if (main.isEmpty()) {
-                    if (!target.isInvisible()) {
-                        float swing = target.swingingArm == InteractionHand.MAIN_HAND ? target.getAttackAnim(partialTick) : 0;
-                        pose.pushPose();
-                        try {
-                            hands.cs2fairplay$renderPlayerArm(pose, buffers, light, 0, swing, target.getMainArm());
-                        } finally {
-                            pose.popPose();
-                        }
-                    }
-                } else {
-                    drawItem(hands, proxy, target, InteractionHand.MAIN_HAND, main, partialTick, pose, buffers, light);
+            if (holdingGun) {
+                if (drawMain) {
+                    SpectatorGunRenderer.render(target, main, pose, light, partialTick);
                 }
-            }
-            ItemStack off = target.getOffhandItem();
-            if (drawOff && !off.isEmpty()) {
-                drawItem(hands, proxy, target, InteractionHand.OFF_HAND, off, partialTick, pose, buffers, light);
+            } else {
+                if (drawMain) {
+                    if (main.isEmpty()) {
+                        if (!target.isInvisible()) {
+                            float swing = target.swingingArm == InteractionHand.MAIN_HAND ? target.getAttackAnim(partialTick) : 0;
+                            pose.pushPose();
+                            try {
+                                hands.cs2fairplay$renderPlayerArm(pose, buffers, light, 0, swing, target.getMainArm());
+                            } finally {
+                                pose.popPose();
+                            }
+                        }
+                    } else {
+                        drawItem(hands, proxy, target, InteractionHand.MAIN_HAND, main, partialTick, pose, buffers, light);
+                    }
+                }
+                ItemStack off = target.getOffhandItem();
+                if (drawOff && !off.isEmpty()) {
+                    drawItem(hands, proxy, target, InteractionHand.OFF_HAND, off, partialTick, pose, buffers, light);
+                }
             }
             buffers.endBatch();
         } finally {
@@ -86,7 +98,9 @@ public final class SpectatorHands {
                                  ItemStack stack, float partialTick, PoseStack pose,
                                  MultiBufferSource buffers, int light) {
         float swing = target.swingingArm == hand ? target.getAttackAnim(partialTick) : 0;
-        renderer.cs2fairplay$renderArmWithItem(proxy, partialTick, target.getViewXRot(partialTick), hand,
+        float pitch = FairPlayClient.observedPitch(target);
+        if (!Float.isFinite(pitch)) pitch = target.getViewXRot(partialTick);
+        renderer.cs2fairplay$renderArmWithItem(proxy, partialTick, pitch, hand,
                 swing, stack, 0, pose, buffers, light);
     }
 
@@ -130,13 +144,40 @@ public final class SpectatorHands {
             setUUID(target.getUUID());
         }
 
-        void copyRenderState(float partialTick) {
+        void copyRenderState(float partialTick, boolean holdingGun) {
+            this.tickCount = target.tickCount;
+            this.xo = target.xo;
+            this.yo = target.yo;
+            this.zo = target.zo;
+            this.xOld = target.xOld;
+            this.yOld = target.yOld;
+            this.zOld = target.zOld;
             setPos(target.position());
-            setYRot(target.getViewYRot(partialTick));
-            setXRot(target.getViewXRot(partialTick));
+            float syncedYaw = FairPlayClient.observedYaw(target);
+            float syncedPitch = FairPlayClient.observedPitch(target);
+            float yaw = Float.isFinite(syncedYaw) ? syncedYaw : target.getViewYRot(partialTick);
+            float pitch = Float.isFinite(syncedPitch) ? syncedPitch : target.getViewXRot(partialTick);
+            setYRot(yaw);
+            setXRot(pitch);
+            this.yRotO = target.yRotO;
+            this.xRotO = target.xRotO;
+            this.yHeadRot = Float.isFinite(syncedYaw) ? syncedYaw : target.yHeadRot;
+            this.yHeadRotO = target.yHeadRotO;
+            this.yBodyRot = target.yBodyRot;
+            this.yBodyRotO = target.yBodyRotO;
+            this.swinging = target.swinging;
+            this.swingTime = target.swingTime;
+            this.swingingArm = target.swingingArm;
+            this.attackAnim = target.attackAnim;
+            this.oAttackAnim = target.oAttackAnim;
             setPose(target.getPose());
-            getInventory().setItem(0, target.getMainHandItem());
-            getInventory().setItem(Inventory.SLOT_OFFHAND, target.getOffhandItem());
+            setShiftKeyDown(target.isShiftKeyDown());
+            setSprinting(target.isSprinting());
+            setOnGround(target.onGround());
+            setDeltaMovement(target.getDeltaMovement());
+            getInventory().selected = target.getInventory().selected;
+            getInventory().setItem(getInventory().selected, target.getMainHandItem());
+            getInventory().setItem(Inventory.SLOT_OFFHAND, holdingGun ? ItemStack.EMPTY : target.getOffhandItem());
             AttachmentType<Object> attachment = SpectatorYsmArms.attachment();
             if (attachment != null) {
                 Object state = target.getExistingDataOrNull(attachment);

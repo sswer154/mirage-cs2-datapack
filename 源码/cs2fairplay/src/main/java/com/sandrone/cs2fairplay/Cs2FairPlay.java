@@ -67,7 +67,7 @@ public final class Cs2FairPlay {
         AuditWire.register(event.registrar("1").optional());
         protocol.playToClient(Policy.TYPE, Policy.CODEC, (payload, context) ->
                 FairPlayClient.applyPolicy(payload.firstPerson(), payload.watchingTeam(), payload.watchingCast(),
-                        payload.preparation(), payload.sampleView(), payload.watchingBomb()));
+                        payload.preparation(), payload.sampleView(), payload.watchingBomb(), payload.matchActive()));
         protocol.playToServer(CycleTarget.TYPE, CycleTarget.CODEC, (payload, context) -> {
             if (context.player() instanceof ServerPlayer player && ready(player)) {
                 MatchFairPlay.watch(player, payload.previous() ? -1 : 1);
@@ -132,13 +132,18 @@ public final class Cs2FairPlay {
     }
 
     public record Policy(boolean firstPerson, boolean watchingTeam, boolean watchingCast, boolean preparation,
-                         boolean sampleView, boolean watchingBomb) implements CustomPacketPayload {
-        static final Type<Policy> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(MOD_ID, "policy_v7"));
-        static final StreamCodec<io.netty.buffer.ByteBuf, Policy> CODEC =
-                StreamCodec.composite(ByteBufCodecs.BOOL, Policy::firstPerson, ByteBufCodecs.BOOL,
-                        Policy::watchingTeam, ByteBufCodecs.BOOL, Policy::watchingCast,
-                        ByteBufCodecs.BOOL, Policy::preparation, ByteBufCodecs.BOOL, Policy::sampleView,
-                        ByteBufCodecs.BOOL, Policy::watchingBomb, Policy::new);
+                         boolean sampleView, boolean watchingBomb, boolean matchActive) implements CustomPacketPayload {
+        static final Type<Policy> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(MOD_ID, "policy_v8"));
+        static final StreamCodec<io.netty.buffer.ByteBuf, Policy> CODEC = ByteBufCodecs.BYTE.map(
+                flags -> new Policy((flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0,
+                        (flags & 8) != 0, (flags & 16) != 0, (flags & 32) != 0, (flags & 64) != 0),
+                policy -> (byte) ((policy.firstPerson ? 1 : 0)
+                        | (policy.watchingTeam ? 2 : 0)
+                        | (policy.watchingCast ? 4 : 0)
+                        | (policy.preparation ? 8 : 0)
+                        | (policy.sampleView ? 16 : 0)
+                        | (policy.watchingBomb ? 32 : 0)
+                        | (policy.matchActive ? 64 : 0)));
 
         @Override
         public Type<Policy> type() {

@@ -19,7 +19,8 @@ abstract class SpectatorTeleportMixin {
 
     @Inject(method = "handleTeleportToEntityPacket", at = @At("HEAD"), cancellable = true)
     private void cs2fairplay$blockFreeSpectatorTeleport(ServerboundTeleportToEntityPacket packet, CallbackInfo callback) {
-        if (player.getServer().isSameThread() && MatchFairPlay.blocksSpectatorTeleport(player)) {
+        if (!player.getServer().isSameThread()) return;
+        if (MatchFairPlay.handleCasterTeleport(player, packet) || MatchFairPlay.blocksSpectatorTeleport(player)) {
             callback.cancel();
         }
     }
