@@ -1,6 +1,6 @@
 # CS2 更新包（2026-12-02）
 
-本文记录 **2026-11-28 之后** 合入 `master` 的变更与当前安装产物。更早的功能说明见 [CHANGELOG.md](CHANGELOG.md) 与[数据包说明](数据包/cs2_bomb_datapack/README.md)。正式服部署进度见置顶的[更新日志](https://github.com/sswer154/mirage-cs2-datapack/issues/418)。
+本文记录 **2026-11-28 之后** 合入 `master` 的变更与当前安装产物。更早的功能说明见 [CHANGELOG.md](CHANGELOG.md) 与[数据包说明](数据包/cs2_bomb_datapack/README.md)。正式服部署进度见置顶的[更新日志](https://github.com/sswer154/mirage-cs2-datapack/issues/535)。
 
 安装产物列在下方。正式赛需要同时更新数据包、双端 `cs2fairplay`、服务端 `cs2grenade` 与 `cs2shop`。
 
