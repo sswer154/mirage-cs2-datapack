@@ -124,7 +124,7 @@ final class MatchHistory extends SavedData {
                 IntegerArgumentType.getInteger(ctx, "deaths"), 0, 0,
                 BoolArgumentType.getBool(ctx, "top_kills") ? 1 : 0, weapons);
         var row = total.save(id, mode);
-        for (String key : List.of("HeadshotKills", "GrenadeKills", "MeleeKills", "TeamKills", "TotalDamage")) {
+        for (String key : List.of("HeadshotKills", "GrenadeKills", "MeleeKills", "TeamKills", "TotalDamage", "BotKills")) {
             if (details.contains(key)) row.put(key, details.get(key).copy());
         }
         switch (details.getString("Outcome")) {
@@ -338,7 +338,7 @@ final class MatchHistory extends SavedData {
                     topGrenade ? 1 : 0, topMelee ? 1 : 0, topHeadshot ? 1 : 0,
                     topFirstKill ? 1 : 0, topMultiKill ? 1 : 0, topClutch ? 1 : 0,
                     topAdr ? 1 : 0, topTk ? 1 : 0, allRounder ? 1 : 0, topSniper ? 1 : 0,
-                    topPlant ? 1 : 0, topDefuse ? 1 : 0,
+                    topPlant ? 1 : 0, topDefuse ? 1 : 0, snap == null ? 0 : snap.getLong("BotKills"),
                     matchWinner > 0 && finalSide == matchWinner ? 1 : 0,
                     matchWinner > 0 && finalSide > 0 && finalSide != matchWinner ? 1 : 0,
                     matchWinner == 0 && finalSide > 0 ? 1 : 0, clutchDefuses);
@@ -503,7 +503,7 @@ final class MatchHistory extends SavedData {
             long topGrenade, long topMelee, long topHeadshot,
             long topFirstKill, long topMultiKill, long topClutch,
             long topAdr, long topTk, long allRounder, long topSniper, long topPlant, long topDefuse,
-            long matchWins, long matchLosses, long matchDraws, long clutchDefuses) {
+            long matchWins, long matchLosses, long matchDraws, long clutchDefuses, long botKills) {
 
         static final Totals EMPTY = basic(0, 0, 0, 0, 0, 0);
 
@@ -515,7 +515,7 @@ final class MatchHistory extends SavedData {
                             WeaponHistory weapons) {
             return new Totals(matches, kills, deaths, roundWins, roundLosses, topKills,
                     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                    0.0, 0, 0, weapons, Map.of(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                    0.0, 0, 0, weapons, Map.of(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
         }
 
         long multiKillsTotal() {
@@ -553,7 +553,7 @@ final class MatchHistory extends SavedData {
                     topAdr + other.topAdr, topTk + other.topTk, allRounder + other.allRounder,
                     topSniper + other.topSniper, topPlant + other.topPlant, topDefuse + other.topDefuse,
                     matchWins + other.matchWins, matchLosses + other.matchLosses, matchDraws + other.matchDraws,
-                    clutchDefuses + other.clutchDefuses);
+                    clutchDefuses + other.clutchDefuses, botKills + other.botKills);
         }
 
         static Totals load(CompoundTag row) {
@@ -574,7 +574,7 @@ final class MatchHistory extends SavedData {
                     row.getLong("TopAdr"), row.getLong("TopTk"), row.getLong("AllRounder"),
                     row.getLong("TopSniper"), row.getLong("TopPlant"), row.getLong("TopDefuse"),
                     row.getLong("MatchWins"), row.getLong("MatchLosses"), row.getLong("MatchDraws"),
-                    row.getLong("ClutchDefuses"));
+                    row.getLong("ClutchDefuses"), row.getLong("BotKills"));
         }
 
         CompoundTag save(UUID player, Mode mode) {
@@ -625,6 +625,7 @@ final class MatchHistory extends SavedData {
             row.putLong("MatchLosses", matchLosses);
             row.putLong("MatchDraws", matchDraws);
             row.putLong("ClutchDefuses", clutchDefuses);
+            row.putLong("BotKills", botKills);
             return row;
         }
     }

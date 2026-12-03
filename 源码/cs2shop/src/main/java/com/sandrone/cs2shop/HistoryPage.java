@@ -110,7 +110,7 @@ final class HistoryPage {
         for (var option : Mode.values()) entries.add(selector(button++, option.id, option.label, option == mode, icon(option, viewer), 1));
         entries.add(nav(10, Items.BOOK, "参赛场次", "已结算 " + stats.matches() + " 场，点击查看最近比赛", "cs2history page 4"));
         entries.add(card(12, Items.IRON_SWORD, "击杀与死亡",
-                "击杀 " + stats.kills() + "    死亡 " + stats.deaths(), "K/D  " + ratio));
+                "击杀 " + stats.kills() + "    AI " + stats.botKills() + "    死亡 " + stats.deaths(), "K/D  " + ratio));
         entries.add(card(14, Items.GOLDEN_HELMET, "1st", "获得 " + stats.topKills() + " 次"));
         if (mode != Mode.DEATHMATCH) {
             entries.add(card(16, Items.PIGLIN_HEAD, "队友杀手", "获得 " + stats.topTk() + " 次"));

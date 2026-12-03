@@ -394,6 +394,16 @@ public final class ClientFootsteps {
                     p.getY() - camera.getPosition().y);
         }
         finalGain = Mth.clamp(finalGain, .06f, 1f);
+        if (com.sandrone.cs2footsteps.audio.Pipeline.enabled()
+                && com.sandrone.cs2footsteps.audio.Pipeline.get().available()) {
+            String clip = "sounds/step/" + (state.startsWith("prone_") ? "body_" + state
+                    : mat.id + "_" + state) + "_" + variant + ".ogg";
+            boolean indoor = !level.canSeeSky(BlockPos.containing(origin));
+            double occl = 1.0 - Math.min(1.0, Math.max(0.0, finalGain / Math.max(0.01f, gain)));
+            boolean wall = occl > 0.05;
+            com.sandrone.cs2footsteps.audio.Pipeline.get().play(clip, origin, finalGain, pitch, occl, indoor, wall, indoor);
+            return;
+        }
         double priority = ownStep ? 2 : finalGain * (1 - distance / range);
         pending.add(new Voice(new FootstepSound(sound, finalGain, pitch, p, level.getRandom().nextLong(), kind),
                 p, priority, mc.player.tickCount));

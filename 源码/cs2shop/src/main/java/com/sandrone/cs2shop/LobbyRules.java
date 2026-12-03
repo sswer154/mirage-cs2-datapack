@@ -312,7 +312,7 @@ final class LobbyRules {
 
     private static void saveRules(MinecraftServer server, CompoundTag root, CompoundTag config) {
         saveModeConfig(server, root, config);
-        LobbyMenu.resetReady(server);
+        LobbyMenu.resetReady(server, "比赛规则已修改");
     }
 
     static int rename(ServerPlayer player, String id, String raw) {

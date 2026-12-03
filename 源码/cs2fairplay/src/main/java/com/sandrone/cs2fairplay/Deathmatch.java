@@ -706,6 +706,7 @@ final class Deathmatch {
             if (!againstBot && killer.level() == victimPlayer.level()) {
                 scoring.longestKill = Math.max(scoring.longestKill, killer.distanceTo(victimPlayer));
             }
+            if (againstBot && killer instanceof ServerPlayer && scoring != null) scoring.botKills++;
             scoring.score += points;
             scoring.lastScoreAt = ++killSequence;
             if (!againstBot) {
@@ -879,6 +880,7 @@ final class Deathmatch {
         details.putInt("Players", participants.size());
         details.putInt("Bots", bots.size());
         details.putInt("Kills", entry.kills);
+        details.putInt("BotKills", entry.botKills);
         details.putInt("Deaths", entry.deaths);
         details.putInt("HeadshotKills", entry.headshots);
         details.putInt("GrenadeKills", entry.grenadeKills);
@@ -1174,6 +1176,7 @@ final class Deathmatch {
         int multi4k;
         int multi5k;
         int teamKills;
+        int botKills;
         int headshots;
         int grenadeKills;
         int meleeKills;
