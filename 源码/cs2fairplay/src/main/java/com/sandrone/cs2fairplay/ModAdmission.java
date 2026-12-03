@@ -41,6 +41,8 @@ final class ModAdmission {
     static final Set<String> RESTRICTED = Set.of(
             "nearbyradar", "xaerominimap", "xaeroplus", "journeymap", "voxelmap", "map_atlases", "antiqueatlas", "taczaim");
     private static final Set<String> BUILT_IN = Set.of("minecraft", "neoforge");
+    private static final Entry OFFICIAL_TEAM_RADAR = new Entry("nearbyradar", "2.0.1",
+            "26319f6c6a0d0467d7083c1fbb8e00bc4cc16bf88c2ca76b82b32b3c0a807ef8");
     private static final Set<String> KNOWN_CHEAT_SHA256 = Set.of(
             "513fd2a026a8c8a5f5cbbad9c13f3d4d21023938660871c479915ab93e7aab08",
             "7cc94b4504dcc08b00bba7d130e8b0f7af02e7135327f8839d141484e77b03f7");
@@ -69,7 +71,7 @@ final class ModAdmission {
         }
 
         String fingerprint() {
-            var canonical = "v1:" + strict + ":" + approvedSha256.stream().sorted().toList()
+            var canonical = "v2:" + OFFICIAL_TEAM_RADAR + ":" + strict + ":" + approvedSha256.stream().sorted().toList()
                     + ":" + deniedSha256.stream().sorted().toList();
             return HexFormat.of().formatHex(sha256().digest(canonical.getBytes(StandardCharsets.UTF_8)));
         }
@@ -121,6 +123,10 @@ final class ModAdmission {
         return ids.contains(Cs2FairPlay.MOD_ID) ? new Manifest("reported", List.copyOf(entries)) : INVALID;
     }
 
+    static boolean isOfficialTeamRadar(Entry entry) {
+        return OFFICIAL_TEAM_RADAR.equals(entry);
+    }
+
     static Decision decision(Policy policy, Manifest manifest) {
         if (policy == INVALID_POLICY) return new Decision("policy_error", null, 0);
         if (manifest == null || manifest == PENDING) return new Decision("missing", null, 0);
@@ -128,10 +134,12 @@ final class ModAdmission {
         int unapproved = 0;
         Entry firstUnapproved = null;
         for (var entry : manifest.mods()) {
-            if (RESTRICTED.contains(entry.id()) || KNOWN_CHEAT_SHA256.contains(entry.hash()) || policy.deniedSha256().contains(entry.hash())) {
+            boolean officialTeamRadar = isOfficialTeamRadar(entry);
+            if (KNOWN_CHEAT_SHA256.contains(entry.hash()) || policy.deniedSha256().contains(entry.hash())
+                    || (RESTRICTED.contains(entry.id()) && !officialTeamRadar)) {
                 return new Decision("denied", entry, unapproved);
             }
-            if (!BUILT_IN.contains(entry.id()) && !policy.approvedSha256().contains(entry.hash())) {
+            if (!officialTeamRadar && !BUILT_IN.contains(entry.id()) && !policy.approvedSha256().contains(entry.hash())) {
                 if (firstUnapproved == null) firstUnapproved = entry;
                 unapproved++;
             }

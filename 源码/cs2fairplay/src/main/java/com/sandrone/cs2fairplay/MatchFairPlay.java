@@ -42,7 +42,7 @@ import java.util.UUID;
 public final class MatchFairPlay {
     private static final ScoreHolder STATE = ScoreHolder.forNameOnly("#state");
     private static final ScoreHolder SOLO = ScoreHolder.forNameOnly("#solo");
-    private static final String REQUIREMENT = "正式赛需要兼容的 CS2 Fair Play 模组，并禁用小地图及雷达模组。";
+    private static final String REQUIREMENT = "正式赛需要兼容的 CS2 Fair Play 模组，且已安装模组须通过准入。";
     private static final Set<ServerPlayer> WAITING = Collections.newSetFromMap(new IdentityHashMap<>());
     private static final Map<ServerPlayer, Cs2FairPlay.Policy> SENT = new IdentityHashMap<>();
     private static final Map<ServerPlayer, CastSession> CAST_SESSIONS = new IdentityHashMap<>();

@@ -29,6 +29,18 @@ final class ModManifestClient {
                 .thenAccept(text -> context.reply(new ModAdmission.Response(text)));
     }
 
+    static boolean hasRestrictedMod() {
+        return ModList.get().getMods().stream()
+                .filter(mod -> ModAdmission.RESTRICTED.contains(mod.getModId()))
+                .anyMatch(mod -> {
+                    var owner = mod.getOwningFile();
+                    var path = owner == null ? null : owner.getFile().getFilePath();
+                    var entry = new ModAdmission.Entry(mod.getModId(), mod.getVersion().toString(),
+                            path == null ? "-" : hash(path));
+                    return !ModAdmission.isOfficialTeamRadar(entry);
+                });
+    }
+
     private static String collect() {
         var mods = ModList.get().getMods().stream().sorted(Comparator.comparing(mod -> mod.getModId())).toList();
         if (mods.size() > ModAdmission.MAX_MODS) return "";

@@ -78,8 +78,8 @@ public final class Cs2FairPlay {
             FootstepWire.registerDistances(markers);
         }
 
-        // With a known map mod installed the client declines the competitive channel.
-        if (FMLEnvironment.dist == Dist.CLIENT && ModAdmission.RESTRICTED.stream().anyMatch(ModList.get()::isLoaded)) {
+        // Advertise the competitive channel only when local map mods pass the stock policy.
+        if (FMLEnvironment.dist == Dist.CLIENT && ModManifestClient.hasRestrictedMod()) {
             return;
         }
         var protocol = event.registrar("3").optional();
