@@ -243,7 +243,11 @@ final class LobbyMenu {
                 }
                 if (filtered.isEmpty()) entries.add(icon(22, Items.BARRIER, "此模式没有已登记地图", "", "管理员可用 /cs2map add 登记"));
                 arrows(entries, name, page, filtered.size(), 28);
-                if (editing) entries.add(icon(49, Items.ARROW, "返回地图列表", "page maps " + page));
+                if (editing) {
+                    entries.add(icon(49, Items.ARROW, "返回地图列表", "page maps " + page));
+                    entries.add(icon(50, Items.EMERALD, "新增地图", "mapedit newmap " + page,
+                            "自动生成 ID · 模式取当前大厅选择"));
+                }
                 else if (LobbyMapEditor.canEdit(viewer)) {
                     entries.add(icon(50, Items.WRITABLE_BOOK, "编辑地图", "page edit_maps " + page));
                 }

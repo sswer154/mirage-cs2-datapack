@@ -47,12 +47,12 @@ final class LobbyRules {
             new Rule("grenade_limit", "combat", "投掷物限购", 1, new int[]{0, 1}, Kind.TOGGLE)
     );
 
-    private static final int[] LIMITS = {20, 30, 50, 80, 100, 150, 200, 300, 0};
+    private static final int[] LIMITS = {20, 30, 50, 80, 100, 150, 200, 300};
     private static final int[] ENABLED = {0, 1};
     private static final List<Rule> DM_RULES = List.of(
             new Rule("kills", "structure", "目标击杀数", 30, LIMITS, Kind.OPTIONAL),
             new Rule("kills_on", "structure", "启用目标击杀数", 0, ENABLED, Kind.TOGGLE),
-            new Rule("minutes", "structure", "倒计时", 0, new int[]{0, 3, 4, 5, 8, 10, 15, 20, 30, 60}, Kind.MINUTES),
+            new Rule("minutes", "structure", "倒计时", 0, new int[]{3, 4, 5, 8, 10, 15, 20, 30, 60}, Kind.MINUTES),
             new Rule("minutes_on", "structure", "启用倒计时", 0, ENABLED, Kind.TOGGLE),
             new Rule("tickets", "structure", "票数制", 0, LIMITS, Kind.OPTIONAL),
             new Rule("tickets_on", "structure", "启用票数制", 0, ENABLED, Kind.TOGGLE),

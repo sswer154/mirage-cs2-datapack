@@ -100,6 +100,8 @@ final class LobbyMapEditor {
                             "保留点位类型，更新维度、坐标和朝向"));
                     entries.add(LobbyMenu.icon(29, Items.ENDER_EYE, "传送到点位",
                             "mapedit teleport " + view.argument() + " " + index + " " + fingerprint));
+                    entries.add(LobbyMenu.icon(27, Items.ENDER_PEARL, "新增点位",
+                            "page edit_add " + view.argument(), "保存当前位置与朝向"));
                     if (LobbyMaps.canDelete(player)) {
                         entries.add(LobbyMenu.icon(33, Items.BARRIER, "删除点位",
                                 "mapedit delete " + view.argument() + " " + index + " " + fingerprint));
@@ -154,6 +156,21 @@ final class LobbyMapEditor {
     static int click(ServerPlayer player, String action, String argument) {
         if (!canEdit(player)) return denied(player);
         String[] parts = argument.split(" ");
+        if (action.equals("newmap")) {
+            var server = player.server;
+            String key = "map_" + Long.toString(System.currentTimeMillis(), 36);
+            String mode = LobbyMenu.mode(server).id;
+            String submode = LobbyMenu.submode(server);
+            try {
+                if (!LobbyMaps.register(server, key, new LobbyMaps.MapEntry("新地图", mode, submode, java.util.List.of()))) {
+                    return LobbyMaps.reply(player.createCommandSourceStack(), "创建地图失败，请确认大厅空闲", 0);
+                }
+            } catch (java.io.IOException error) {
+                return LobbyMaps.reply(player.createCommandSourceStack(), "保存地图失败", 0);
+            }
+            int mapPage = parts.length > 1 ? number(parts[1], 0) : 0;
+            return LobbyMenu.show(player, "edit_map", key + ":" + Math.max(0, mapPage) + ":0");
+        }
         var view = parseView(parts[0]);
         var map = view == null ? null : LobbyMaps.all(player.server).get(view.key);
         if (map == null) return LobbyMaps.reply(player.createCommandSourceStack(), "找不到地图", 0);
