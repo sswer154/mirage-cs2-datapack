@@ -126,7 +126,14 @@ final class LobbyMenu {
             };
         }
         var seat = seats(player.server).get(player.getUUID());
-        return seat == null ? 0 : seat.side;
+        if (seat != null && seat.side > 0) return seat.side;
+        // 从爆破切到其它模式时可能还留在 cs2_t / cs2_ct，按队伍显示以免界面显示未入队。
+        if (player.getTeam() == null) return 0;
+        return switch (player.getTeam().getName()) {
+            case "cs2_t" -> 1;
+            case "cs2_ct" -> 2;
+            default -> 0;
+        };
     }
 
     private static boolean ready(ServerPlayer player) {
@@ -243,7 +250,8 @@ final class LobbyMenu {
             }
         }
         if (!name.equals("home")) entries.add(icon(49, Items.ARROW, "返回", "page "
-                + (List.of("presets", "structure", "timing", "economy", "combat").contains(name) ? "rules" : "home")));
+                + (List.of("presets", "structure", "timing", "economy", "combat").contains(name) ? "rules"
+                        : name.equals("submodes") ? "modes" : "home")));
         // 统一标题为「大厅」，翻页时复用同一容器，避免重开界面把鼠标拉回中心。
         var def = new ShopDefinition(PAGE, "大厅", ROWS, -1, entries);
         if (viewer.containerMenu instanceof ShopMenu menu && menu.displays(PAGE)) {
@@ -432,8 +440,9 @@ final class LobbyMenu {
                 case 2 -> "ct";
                 default -> "leave";
             });
-        } else if (side > 0 && player.getTeam() != null && player.getTeam().getName().startsWith("cs2_")) {
-            return LobbyMaps.reply(source, "请先退出当前阵营或解说", 0);
+        } else if (player.getTeam() != null && player.getTeam().getName().startsWith("cs2_")) {
+            // 换模式后可能还带着上一局的阵营队伍，先退出再按当前模式入队。
+            run(source.withPermission(2), "function cs2:join/leave");
         }
         seats(server).put(player.getUUID(), new Seat(side, false));
         return page(player, "team", "");

@@ -155,7 +155,6 @@ final class HistoryPage {
                 "残局大师 " + stats.topClutch(), "伤害王 " + stats.topAdr(),
                 "全能战士 " + stats.allRounder(), "神射手 " + stats.topSniper()));
         entries.add(nav(35, Items.DIAMOND_SWORD, "武器使用分布", "点击查看全部武器数据", "cs2history allweapons"));
-        entries.add(nav(33, Items.COMPASS, "返回大厅", "回到大厅菜单", "cs2lobby"));
         return new ShopDefinition(DETAIL_ID, "个人战绩 · 细节", 4, -1, entries);
     }
 
