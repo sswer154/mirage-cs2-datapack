@@ -22,7 +22,7 @@ final class LobbyMapEditor {
     private record Deletion(UUID token, View view, LobbyMaps.MapEntry map, int index, int expiry) {}
 
     static boolean canEdit(ServerPlayer player) {
-        return player.hasPermissions(2) && LobbyMenu.idle(player.server);
+        return (player.hasPermissions(2) || MapWhitelist.canEdit(player)) && LobbyMenu.idle(player.server);
     }
 
     static int denied(ServerPlayer player) {
