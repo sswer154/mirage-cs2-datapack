@@ -153,10 +153,14 @@ final class HistoryPage {
                 "刀锋战士 " + stats.topMelee(), "最佳掷弹兵 " + stats.topGrenade(),
                 "橘雪莉奖 " + stats.topAdr(), "神射手 " + stats.topSniper(),
                 "队友杀手 " + stats.topTk(), "全能战士 " + stats.allRounder()));
-        entries.add(card(24, Items.NETHER_STAR, "称号（二）· 模式独占",
-                mode == null ? "总览：包含全部模式" : (mode == Mode.BOMB ? "爆破专属" : "该模式暂无独占称号"),
-                "爆炸物专家 " + stats.topPlant(), "拆弹专家 " + stats.topDefuse(),
-                "残局大师 " + stats.topClutch()));
+        if (mode != null && mode != Mode.BOMB) {
+            entries.add(card(24, Items.NETHER_STAR, "称号（二）· 模式独占", "该模式暂无独占称号"));
+        } else {
+            entries.add(card(24, Items.NETHER_STAR, "称号（二）· 模式独占",
+                    mode == Mode.BOMB ? "爆破专属" : "总览：包含全部模式",
+                    "爆炸物专家 " + stats.topPlant(), "拆弹专家 " + stats.topDefuse(),
+                    "残局大师 " + stats.topClutch()));
+        }
         entries.add(nav(35, Items.DIAMOND_SWORD, "武器使用分布", "点击查看全部武器数据", "cs2history allweapons"));
         return new ShopDefinition(DETAIL_ID, "个人战绩 · 细节", 4, -1, entries);
     }
