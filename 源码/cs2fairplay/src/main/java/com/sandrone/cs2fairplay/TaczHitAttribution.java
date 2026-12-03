@@ -73,13 +73,14 @@ final class TaczHitAttribution {
         if (event.getLevel().isClientSide() || event.loadedFromDisk()
                 || !(event.getEntity() instanceof Projectile bullet)
                 || !TACZ_BULLET.equals(BuiltInRegistries.ENTITY_TYPE.getKey(bullet.getType()))
-                || bullet.getPersistentData().contains(HOLLOW_POINT_TAG)
                 || !(bullet.getOwner() instanceof ServerPlayer shooter)) {
             return;
         }
         // TaCZ spawns each bullet synchronously while the firing stack is still in the shooter's main hand.
         CustomData data = shooter.getMainHandItem().get(DataComponents.CUSTOM_DATA);
-        if (data == null) {
+        String gunIdStr = data == null ? "unknown" : data.copyTag().getString("GunId");
+        InputAuditServer.onShootProjectileSpawned(shooter, bullet.getId(), gunIdStr);
+        if (bullet.getPersistentData().contains(HOLLOW_POINT_TAG) || data == null) {
             return;
         }
         CompoundTag gun = data.copyTag();
@@ -141,6 +142,7 @@ final class TaczHitAttribution {
                 DamageSource normal = (DamageSource) source.invoke(event, normalPart);
                 DamageSource armorPiercing = (DamageSource) source.invoke(event, armorPiercingPart);
                 boolean hs = Boolean.TRUE.equals(headShot.invoke(event));
+                InputAuditServer.onShootHitObserved(shooter, victim, projectile.getId(), id.toString(), hs);
                 if (normal != null || armorPiercing != null) {
                     PENDING.put(victim, new Hit(projectile, shooter, id, normal, armorPiercing, hs));
                 }

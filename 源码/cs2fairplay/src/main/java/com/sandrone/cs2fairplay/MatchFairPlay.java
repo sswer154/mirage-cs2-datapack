@@ -8,6 +8,7 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundSetCameraPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ServerboundTeleportToEntityPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -15,11 +16,16 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.scores.ScoreHolder;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
+import net.neoforged.neoforge.event.entity.living.LivingKnockBackEvent;
 import net.neoforged.neoforge.event.entity.living.LivingSwapItemsEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.level.ExplosionEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -306,6 +312,9 @@ public final class MatchFairPlay {
         CAST_SESSIONS.keySet().removeIf(player -> playerList.getPlayer(player.getUUID()) != player);
         BombSpectator.prune(playerList);
         for (var player : playerList.getPlayers()) {
+            if (isFrozenInPreparation(player)) {
+                dampenFrozenMotion(player);
+            }
             boolean restricted = restrictsPlayerInput(player);
             boolean watching = isTeamViewer(player);
             if (watching || queuedViewer(player) || BombSpectator.eligible(player)) {
@@ -392,6 +401,53 @@ public final class MatchFairPlay {
     public static boolean inPreparation(ServerPlayer player) {
         return player.isAlive() && !player.isSpectator()
                 && state(player.getServer(), "#state", "cs2_state") == 2;
+    }
+
+    public static boolean isFrozenInPreparation(ServerPlayer player) {
+        if (!inPreparation(player) || !participant(player)) return false;
+        var server = player.getServer();
+        return !(state(server, "#solo", "cs2_counts") >= 1
+                && state(server, "#train_hold", "cs2_counts") == 1);
+    }
+
+    private static void dampenFrozenMotion(ServerPlayer player) {
+        Vec3 velocity = player.getDeltaMovement();
+        if (velocity.x * velocity.x + velocity.z * velocity.z > 1.0E-6 || velocity.y > 1.0E-4) {
+            player.setDeltaMovement(0.0, Math.min(0.0, velocity.y), 0.0);
+            player.hurtMarked = true;
+            if (player.connection != null) {
+                player.connection.send(new ClientboundSetEntityMotionPacket(player));
+            }
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void onPreparationKnockback(LivingKnockBackEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player && isFrozenInPreparation(player)) {
+            event.setStrength(0.0F);
+            event.setCanceled(true);
+            dampenFrozenMotion(player);
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void onPreparationDamagePre(LivingDamageEvent.Pre event) {
+        if (event.getEntity() instanceof ServerPlayer player && isFrozenInPreparation(player)) {
+            event.setNewDamage(0.0F);
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onPreparationDamagePost(LivingDamageEvent.Post event) {
+        if (event.getEntity() instanceof ServerPlayer player && isFrozenInPreparation(player)) {
+            dampenFrozenMotion(player);
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void onPreparationExplosion(ExplosionEvent.Detonate event) {
+        event.getAffectedEntities().removeIf(entity ->
+                entity instanceof ServerPlayer player && isFrozenInPreparation(player));
     }
 
     @SubscribeEvent

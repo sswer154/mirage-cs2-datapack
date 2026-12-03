@@ -164,8 +164,12 @@ final class BombMatchTracker {
         rd.damage += event.getNewDamage();
 
         rd.weapons.hit(source, gunHit, event.getNewDamage());
-        if (gunHit != null && gunHit.countForStats()) {
-            InputAuditServer.confirmedGunHit(attacker, victim, event.getNewDamage());
+        if (gunHit != null) {
+            InputAuditServer.onShootDamageSettled(attacker, victim, gunHit.bullet().getId(),
+                    gunHit.gunId().toString(), event.getNewDamage(), gunHit.headshot());
+            if (gunHit.countForStats()) {
+                InputAuditServer.confirmedGunHit(attacker, victim, event.getNewDamage());
+            }
         }
     }
 
@@ -353,7 +357,14 @@ final class BombMatchTracker {
                 .toList();
         for (var player : players) {
             var row = tracker.currentRound.get(player.getUUID());
-            if (row != null) row.occludedTracking.sample(player, players, tick, config);
+            if (row == null) continue;
+            var episode = row.occludedTracking.sample(player, players, tick, config);
+            if (episode != null) {
+                var target = server.getPlayerList().getPlayer(episode.target());
+                if (target != null) {
+                    InputAuditServer.onOccludedEpisode(server, player, target, episode, config);
+                }
+            }
         }
     }
 
@@ -386,6 +397,8 @@ final class BombMatchTracker {
                         List.copyOf(row.occludedTracking), List.copyOf(files)));
             }
             MatchReview.write(match.path, match.start, config, findings, match.evidenceFiles());
+            match.timeline.write(match.path, match.start);
+            match.screening.write(match.path, match.start, config);
         } catch (java.io.IOException error) {
             Cs2FairPlay.LOGGER.warn("Could not prepare CS2 match review directory", error);
         }

@@ -62,6 +62,10 @@ public final class C4Plant {
         if (!canPlant(player)) {
             return;
         }
+        if (!C4Defuse.isInteractablePlantPosition(player)) {
+            player.displayClientMessage(Component.literal("当前位置被阻挡，无法安放 C4，请换个位置"), true);
+            return;
+        }
         int ticks = (int) Math.round(Math.max(0.6, seconds) * 20.0);
         Channel ch = new Channel(player, ticks);
         CHANNELS.put(player.getUUID(), ch);
@@ -97,6 +101,11 @@ public final class C4Plant {
         float progress = Math.min(1.0f, (float) ch.ticks / (float) ch.totalTicks);
         ((net.minecraft.server.level.ServerBossEvent) ch.bar).setProgress(progress);
         if (ch.ticks >= ch.totalTicks) {
+            if (!C4Defuse.isInteractablePlantPosition(player)) {
+                cancel(player, false);
+                player.displayClientMessage(Component.literal("当前位置被阻挡，无法安放 C4，请换个位置"), true);
+                return;
+            }
             CHANNELS.remove(player.getUUID());
             ((net.minecraft.server.level.ServerBossEvent) ch.bar).removePlayer(player);
             player.getServer().getCommands().performPrefixedCommand(

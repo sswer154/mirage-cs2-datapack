@@ -23,6 +23,16 @@ final class AimTrace {
     private Vec3 position;
     private int round;
     private int lastShot = -MIN_SHOT_INTERVAL;
+    private int lastShotTick = -100;
+    private double lastPeakTurnDegrees = -1.0;
+
+    List<Frame> recentFrames() {
+        return List.copyOf(frames);
+    }
+
+    double recentPeakTurnDegrees(int tick, int maxAgeTicks) {
+        return (lastShotTick >= 0 && tick - lastShotTick <= maxAgeTicks) ? lastPeakTurnDegrees : -1.0;
+    }
 
     void sample(Level level, Vec3 position, int round, int tick, float yaw, float pitch) {
         var previous = frames.peekLast();
@@ -57,6 +67,8 @@ final class AimTrace {
                     Vec3.directionFromRotation(b.pitch(), b.yaw()).normalize()));
         }
         lastShot = tick;
+        lastShotTick = tick;
+        lastPeakTurnDegrees = peak;
         return new Shot(weapon, rtt, peak, List.copyOf(clip));
     }
 
@@ -69,5 +81,7 @@ final class AimTrace {
         level = null;
         position = null;
         lastShot = -MIN_SHOT_INTERVAL;
+        lastShotTick = -100;
+        lastPeakTurnDegrees = -1.0;
     }
 }
