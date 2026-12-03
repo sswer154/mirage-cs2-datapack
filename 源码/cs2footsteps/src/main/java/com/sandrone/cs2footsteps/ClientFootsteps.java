@@ -378,7 +378,8 @@ public final class ClientFootsteps {
                 ResourceLocation.fromNamespaceAndPath(Cs2Footsteps.MODID, id));
         float pitch = (float) (1.0 + (level.getRandom().nextDouble() - 0.5) * pitchJitter)
                 * mat.pitchMul * (firstStep ? 1.03f : 1.0f);
-        float finalGain = gain * mat.gainMul * (firstStep ? 1.05f : 1.0f)
+        float finalGain = gain * mat.gainMul * com.sandrone.cs2footsteps.audio.SpeedVolume.materialGain(mat.id)
+                * (firstStep ? 1.05f : 1.0f)
                 * (float) (0.985 + level.getRandom().nextDouble() * 0.03);
         var mc = Minecraft.getInstance();
         var camera = mc.gameRenderer.getMainCamera();
@@ -389,6 +390,8 @@ public final class ClientFootsteps {
         if (!ownStep && distance >= range) return;
         if (!ownStep && camera.isInitialized()) {
             finalGain *= occlusion(level, p, camera.getPosition(), origin);
+            finalGain *= (float) com.sandrone.cs2footsteps.audio.OcclusionModel.heightVolume(
+                    p.getY() - camera.getPosition().y);
         }
         finalGain = Mth.clamp(finalGain, .06f, 1f);
         double priority = ownStep ? 2 : finalGain * (1 - distance / range);
