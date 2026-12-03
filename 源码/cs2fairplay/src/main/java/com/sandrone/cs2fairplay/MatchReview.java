@@ -103,6 +103,7 @@ final class MatchReview {
     static void register(RegisterCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("cs2review").requires(s -> s.hasPermission(2))
                 .then(VisibilityStudy.command())
+                .then(LagCompensation.command())
                 .then(Commands.literal("recent").executes(c -> recent(c.getSource(), 5))
                         .then(Commands.argument("limit", IntegerArgumentType.integer(1, 20))
                                 .executes(c -> recent(c.getSource(), IntegerArgumentType.getInteger(c, "limit")))))
@@ -318,10 +319,11 @@ final class MatchReview {
             if (playerFilter != null && !summary.playerId().equalsIgnoreCase(playerFilter)) continue;
             matchedPlayers++;
             deliver(source, String.format(Locale.ROOT,
-                    "%s · 请求=%d 放行=%d 拒绝=%d 弹丸=%d 无弹=%d 命中=%d 未结算=%d 结算=%d 高延迟=%d 抖动=%d 异常=%d(丢弃%d)",
+                    "%s · 请求=%d 放行=%d 拒绝=%d 弹丸=%d 无弹=%d 命中=%d 未结算=%d 结算=%d 补偿命中=%d 超限回退=%d 高延迟=%d 抖动=%d 异常=%d(丢弃%d)",
                     summary.playerId(), summary.requestsReceived(), summary.validatedAccepted(),
                     summary.validatedRejected(), summary.projectilesSpawned(), summary.acceptedWithoutProjectile(),
                     summary.hitsObserved(), summary.hitsWithoutDamage(), summary.damagesSettled(),
+                    summary.lagCompHits(), summary.lagCompCappedFallbacks(),
                     summary.highRttShots(), summary.tickSpikeShots(),
                     summary.recordedAnomalies(), summary.droppedAnomalies()));
             if (!summary.rejectionReasons().isEmpty()) {
@@ -331,12 +333,16 @@ final class MatchReview {
             int count = 0;
             for (var anomaly : summary.anomalies()) {
                 if (++count > limit) break;
+                String lc = anomaly.lagCompStatus() == null || "none".equals(anomaly.lagCompStatus()) ? ""
+                        : String.format(Locale.ROOT, " · 延迟补偿=%s(回滚tick=%d/实际tick=%d/-%dt)",
+                        anomaly.lagCompStatus(), anomaly.lagCompRewoundTick(), anomaly.lagCompActualTick(),
+                        anomaly.lagCompRewindTicks());
                 deliver(source, String.format(Locale.ROOT,
-                        "  [seq=%d %s] 第 %d 回合 tick %d · %s · 最后阶段=%s · req=%s val=%s(%s) proj=%s hit=%s dmg=%s · RTT=%dms tick=%.1fms",
+                        "  [seq=%d %s] 第 %d 回合 tick %d · %s · 最后阶段=%s · req=%s val=%s(%s) proj=%s hit=%s dmg=%s · RTT=%dms tick=%.1fms%s",
                         anomaly.seq(), anomaly.anomalyKind(), anomaly.round(), anomaly.auditTick(), anomaly.weapon(),
                         anomaly.lastObservedStage(), anomaly.requestStage(), anomaly.validationStage(),
                         anomaly.rejectionReason(), anomaly.projectileStage(), anomaly.hitStage(),
-                        anomaly.damageStage(), anomaly.rttMillis(), anomaly.tickDurationMs()));
+                        anomaly.damageStage(), anomaly.rttMillis(), anomaly.tickDurationMs(), lc));
             }
         }
         if (matchedPlayers == 0) deliver(source, "没有匹配玩家的射击判定时间线记录。");

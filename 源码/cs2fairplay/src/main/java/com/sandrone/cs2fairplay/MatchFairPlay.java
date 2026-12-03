@@ -22,6 +22,7 @@ import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingKnockBackEvent;
 import net.neoforged.neoforge.event.entity.living.LivingSwapItemsEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
@@ -450,6 +451,46 @@ public final class MatchFairPlay {
                 entity instanceof ServerPlayer player && isFrozenInPreparation(player));
     }
 
+    /** 读取友伤倍率（cs2_cfg.friendly，百分数存储；0 关闭，50 为标准 0.5 倍；兼容旧档 1 -> 0.5 倍）。 */
+    static float friendlyFireMultiplier(MinecraftServer server) {
+        int raw = state(server, "friendly", "cs2_cfg");
+        if (raw <= 0) return 0.0F;
+        if (raw == 1) return 0.5F;
+        return raw / 100.0F;
+    }
+
+    private static boolean isTeammateFriendlyFire(ServerPlayer victim, net.minecraft.world.damagesource.DamageSource source) {
+        var server = victim.getServer();
+        if (server == null || !participant(victim)) return false;
+        int phase = state(server, "#state", "cs2_state");
+        if (phase != 3 && phase != 4 && phase != 5) return false;
+        TaczHitAttribution.Hit gunHit = TaczHitAttribution.peek(victim, source);
+        Entity attackerEntity = gunHit != null ? gunHit.attacker()
+                : (source.getEntity() != null ? source.getEntity() : source.getDirectEntity());
+        if (!(attackerEntity instanceof ServerPlayer attacker) || attacker == victim || !participant(attacker)) {
+            return false;
+        }
+        String victimTeam = team(victim);
+        return !victimTeam.isEmpty() && victimTeam.equals(team(attacker));
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGH)
+    public static void onFriendlyFireIncoming(LivingIncomingDamageEvent event) {
+        if (event.getEntity() instanceof ServerPlayer victim && isTeammateFriendlyFire(victim, event.getSource())) {
+            if (friendlyFireMultiplier(victim.getServer()) <= 0.0F) {
+                event.setCanceled(true);
+            }
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGH)
+    public static void onFriendlyFireDamagePre(LivingDamageEvent.Pre event) {
+        if (event.getEntity() instanceof ServerPlayer victim && isTeammateFriendlyFire(victim, event.getSource())) {
+            float mult = friendlyFireMultiplier(victim.getServer());
+            event.setNewDamage(mult <= 0.0F ? 0.0F : event.getNewDamage() * mult);
+        }
+    }
+
     @SubscribeEvent
     public static void swapHands(LivingSwapItemsEvent.Hands event) {
         if (event.getEntity() instanceof ServerPlayer player && restrictsPlayerInput(player)
@@ -751,7 +792,7 @@ public final class MatchFairPlay {
         return active(server) && score(server, SOLO, "cs2_counts") == 0;
     }
 
-    private static boolean active(MinecraftServer server) {
+    static boolean active(MinecraftServer server) {
         int phase = score(server, STATE, "cs2_state");
         return phase >= 1 && phase <= 6;
     }

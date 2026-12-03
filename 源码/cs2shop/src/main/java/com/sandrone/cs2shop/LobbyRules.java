@@ -20,10 +20,11 @@ final class LobbyRules {
     private static final String STANDARD = "standard";
     private static final int[] MONEY = {0, 500, 800, 1000, 2000, 3000, 5000, 9000, 16000};
     private static final int[] MULTIPLIER = {50, 100, 150, 200, 300, 500};
+    private static final int[] FRIENDLY_MULTIPLIER = {0, 10, 50, 100, 150, 200, 300, 500};
 
     private record Rule(String field, String group, String label, int defaultValue, int[] values, Kind kind) {}
 
-    private enum Kind { NUMBER, SECONDS, MONEY, MULTIPLIER, TOGGLE }
+    private enum Kind { NUMBER, SECONDS, MONEY, MULTIPLIER, FRIENDLY_MULTIPLIER, TOGGLE }
 
     private static final List<Rule> RULES = List.of(
             new Rule("reg_rounds", "structure", "总回合数", 24, new int[]{12, 18, 24, 32, 36}, Kind.NUMBER),
@@ -40,7 +41,7 @@ final class LobbyRules {
             new Rule("loss_gain_rate", "economy", "连败补偿倍率", 100, MULTIPLIER, Kind.MULTIPLIER),
             new Rule("loss_cut_rate", "economy", "连败补偿削减倍率", 100, MULTIPLIER, Kind.MULTIPLIER),
             new Rule("tk_penalty", "economy", "队伤惩罚", 300, new int[]{0, 100, 300, 500, 800, 1000, 2000, 3000}, Kind.MONEY),
-            new Rule("friendly", "combat", "友伤", 1, new int[]{0, 1}, Kind.TOGGLE),
+            new Rule("friendly", "combat", "友伤倍率", 50, FRIENDLY_MULTIPLIER, Kind.FRIENDLY_MULTIPLIER),
             new Rule("end_friendly", "combat", "结算阶段友伤", 0, new int[]{0, 1}, Kind.TOGGLE),
             new Rule("end_enemy", "combat", "结算阶段敌伤", 1, new int[]{0, 1}, Kind.TOGGLE),
             new Rule("grenade_limit", "combat", "投掷物限购", 1, new int[]{0, 1}, Kind.TOGGLE)
@@ -132,7 +133,9 @@ final class LobbyRules {
             if (!rule.group.equals(page)) continue;
             if ((rule.field.equals("ot_group") || rule.field.equals("ot_money")) && value(server, RULES.get(1)) == 0) continue;
             int value = value(server, rule);
-            var icon = rule.kind == Kind.TOGGLE ? value == 1 ? Items.LIME_WOOL : Items.RED_WOOL : Items.PAPER;
+            var icon = rule.kind == Kind.TOGGLE ? (value == 1 ? Items.LIME_WOOL : Items.RED_WOOL)
+                    : rule.kind == Kind.FRIENDLY_MULTIPLIER ? (value == 0 ? Items.RED_WOOL : Items.LIME_WOOL)
+                    : Items.PAPER;
             entries.add(LobbyMenu.icon(19 + i++, icon, rule.label + " · " + display(rule, value),
                     "rule toggle " + rule.field, standard ? "标准比赛规则只读" : "点击切换至下一项"));
         }
@@ -152,9 +155,16 @@ final class LobbyRules {
             case TOGGLE -> value == 0 ? "关闭" : "开启";
             case SECONDS -> value == 0 ? "不热身" : value + " 秒";
             case MONEY -> value < 0 ? "不重置" : "$" + value;
-            case MULTIPLIER -> (value / 100.0) + " 倍";
+            case MULTIPLIER -> formatMultiplier(value);
+            case FRIENDLY_MULTIPLIER -> value == 0 ? "关闭 (0 倍)" : formatMultiplier(value);
             case NUMBER -> Integer.toString(value);
         };
+    }
+
+    private static String formatMultiplier(int percent) {
+        if (percent % 100 == 0) return (percent / 100) + " 倍";
+        if (percent % 10 == 0) return (percent / 100) + "." + ((percent / 10) % 10) + " 倍";
+        return (percent / 100.0) + " 倍";
     }
 
     private static boolean editable(ServerPlayer player) {

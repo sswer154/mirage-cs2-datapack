@@ -57,6 +57,10 @@ final class ShootTimeline {
             String lastObservedStage,
             String anomalyKind,
             double aimPeakTurnDegrees,
+            String lagCompStatus,
+            int lagCompActualTick,
+            int lagCompRewoundTick,
+            int lagCompRewindTicks,
             List<ContextNote> surroundingContext) {}
 
     record PlayerSummary(
@@ -74,6 +78,8 @@ final class ShootTimeline {
             long highRttShots,
             long tickSpikeShots,
             long aimTraceLinkedShots,
+            long lagCompHits,
+            long lagCompCappedFallbacks,
             int recordedAnomalies,
             int droppedAnomalies,
             List<AnomalyEntry> anomalies) {}
@@ -107,6 +113,10 @@ final class ShootTimeline {
         boolean damageSettled;
         float settledDamage;
         double aimPeakTurnDegrees = -1.0;
+        String lagCompStatus = "none";
+        int lagCompActualTick = -1;
+        int lagCompRewoundTick = -1;
+        int lagCompRewindTicks;
         boolean finalized;
 
         PendingShot(long seq, int round, int auditTick, int createdGameTick, String weapon,
@@ -147,6 +157,8 @@ final class ShootTimeline {
         long highRttShots;
         long tickSpikeShots;
         long aimTraceLinkedShots;
+        long lagCompHits;
+        long lagCompCappedFallbacks;
         int droppedAnomalies;
         final ArrayDeque<PendingShot> pending = new ArrayDeque<>();
         final ArrayDeque<ContextNote> recentContext = new ArrayDeque<>(MAX_RECENT_CONTEXT);
@@ -204,6 +216,10 @@ final class ShootTimeline {
                     shot.lastObservedStage(),
                     anomalyKind,
                     shot.aimPeakTurnDegrees < 0 ? -1.0 : round2(shot.aimPeakTurnDegrees),
+                    shot.lagCompStatus,
+                    shot.lagCompActualTick,
+                    shot.lagCompRewoundTick,
+                    shot.lagCompRewindTicks,
                     List.copyOf(recentContext)));
         }
     }
@@ -317,7 +333,8 @@ final class ShootTimeline {
 
     void onHitObserved(UUID shooterUuid, String shooterId, String victimId, int bulletEntityId, boolean headshot,
                        int round, int auditTick, int gameTick, String weapon,
-                       int rttMillis, double tickDurationMs, double avgMsptMs) {
+                       int rttMillis, double tickDurationMs, double avgMsptMs,
+                       LagCompensation.RewindDecision lagComp) {
         var st = state(shooterUuid, shooterId);
         st.hitsObserved++;
         BulletRef ref = bullets.get(bulletEntityId);
@@ -331,6 +348,20 @@ final class ShootTimeline {
         shot.hitTarget = victimId;
         shot.hitHeadshot = headshot;
         shot.hitGameTick = gameTick;
+        if (lagComp != null) {
+            shot.lagCompStatus = lagComp.status();
+            shot.lagCompActualTick = lagComp.actualTick();
+            shot.lagCompRewoundTick = lagComp.rewoundTick();
+            shot.lagCompRewindTicks = lagComp.rewindTicks();
+            if ("rewound".equals(lagComp.status())) {
+                st.lagCompHits++;
+                st.noteContext(auditTick, round, "lag_comp_hit",
+                        "rewind=" + lagComp.rewindTicks() + "t(" + lagComp.rewoundTick() + "<-" + lagComp.actualTick() + ")");
+            } else if ("capped_fallback".equals(lagComp.status())) {
+                st.lagCompCappedFallbacks++;
+                st.noteContext(auditTick, round, "lag_comp_capped", "rtt=" + lagComp.rttMillis() + "ms");
+            }
+        }
         st.noteContext(auditTick, round, "hit_observed", victimId + (headshot ? "(hs)" : ""));
     }
 
@@ -351,8 +382,11 @@ final class ShootTimeline {
         shot.settledDamage += damage;
         st.noteContext(auditTick, round, "damage_settled",
                 victimId + ":" + String.format(Locale.ROOT, "%.1f", damage));
-        if (!shot.finalized && (shot.rttMillis >= HIGH_RTT_MILLIS || shot.tickDurationMs >= TICK_SPIKE_MS)) {
-            String kind = shot.tickDurationMs >= TICK_SPIKE_MS ? "tick_spike_hit" : "high_rtt_hit";
+        if (!shot.finalized && (shot.rttMillis >= HIGH_RTT_MILLIS || shot.tickDurationMs >= TICK_SPIKE_MS
+                || "rewound".equals(shot.lagCompStatus) || "capped_fallback".equals(shot.lagCompStatus))) {
+            String kind = "rewound".equals(shot.lagCompStatus) ? "lag_comp_hit"
+                    : "capped_fallback".equals(shot.lagCompStatus) ? "lag_comp_capped_hit"
+                    : shot.tickDurationMs >= TICK_SPIKE_MS ? "tick_spike_hit" : "high_rtt_hit";
             st.recordAnomaly(shot, kind);
             shot.finalized = true;
         }
@@ -436,6 +470,8 @@ final class ShootTimeline {
                     st.highRttShots,
                     st.tickSpikeShots,
                     st.aimTraceLinkedShots,
+                    st.lagCompHits,
+                    st.lagCompCappedFallbacks,
                     st.anomalies.size(),
                     st.droppedAnomalies,
                     List.copyOf(st.anomalies)));
