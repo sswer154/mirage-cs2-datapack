@@ -185,6 +185,9 @@ final class LobbyMenu {
     private static int page(ServerPlayer viewer, String name, String argument) {
         if (!name.equals("edit_delete")) LobbyMapEditor.forgetDelete(viewer);
         var server = viewer.server;
+        if (!List.of("rules", "presets", "structure", "timing", "economy", "equipment", "combat").contains(name)) {
+            LobbyRules.flushPendingReset(server);
+        }
         var mode = mode(server);
         var maps = LobbyMaps.all(server);
         String mapKey = configuration(server).getString("map");
