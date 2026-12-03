@@ -267,6 +267,19 @@ final class LobbyMenu {
                 } else {
                     roster(entries, roster, page, 24, 1, 6);
                 }
+                if (idle(server)) {
+                    entries.add(icon(27, Items.CARVED_PUMPKIN, "添加 T Bot", "bot add 1", "对该阵营生效"));
+                    entries.add(icon(31, Items.CARVED_PUMPKIN, "添加 CT Bot", "bot add 2", "对该阵营生效"));
+                }
+                int tSlot = 19;
+                int ctSlot = 23;
+                for (var bot : LobbyBots.list(server)) {
+                    if (bot.side() == 1 && tSlot <= 26) {
+                        entries.add(icon(tSlot++, Items.PLAYER_HEAD, bot.name(), "bot remove " + bot.id(), "Bot · 已准备"));
+                    } else if (bot.side() == 2 && ctSlot <= 30) {
+                        entries.add(icon(ctSlot++, Items.PLAYER_HEAD, bot.name(), "bot remove " + bot.id(), "Bot · 已准备"));
+                    }
+                }
                 arrows(entries, "team", page, pages * 24, 24);
             }
             case "rules", "presets", "structure", "timing", "economy", "equipment", "combat" -> {

@@ -362,16 +362,42 @@ final class Deathmatch {
         setScore(server, STATE, "cs2_state", PHASE);
         LobbyModeGate.consume(source);
         ready.forEach(player -> enter(player, false));
-        for (int index = 0; index < botCount; index++) {
-            Side side = teams == null ? null : nextSide(server);
-            var bot = new BotSlot(index, side, startingTickets);
+        var lobbyBots = lobbyBots(server);
+        int total = lobbyBots.isEmpty() ? botCount : lobbyBots.size();
+        for (int index = 0; index < total; index++) {
+            Side side;
+            String name;
+            if (lobbyBots.isEmpty()) {
+                side = teams == null ? null : nextSide(server);
+                name = "Bot " + (index + 1);
+            } else {
+                var entry = lobbyBots.get(index);
+                side = entry.side == 1 ? Side.T : Side.CT;
+                name = entry.name;
+            }
+            var bot = new BotSlot(index, side, startingTickets, name);
             bots.add(bot);
             if (!spawnBot(server, bot)) {
                 finish(server, false);
                 return fail(source, "无法生成配置的 Bot，请核对死斗出生点与 CS2 AI 枪械配置。");
             }
         }
+        if (!lobbyBots.isEmpty()) server.getCommandStorage().set(
+                ResourceLocation.fromNamespaceAndPath("cs2", "lobby_bots"), new CompoundTag());
         return 1;
+    }
+
+    private record LobbyBot(String name, int side) {}
+
+    private static java.util.List<LobbyBot> lobbyBots(MinecraftServer server) {
+        var root = server.getCommandStorage().get(ResourceLocation.fromNamespaceAndPath("cs2", "lobby_bots"));
+        var list = root.getList("bots", net.minecraft.nbt.Tag.TAG_COMPOUND);
+        var out = new java.util.ArrayList<LobbyBot>();
+        for (int i = 0; i < list.size(); i++) {
+            var entry = list.getCompound(i);
+            out.add(new LobbyBot(entry.getString("Name"), entry.getInt("Side")));
+        }
+        return out;
     }
 
     private boolean spawnBot(MinecraftServer server, BotSlot bot) {
@@ -1162,8 +1188,12 @@ final class Deathmatch {
         LivingEntity entity;
 
         BotSlot(int index, Side side, int tickets) {
+            this(index, side, tickets, "Bot " + (index + 1));
+        }
+
+        BotSlot(int index, Side side, int tickets, String name) {
             this.index = index;
-            entry = new Participant("Bot " + (index + 1));
+            entry = new Participant(name);
             entry.bot = true;
             entry.side = side;
             entry.tickets = tickets;
