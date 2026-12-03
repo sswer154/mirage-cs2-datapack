@@ -47,6 +47,9 @@ final class BotBrain {
     private Vec3 pathProgress;
     private Vec3 retreat;
     private int progressAt;
+    private int hitPenaltyUntil;
+    private float hitOffset;
+    private int panicUntil;
 
     BotBrain(TrainingBot bot, BotProfile profile) {
         this.bot = bot;
@@ -89,6 +92,11 @@ final class BotBrain {
         recoveryEnds = now + tuning.recovery().get();
         retreat = null;
         pressureUntil = now + tuning.recovery().get() + 30;
+        // 塔科夫 BotGlobalAimingSettings: 受击后 0.77 秒内不能精确瞄准，
+        // 偏移角 4 到 18 度，恐慌持续 6 秒
+        hitPenaltyUntil = now + 15;
+        hitOffset = 4.0f + bot.getRandom().nextFloat() * 14.0f;
+        panicUntil = now + 120;
         shotsInBurst = 0;
         nextSense = now;
     }
@@ -186,6 +194,10 @@ final class BotBrain {
         state = State.ENGAGE;
         boolean moving = bot.getDeltaMovement().horizontalDistanceSqr() > 0.012;
         stop();
+        if (now < hitPenaltyUntil) {
+            turnToward(point);
+            return;
+        }
         if (!turnToward(point) || now < nextShot || !blocksClear(bot.getEyePosition(), point)) return;
         double distance = bot.distanceTo(candidate);
         if (!grenadeUsed && tuning.grenades().get() > 0 && distance >= 9 && distance <= 15 && awareness >= .85) {
@@ -201,7 +213,9 @@ final class BotBrain {
                 * (candidate.onGround() ? 1.0f : 1.25f)
                 * (candidate.getDeltaMovement().horizontalDistanceSqr() > .025 ? 1.22f : 1.0f)
                 * (now < pressureUntil ? 1.65f : 1.0f)
-                * (float) Mth.clamp(distance / 22, 0.6, 1.9);
+                * (now < panicUntil ? 1.35f : 1.0f)
+                * (float) Mth.clamp(distance / 22, 0.6, 1.9)
+                + (now < panicUntil ? hitOffset : 0.0f);
         if (profile == BotProfile.HARD && shotsInBurst == 0 && distance < 18
                 && canSee(bot.getEyePosition(), candidate.getEyePosition())) {
             if (!turnToward(candidate.getEyePosition())) return;
@@ -244,7 +258,8 @@ final class BotBrain {
         double posture = player.isCrouching() ? .62 : player.isSprinting() ? 1.14 : 1.0;
         double vegetation = level.getBlockState(player.blockPosition()).is(BlockTags.LEAVES)
                 || level.getBlockState(BlockPos.containing(player.getEyePosition())).is(BlockTags.LEAVES) ? .45 : 1;
-        return Mth.clamp(.43 * distanceFactor * angle * lightFactor * posture * vegetation, .015, .62);
+        double weather = level.isThundering() ? .70 : level.isRaining() ? .85 : 1.0;
+        return Mth.clamp(.43 * distanceFactor * angle * lightFactor * posture * vegetation * weather, .015, .62);
     }
 
     private boolean insideCone(LivingEntity player) {
