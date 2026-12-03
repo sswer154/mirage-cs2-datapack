@@ -169,6 +169,36 @@ final class Deathmatch {
                             var player = ctx.getSource().getPlayerOrException();
                             return game(player.getServer()).lobbyJoin(player, IntegerArgumentType.getInteger(ctx, "side"));
                         })))
+                .then(Commands.literal("bot_join").requires(source -> source.hasPermission(2))
+                        .then(Commands.argument("side", IntegerArgumentType.integer(1, 2))
+                                .then(Commands.argument("name", com.mojang.brigadier.arguments.StringArgumentType.greedyString()).executes(ctx -> {
+                                    var match = game(ctx.getSource().getServer());
+                                    if (!match.running || match.finished(ctx.getSource().getServer().getTickCount())) return 0;
+                                    String name = com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "name");
+                                    int side = IntegerArgumentType.getInteger(ctx, "side");
+                                    var bot = new BotSlot(match.bots.size(), side == 1 ? Side.T : Side.CT,
+                                            match.startingTickets, name);
+                                    if (!match.spawnBot(ctx.getSource().getServer(), bot)) return 0;
+                                    match.bots.add(bot);
+                                    return 1;
+                                }))))
+                .then(Commands.literal("bot_remove").requires(source -> source.hasPermission(2))
+                        .then(Commands.argument("name", com.mojang.brigadier.arguments.StringArgumentType.greedyString())
+                                .executes(ctx -> {
+                                    var match = game(ctx.getSource().getServer());
+                                    String name = com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "name");
+                                    for (var bot : new java.util.ArrayList<>(match.bots)) {
+                                        if (!bot.entry.name.equals(name)) continue;
+                                        if (bot.entity != null) {
+                                            match.liveBots.remove(bot.entity.getUUID());
+                                            bot.entity.discard();
+                                            bot.entity = null;
+                                        }
+                                        match.bots.remove(bot);
+                                        return 1;
+                                    }
+                                    return 0;
+                                })))
                 .then(Commands.literal("bot_event").requires(source -> source.hasPermission(2) && source.getEntity() == null)
                         .then(Commands.argument("entity", IntegerArgumentType.integer(1))
                                 .then(Commands.argument("action", com.mojang.brigadier.arguments.StringArgumentType.word())

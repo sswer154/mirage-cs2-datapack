@@ -30,14 +30,15 @@ final class LobbyBots {
         return out;
     }
 
-    static boolean add(MinecraftServer server, int side) {
-        if (side < 1 || side > 2) return false;
+    static Entry add(MinecraftServer server, int side) {
+        if (side < 1 || side > 2) return null;
         var entries = list(server);
-        if (entries.size() >= 16) return false;
+        if (entries.size() >= 16) return null;
         String name = NAMES[server.overworld().getRandom().nextInt(NAMES.length)];
-        entries.add(new Entry(UUID.randomUUID(), name, side));
+        var entry = new Entry(UUID.randomUUID(), name, side);
+        entries.add(entry);
         save(server, entries);
-        return true;
+        return entry;
     }
 
     static boolean remove(MinecraftServer server, UUID id) {
