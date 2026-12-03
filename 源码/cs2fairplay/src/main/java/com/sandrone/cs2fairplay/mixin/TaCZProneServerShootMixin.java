@@ -41,5 +41,6 @@ abstract class TaCZProneServerShootMixin {
         }
         String name = returned instanceof Enum<?> e ? e.name() : (returned == null ? "unknown" : returned.toString());
         InputAuditServer.onShootValidation(player, "SUCCESS".equals(name), name);
+        if ("NOT_DRAW".equals(name)) ProneTaCZ.recoverUndrawnGun(player);
     }
 }

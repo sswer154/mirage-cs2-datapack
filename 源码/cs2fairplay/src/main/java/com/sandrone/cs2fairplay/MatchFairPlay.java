@@ -318,6 +318,10 @@ public final class MatchFairPlay {
             }
             boolean restricted = restrictsPlayerInput(player);
             boolean watching = isTeamViewer(player);
+            if (watching && player.isAlive() && !player.isSpectator()
+                    && state(player.getServer(), "#state", "cs2_state") == 5) {
+                player.setGameMode(GameType.SPECTATOR);
+            }
             if (watching || queuedViewer(player) || BombSpectator.eligible(player)) {
                 watch(player, 0);
             } else {
@@ -542,6 +546,17 @@ public final class MatchFairPlay {
     }
 
     @SubscribeEvent
+    public static void respawn(PlayerEvent.PlayerRespawnEvent event) {
+        if (event.isEndConquered() || !(event.getEntity() instanceof ServerPlayer player)) return;
+        var server = player.getServer();
+        if (!active(server) || !participant(player)) return;
+        if (score(server, player, "cs2_alive") == 0
+                || score(server, player, "cs2_deaths") > score(server, player, "cs2_prev_deaths")) {
+            player.setGameMode(GameType.SPECTATOR);
+        }
+    }
+
+    @SubscribeEvent
     public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             WAITING.remove(player);
@@ -565,7 +580,7 @@ public final class MatchFairPlay {
 
     static boolean watch(ServerPlayer viewer, int direction) {
         if (isCaster(viewer)) return cycleCast(viewer, direction);
-        if (!viewer.isSpectator()) return false;
+        if (!viewer.isAlive() || !viewer.isSpectator()) return false;
         boolean teamWatch = isTeamViewer(viewer) || queuedViewer(viewer);
         boolean bombWatch = BombSpectator.eligible(viewer);
         if (!teamWatch && !bombWatch) return false;
@@ -586,12 +601,10 @@ public final class MatchFairPlay {
         if (candidates.isEmpty()) {
             if (WAITING.add(viewer)) {
                 viewer.setCamera(null);
-                if (sendToLobby(viewer) && isTeamViewer(viewer)) {
-                    // Keep normal lobby movement without allowing spectator flight back into the arena.
-                    viewer.setGameMode(GameType.ADVENTURE);
-                }
-                String reason = queuedViewer(viewer) ? "已在大厅等待下一回合入场。"
-                        : "没有存活队友，已返回大厅等待下一回合。";
+                boolean inLobby = sendToLobby(viewer);
+                String reason = !inLobby ? "等待下一回合。"
+                        : queuedViewer(viewer) ? "已在大厅等待下一回合入场。"
+                        : "没有存活队友，已返回大厅观战，等待下一回合。";
                 viewer.sendSystemMessage(Component.literal(reason));
             }
             return true;
