@@ -484,10 +484,36 @@ final class LobbyMenu {
             case "team" -> chooseTeam(player, rawPage(arg));
             case "start" -> player.hasPermissions(2) ? start(source) : LobbyMaps.reply(source, "只有管理员能开赛", 0);
             case "mode", "submode", "map" -> select(player, args[0], arg);
+            case "bot" -> bot(player, arg, more);
             case "mapedit" -> LobbyMapEditor.click(player, arg, more);
             case "rule" -> LobbyRules.click(player, arg, more);
             default -> 0;
         };
+    }
+
+    private static int bot(ServerPlayer player, String action, String id) {
+        var server = player.server;
+        var source = player.createCommandSourceStack();
+        boolean deathmatch = state(server) == 8;
+        if ("add".equals(action)) {
+            int side;
+            try { side = Integer.parseInt(id); } catch (NumberFormatException error) { return 0; }
+            var entry = LobbyBots.add(server, side);
+            if (entry == null) return LobbyMaps.reply(source, "Bot 已达上限", 0);
+            if (deathmatch) run(source.withPermission(2),
+                    "cs2dm bot_join " + entry.side() + " " + entry.name());
+            return page(player, "team", "");
+        }
+        if ("remove".equals(action)) {
+            java.util.UUID uuid;
+            try { uuid = java.util.UUID.fromString(id); } catch (IllegalArgumentException error) { return 0; }
+            String name = LobbyBots.list(server).stream().filter(entry -> entry.id().equals(uuid))
+                    .map(LobbyBots.Entry::name).findFirst().orElse("");
+            LobbyBots.remove(server, uuid);
+            if (deathmatch && !name.isEmpty()) run(source.withPermission(2), "cs2dm bot_remove " + name);
+            return page(player, "team", "");
+        }
+        return 0;
     }
 
     private static int select(ServerPlayer player, String action, String arg) {
