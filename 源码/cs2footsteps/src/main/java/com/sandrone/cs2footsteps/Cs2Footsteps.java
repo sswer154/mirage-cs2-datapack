@@ -16,6 +16,7 @@ public final class Cs2Footsteps {
     public Cs2Footsteps() {
         if (FMLEnvironment.dist.isClient()) {
             NeoForge.EVENT_BUS.addListener(Cs2Footsteps::tick);
+            com.sandrone.cs2footsteps.audio.Pipeline.get().start();
         }
     }
 

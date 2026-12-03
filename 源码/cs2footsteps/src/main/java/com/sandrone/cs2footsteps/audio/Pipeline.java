@@ -1,0 +1,136 @@
+package com.sandrone.cs2footsteps.audio;
+
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.sounds.JOrbisAudioStream;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.phys.Vec3;
+import org.lwjgl.openal.AL;
+import org.lwjgl.openal.AL10;
+import org.lwjgl.openal.ALC10;
+import org.lwjgl.openal.ALC;
+import org.lwjgl.openal.ALCCapabilities;
+
+/**
+ * 自建 OpenAL 管线，独立设备与上下文，不碰原版 SoundEngine。
+ * 解码用 Minecraft 自带 JOrbis，滤波用 Biquad，混响用 Reverb。
+ * 初始化失败时 available() 返回 false，调用方回退原版播放。
+ */
+public final class Pipeline {
+    private static final Pipeline INSTANCE = new Pipeline();
+    private static boolean enabled = Boolean.parseBoolean(System.getProperty("cs2footsteps.pipeline", "true"));
+
+    private final ConcurrentLinkedQueue<Task> queue = new ConcurrentLinkedQueue<>();
+    private final Map<String, float[]> cache = new HashMap<>();
+    private long device = 0L;
+    private long context = 0L;
+    private Thread thread;
+    private volatile boolean ready;
+
+    private Pipeline() {}
+
+    public static Pipeline get() { return INSTANCE; }
+
+    public static boolean enabled() { return enabled; }
+    public static void setEnabled(boolean value) { enabled = value; }
+
+    public boolean available() { return ready; }
+
+    public void start() {
+        if (!enabled || thread != null) return;
+        thread = new Thread(this::run, "cs2-audio");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    public void play(String clip, Vec3 position, float gain, float pitch, double occlusion,
+                     boolean indoor, boolean throughWall, boolean reverb) {
+        if (!ready) return;
+        queue.add(new Task(clip, position, gain, pitch, occlusion, indoor, throughWall, reverb));
+    }
+
+    private void run() {
+        try {
+            device = ALC10.alcOpenDevice((ByteBuffer) null);
+            if (device == 0L) return;
+            context = ALC10.alcCreateContext(device, (int[]) null);
+            if (context == 0L) return;
+            ALC10.alcMakeContextCurrent(context);
+            ALCCapabilities alcCaps = ALC.createCapabilities(device);
+            AL.createCapabilities(alcCaps);
+            ready = true;
+            while (!Thread.currentThread().isInterrupted()) {
+                Task task = queue.poll();
+                if (task == null) { Thread.sleep(4); continue; }
+                render(task);
+            }
+        } catch (Throwable ignored) {
+            ready = false;
+        } finally {
+            try {
+                if (context != 0L) ALC10.alcDestroyContext(context);
+                if (device != 0L) ALC10.alcCloseDevice(device);
+            } catch (Throwable ignored) {}
+            ready = false;
+        }
+    }
+
+    private void render(Task t) {
+        float[] pcm = sample(t.clip);
+        if (pcm == null) return;
+        float[] out = pcm.clone();
+        int rate = 48000;
+        double cutoff = OcclusionModel.lowPass(t.occlusion, t.indoor, t.throughWall, false);
+        Biquad low = new Biquad(Biquad.Type.LOW_PASS, rate, cutoff, OcclusionModel.Q);
+        for (int i = 0; i < out.length; i++) out[i] = low.process(out[i]);
+        if (t.reverb) out = Reverb.apply(out, rate, 0.28);
+        int buffer = AL10.alGenBuffers();
+        AL10.alBufferData(buffer, AL10.AL_FORMAT_MONO16, toShort(out), rate);
+        int source = AL10.alGenSources();
+        AL10.alSourcei(source, AL10.AL_BUFFER, buffer);
+        AL10.alSourcef(source, AL10.AL_GAIN, t.gain);
+        AL10.alSourcef(source, AL10.AL_PITCH, t.pitch);
+        AL10.alSource3f(source, AL10.AL_POSITION, (float) t.position.x, (float) t.position.y, (float) t.position.z);
+        AL10.alSourcef(source, AL10.AL_ROLLOFF_FACTOR, 0f);
+        AL10.alSourcePlay(source);
+        // 简易回收：等播放结束再释放，短片段直接按长度等待
+        long millis = (long) (out.length * 1000.0 / rate) + 50;
+        try { Thread.sleep(millis); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        AL10.alDeleteSources(source);
+        AL10.alDeleteBuffers(buffer);
+    }
+
+    private float[] sample(String clip) {
+        float[] cached = cache.get(clip);
+        if (cached != null) return cached;
+        ResourceLocation id = ResourceLocation.fromNamespaceAndPath("cs2footsteps", clip);
+        try (InputStream in = Minecraft.getInstance().getResourceManager().open(id)) {
+            var stream = new JOrbisAudioStream(in);
+            var out = new java.util.ArrayList<Float>(16384);
+            stream.readChunk(out::add);
+            float[] pcm = new float[out.size()];
+            for (int i = 0; i < pcm.length; i++) pcm[i] = out.get(i);
+            cache.put(clip, pcm);
+            return pcm;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static ByteBuffer toShort(float[] samples) {
+        ByteBuffer buffer = ByteBuffer.allocateDirect(samples.length * 2).order(java.nio.ByteOrder.nativeOrder());
+        for (float sample : samples) {
+            short s = (short) (Math.max(-1f, Math.min(1f, sample)) * 32767f);
+            buffer.putShort(s);
+        }
+        buffer.flip();
+        return buffer;
+    }
+
+    private record Task(String clip, Vec3 position, float gain, float pitch, double occlusion,
+                        boolean indoor, boolean throughWall, boolean reverb) {}
+}

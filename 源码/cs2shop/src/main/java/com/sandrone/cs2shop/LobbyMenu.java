@@ -509,14 +509,14 @@ final class LobbyMenu {
                 config.putString("submode", arg);
                 var currentMap = LobbyMaps.all(server).get(config.getString("map"));
                 if (currentMap == null || !mapMatches(currentMap, mode, arg)) config.remove("map");
-                resetReady(server);
+                resetReady(server, "子模式已切换");
             }
             save(server, config);
             return page(player, "submodes", "");
         }
         var map = LobbyMaps.all(server).get(arg);
         if (map == null || !mapMatches(map, mode, submode(server))) return 0;
-        if (!arg.equals(config.getString("map"))) resetReady(server);
+        if (!arg.equals(config.getString("map"))) resetReady(server, "地图已更换");
         config.putString("map", arg);
         save(server, config);
         return open(player);
@@ -524,6 +524,12 @@ final class LobbyMenu {
 
     static void resetReady(MinecraftServer server) {
         seats(server).replaceAll((uuid, seat) -> new Seat(seat.side, false));
+    }
+
+    static void resetReady(MinecraftServer server, String reason) {
+        resetReady(server);
+        server.getPlayerList().broadcastSystemMessage(
+                Component.literal(reason + "，所有人的准备状态已重置。").withStyle(ChatFormatting.YELLOW), false);
     }
 
     private static int chooseTeam(ServerPlayer player, int side) {
