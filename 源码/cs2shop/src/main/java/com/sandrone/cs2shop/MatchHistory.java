@@ -244,6 +244,8 @@ final class MatchHistory extends SavedData {
     }
 
     private static int finish(MinecraftServer server) {
+        // 训练模式只用于练习，不写入正式战绩。
+        if (score(server.getScoreboard(), SOLO, "cs2_counts") != 0) return 0;
         var data = get(server);
         if (!data.active) return 0;
         var board = server.getScoreboard();

@@ -149,7 +149,7 @@ final class HistoryPage {
         entries.add(accuracy(20, stats.weapons()));
         entries.add(card(22, Items.NETHER_STAR, "称号（一）",
                 "最佳掷弹兵 " + stats.topGrenade(), "刀锋战士 " + stats.topMelee(),
-                "枪王之王 " + stats.topHeadshot(), "首杀王 " + stats.topFirstKill(),
+                "猎头者 " + stats.topHeadshot(), "先声夺人 " + stats.topFirstKill(),
                 "陆战英豪 " + stats.topMultiKill()));
         entries.add(card(24, Items.NETHER_STAR, "称号（二）",
                 "残局大师 " + stats.topClutch(), "橘雪莉奖 " + stats.topAdr(),
@@ -162,8 +162,8 @@ final class HistoryPage {
         var got = new ArrayList<String>();
         if (t.topGrenade() > 0) got.add("最佳掷弹兵");
         if (t.topMelee() > 0) got.add("刀锋战士");
-        if (t.topHeadshot() > 0) got.add("枪王之王");
-        if (t.topFirstKill() > 0) got.add("首杀王");
+        if (t.topHeadshot() > 0) got.add("猎头者");
+        if (t.topFirstKill() > 0) got.add("先声夺人");
         if (t.topMultiKill() > 0) got.add("陆战英豪");
         if (t.topClutch() > 0) got.add("残局大师");
         if (t.topAdr() > 0) got.add("橘雪莉奖");
