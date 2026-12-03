@@ -442,14 +442,17 @@ public final class FairPlayClient {
     @SubscribeEvent
     public static void suppressVanillaFollowInteraction(InputEvent.InteractionKeyMappingTriggered event) {
         var mc = Minecraft.getInstance();
-        if ((watchControlsActive(mc) || bombCamera(mc.getCameraEntity())) && (event.isAttack() || event.isUseItem())) {
+        if (mc.player != null && mc.player.isSpectator()
+                && (watchControlsActive(mc) || bombCamera(mc.getCameraEntity()))
+                && (event.isAttack() || event.isUseItem())) {
             event.setSwingHand(false);
             event.setCanceled(true);
         }
     }
 
     private static boolean watchControlsActive(Minecraft mc) {
-        return mc.screen == null && mc.getOverlay() == null && mc.mouseHandler.isMouseGrabbed()
+        return mc.player != null && mc.player.isSpectator() && mc.screen == null
+                && mc.getOverlay() == null && mc.mouseHandler.isMouseGrabbed()
                 && (watchedPlayer(mc) != null || watchingCast) && mc.getConnection() != null;
     }
 
@@ -465,6 +468,7 @@ public final class FairPlayClient {
     public static boolean handleCastExitKey(long window, int key, int scanCode, int action) {
         var mc = Minecraft.getInstance();
         if (window != mc.getWindow().getWindow() || action != GLFW.GLFW_PRESS || !watchingCast
+                || mc.player == null || !mc.player.isSpectator()
                 || mc.screen != null || mc.getOverlay() != null
                 || !matchesWatchExit(InputConstants.getKey(key, scanCode))) return false;
         return sendWatchExit(mc);

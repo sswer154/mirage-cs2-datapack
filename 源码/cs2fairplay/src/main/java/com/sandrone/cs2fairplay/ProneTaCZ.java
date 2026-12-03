@@ -1,6 +1,11 @@
 package com.sandrone.cs2fairplay;
 
 import java.lang.reflect.Method;
+import java.util.function.Supplier;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.entity.LivingEntity;
 import net.neoforged.fml.ModList;
 
@@ -23,9 +28,40 @@ public final class ProneTaCZ {
         return ShotResult.CANCELED;
     }
 
-    private static Method find(String owner, String method) {
+    public static void recoverUndrawnGun(ServerPlayer player) {
+        var server = player.getServer();
+        if (server == null || !player.isAlive() || player.isSpectator()) return;
+        int phase = MatchFairPlay.state(server, "#state", "cs2_state");
+        boolean activePlayer = switch (phase) {
+            case 3, 4, 5 -> MatchFairPlay.participant(player) && MatchFairPlay.score(server, player, "cs2_alive") == 1;
+            case 8 -> MatchFairPlay.score(server, player, "cs2_dm") == 1;
+            case 9 -> MatchFairPlay.score(server, player, "cs2_pve") == 1;
+            default -> false;
+        };
+        if (!activePlayer) return;
+        var heldItem = BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem());
+        if (!GunDraw.GUN_ITEM.equals(heldItem)) return;
+        var inventory = player.getInventory();
+        int slot = inventory.selected;
+        var draw = GunDraw.METHOD;
+        if (draw == null || !draw.getDeclaringClass().isInstance(player)) return;
+        Supplier<ItemStack> held = () -> inventory.getItem(slot);
         try {
-            return Class.forName(owner).getMethod(method, boolean.class);
+            draw.invoke(player, held);
+        } catch (ReflectiveOperationException error) {
+            Cs2FairPlay.LOGGER.warn("Could not restore TaCZ held gun after NOT_DRAW", error);
+        }
+    }
+
+    private static final class GunDraw {
+        private static final Method METHOD = find(ServerOperator.CLASS, "draw", Supplier.class);
+        private static final ResourceLocation GUN_ITEM =
+                ResourceLocation.fromNamespaceAndPath("tacz", "modern_kinetic_gun");
+    }
+
+    private static Method find(String owner, String method, Class<?>... parameters) {
+        try {
+            return Class.forName(owner).getMethod(method, parameters);
         } catch (ReflectiveOperationException | LinkageError error) {
             Cs2FairPlay.LOGGER.warn("TaCZ prone integration: missing {}.{}", owner, method, error);
             return null;
@@ -43,12 +79,12 @@ public final class ProneTaCZ {
 
     private static final class ServerOperator {
         private static final String CLASS = "com.tacz.guns.api.entity.IGunOperator";
-        private static final Method AIM = find(CLASS, "aim");
-        private static final Method CRAWL = find(CLASS, "crawl");
+        private static final Method AIM = find(CLASS, "aim", boolean.class);
+        private static final Method CRAWL = find(CLASS, "crawl", boolean.class);
     }
 
     private static final class ClientOperator {
-        private static final Method AIM = find("com.tacz.guns.api.client.gameplay.IClientPlayerGunOperator", "aim");
+        private static final Method AIM = find("com.tacz.guns.api.client.gameplay.IClientPlayerGunOperator", "aim", boolean.class);
     }
 
     private static final class ShotResult {
