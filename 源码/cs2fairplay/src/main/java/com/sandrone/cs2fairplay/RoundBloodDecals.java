@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -50,11 +51,17 @@ public final class RoundBloodDecals {
     private static boolean onMapDimension(ServerPlayer player) {
         var map = player.getServer().getCommandStorage().get(MAP_STORAGE);
         var active = map.getCompound("points").getCompound(map.getString("active"));
-        var team = player.getTeam();
-        String point = team != null && "cs2_ct".equals(team.getName()) ? "spawn_ct" : "spawn_t";
-        String dimension = map.getCompound("lobby_points").getCompound(point).getString("dimension");
-        if (dimension.isEmpty()) dimension = active.getCompound(point).getString("dimension");
-        return dimension.isEmpty() || dimension.equals(player.serverLevel().dimension().location().toString());
+        var lobbyPoints = map.getCompound("lobby_points");
+        String tDimension = spawnDimension(lobbyPoints, active, "spawn_t");
+        String ctDimension = spawnDimension(lobbyPoints, active, "spawn_ct");
+        String dimension = player.serverLevel().dimension().location().toString();
+        return dimension.equals(tDimension) || dimension.equals(ctDimension)
+                || (tDimension.isEmpty() && ctDimension.isEmpty());
+    }
+
+    private static String spawnDimension(CompoundTag lobbyPoints, CompoundTag active, String point) {
+        String override = lobbyPoints.getCompound(point).getString("dimension");
+        return override.isEmpty() ? active.getCompound(point).getString("dimension") : override;
     }
 
     public static void after(Mark before) {
