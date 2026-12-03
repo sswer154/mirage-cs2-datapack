@@ -535,6 +535,14 @@ final class Deathmatch {
                 "复活保护 " + protectionTicks / 20 + " 秒 · 攻击会提前解除"), true);
     }
 
+    static boolean paused(MinecraftServer server) {
+        var board = server.getScoreboard();
+        var objective = board.getObjective("cs2_counts");
+        if (objective == null) return false;
+        var score = board.getPlayerScoreInfo(net.minecraft.world.scores.ScoreHolder.forNameOnly("#paused"), objective);
+        return score != null && score.value() == 1;
+    }
+
     private boolean shopOpen(ServerPlayer player) {
         var entry = participant(player);
         if (entry == null || entry.shopOrigin == null) return false;
@@ -762,6 +770,7 @@ final class Deathmatch {
         for (var player : server.getPlayerList().getPlayers()) {
             var entry = participant(player);
             if (entry == null) continue;
+            if (paused(server) && entry.shopOrigin != null && entry.shopUntil > 0) entry.shopUntil++;
             if (entry.shopOrigin != null && !shopOpen(player)) closeShop(player, entry);
             if (!finished(now) && player.isAlive() && player.isSpectator() && !entry.eliminated
                     && entry.respawnAt - now <= 0) spawn(player);

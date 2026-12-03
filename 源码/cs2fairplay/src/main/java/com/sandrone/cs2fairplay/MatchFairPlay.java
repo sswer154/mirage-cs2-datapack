@@ -599,7 +599,8 @@ public final class MatchFairPlay {
             return false;
         }
         if (candidates.isEmpty()) {
-            if (state(viewer.getServer(), "#state", "cs2_state") == 2 && !queuedViewer(viewer)) {
+            int phase = state(viewer.getServer(), "#state", "cs2_state");
+            if (phase >= 1 && phase <= 3 && !queuedViewer(viewer)) {
                 if (viewer.getCamera() != viewer) viewer.setCamera(null);
                 return true;
             }
