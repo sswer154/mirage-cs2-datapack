@@ -115,9 +115,6 @@ final class MatchLoot {
             markRoundLoot(item, round);
             item.addTag(HANDOFF_TAG);
         }
-        if (util) {
-            releaseRoundUtilQuota(player, stack.getCount());
-        }
     }
 
     private static void markRoundLoot(ItemEntity item, int round) {
@@ -190,12 +187,6 @@ final class MatchLoot {
             if (slot != null && !findGun(carriedBy(player), slot).isEmpty()) {
                 setGunScore(player, slot, true);
             }
-            if (score(player, STATE, "cs2_state") == 2 && !utilType(event.getOriginalStack()).isEmpty()) {
-                int picked = Math.max(0, event.getOriginalStack().getCount() - event.getItemEntity().getItem().getCount());
-                if (picked > 0) {
-                    addScore(player, "cs2_item_count", picked);
-                }
-            }
         }
     }
 
@@ -220,34 +211,6 @@ final class MatchLoot {
     private static boolean isFormalMatch(ServerPlayer player) {
         int phase = score(player, STATE, "cs2_state");
         return phase >= 1 && phase <= 6 && score(player, SOLO, "cs2_counts") == 0;
-    }
-
-    private static void releaseRoundUtilQuota(ServerPlayer player, int count) {
-        if (count <= 0) {
-            return;
-        }
-        int bought = score(player, player, "cs2_item_count");
-        int usedBought = Math.min(bought, count);
-        if (usedBought > 0) {
-            setScore(player, "cs2_item_count", bought - usedBought);
-        }
-        int remaining = count - usedBought;
-        if (remaining > 0) {
-            int carry = score(player, player, "cs2_carry_start");
-            setScore(player, "cs2_carry_start", Math.max(0, carry - remaining));
-        }
-    }
-
-    private static void addScore(ServerPlayer player, String name, int delta) {
-        setScore(player, name, score(player, player, name) + delta);
-    }
-
-    private static void setScore(ServerPlayer player, String name, int value) {
-        var board = player.getScoreboard();
-        var objective = board.getObjective(name);
-        if (objective != null) {
-            board.getOrCreatePlayerScore(player, objective).set(value);
-        }
     }
 
     private static List<ItemStack> carriedBy(ServerPlayer player) {
