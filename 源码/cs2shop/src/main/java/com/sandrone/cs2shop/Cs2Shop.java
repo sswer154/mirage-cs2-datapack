@@ -1,6 +1,7 @@
 package com.sandrone.cs2shop;
 
 import com.mojang.logging.LogUtils;
+import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
@@ -9,7 +10,9 @@ import net.neoforged.neoforge.common.ModConfigSpec;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.AddReloadListenerEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import org.slf4j.Logger;
 
 /**
@@ -45,6 +48,8 @@ public class Cs2Shop {
         NeoForge.EVENT_BUS.addListener(LobbyRename::chat);
         NeoForge.EVENT_BUS.addListener(LobbyMenu::protect);
         NeoForge.EVENT_BUS.addListener(LobbyRename::tick);
+        NeoForge.EVENT_BUS.addListener(this::onLogin);
+        NeoForge.EVENT_BUS.addListener(this::onPlayerTick);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent event) -> {
             if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player) {
                 LobbyMenu.forget(player);
@@ -83,10 +88,20 @@ public class Cs2Shop {
         ShopCommand.register(event.getDispatcher(), event.getBuildContext());
     }
 
+    private void onLogin(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) LobbyMenu.migrateLegacyItems(player);
+    }
+
+    private void onPlayerTick(PlayerTickEvent.Post event) {
+        // A match can restore a saved inventory long after the player logs in.
+        if (event.getEntity() instanceof ServerPlayer player && (player.tickCount + player.getId()) % 20 == 0) {
+            LobbyMenu.migrateLegacyItems(player);
+        }
+    }
+
     private void onLobbyBlockClick(PlayerInteractEvent.RightClickBlock event) {
         if (!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)) return;
-        var data = event.getItemStack().get(net.minecraft.core.component.DataComponents.CUSTOM_DATA);
-        if (data == null || !data.copyTag().getString("cs2_shop_id").equals("cs2:lobby/menu")) return;
+        if (!LobbyMenu.isMenuItem(event.getItemStack())) return;
         event.setCanceled(true);
         event.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
         LobbyMenu.open(player);

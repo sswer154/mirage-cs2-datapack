@@ -1,6 +1,7 @@
 package com.sandrone.cs2shop;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -332,16 +333,36 @@ final class LobbyMenu {
                 List.of(), 0, "");
     }
 
-    private static ItemStack compass() {
-        var compass = new ItemStack(Items.COMPASS);
+    private static ItemStack menuItem() {
+        var item = new ItemStack(Items.CLOCK);
         var tag = new CompoundTag();
         tag.putBoolean("cs2_shop_item", true);
         tag.putString("cs2_shop_id", PAGE.toString());
-        compass.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
-        compass.set(DataComponents.CUSTOM_NAME, Component.literal("大厅菜单 · 右键打开"));
-        compass.set(DataComponents.LORE, new ItemLore(List.of(Component.literal("选择模式、地图、队伍并准备"))));
-        compass.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
-        return compass;
+        item.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        item.set(DataComponents.CUSTOM_NAME, Component.literal("大厅菜单 · 右键打开"));
+        item.set(DataComponents.LORE, new ItemLore(List.of(Component.literal("选择模式、地图、队伍并准备"))));
+        item.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+        return item;
+    }
+
+    static boolean isMenuItem(ItemStack stack) {
+        var data = stack.get(DataComponents.CUSTOM_DATA);
+        return data != null && PAGE.toString().equals(data.copyTag().getString("cs2_shop_id"));
+    }
+
+    static void migrateLegacyItems(ServerPlayer player) {
+        var inventory = player.getInventory();
+        for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
+            var stack = inventory.getItem(slot);
+            if (stack.is(Items.COMPASS) && isMenuItem(stack)) {
+                inventory.setItem(slot, stack.transmuteCopy(Items.CLOCK));
+            }
+        }
+    }
+
+    private static int giveMenuItem(CommandSourceStack source) throws CommandSyntaxException {
+        var player = source.getPlayerOrException();
+        return player.getInventory().add(menuItem()) ? 1 : LobbyMaps.reply(source, "背包已满", 0);
     }
 
     static void commands(RegisterCommandsEvent event) {
@@ -352,11 +373,10 @@ final class LobbyMenu {
                     if (!(player.containerMenu instanceof ShopMenu shop) || !shop.displays(PAGE)) return 0;
                     return click(player, StringArgumentType.getString(ctx, "action"));
                 })))
-                .then(Commands.literal("compass").requires(src -> src.hasPermission(2)).executes(ctx -> {
-                    var player = ctx.getSource().getPlayerOrException();
-                    if (!player.getInventory().add(compass())) return LobbyMaps.reply(ctx.getSource(), "背包已满", 0);
-                    return 1;
-                }))
+                .then(Commands.literal("clock").requires(src -> src.hasPermission(2))
+                        .executes(ctx -> giveMenuItem(ctx.getSource())))
+                .then(Commands.literal("compass").requires(src -> src.hasPermission(2))
+                        .executes(ctx -> giveMenuItem(ctx.getSource())))
                 .then(Commands.literal("start").requires(src -> src.hasPermission(2)).executes(ctx -> start(ctx.getSource())))
                 .then(Commands.literal("check_start").requires(src -> src.hasPermission(2)).executes(ctx ->
                         checkExistingStart(ctx.getSource(), Mode.BOMB))
