@@ -21,7 +21,7 @@ scoreboard players set reward_rate cs2_cfg 100
 scoreboard players set loss_gain_rate cs2_cfg 100
 scoreboard players set loss_cut_rate cs2_cfg 100
 scoreboard players set tk_penalty cs2_cfg 300
-scoreboard players set friendly cs2_cfg 1
+scoreboard players set friendly cs2_cfg 50
 scoreboard players set end_friendly cs2_cfg 0
 scoreboard players set end_enemy cs2_cfg 1
 scoreboard players set grenade_limit cs2_cfg 1

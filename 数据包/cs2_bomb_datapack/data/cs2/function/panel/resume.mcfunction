@@ -4,10 +4,10 @@ scoreboard players set #pause_timer cs2_counts 0
 scoreboard players set #pause_state cs2_counts 0
 scoreboard players set #mpause_t cs2_counts 0
 scoreboard players set #mpause_c cs2_counts 0
-execute if score friendly cs2_cfg matches 1 run team modify cs2_t friendlyFire true
-execute unless score friendly cs2_cfg matches 1 run team modify cs2_t friendlyFire false
-execute if score friendly cs2_cfg matches 1 run team modify cs2_ct friendlyFire true
-execute unless score friendly cs2_cfg matches 1 run team modify cs2_ct friendlyFire false
+execute if score friendly cs2_cfg matches 1.. run team modify cs2_t friendlyFire true
+execute unless score friendly cs2_cfg matches 1.. run team modify cs2_t friendlyFire false
+execute if score friendly cs2_cfg matches 1.. run team modify cs2_ct friendlyFire true
+execute unless score friendly cs2_cfg matches 1.. run team modify cs2_ct friendlyFire false
 effect clear @a[scores={cs2_inmatch=1}] minecraft:slowness
 effect clear @a[scores={cs2_inmatch=1}] minecraft:resistance
 execute as @a[scores={cs2_inmatch=1}] run function cs2:util/speed
