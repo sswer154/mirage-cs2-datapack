@@ -24,8 +24,10 @@ public final class Pipeline {
     private static final Pipeline INSTANCE = new Pipeline();
     private static boolean enabled = Boolean.parseBoolean(System.getProperty("cs2footsteps.pipeline", "true"));
 
+    private static final int MAX_SOURCES = 16;
     private final ConcurrentLinkedQueue<Task> queue = new ConcurrentLinkedQueue<>();
     private final Map<String, float[]> cache = new HashMap<>();
+    private final java.util.List<int[]> active = new java.util.ArrayList<>();
     private long device = 0L;
     private long context = 0L;
     private Thread thread;
@@ -50,7 +52,8 @@ public final class Pipeline {
     public void play(String namespace, String clip, Vec3 position, float gain, float pitch, double occlusion,
                      boolean indoor, boolean throughWall, boolean reverb) {
         if (!ready) return;
-        queue.add(new Task(namespace, clip, position, gain, pitch, occlusion, indoor, throughWall, reverb));
+        int priority = namespace.equals("cs2") ? 2 : 0;
+        queue.add(new Task(namespace, clip, position, gain, pitch, occlusion, indoor, throughWall, reverb, priority));
     }
 
     private void run() {
@@ -64,8 +67,14 @@ public final class Pipeline {
             AL.createCapabilities(alcCaps);
             ready = true;
             while (!Thread.currentThread().isInterrupted()) {
+                reclaim();
                 Task task = queue.poll();
                 if (task == null) { Thread.sleep(4); continue; }
+                if (active.size() >= MAX_SOURCES) {
+                    int weakest = weakest();
+                    if (weakest < 0 || active.get(weakest)[2] > task.priority) continue;
+                    release(weakest);
+                }
                 render(task);
             }
         } catch (Throwable ignored) {
@@ -105,11 +114,31 @@ public final class Pipeline {
         }
         AL10.alSourcef(source, AL10.AL_ROLLOFF_FACTOR, 0f);
         AL10.alSourcePlay(source);
-        // 简易回收：等播放结束再释放，短片段直接按长度等待
-        long millis = (long) (out.length * 1000.0 / rate) + 50;
-        try { Thread.sleep(millis); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        AL10.alDeleteSources(source);
-        AL10.alDeleteBuffers(buffer);
+        active.add(new int[]{source, buffer, t.priority});
+    }
+
+    private void reclaim() {
+        for (int i = active.size() - 1; i >= 0; i--) {
+            int source = active.get(i)[0];
+            int state = AL10.alGetSourcei(source, AL10.AL_SOURCE_STATE);
+            if (state != AL10.AL_PLAYING && state != AL10.AL_PAUSED) release(i);
+        }
+    }
+
+    private int weakest() {
+        int index = -1;
+        int priority = Integer.MAX_VALUE;
+        for (int i = 0; i < active.size(); i++) {
+            if (active.get(i)[2] < priority) { priority = active.get(i)[2]; index = i; }
+        }
+        return index;
+    }
+
+    private void release(int index) {
+        int[] entry = active.remove(index);
+        AL10.alSourceStop(entry[0]);
+        AL10.alDeleteSources(entry[0]);
+        AL10.alDeleteBuffers(entry[1]);
     }
 
     private float[] sample(String clip) { return sample("cs2footsteps", clip); }
@@ -142,5 +171,5 @@ public final class Pipeline {
     }
 
     private record Task(String namespace, String clip, Vec3 position, float gain, float pitch, double occlusion,
-                        boolean indoor, boolean throughWall, boolean reverb) {}
+                        boolean indoor, boolean throughWall, boolean reverb, int priority) {}
 }
