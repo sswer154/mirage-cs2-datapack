@@ -51,9 +51,11 @@ final class LobbyRules {
     private static final int[] ENABLED = {0, 1};
     private static final List<Rule> DM_RULES = List.of(
             new Rule("kills", "structure", "目标击杀数", 30, LIMITS, Kind.OPTIONAL),
+            new Rule("kills_on", "structure", "启用目标击杀数", 0, ENABLED, Kind.TOGGLE),
             new Rule("minutes", "structure", "倒计时", 0, new int[]{0, 3, 4, 5, 8, 10, 15, 20, 30, 60}, Kind.MINUTES),
+            new Rule("minutes_on", "structure", "启用倒计时", 0, ENABLED, Kind.TOGGLE),
             new Rule("tickets", "structure", "票数制", 0, LIMITS, Kind.OPTIONAL),
-            new Rule("bots", "structure", "Bot 数量", 0, new int[]{0, 1, 2, 3, 4, 6, 8, 10, 12, 16}, Kind.NUMBER),
+            new Rule("tickets_on", "structure", "启用票数制", 0, ENABLED, Kind.TOGGLE),
             new Rule("respawn", "timing", "复活延迟", 3, new int[]{0, 3, 5, 10, 15}, Kind.RESPAWN),
             new Rule("protection", "timing", "复活保护", 5, new int[]{0, 1, 3, 5, 10, 15}, Kind.RESPAWN),
             new Rule("shop_seconds", "timing", "选购窗口", 15, new int[]{5, 10, 15, 20, 25, 30}, Kind.SECONDS),
@@ -124,6 +126,11 @@ final class LobbyRules {
     }
 
     private static int value(MinecraftServer server, Rule rule) {
+        if (rule.field.endsWith("_on")) {
+            String base = rule.field.substring(0, rule.field.length() - 3);
+            Rule numeric = rules(server).stream().filter(item -> item.field.equals(base)).findFirst().orElse(null);
+            if (numeric != null) return value(server, numeric) > 0 ? 1 : 0;
+        }
         var preset = presets(server).getCompound(selected(server));
         int fallback = teamDm(server) && rule.field.equals("kills") ? 50 : rule.defaultValue;
         int value = preset.contains(rule.field) ? preset.getInt(rule.field) : fallback;
@@ -282,6 +289,26 @@ final class LobbyRules {
                 config.putString("preset", STANDARD);
             }
             case "toggle" -> {
+                if (arg.endsWith("_on")) {
+                    String base = arg.substring(0, arg.length() - 3);
+                    var numeric = rules(server).stream().filter(item -> item.field.equals(base)).findFirst().orElse(null);
+                    if (numeric == null) return 0;
+                    boolean enabled = value(server, numeric) > 0;
+                    if (enabled && END_CONDITIONS.contains(base)
+                            && END_CONDITIONS.stream().filter(field -> !field.equals(base))
+                                    .noneMatch(field -> value(server, rules(server).stream()
+                                            .filter(item -> item.field.equals(field)).findFirst().orElse(numeric)) > 0)) {
+                        return fail(player, "至少保留一种结算条件");
+                    }
+                    int next = enabled ? 0 : (base.equals("kills") ? (teamDm(server) ? 50 : 30)
+                            : base.equals("minutes") ? 5 : 50);
+                    var values = presets.getCompound(selected);
+                    values.putInt(base, next);
+                    presets.put(selected, values);
+                    config.put("presets", presets);
+                    saveRules(server, root, config);
+                    return LobbyMenu.show(player, numeric.group);
+                }
                 var rule = rules(server).stream().filter(item -> item.field.equals(arg)).findFirst().orElse(null);
                 if (rule == null || (arg.startsWith("ot_") && value(server, RULES.get(1)) == 0)) return 0;
                 if (standard(server) && (!dm(server) || !rule.group.equals("structure"))) {
@@ -310,8 +337,18 @@ final class LobbyRules {
         return LobbyMenu.show(player, "presets");
     }
 
+    private static boolean pendingReset;
+    private static long pendingResetAt;
+
     private static void saveRules(MinecraftServer server, CompoundTag root, CompoundTag config) {
         saveModeConfig(server, root, config);
+        pendingReset = true;
+        pendingResetAt = System.currentTimeMillis();
+    }
+
+    static void flushPendingReset(MinecraftServer server) {
+        if (!pendingReset) return;
+        pendingReset = false;
         LobbyMenu.resetReady(server, "比赛规则已修改");
     }
 
