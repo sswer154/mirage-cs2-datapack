@@ -155,7 +155,7 @@ public final class LobbyMaps {
         return true;
     }
 
-    private static List<String> roles(LobbyMenu.Mode mode) {
+    static List<String> roles(LobbyMenu.Mode mode) {
         return switch (mode) {
             case BOMB -> BOMB_ROLES;
             case TEAM_DM, SOLO_DM -> List.of("spawn", "spawn_t", "spawn_ct", "lobby");
@@ -376,6 +376,33 @@ public final class LobbyMaps {
             else throw new IllegalArgumentException("没有这个点位序号");
             return new MapEntry(old.name, old.mode, old.submode, points);
         }) ? reply(source, "地图点位已更新", 1) : reply(source, "找不到地图", 0);
+    }
+
+    static int rename(ServerPlayer player, String key, String raw) {
+        if (!LobbyMapEditor.canEdit(player)) return LobbyMapEditor.denied(player);
+        var source = player.createCommandSourceStack();
+        String name = raw.strip();
+        if (name.isBlank() || name.length() > 48) return reply(source, "地图名称须为 1 至 48 字符", 0);
+        return change(source, command -> update(command.getServer(), key,
+                old -> new MapEntry(name, old.mode, old.submode, old.points))
+                ? reply(command, "地图已更名为 " + name, 1) : reply(command, "找不到地图", 0));
+    }
+
+    static int addPoint(ServerPlayer player, String key, String role) {
+        if (!LobbyMapEditor.canEdit(player)) return LobbyMapEditor.denied(player);
+        return change(player.createCommandSourceStack(), source -> editPoint(source, key, Point.of(role, player), -1));
+    }
+
+    static int replacePoint(ServerPlayer player, String key, int index, Point expected) {
+        if (!LobbyMapEditor.canEdit(player)) return LobbyMapEditor.denied(player);
+        return change(player.createCommandSourceStack(), source -> update(source.getServer(), key, old -> {
+            if (index < 0 || index >= old.points.size() || !old.points.get(index).equals(expected)) {
+                throw new IllegalArgumentException("点位已变更，请刷新列表");
+            }
+            var points = new ArrayList<>(old.points);
+            points.set(index, Point.of(expected.role, player));
+            return new MapEntry(old.name, old.mode, old.submode, points);
+        }) ? reply(source, "地图点位已更新", 1) : reply(source, "找不到地图", 0));
     }
 
     static int reply(CommandSourceStack source, String message, int result) {
