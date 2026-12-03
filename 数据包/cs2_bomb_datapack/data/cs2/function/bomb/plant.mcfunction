@@ -1,6 +1,7 @@
 execute if score #state cs2_state matches 3 run scoreboard players set #state cs2_state 4
 scoreboard players set #bomb cs2_bomb_state 3
 scoreboard players set @s cs2_planter 1
+scoreboard players add @s cs2_plants 1
 # 结算后的安包直接发给本人，本回合的经济结算已经结束。
 execute if score #state cs2_state matches 5 run scoreboard players add @s cs2_money 300
 execute if score #state cs2_state matches 5 run function cs2:econ/planter

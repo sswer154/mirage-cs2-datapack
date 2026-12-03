@@ -147,13 +147,16 @@ final class HistoryPage {
         String adr = stats.roundsPlayed() == 0 ? "0.0" : String.format(Locale.ROOT, "%.1f", stats.totalDamage() / stats.roundsPlayed());
         entries.add(card(18, Items.BLAZE_POWDER, "伤害与 ADR", "ADR " + adr, "总伤害 " + Math.round(stats.totalDamage())));
         entries.add(accuracy(20, stats.weapons()));
-        entries.add(card(22, Items.NETHER_STAR, "称号（一）",
-                "最佳掷弹兵 " + stats.topGrenade(), "刀锋战士 " + stats.topMelee(),
-                "猎头者 " + stats.topHeadshot(), "先声夺人 " + stats.topFirstKill(),
-                "陆战英豪 " + stats.topMultiKill()));
-        entries.add(card(24, Items.NETHER_STAR, "称号（二）",
-                "残局大师 " + stats.topClutch(), "橘雪莉奖 " + stats.topAdr(),
-                "全能战士 " + stats.allRounder(), "神射手 " + stats.topSniper()));
+        entries.add(card(22, Items.NETHER_STAR, "称号（一）· PvP 通用",
+                "击杀王 " + stats.topKills(), "猎头者 " + stats.topHeadshot(),
+                "先声夺人 " + stats.topFirstKill(), "陆战英豪 " + stats.topMultiKill(),
+                "刀锋战士 " + stats.topMelee(), "最佳掷弹兵 " + stats.topGrenade(),
+                "橘雪莉奖 " + stats.topAdr(), "神射手 " + stats.topSniper(),
+                "队友杀手 " + stats.topTk(), "全能战士 " + stats.allRounder()));
+        entries.add(card(24, Items.NETHER_STAR, "称号（二）· 模式独占",
+                mode == null ? "总览：包含全部模式" : (mode == Mode.BOMB ? "爆破专属" : "该模式暂无独占称号"),
+                "爆炸物专家 " + stats.topPlant(), "拆弹专家 " + stats.topDefuse(),
+                "残局大师 " + stats.topClutch()));
         entries.add(nav(35, Items.DIAMOND_SWORD, "武器使用分布", "点击查看全部武器数据", "cs2history allweapons"));
         return new ShopDefinition(DETAIL_ID, "个人战绩 · 细节", 4, -1, entries);
     }
@@ -170,6 +173,8 @@ final class HistoryPage {
         if (t.topTk() > 0) got.add("队友杀手");
         if (t.allRounder() > 0) got.add("全能战士");
         if (t.topSniper() > 0) got.add("神射手");
+        if (t.topPlant() > 0) got.add("爆炸物专家");
+        if (t.topDefuse() > 0) got.add("拆弹专家");
         return got.isEmpty() ? "无" : String.join("、", got);
     }
 

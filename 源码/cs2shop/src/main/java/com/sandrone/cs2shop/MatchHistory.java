@@ -309,6 +309,8 @@ final class MatchHistory extends SavedData {
             boolean topTk = snap != null && snap.getBoolean("TopTk");
             boolean allRounder = snap != null && snap.getBoolean("AllRounder");
             boolean topSniper = snap != null && snap.getBoolean("TopSniper");
+            boolean topPlant = snap != null && snap.getBoolean("TopPlant");
+            boolean topDefuse = snap != null && snap.getBoolean("TopDefuse");
 
             var match = new Totals(
                     1, entry.kills, entry.deaths, entry.roundWins, entry.roundLosses, topKills ? 1 : 0,
@@ -319,18 +321,20 @@ final class MatchHistory extends SavedData {
                     topGrenade ? 1 : 0, topMelee ? 1 : 0, topHeadshot ? 1 : 0,
                     topFirstKill ? 1 : 0, topMultiKill ? 1 : 0, topClutch ? 1 : 0,
                     topAdr ? 1 : 0, topTk ? 1 : 0, allRounder ? 1 : 0, topSniper ? 1 : 0,
+                    topPlant ? 1 : 0, topDefuse ? 1 : 0,
                     matchWinner > 0 && finalSide == matchWinner ? 1 : 0,
                     matchWinner > 0 && finalSide > 0 && finalSide != matchWinner ? 1 : 0,
                     matchWinner == 0 && finalSide > 0 ? 1 : 0);
-            data.record(playerId, Mode.BOMB, match, LobbyRules.name(server), LobbyRules.standard(server));
-            data.lastBombMatches.put(playerId, new LastMatch(
+            Mode recordedMode = Mode.read(LobbyMenu.mode(server).id);
+            data.record(playerId, recordedMode, match, LobbyRules.name(server), LobbyRules.standard(server));
+            if (recordedMode == Mode.BOMB) data.lastBombMatches.put(playerId, new LastMatch(
                     entry.kills, entry.deaths, entry.roundWins, entry.roundLosses,
                     grenadeKills, meleeKills, headshotKills, firstKills, firstDeaths,
                     multi2k, multi3k, multi4k, ace,
                     c1a, c1w, c2a, c2w, c3a, c3w, c4a, c4w,
                     totalDamage, roundsPlayed, teamKills, weapons, tkVictims,
                     topKills, topGrenade, topMelee, topHeadshot, topFirstKill,
-                    topMultiKill, topClutch, topAdr, topTk, allRounder, topSniper));
+                    topMultiKill, topClutch, topAdr, topTk, allRounder, topSniper, topPlant, topDefuse));
         }
         int recorded = data.participants.size();
         data.reset(false);
@@ -476,7 +480,7 @@ final class MatchHistory extends SavedData {
             WeaponHistory weapons, Map<String, Long> tkVictims,
             long topGrenade, long topMelee, long topHeadshot,
             long topFirstKill, long topMultiKill, long topClutch,
-            long topAdr, long topTk, long allRounder, long topSniper,
+            long topAdr, long topTk, long allRounder, long topSniper, long topPlant, long topDefuse,
             long matchWins, long matchLosses, long matchDraws) {
 
         static final Totals EMPTY = basic(0, 0, 0, 0, 0, 0);
@@ -489,7 +493,7 @@ final class MatchHistory extends SavedData {
                             WeaponHistory weapons) {
             return new Totals(matches, kills, deaths, roundWins, roundLosses, topKills,
                     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                    0.0, 0, 0, weapons, Map.of(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                    0.0, 0, 0, weapons, Map.of(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
         }
 
         long multiKillsTotal() {
@@ -525,7 +529,7 @@ final class MatchHistory extends SavedData {
                     topGrenade + other.topGrenade, topMelee + other.topMelee, topHeadshot + other.topHeadshot,
                     topFirstKill + other.topFirstKill, topMultiKill + other.topMultiKill, topClutch + other.topClutch,
                     topAdr + other.topAdr, topTk + other.topTk, allRounder + other.allRounder,
-                    topSniper + other.topSniper,
+                    topSniper + other.topSniper, topPlant + other.topPlant, topDefuse + other.topDefuse,
                     matchWins + other.matchWins, matchLosses + other.matchLosses, matchDraws + other.matchDraws);
         }
 
@@ -545,7 +549,7 @@ final class MatchHistory extends SavedData {
                     row.getLong("TopGrenade"), row.getLong("TopMelee"), row.getLong("TopHeadshot"),
                     row.getLong("TopFirstKill"), row.getLong("TopMultiKill"), row.getLong("TopClutch"),
                     row.getLong("TopAdr"), row.getLong("TopTk"), row.getLong("AllRounder"),
-                    row.getLong("TopSniper"),
+                    row.getLong("TopSniper"), row.getLong("TopPlant"), row.getLong("TopDefuse"),
                     row.getLong("MatchWins"), row.getLong("MatchLosses"), row.getLong("MatchDraws"));
         }
 
@@ -591,6 +595,8 @@ final class MatchHistory extends SavedData {
             row.putLong("TopTk", topTk);
             row.putLong("AllRounder", allRounder);
             row.putLong("TopSniper", topSniper);
+            row.putLong("TopPlant", topPlant);
+            row.putLong("TopDefuse", topDefuse);
             row.putLong("MatchWins", matchWins);
             row.putLong("MatchLosses", matchLosses);
             row.putLong("MatchDraws", matchDraws);
@@ -610,12 +616,13 @@ final class MatchHistory extends SavedData {
             WeaponHistory weapons, Map<String, Long> tkVictims,
             boolean topKills, boolean topGrenade, boolean topMelee, boolean topHeadshot,
             boolean topFirstKill, boolean topMultiKill, boolean topClutch,
-            boolean topAdr, boolean topTk, boolean allRounder, boolean topSniper) {
+            boolean topAdr, boolean topTk, boolean allRounder, boolean topSniper,
+            boolean topPlant, boolean topDefuse) {
 
         static final LastMatch EMPTY = new LastMatch(
                 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                 0, 0, 0, 0, 0, 0, 0, 0, 0.0, 0, 0, WeaponHistory.EMPTY, Map.of(),
-                false, false, false, false, false, false, false, false, false, false, false);
+                false, false, false, false, false, false, false, false, false, false, false, false, false);
 
         double adr() {
             long denom = roundsPlayed > 0 ? roundsPlayed : (roundWins + roundLosses);
@@ -637,7 +644,8 @@ final class MatchHistory extends SavedData {
                     row.getBoolean("TopKills"), row.getBoolean("TopGrenade"), row.getBoolean("TopMelee"),
                     row.getBoolean("TopHeadshot"), row.getBoolean("TopFirstKill"), row.getBoolean("TopMultiKill"),
                     row.getBoolean("TopClutch"), row.getBoolean("TopAdr"), row.getBoolean("TopTk"),
-                    row.getBoolean("AllRounder"), row.getBoolean("TopSniper"));
+                    row.getBoolean("AllRounder"), row.getBoolean("TopSniper"),
+                    row.getBoolean("TopPlant"), row.getBoolean("TopDefuse"));
         }
 
         CompoundTag save(UUID player) {
@@ -680,6 +688,8 @@ final class MatchHistory extends SavedData {
             row.putBoolean("TopTk", topTk);
             row.putBoolean("AllRounder", allRounder);
             row.putBoolean("TopSniper", topSniper);
+            row.putBoolean("TopPlant", topPlant);
+            row.putBoolean("TopDefuse", topDefuse);
             return row;
         }
     }
