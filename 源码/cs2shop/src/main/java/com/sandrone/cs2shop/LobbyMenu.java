@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -31,6 +32,8 @@ final class LobbyMenu {
     private static final net.minecraft.resources.ResourceLocation STORAGE = LobbyMaps.id("lobby");
     private static final net.minecraft.resources.ResourceLocation PAGE = LobbyMaps.id("lobby/menu");
     private static final Map<MinecraftServer, Map<UUID, Seat>> SEATS = new WeakHashMap<>();
+    private static final Map<MinecraftServer, Integer> LAST_READY_NOTICE = new WeakHashMap<>();
+    private static final int READY_NOTICE_COOLDOWN_TICKS = 60;
     private static final int ROWS = 6;
     private static final String TRAINING = "training";
 
@@ -191,8 +194,10 @@ final class LobbyMenu {
                     slot += 4;
                 }
             }
-            case "maps" -> {
-                title = "选择地图";
+            case "maps", "edit_maps" -> {
+                boolean editing = name.equals("edit_maps");
+                if (editing && !LobbyMapEditor.canEdit(viewer)) return LobbyMapEditor.denied(viewer);
+                title = editing ? "选择要编辑的地图" : "选择地图";
                 entries.add(icon(4, Items.MAP, "当前地图 · " + (currentMap == null ? "未选择" : currentMap.name()), "",
                         mode.name + " · " + submodeName(submode(server))));
                 String selected = submode(server);
@@ -205,11 +210,20 @@ final class LobbyMenu {
                     var map = entry.getValue();
                     String issue = LobbyMaps.issue(server, map);
                     entries.add(icon(innerSlot(i - start), mapKey.equals(entry.getKey()) ? Items.LIME_STAINED_GLASS_PANE : Items.MAP,
-                            map.name(), "map " + entry.getKey(), mode.name + " · " + submodeName(map.submode()),
+                            map.name(), editing ? "page edit_map " + entry.getKey() + ":" + page + ":0"
+                                    : "map " + entry.getKey(), mode.name + " · " + submodeName(map.submode()),
                             "点位 · " + map.points().size(), issue.isEmpty() ? "可用" : issue));
                 }
                 if (filtered.isEmpty()) entries.add(icon(22, Items.BARRIER, "此模式没有已登记地图", "", "管理员可用 /cs2map add 登记"));
-                arrows(entries, "maps", page, filtered.size(), 28);
+                arrows(entries, name, page, filtered.size(), 28);
+                if (editing) entries.add(icon(49, Items.ARROW, "返回地图列表", "page maps " + page));
+                else if (LobbyMapEditor.canEdit(viewer)) {
+                    entries.add(icon(50, Items.WRITABLE_BOOK, "编辑地图", "page edit_maps " + page));
+                }
+            }
+            case "edit_map", "edit_point", "edit_add" -> {
+                if (!LobbyMapEditor.canEdit(viewer)) return LobbyMapEditor.denied(viewer);
+                title = LobbyMapEditor.render(viewer, name, argument, entries);
             }
             case "team" -> {
                 title = "队伍";
@@ -249,7 +263,7 @@ final class LobbyMenu {
                         viewer.hasPermissions(2) ? "右键开赛 · 所有参赛者须准备" : "等管理员开赛"));
             }
         }
-        if (!name.equals("home")) entries.add(icon(49, Items.ARROW, "返回", "page "
+        if (!name.equals("home") && !name.startsWith("edit_")) entries.add(icon(49, Items.ARROW, "返回", "page "
                 + (List.of("presets", "structure", "timing", "economy", "combat").contains(name) ? "rules"
                         : name.equals("submodes") ? "modes" : "home")));
         // 统一标题为「大厅」，翻页时复用同一容器，避免重开界面把鼠标拉回中心。
@@ -381,6 +395,7 @@ final class LobbyMenu {
             case "team" -> chooseTeam(player, rawPage(arg));
             case "start" -> player.hasPermissions(2) ? start(source) : LobbyMaps.reply(source, "只有管理员能开赛", 0);
             case "mode", "submode", "map" -> select(player, args[0], arg);
+            case "mapedit" -> LobbyMapEditor.click(player, arg, more);
             case "rule" -> LobbyRules.click(player, arg, more);
             default -> 0;
         };
@@ -482,10 +497,31 @@ final class LobbyMenu {
         var players = participants(server);
         var mode = mode(server);
         if (players.isEmpty()) return LobbyMaps.reply(source, "人数不足，没有玩家加入队伍", 0);
-        boolean training = mode == Mode.BOMB && submode(server).equals(TRAINING);
-        if (mode.hasSides() && !training && checkSides(source, players) == 0) return 0;
         var waiting = players.stream().filter(player -> !ready(player)).map(ServerPlayer::getScoreboardName).toList();
-        return waiting.isEmpty() ? 1 : LobbyMaps.reply(source, "以下玩家未准备 · " + String.join("、", waiting), 0);
+        if (!waiting.isEmpty()) {
+            notifyUnready(source, players, waiting);
+            return 0;
+        }
+        boolean training = mode == Mode.BOMB && submode(server).equals(TRAINING);
+        return mode.hasSides() && !training ? checkSides(source, players) : 1;
+    }
+
+    private static void notifyUnready(CommandSourceStack source, List<ServerPlayer> players, List<String> waiting) {
+        var server = source.getServer();
+        int tick = server.getTickCount();
+        var last = LAST_READY_NOTICE.get(server);
+        if (last != null && tick - last < READY_NOTICE_COOLDOWN_TICKS) return;
+        LAST_READY_NOTICE.put(server, tick);
+
+        var message = Component.literal("暂未开赛 · 已准备 " + (players.size() - waiting.size()) + "/" + players.size()
+                + " · 未准备 " + String.join("、", waiting)).withStyle(ChatFormatting.YELLOW);
+        var audience = new HashSet<>(players);
+        for (var player : server.getPlayerList().getPlayers()) {
+            var team = player.getTeam();
+            if (player.isSpectator() || (team != null && "cs2_cast".equals(team.getName()))) audience.add(player);
+        }
+        for (var player : audience) player.sendSystemMessage(message);
+        if (!audience.contains(source.getEntity())) source.sendFailure(message);
     }
 
     private static int checkSides(CommandSourceStack source, List<ServerPlayer> players) {
@@ -534,6 +570,10 @@ final class LobbyMenu {
 
     static int show(ServerPlayer player, String page) {
         return page(player, page, "");
+    }
+
+    static int show(ServerPlayer player, String page, String argument) {
+        return page(player, page, argument);
     }
 
     static void protect(net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent event) {
