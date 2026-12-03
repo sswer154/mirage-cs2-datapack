@@ -244,7 +244,13 @@ final class LobbyMenu {
         }
         if (!name.equals("home")) entries.add(icon(49, Items.ARROW, "返回", "page "
                 + (List.of("presets", "structure", "timing", "economy", "combat").contains(name) ? "rules" : "home")));
-        return ShopCommand.open(viewer, new ShopDefinition(PAGE, title, ROWS, -1, entries));
+        // 统一标题为「大厅」，翻页时复用同一容器，避免重开界面把鼠标拉回中心。
+        var def = new ShopDefinition(PAGE, "大厅", ROWS, -1, entries);
+        if (viewer.containerMenu instanceof ShopMenu menu && menu.displays(PAGE)) {
+            menu.switchTo(def);
+            return 1;
+        }
+        return ShopCommand.open(viewer, def);
     }
 
     private static void roster(List<ShopDefinition.ShopEntry> entries, List<ServerPlayer> players,

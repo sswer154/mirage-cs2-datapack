@@ -30,6 +30,8 @@ public record ShopDefinition(ResourceLocation id, String title, int rows, int ba
                             o.has("display") ? o.get("display") : o)
                     .resultOrPartial(msg -> Cs2Shop.LOGGER.warn("商品物品解析失败: {}", msg))
                     .orElse(ItemStack.EMPTY);
+            stack.set(net.minecraft.core.component.DataComponents.ATTRIBUTE_MODIFIERS,
+                    new net.minecraft.world.item.component.ItemAttributeModifiers(List.of(), false));
             if (o.has("name")) {
                 stack.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME,
                         Component.literal(o.get("name").getAsString()));
