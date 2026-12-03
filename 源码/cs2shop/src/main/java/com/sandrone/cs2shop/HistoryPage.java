@@ -165,10 +165,12 @@ final class HistoryPage {
                 if (match.details().getBoolean("NoSurvivors")) noSurvivors++;
             }
             var lore = new ArrayList<String>();
-            titleCounts.forEach((award, count) -> lore.add(award + " " + count + " 次"));
-            if (noSurvivors > 0) lore.add("无人生还 " + noSurvivors + " 场");
-            if (lore.isEmpty()) lore.add("近期暂无记录");
-            entries.add(card(24, Items.NETHER_STAR, "近期死斗称号", lore.toArray(String[]::new)));
+            var expected = mode == Mode.TEAM_DEATHMATCH
+                    ? List.of("终结者", "团灭发动机", "守门员")
+                    : List.of("最后赢家", "绝境求生", "清场", "独狼", "猎杀机器");
+            for (String name : expected) lore.add(name + " " + titleCounts.getOrDefault(name, 0L));
+            if (mode == Mode.DEATHMATCH) lore.add("无人生还 " + noSurvivors);
+            entries.add(card(24, Items.NETHER_STAR, "称号（二）· 模式独占", lore.toArray(String[]::new)));
         } else {
             entries.add(card(24, Items.NETHER_STAR, "称号（二）· 模式独占",
                     mode == Mode.BOMB ? "爆破专属" : "总览：包含全部模式",
