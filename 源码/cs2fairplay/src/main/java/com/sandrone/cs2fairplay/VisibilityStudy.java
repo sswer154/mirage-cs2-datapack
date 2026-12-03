@@ -12,8 +12,10 @@ import java.util.UUID;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
 
@@ -34,7 +36,11 @@ final class VisibilityStudy {
     private static final Vec3 JUMP_MARGIN = new Vec3(0, 0.7, 0);
 
     enum Mode { OFF, SHADOW, FILTER }
-    enum Geometry { OPEN, MARGIN_OPEN, WALL, UNAVAILABLE }
+    enum Geometry { OPEN, MARGIN_OPEN, WALL, SMOKE, UNAVAILABLE }
+
+    static boolean isOccluded(Geometry geometry) {
+        return geometry == Geometry.WALL || geometry == Geometry.SMOKE;
+    }
 
     private record Pair(UUID viewer, UUID target) {}
     private record TrackedPair(ServerPlayer viewer, ServerPlayer target) {}
@@ -48,7 +54,7 @@ final class VisibilityStudy {
 
         boolean observe(Geometry geometry, int tick) {
             boolean consecutive = tick - lastTick <= MAX_SAMPLE_GAP;
-            boolean blocked = geometry == Geometry.WALL;
+            boolean blocked = isOccluded(geometry);
             if (!blocked || !consecutive || blockedSamples == 0) {
                 blockedSince = tick;
                 blockedSamples = 0;
@@ -171,7 +177,9 @@ final class VisibilityStudy {
             return;
         }
         var state = studies.computeIfAbsent(pair, ignored -> new PairState());
-        Geometry geometry = filteredNow ? Geometry.WALL : geometry(viewer, target, state, tick);
+        Geometry geometry = filteredNow
+                ? (state.lastGeometry == Geometry.SMOKE ? Geometry.SMOKE : Geometry.WALL)
+                : geometry(viewer, target, state, tick);
         boolean hadCandidate = state.window.candidate && tick - state.window.lastTick <= MAX_SAMPLE_GAP;
         boolean candidate = state.window.observe(geometry, tick);
         pairs++;
@@ -217,7 +225,10 @@ final class VisibilityStudy {
             else if (state == null || !canFilter(tracked.viewer(), tracked.target())) reason = "unavailable";
             else {
                 var geometry = geometry(tracked.viewer(), tracked.target(), state, tick);
-                if (geometry == Geometry.WALL) continue;
+                if (isOccluded(geometry)) {
+                    state.lastGeometry = geometry;
+                    continue;
+                }
                 reason = geometry.name().toLowerCase(Locale.ROOT);
             }
             iterator.remove();
@@ -240,6 +251,29 @@ final class VisibilityStudy {
                 + " -> " + tracked.target().getScoreboardName() + " reason=" + reason);
     }
 
+    /** 烟内/烟后开火时为被烟幕过滤的对侧玩家保留枪口火光，避免实体隐藏导致完全看不到火光。 */
+    void onGunFire(ServerPlayer shooter) {
+        if (mode != Mode.FILTER || filtered.isEmpty() || shooter == null || shooter.isSpectator() || !shooter.isAlive()) {
+            return;
+        }
+        ServerLevel level = shooter.serverLevel();
+        Vec3 muzzle = shooter.getEyePosition().add(shooter.getLookAngle().scale(0.65));
+        UUID shooterId = shooter.getUUID();
+        for (var entry : filtered.entrySet()) {
+            var tracked = entry.getValue();
+            if (!entry.getKey().target().equals(shooterId) || tracked.target() != shooter) continue;
+            var state = studies.get(entry.getKey());
+            if (state == null || state.lastGeometry != Geometry.SMOKE) continue;
+            ServerPlayer viewer = tracked.viewer();
+            if (viewer.connection == null || viewer.serverLevel() != level
+                    || viewer.distanceToSqr(shooter) > RANGE_BLOCKS * RANGE_BLOCKS) continue;
+            if (wall(viewer, viewer.getEyePosition(), muzzle)) continue;
+            level.sendParticles(viewer, ParticleTypes.FLAME, true, muzzle.x, muzzle.y, muzzle.z, 2, 0.05, 0.05, 0.05, 0.02);
+            level.sendParticles(viewer, ParticleTypes.SMALL_FLAME, true, muzzle.x, muzzle.y, muzzle.z, 3, 0.08, 0.08, 0.08, 0.03);
+            level.sendParticles(viewer, ParticleTypes.SMOKE, true, muzzle.x, muzzle.y, muzzle.z, 2, 0.06, 0.06, 0.06, 0.02);
+        }
+    }
+
     private Geometry geometry(ServerPlayer viewer, ServerPlayer target, PairState state, int tick) {
         var eye = viewer.getEyePosition();
         var head = target.getEyePosition();
@@ -250,23 +284,36 @@ final class VisibilityStudy {
                                                   Math.min(eye.z, head.z) - SIDE_MARGIN),
                                BlockPos.containing(Math.max(eye.x, head.x) + SIDE_MARGIN, Math.max(eye.y, head.y),
                                                   Math.max(eye.z, head.z) + SIDE_MARGIN))) return Geometry.UNAVAILABLE;
-        if (!wall(viewer, eye, head) || !wall(viewer, eye, centre) || !wall(viewer, eye, low)) return Geometry.OPEN;
+        boolean hasSmoke = SmokeOcclusion.hasActiveSmoke(level);
+        boolean wallHead = wall(viewer, eye, head);
+        boolean wallCentre = wall(viewer, eye, centre);
+        boolean wallLow = wall(viewer, eye, low);
+        boolean blockedHead = wallHead || (hasSmoke && SmokeOcclusion.occluded(level, eye, head));
+        boolean blockedCentre = wallCentre || (hasSmoke && SmokeOcclusion.occluded(level, eye, centre));
+        boolean blockedLow = wallLow || (hasSmoke && SmokeOcclusion.occluded(level, eye, low));
+        if (!blockedHead || !blockedCentre || !blockedLow) return Geometry.OPEN;
 
-        // Cache permissive results only. The exact view is always checked and a cached result never hides a target.
+        // Cache permissive block-only results when no smoke is active; dynamic smoke bypasses the margin cache.
         var a = cell(eye);
         var b = cell(head);
         var margin = state.margin;
-        if (margin != null && tick <= margin.expires() && a.equals(margin.viewer()) && b.equals(margin.target())) {
+        if (!hasSmoke && margin != null && tick <= margin.expires() && a.equals(margin.viewer()) && b.equals(margin.target())) {
             return Geometry.MARGIN_OPEN;
         }
         Vec3 sideways = new Vec3(head.z - eye.z, 0, eye.x - head.x).normalize().scale(SIDE_MARGIN);
-        if (!wall(viewer, eye.add(sideways), head) || !wall(viewer, eye.subtract(sideways), head)
-                || !wall(viewer, eye, head.add(sideways)) || !wall(viewer, eye, head.subtract(sideways))
-                || !wall(viewer, eye.add(JUMP_MARGIN), head.add(JUMP_MARGIN))) {
-            state.margin = new CellGeometry(a, b, tick + CACHE_TICKS);
+        if (!blocked(viewer, level, hasSmoke, eye.add(sideways), head)
+                || !blocked(viewer, level, hasSmoke, eye.subtract(sideways), head)
+                || !blocked(viewer, level, hasSmoke, eye, head.add(sideways))
+                || !blocked(viewer, level, hasSmoke, eye, head.subtract(sideways))
+                || !blocked(viewer, level, hasSmoke, eye.add(JUMP_MARGIN), head.add(JUMP_MARGIN))) {
+            if (!hasSmoke) state.margin = new CellGeometry(a, b, tick + CACHE_TICKS);
             return Geometry.MARGIN_OPEN;
         }
-        return Geometry.WALL;
+        return (wallHead && wallCentre && wallLow) ? Geometry.WALL : Geometry.SMOKE;
+    }
+
+    private boolean blocked(ServerPlayer viewer, ServerLevel level, boolean hasSmoke, Vec3 start, Vec3 end) {
+        return wall(viewer, start, end) || (hasSmoke && SmokeOcclusion.occluded(level, start, end));
     }
 
     private boolean wall(ServerPlayer viewer, Vec3 start, Vec3 end) {

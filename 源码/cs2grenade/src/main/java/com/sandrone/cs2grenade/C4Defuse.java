@@ -2,14 +2,21 @@ package com.sandrone.cs2grenade;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.BossEvent;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
  * C4 拆除读条：右键开始，读条期间的重复点击不影响进度。
@@ -132,18 +139,79 @@ public final class C4Defuse {
         return nearBomb(player, 3.5);
     }
 
-    /** 读条期间视角要对着炸弹：视线与指向炸弹的方向夹角约 25 度内。 */
+    /** 右键方块/空气时穿透草丛等非固体植物直接对准拆弹。 */
+    static boolean tryStartByAim(ServerPlayer player) {
+        if (!player.isShiftKeyDown()) {
+            return false;
+        }
+        if (CHANNELS.containsKey(player.getUUID())) {
+            return lookingAtBomb(player);
+        }
+        if (!canStart(player) || !lookingAtBomb(player)) {
+            return false;
+        }
+        start(player);
+        return CHANNELS.containsKey(player.getUUID());
+    }
+
+    /** 校验安包落点是否会被固体碰撞体包裹或遮挡，草丛等无碰撞植物视为可交互。 */
+    static boolean isInteractablePlantPosition(ServerPlayer player) {
+        if (!(player.level() instanceof ServerLevel level)) {
+            return false;
+        }
+        Vec3 base = player.position();
+        Vec3 bombCenter = base.add(0.0, 0.35, 0.0);
+        BlockPos pos = BlockPos.containing(bombCenter);
+        VoxelShape shape = level.getBlockState(pos).getCollisionShape(level, pos, CollisionContext.of(player));
+        if (!shape.isEmpty()) {
+            Vec3 local = bombCenter.subtract(pos.getX(), pos.getY(), pos.getZ());
+            for (AABB aabb : shape.toAabbs()) {
+                if (aabb.inflate(0.05).contains(local)) {
+                    return false;
+                }
+            }
+        }
+        return hasColliderLineOfSight(level, player, player.getEyePosition(), bombCenter);
+    }
+
+    /** 读条与瞄准判定：穿透草丛/花/蕨/薄雪等非固体植物，但仍受实心方块遮挡。 */
     private static boolean lookingAtBomb(ServerPlayer player) {
         ServerLevel level = (ServerLevel) player.level();
+        Vec3 eye = player.getEyePosition();
+        Vec3 look = player.getViewVector(1.0f);
+        Vec3 rayEnd = eye.add(look.scale(4.2));
         AABB box = player.getBoundingBox().inflate(3.5);
         for (Entity e : level.getEntitiesOfClass(Entity.class, box,
                 ent -> ent.getTags().contains("cs2_bomb"))) {
-            Vec3 to = e.position().add(0.0, 0.25, 0.0).subtract(player.getEyePosition()).normalize();
-            if (player.getViewVector(1.0f).dot(to) > 0.9) {
+            Vec3 target = e.position().add(0.0, 0.35, 0.0);
+            Vec3 delta = target.subtract(eye);
+            double distSqr = delta.lengthSqr();
+            if (distSqr > 4.2 * 4.2) {
+                continue;
+            }
+            AABB interactBox = new AABB(
+                    e.getX() - 0.55, e.getY() - 0.1, e.getZ() - 0.55,
+                    e.getX() + 0.55, e.getY() + 1.35, e.getZ() + 0.55);
+            boolean aimed = interactBox.contains(eye);
+            if (!aimed) {
+                Optional<Vec3> hit = interactBox.clip(eye, rayEnd);
+                aimed = hit.isPresent() || (distSqr > 1.0E-6 && look.dot(delta.normalize()) > 0.9);
+            }
+            if (aimed && hasColliderLineOfSight(level, player, eye, target)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static boolean hasColliderLineOfSight(ServerLevel level, ServerPlayer player, Vec3 start, Vec3 end) {
+        if (start.distanceToSqr(end) < 1.0E-6) {
+            return true;
+        }
+        BlockHitResult hit = level.clip(new ClipContext(
+                start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        return hit.getType() == HitResult.Type.MISS
+                || hit.getLocation().distanceToSqr(end) <= 0.25 * 0.25;
     }
 
     private static boolean nearBomb(ServerPlayer player, double range) {

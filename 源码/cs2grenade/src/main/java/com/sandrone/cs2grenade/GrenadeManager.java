@@ -642,6 +642,30 @@ public final class GrenadeManager {
         return board.getOrCreatePlayerScore((ScoreHolder)player, obj).get() == 1;
     }
 
+    private static boolean isFrozenInPreparation(LivingEntity entity) {
+        if (!(entity instanceof ServerPlayer player) || serverRef == null || !inMatch(player)) {
+            return false;
+        }
+        ServerScoreboard board = serverRef.getScoreboard();
+        Objective stateObj = board.getObjective("cs2_state");
+        if (stateObj == null) {
+            return false;
+        }
+        var stateInfo = board.getPlayerScoreInfo(ScoreHolder.forNameOnly("#state"), stateObj);
+        if (stateInfo == null || stateInfo.value() != 2) {
+            return false;
+        }
+        Objective countsObj = board.getObjective("cs2_counts");
+        if (countsObj != null) {
+            var solo = board.getPlayerScoreInfo(ScoreHolder.forNameOnly("#solo"), countsObj);
+            var hold = board.getPlayerScoreInfo(ScoreHolder.forNameOnly("#train_hold"), countsObj);
+            if (solo != null && solo.value() >= 1 && hold != null && hold.value() == 1) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static boolean isEnemy(Player source, LivingEntity victim) {
         if (source == null || !(victim instanceof Player target) || target == source) {
             return false;
@@ -1342,6 +1366,147 @@ public final class GrenadeManager {
         return 1.0 - Math.pow(1.0 - progress, 2.2);
     }
 
+    /** 当前生效中的视觉烟团快照（球心、当前视觉半径、剩余 tick），供可见性判定使用。 */
+    public record SmokeVolume(ResourceKey<Level> dimension, double x, double y, double z, double radius, int remainingTicks) {
+    }
+
+    public static boolean hasActiveSmoke(ServerLevel level) {
+        if (SMOKE_ZONES.isEmpty() || serverRef == null || level == null) {
+            return false;
+        }
+        int now = serverRef.getTickCount();
+        for (SmokeZone s : SMOKE_ZONES) {
+            if (s.level == level && !s.fadedOut && s.lifeTicks - (now - s.startTick) > 60 && s.coverRadius(now) > 0.0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static List<SmokeVolume> activeSmokeVolumes(ServerLevel level) {
+        if (SMOKE_ZONES.isEmpty() || serverRef == null || level == null) {
+            return List.of();
+        }
+        int now = serverRef.getTickCount();
+        ArrayList<SmokeVolume> result = new ArrayList<>();
+        for (SmokeZone s : SMOKE_ZONES) {
+            if (s.level != level) continue;
+            int remaining = s.lifeTicks - (now - s.startTick);
+            if (s.fadedOut || remaining <= 60) continue;
+            double radius = s.coverRadius(now);
+            if (radius <= 0.0) continue;
+            result.add(new SmokeVolume(level.dimension(), s.pos.x, s.pos.y + 0.6, s.pos.z, radius, remaining));
+        }
+        return result;
+    }
+
+    /**
+     * 判定线段是否被一个或多个生效中的视觉烟团遮挡。
+     * 按视觉烟团球心 (pos + 0.6y) 与当前扩散半径求交，合并多烟团叠加区间并扣除高爆手雷炸开的缺口；
+     * 淡出阶段（剩余 <= 60 tick）按保守放行处理，保证烟散前恢复同步。
+     */
+    public static boolean isRayOccludedBySmoke(ServerLevel level, Vec3 start, Vec3 end) {
+        if (SMOKE_ZONES.isEmpty() || serverRef == null || level == null) {
+            return false;
+        }
+        Vec3 dir = end.subtract(start);
+        double lenSqr = dir.lengthSqr();
+        if (lenSqr < 1.0E-6) {
+            return false;
+        }
+        double len = Math.sqrt(lenSqr);
+        int now = serverRef.getTickCount();
+        List<double[]> smokeIntervals = null;
+        List<double[]> holeIntervals = null;
+        for (SmokeZone s : SMOKE_ZONES) {
+            if (s.level != level) continue;
+            int remaining = s.lifeTicks - (now - s.startTick);
+            if (s.fadedOut || remaining <= 60) continue;
+            double radius = s.coverRadius(now);
+            if (radius <= 0.0) continue;
+            double[] span = intersectSegmentSphere(start, dir, lenSqr, s.pos.x, s.pos.y + 0.6, s.pos.z, radius);
+            if (span == null) continue;
+            if (smokeIntervals == null) smokeIntervals = new ArrayList<>(4);
+            smokeIntervals.add(span);
+            if (!s.holes.isEmpty()) {
+                for (SmokeHole hole : s.holes) {
+                    double hr = hole.radiusAt(now);
+                    if (hr <= 0.0) continue;
+                    double[] hSpan = intersectSegmentSphere(start, dir, lenSqr, hole.center.x, hole.center.y, hole.center.z, hr);
+                    if (hSpan != null) {
+                        if (holeIntervals == null) holeIntervals = new ArrayList<>(2);
+                        holeIntervals.add(hSpan);
+                    }
+                }
+            }
+        }
+        if (smokeIntervals == null) {
+            return false;
+        }
+        List<double[]> merged = mergeIntervals(smokeIntervals);
+        if (holeIntervals != null) {
+            merged = subtractIntervals(merged, mergeIntervals(holeIntervals));
+        }
+        double covered = 0.0;
+        for (double[] interval : merged) {
+            covered += (interval[1] - interval[0]) * len;
+        }
+        return covered >= 0.5;
+    }
+
+    private static double[] intersectSegmentSphere(Vec3 start, Vec3 dir, double lenSqr,
+                                                   double cx, double cy, double cz, double radius) {
+        double ocx = start.x - cx;
+        double ocy = start.y - cy;
+        double ocz = start.z - cz;
+        double b = ocx * dir.x + ocy * dir.y + ocz * dir.z;
+        double c = ocx * ocx + ocy * ocy + ocz * ocz - radius * radius;
+        double disc = b * b - lenSqr * c;
+        if (disc <= 0.0) {
+            return null;
+        }
+        double sqrtDisc = Math.sqrt(disc);
+        double t0 = Math.max(0.0, (-b - sqrtDisc) / lenSqr);
+        double t1 = Math.min(1.0, (-b + sqrtDisc) / lenSqr);
+        return t1 > t0 ? new double[]{t0, t1} : null;
+    }
+
+    private static List<double[]> mergeIntervals(List<double[]> intervals) {
+        if (intervals.size() <= 1) return intervals;
+        intervals.sort(Comparator.comparingDouble(a -> a[0]));
+        List<double[]> out = new ArrayList<>(intervals.size());
+        double[] cur = new double[]{intervals.get(0)[0], intervals.get(0)[1]};
+        for (int i = 1; i < intervals.size(); i++) {
+            double[] next = intervals.get(i);
+            if (next[0] <= cur[1]) {
+                cur[1] = Math.max(cur[1], next[1]);
+            } else {
+                out.add(cur);
+                cur = new double[]{next[0], next[1]};
+            }
+        }
+        out.add(cur);
+        return out;
+    }
+
+    private static List<double[]> subtractIntervals(List<double[]> base, List<double[]> cuts) {
+        List<double[]> current = base;
+        for (double[] cut : cuts) {
+            List<double[]> next = new ArrayList<>(current.size());
+            for (double[] seg : current) {
+                if (cut[1] <= seg[0] || cut[0] >= seg[1]) {
+                    next.add(seg);
+                } else {
+                    if (cut[0] > seg[0]) next.add(new double[]{seg[0], cut[0]});
+                    if (cut[1] < seg[1]) next.add(new double[]{cut[1], seg[1]});
+                }
+            }
+            current = next;
+            if (current.isEmpty()) break;
+        }
+        return current;
+    }
+
     /** 有效覆盖由扩散半径和当前仍开着的局部缺口共同决定。 */
     private static boolean smokeCovers(ServerLevel level, Vec3 pos) {
         int now = serverRef == null ? 0 : serverRef.getTickCount();
@@ -1590,7 +1755,7 @@ public final class GrenadeManager {
             for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, segBox)) {
                 double along;
                 Player p;
-                if (e instanceof Player && (p = (Player)e).isSpectator() || e.isDeadOrDying() || e.getHealth() <= 0.0f) continue;
+                if (e instanceof Player && (p = (Player)e).isSpectator() || isFrozenInPreparation(e) || e.isDeadOrDying() || e.getHealth() <= 0.0f) continue;
                 AABB box = e.getBoundingBox().inflate(0.3);
                 if (box.contains(cur)) {
                     if (!(bestAlong > 0.0)) continue;
@@ -1766,7 +1931,7 @@ public final class GrenadeManager {
         for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, pierceBox)) {
             double dist;
             Player p;
-            if (e instanceof Player && (p = (Player)e).isSpectator() || (dist = e.position().distanceTo(pos)) > pierceOuter) continue;
+            if (e instanceof Player && (p = (Player)e).isSpectator() || isFrozenInPreparation(e) || (dist = e.position().distanceTo(pos)) > pierceOuter) continue;
             float factor = dist <= pierceInner ? 1.0f : (float)(1.0 - (dist - pierceInner) / (pierceOuter - pierceInner));
             if (e.hurt(new GrenadeExplosionDamageSource(level, g.thrower, g.type.id()), pierceDamage * factor) && isEnemy(g.thrower, e)) {
                 GrenadeManager.addDamageScore(g.thrower, "cs2_grenade_dmg", pierceDamage * factor);
@@ -1798,7 +1963,7 @@ public final class GrenadeManager {
         for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, pierceBox)) {
             double dist;
             Player p;
-            if (e instanceof Player && (p = (Player)e).isSpectator() || (dist = e.position().distanceTo(pos)) > pierceOuter) continue;
+            if (e instanceof Player && (p = (Player)e).isSpectator() || isFrozenInPreparation(e) || (dist = e.position().distanceTo(pos)) > pierceOuter) continue;
             float f = dist <= 1.0 ? 1.0f : (float)(1.0 - dist / pierceOuter);
             Vec3 push = e.position().subtract(pos).normalize().scale((double)g.type.knockback() * Math.max(0.1, (double)f));
             e.push(push.x, push.y + 0.3 * Math.max(0.1, (double)f), push.z);

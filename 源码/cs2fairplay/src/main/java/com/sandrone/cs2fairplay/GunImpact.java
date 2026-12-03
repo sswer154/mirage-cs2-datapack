@@ -12,7 +12,12 @@ public final class GunImpact {
     private GunImpact() {}
 
     public static float adjust(LivingKnockBackEvent event, float original) {
-        if (!(event.getEntity() instanceof ServerPlayer player) || !inMatch(player)) return original;
+        if (!(event.getEntity() instanceof ServerPlayer player)) return original;
+        if (MatchFairPlay.isFrozenInPreparation(player)) {
+            event.setCanceled(true);
+            return 0.0F;
+        }
+        if (!inMatch(player)) return original;
         if (player.onGround()) {
             LAST_AIR_IMPACT.remove(player);
             return strength(original, true);

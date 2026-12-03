@@ -205,6 +205,10 @@ public class Cs2Grenade {
         if (!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)) {
             return;
         }
+        if (C4Defuse.tryStartByAim(player)) {
+            event.setCanceled(true);
+            return;
+        }
         var stack = event.getItemStack();
         var data = stack.get(net.minecraft.core.component.DataComponents.CUSTOM_DATA);
         if (data == null || !SurgeryKit.isMedical(stack)) {
@@ -217,6 +221,10 @@ public class Cs2Grenade {
 
     private void onRightClick(PlayerInteractEvent.RightClickItem event) {
         if (!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)) {
+            return;
+        }
+        if (C4Defuse.tryStartByAim(player)) {
+            event.setCanceled(true);
             return;
         }
         var stack = event.getItemStack();

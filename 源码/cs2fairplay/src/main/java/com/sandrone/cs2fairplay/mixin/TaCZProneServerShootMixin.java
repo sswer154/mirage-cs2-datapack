@@ -1,5 +1,6 @@
 package com.sandrone.cs2fairplay.mixin;
 
+import com.sandrone.cs2fairplay.InputAuditServer;
 import com.sandrone.cs2fairplay.ProneServer;
 import com.sandrone.cs2fairplay.ProneTaCZ;
 import java.util.function.Supplier;
@@ -26,5 +27,19 @@ abstract class TaCZProneServerShootMixin {
             var result = ProneTaCZ.rejectedShot();
             if (result != null) ci.setReturnValue(result);
         }
+    }
+
+    @Inject(method = "shoot(Ljava/util/function/Supplier;Ljava/util/function/Supplier;JFZ)Lcom/tacz/guns/api/entity/ShootResult;",
+            at = @At("RETURN"), require = 0)
+    private void cs2fairplay$observeShootResult(Supplier<?> pitch, Supplier<?> yaw, long timestamp, float charge,
+                                                boolean charged, CallbackInfoReturnable<Object> ci) {
+        if (!(shooter instanceof ServerPlayer player)) return;
+        Object returned = ci.getReturnValue();
+        if (ProneServer.blocksHands(player) && returned != null && returned == ProneTaCZ.rejectedShot()) {
+            InputAuditServer.onShootValidation(player, false, "PRONE_BLOCKED");
+            return;
+        }
+        String name = returned instanceof Enum<?> e ? e.name() : (returned == null ? "unknown" : returned.toString());
+        InputAuditServer.onShootValidation(player, "SUCCESS".equals(name), name);
     }
 }

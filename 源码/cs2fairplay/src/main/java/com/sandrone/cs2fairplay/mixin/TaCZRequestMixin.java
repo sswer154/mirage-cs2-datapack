@@ -26,6 +26,12 @@ abstract class TaCZRequestMixin {
             case "ClientMessagePlayerDrawGun" -> "draw_request";
             default -> null;
         };
-        if (action != null) context.enqueueWork(() -> InputAuditServer.action(player, action, "1"));
+        if (action != null) {
+            boolean isShoot = "fire_request".equals(action);
+            context.enqueueWork(() -> {
+                InputAuditServer.action(player, action, "1");
+                if (isShoot) InputAuditServer.onShootRequest(player);
+            });
+        }
     }
 }
