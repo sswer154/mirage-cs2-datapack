@@ -271,10 +271,10 @@ final class BombMatchTracker {
             broadcastTitle(server, board, "刀锋战士：", topMelee.winners(), topMelee.value() + " 杀");
         }
         if (!topHeadshot.winners().isEmpty()) {
-            broadcastTitle(server, board, "枪王之王：", topHeadshot.winners(), "爆头 " + topHeadshot.value() + " 个");
+            broadcastTitle(server, board, "猎头者：", topHeadshot.winners(), "爆头 " + topHeadshot.value() + " 个");
         }
         if (!topFirstKill.winners().isEmpty()) {
-            broadcastTitle(server, board, "首杀王：", topFirstKill.winners(), topFirstKill.value() + " 次");
+            broadcastTitle(server, board, "先声夺人：", topFirstKill.winners(), topFirstKill.value() + " 次");
         }
         if (!topMultiKill.winners().isEmpty()) {
             broadcastTitle(server, board, "陆战英豪：", topMultiKill.winners(), topMultiKill.value() + " 次");
