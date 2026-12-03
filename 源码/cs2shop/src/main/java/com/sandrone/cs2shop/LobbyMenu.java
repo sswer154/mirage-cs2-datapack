@@ -256,31 +256,18 @@ final class LobbyMenu {
                 if (showColors) entries.add(icon(6, Items.BLUE_WOOL, "加入 CT", "team 2"));
                 entries.add(icon(4, Items.BARRIER, "离开队伍", "team 0"));
                 var roster = participants(server);
-                int page = pageIndex(argument, roster.size(), 24);
                 var t = roster.stream().filter(player -> side(player) == 1).toList();
                 var ct = roster.stream().filter(player -> side(player) == 2).toList();
-                int pages = mode.hasSides() ? Math.max((t.size() + 11) / 12, (ct.size() + 11) / 12) : (roster.size() + 23) / 24;
-                page = Math.min(Math.max(0, pages - 1), rawPage(argument));
-                if (mode.hasSides()) {
-                    roster(entries, t, page, 12, 1, 3);
-                    roster(entries, ct, page, 12, 5, 3);
-                } else {
-                    roster(entries, roster, page, 24, 1, 6);
-                }
-                if (idle(server)) {
-                    entries.add(icon(27, Items.CARVED_PUMPKIN, "添加 T Bot", "bot add 1", "对该阵营生效"));
-                    entries.add(icon(31, Items.CARVED_PUMPKIN, "添加 CT Bot", "bot add 2", "对该阵营生效"));
-                }
-                int tSlot = 19;
-                int ctSlot = 23;
-                for (var bot : LobbyBots.list(server)) {
-                    if (bot.side() == 1 && tSlot <= 26) {
-                        entries.add(icon(tSlot++, Items.PLAYER_HEAD, bot.name(), "bot remove " + bot.id(), "Bot · 已准备"));
-                    } else if (bot.side() == 2 && ctSlot <= 30) {
-                        entries.add(icon(ctSlot++, Items.PLAYER_HEAD, bot.name(), "bot remove " + bot.id(), "Bot · 已准备"));
-                    }
-                }
-                arrows(entries, "team", page, pages * 24, 24);
+                var bots = LobbyBots.list(server);
+                int tBots = (int) bots.stream().filter(bot -> bot.side() == 1).count();
+                int ctBots = bots.size() - tBots;
+                int pages = Math.max(1, Math.max((t.size() + tBots + 3) / 4, (ct.size() + ctBots + 3) / 4));
+                int page = Math.min(pages - 1, Math.max(0, rawPage(argument)));
+                teamColumn(entries, t, bots, mode, 1, page);
+                teamColumn(entries, ct, bots, mode, 2, page);
+                entries.add(icon(47, Items.CARVED_PUMPKIN, "添加 T Bot", "bot add 1", "加入 T 阵营 · 点击添加"));
+                entries.add(icon(51, Items.CARVED_PUMPKIN, "添加 CT Bot", "bot add 2", "加入 CT 阵营 · 点击添加"));
+                arrows(entries, "team", page, pages * 4, 4);
             }
             case "rules", "presets", "structure", "timing", "economy", "equipment", "combat" -> {
                 title = LobbyRules.render(viewer, name, entries);
@@ -315,6 +302,30 @@ final class LobbyMenu {
             return 1;
         }
         return ShopCommand.open(viewer, def);
+    }
+
+    /** 每个阵营一列：T 在第 3 列、CT 在第 7 列，从第二行往下排，人不满时 Bot 补在后面。 */
+    private static void teamColumn(List<ShopDefinition.ShopEntry> entries, List<ServerPlayer> players,
+                                   List<LobbyBots.Entry> bots, Mode mode, int side, int page) {
+        int column = side == 1 ? 2 : 6;
+        int[] slots = {9 + column, 18 + column, 27 + column, 36 + column};
+        int start = page * slots.length;
+        String label = (mode == Mode.SOLO_DM ? "外观 · " : "阵营 · ") + (side == 1 ? "T" : "CT");
+        for (int i = 0; i < slots.length; i++) {
+            int index = start + i;
+            if (index < players.size()) {
+                var player = players.get(index);
+                entries.add(head(slots[i], player, player.getScoreboardName(),
+                        "history " + player.getScoreboardName(), sideName(player), rosterStatus(player)));
+                continue;
+            }
+            int botIndex = index - players.size();
+            var sideBots = bots.stream().filter(bot -> bot.side() == side).toList();
+            if (botIndex >= sideBots.size()) continue;
+            var bot = sideBots.get(botIndex);
+            entries.add(icon(slots[i], Items.PLAYER_HEAD, bot.name(), "bot remove " + bot.id(),
+                    label, "Bot · 已准备", "点击移除"));
+        }
     }
 
     private static void roster(List<ShopDefinition.ShopEntry> entries, List<ServerPlayer> players,

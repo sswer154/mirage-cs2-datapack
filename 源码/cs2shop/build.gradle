@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.gradle.userdev' version '7.1.39'
 }
 
-version = '0.3.20'
+version = '0.3.21'
 group = 'com.sandrone.cs2shop'
 
 base {
