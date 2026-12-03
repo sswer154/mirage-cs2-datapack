@@ -249,7 +249,7 @@ final class HistoryPage {
                     .atZone(java.time.ZoneId.systemDefault())
                     .format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm"));
             entries.add(nav(slot++, Items.PAPER, recent.mode().label + "  " + time,
-                    "击杀 " + t.kills() + "    死亡 " + t.deaths(), "cs2history match " + index));
+                    "击杀 " + t.kills() + "  AI " + t.botKills() + "  死亡 " + t.deaths(), "cs2history match " + index));
         }
         if (filtered.isEmpty()) entries.add(card(11, Items.PAPER, "暂无比赛记录", "打完一局并结算后会出现"));
         if (page > 0) entries.add(nav(27, Items.ARROW, "上一页", "第 " + page + " 页", "cs2history recentpage " + (page - 1)));
@@ -328,12 +328,16 @@ final class HistoryPage {
                 "1v2 " + t.clutch1v2Wins() + "/" + t.clutch1v2Attempts(),
                 "1v3 " + t.clutch1v3Wins() + "/" + t.clutch1v3Attempts(),
                 "1v4+ " + t.clutch1v4PlusWins() + "/" + t.clutch1v4PlusAttempts()));
-        String adr = t.roundsPlayed() == 0 ? "0.0" : String.format(Locale.ROOT, "%.1f", t.totalDamage() / t.roundsPlayed());
-        entries.add(card(21, Items.BLAZE_POWDER, "伤害", "ADR " + adr, "总伤害 " + Math.round(t.totalDamage())));
+        if (mode == Mode.BOMB) {
+            String adr = t.roundsPlayed() == 0 ? "0.0" : String.format(Locale.ROOT, "%.1f", t.totalDamage() / t.roundsPlayed());
+            entries.add(card(21, Items.BLAZE_POWDER, "伤害", "ADR " + adr, "总伤害 " + Math.round(t.totalDamage())));
+        } else {
+            entries.add(card(21, Items.BLAZE_POWDER, "伤害", "总伤害 " + Math.round(t.totalDamage()), "AI 击杀 " + t.botKills()));
+        }
         entries.add(card(23, Items.SNOWBALL, "击杀方式",
                 "投掷物 " + t.grenadeKills() + "    近战 " + t.meleeKills(), "TK " + t.teamKills()));
         entries.add(accuracy(25, t.weapons()));
-        entries.add(card(29, Items.MAP, "回合", "胜 " + t.roundWins() + "    负 " + t.roundLosses()));
+        if (mode == Mode.BOMB) entries.add(card(29, Items.MAP, "回合", "胜 " + t.roundWins() + "    负 " + t.roundLosses()));
         entries.add(nav(31, Items.DIAMOND, "武器种类", "本场使用 " + t.weapons().entries().size() + " 种，点击查看", "cs2history matchweapons " + index));
         entries.add(card(33, Items.NETHER_STAR, "本场称号", titles(t)));
         return new ShopDefinition(RECENT_DETAIL_ID, "个人战绩 · 比赛结算", 4, -1, entries);
