@@ -18,12 +18,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.ToIntFunction;
 
 public final class LobbyRename {
     private static final List<String> METHODS = List.of("chat", "anvil", "book");
     private static final Map<UUID, Request> REQUESTS = new HashMap<>();
 
-    private record Request(String preset, String method, int expires, UUID token) {}
+    private record Target(String title, ToIntFunction<String> rename, Runnable reopen) {}
+    private record Request(Target target, String method, int expires, UUID token) {}
 
     private LobbyRename() {}
 
@@ -39,18 +41,28 @@ public final class LobbyRename {
     }
 
     static int open(ServerPlayer player, String preset, String currentName) {
+        return open(player, currentName, new Target("修改预设名称", name -> LobbyRules.rename(player, preset, name),
+                () -> LobbyMenu.show(player, "presets")));
+    }
+
+    static int openMap(ServerPlayer player, String map, String currentName, String returnTo) {
+        return open(player, currentName, new Target("修改地图名称", name -> LobbyMaps.rename(player, map, name),
+                () -> LobbyMenu.show(player, "edit_map", returnTo)));
+    }
+
+    private static int open(ServerPlayer player, String currentName, Target target) {
         forget(player);
         String override = LobbyMenu.configuration(player.server).getString("rename_input");
         String method = METHODS.contains(override) ? override : Cs2Shop.RENAME_INPUT.get();
         if (method.equals("anvil")) {
-            player.openMenu(new SimpleMenuProvider((id, inventory, owner) -> new RenameAnvil(id, inventory, player, preset, currentName),
-                    Component.literal("修改预设名称")));
+            player.openMenu(new SimpleMenuProvider((id, inventory, owner) -> new RenameAnvil(id, inventory, player, target, currentName),
+                    Component.literal(target.title)));
             return 1;
         }
         player.closeContainer();
         if (method.equals("book")) {
             var token = UUID.randomUUID();
-            REQUESTS.put(player.getUUID(), new Request(preset, method, player.server.getTickCount() + 1200, token));
+            REQUESTS.put(player.getUUID(), new Request(target, method, player.server.getTickCount() + 1200, token));
             var dispatcher = player.server.getCommands().getDispatcher();
             try {
                 if (dispatcher.findNode(List.of("cs2lobbybook")) != null
@@ -61,7 +73,7 @@ public final class LobbyRename {
             forget(player);
             return LobbyMaps.reply(player.createCommandSourceStack(), "书本改名需要新版公平模组", 0);
         }
-        REQUESTS.put(player.getUUID(), new Request(preset, "chat", player.server.getTickCount() + 1200, null));
+        REQUESTS.put(player.getUUID(), new Request(target, "chat", player.server.getTickCount() + 1200, null));
         player.sendSystemMessage(Component.literal("请在聊天栏输入新名称，输入「取消」退出"));
         return 1;
     }
@@ -72,14 +84,14 @@ public final class LobbyRename {
         if (request == null || !request.method.equals("chat")) return;
         event.setCanceled(true);
         player.server.execute(() -> {
-            if (REQUESTS.get(player.getUUID()) != request) return;
+            if (active(player) != request) return;
             String text = event.getRawText();
             if (text.trim().equals("取消")) {
                 forget(player);
                 player.sendSystemMessage(Component.literal("已取消改名"));
-            } else if (LobbyRules.rename(player, request.preset, text) != 0) {
+            } else if (request.target.rename.applyAsInt(text) != 0) {
                 forget(player);
-                LobbyMenu.show(player, "presets");
+                request.target.reopen.run();
             }
         });
     }
@@ -88,8 +100,8 @@ public final class LobbyRename {
         var request = active(player);
         if (request == null || !request.method.equals("book") || !token.equals(request.token)) return 0;
         forget(player);
-        int changed = name.isBlank() ? 0 : LobbyRules.rename(player, request.preset, name);
-        LobbyMenu.show(player, "presets");
+        int changed = name.isBlank() ? 0 : request.target.rename.applyAsInt(name);
+        request.target.reopen.run();
         return changed;
     }
 
@@ -126,13 +138,13 @@ public final class LobbyRename {
 
     private static final class RenameAnvil extends AnvilMenu {
         private final ServerPlayer owner;
-        private final String preset;
+        private final Target target;
         private String title;
 
-        private RenameAnvil(int id, Inventory inventory, ServerPlayer owner, String preset, String title) {
+        private RenameAnvil(int id, Inventory inventory, ServerPlayer owner, Target target, String title) {
             super(id, inventory);
             this.owner = owner;
-            this.preset = preset;
+            this.target = target;
             var input = new ItemStack(Items.NAME_TAG);
             input.set(DataComponents.CUSTOM_NAME, Component.literal(title));
             setItemName(title);
@@ -166,7 +178,7 @@ public final class LobbyRename {
         @Override
         public void clicked(int slot, int button, ClickType click, Player player) {
             if (player != owner || click != ClickType.PICKUP || slot != 2 || !getSlot(2).hasItem()) return;
-            if (LobbyRules.rename(owner, preset, title) != 0) LobbyMenu.show(owner, "presets");
+            if (target.rename.applyAsInt(title) != 0) target.reopen.run();
         }
 
         @Override
