@@ -209,14 +209,14 @@ public class ShopMenu extends AbstractContainerMenu {
         if (shopSlots >= 54 && hasGroups(visible)) {
             for (Map.Entry<Integer, ShopDefinition.ShopEntry> en : reflow(visible).entrySet()) {
                 if (en.getKey() >= 0 && en.getKey() < shopSlots) {
-                    container.setItem(en.getKey(), en.getValue().display().copy());
+                    container.setItem(en.getKey(), display(en.getValue()));
                     shown.put(en.getKey(), en.getValue());
                 }
             }
         } else {
             for (ShopDefinition.ShopEntry e : visible) {
                 if (e.slot() >= 0 && e.slot() < shopSlots) {
-                    container.setItem(e.slot(), e.display().copy());
+                    container.setItem(e.slot(), display(e));
                     shown.put(e.slot(), e);
                 }
             }
@@ -225,6 +225,14 @@ public class ShopMenu extends AbstractContainerMenu {
             container.setItem(def.balanceSlot(), balanceIcon());
         }
         this.broadcastChanges();
+    }
+
+    /** 展示物品统一清掉属性修饰符，避免悬停出现原版攻击力与攻速。 */
+    private static ItemStack display(ShopDefinition.ShopEntry entry) {
+        ItemStack stack = entry.display().copy();
+        stack.set(net.minecraft.core.component.DataComponents.ATTRIBUTE_MODIFIERS,
+                new net.minecraft.world.item.component.ItemAttributeModifiers(java.util.List.of(), false));
+        return stack;
     }
 
     @Override
