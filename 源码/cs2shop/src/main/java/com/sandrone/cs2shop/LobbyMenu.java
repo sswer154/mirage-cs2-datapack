@@ -703,7 +703,9 @@ final class LobbyMenu {
         if (!idle(server)) return LobbyMaps.reply(source, "请先结束当前比赛", 0);
         var players = participants(server);
         var mode = mode(server);
-        if (players.isEmpty()) return LobbyMaps.reply(source, "人数不足，没有玩家加入队伍", 0);
+        if (players.isEmpty() && LobbyBots.list(server).isEmpty()) {
+            return LobbyMaps.reply(source, "人数不足，没有玩家加入队伍", 0);
+        }
         var waiting = players.stream().filter(player -> !ready(player)).map(ServerPlayer::getScoreboardName).toList();
         if (!waiting.isEmpty()) {
             notifyUnready(source, players, waiting);
