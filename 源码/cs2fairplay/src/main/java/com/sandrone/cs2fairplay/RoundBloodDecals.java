@@ -34,8 +34,9 @@ public final class RoundBloodDecals {
     public static Mark before(ServerPlayer player) {
         var server = player.getServer();
         int phase = MatchFairPlay.state(server, "#state", "cs2_state");
+        // 只按阶段与维度过滤：观众、解说与非参赛玩家在场上受伤留下的血迹同样要清掉。
         if ((phase != 3 && phase != 4) || !MatchFairPlay.formal(server)
-                || !MatchFairPlay.participant(player) || player.isSpectator() || !onMapDimension(player)) return null;
+                || player.isSpectator() || !onMapDimension(player)) return null;
         if (Access.INSTANCE == null) return null;
         var face = new Face(player.serverLevel(), player.getOnPos().immutable());
         try {
