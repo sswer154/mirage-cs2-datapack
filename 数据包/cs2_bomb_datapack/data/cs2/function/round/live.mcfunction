@@ -40,3 +40,4 @@ tellraw @a[scores={cs2_inmatch=1}] [{"text":"[战术菜单]","color":"aqua","cli
 
 # 变成正式战局：回收测试商店并封锁
 execute if score #solo cs2_counts matches 0 run clear @a[scores={cs2_inmatch=1}] minecraft:emerald[minecraft:custom_data~{cs2_shop_item:1b}]
+execute if score #solo cs2_counts matches 1..2 if entity @a[team=cs2_t,scores={cs2_inmatch=1}] if entity @a[team=cs2_ct,scores={cs2_inmatch=1}] if function cs2:fairplay/check_formal run return run function cs2:practice/to_formal
