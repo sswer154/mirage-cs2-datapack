@@ -29,7 +29,7 @@ public final class FootstepWire {
         registrar.playToClient(Ranges.TYPE, Ranges.CODEC, (message, context) -> localRanges = message);
     }
 
-    static int localDistance(Kind kind) {
+    public static int localDistance(Kind kind) {
         return localRanges == null ? kind.defaultDistance : localRanges.distance(kind);
     }
 

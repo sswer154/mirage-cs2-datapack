@@ -11,6 +11,9 @@ import net.minecraft.world.phys.Vec3;
 
 /** Server-observed tracking through solid blocks. This is a replay cue, not a client integrity check. */
 final class OccludedTracking {
+    private static final boolean SHARED_GEOMETRY = net.neoforged.fml.ModList.get().getModContainerById("cs2grenade")
+            .map(mod -> mod.getModInfo().getVersion().compareTo(
+                    new org.apache.maven.artifact.versioning.DefaultArtifactVersion("0.1.15")) >= 0).orElse(false);
     static final int INTERVAL = 5;
     private static final int EPISODE_COOLDOWN = 40;
     private static final int RECENT_VISIBILITY = 40;
@@ -130,6 +133,7 @@ final class OccludedTracking {
     }
 
     static boolean solidWallBetween(Player viewer, Vec3 start, Vec3 end, boolean vanillaOnly) {
+        if (SHARED_GEOMETRY) return com.sandrone.cs2grenade.VisibilityGeometry.solidWallBetween(viewer, start, end, vanillaOnly);
         var level = viewer.level();
         var hit = level.clip(new ClipContext(start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, viewer));
         if (hit.getType() != HitResult.Type.BLOCK || hit.getLocation().distanceToSqr(start) + .01 >= end.distanceToSqr(start)) return false;

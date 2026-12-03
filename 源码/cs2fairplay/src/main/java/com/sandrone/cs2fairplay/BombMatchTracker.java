@@ -96,6 +96,7 @@ final class BombMatchTracker {
                 else tracker.roundStartedCT++;
                 tracker.ensurePlayer(player);
                 var row = new RoundRow(team);
+                row.lifeStart = server.getTickCount();
                 if (!player.isSpectator()) row.weapons.recordStartingLoadout(player);
                 tracker.currentRound.put(player.getUUID(), row);
             }
@@ -136,6 +137,7 @@ final class BombMatchTracker {
     }
 
     static void onLivingDamagePost(LivingDamageEvent.Post event) {
+        Deathmatch.recordBotHit(event.getEntity(), event.getSource());
         if (!(event.getEntity() instanceof ServerPlayer victim) || event.getNewDamage() <= 0.0F) {
             return;
         }
@@ -171,6 +173,12 @@ final class BombMatchTracker {
                 InputAuditServer.confirmedGunHit(attacker, victim, event.getNewDamage());
             }
         }
+    }
+
+    static void endLife(MinecraftServer server, ServerPlayer player) {
+        var tracker = of(server);
+        var row = tracker.currentRound.get(player.getUUID());
+        if (row != null && row.lifeStart >= 0 && row.lifeEnd < 0) row.lifeEnd = server.getTickCount();
     }
 
     static void recordEnemyKill(MinecraftServer server, ServerPlayer killer, ServerPlayer victim,
@@ -243,6 +251,7 @@ final class BombMatchTracker {
             if (sbPlants > row.plants) row.plants = sbPlants;
             int sbDefuses = score(server, row.name, "cs2_defuses");
             if (sbDefuses > row.defuses) row.defuses = sbDefuses;
+            row.clutchDefuses = score(server, row.name, "cs2_clutch_defuse");
             if (inMatch == null || score(server, row.name, "cs2_inmatch") == 1 || row.roundsPlayed > 0 || row.kills > 0) {
                 participants.add(row);
             }
@@ -271,9 +280,9 @@ final class BombMatchTracker {
 
         // Broadcast announcements.
         if (topKills.winners().isEmpty()) {
-            broadcast(server, board, Component.literal("本场没有产生击杀王（需至少 3 杀）。").withStyle(ChatFormatting.GRAY));
+            broadcast(server, board, Component.literal("本场没有产生 1st（需至少 3 杀）。").withStyle(ChatFormatting.GRAY));
         } else {
-            broadcastTitle(server, board, "本场击杀王：", topKills.winners(), topKills.value() + " 杀");
+            broadcastTitle(server, board, "1st：", topKills.winners(), topKills.value() + " 杀");
         }
         if (!topGrenade.winners().isEmpty()) {
             broadcastTitle(server, board, "最佳掷弹兵：", topGrenade.winners(), topGrenade.value() + " 杀");
@@ -308,6 +317,14 @@ final class BombMatchTracker {
         }
         if (!topDefuse.winners().isEmpty()) {
             broadcastTitle(server, board, "拆弹专家：", topDefuse.winners(), topDefuse.value() + " 次");
+        }
+        if (bombMode) {
+            var heroes = participants.stream().filter(row -> row.clutchDefuses > 0)
+                    .sorted(Comparator.comparingLong((MatchRow row) -> row.clutchDefuses).reversed()
+                            .thenComparing(row -> row.name, String.CASE_INSENSITIVE_ORDER))
+                    .map(row -> row.name + " " + row.clutchDefuses + " 次").toList();
+            if (!heroes.isEmpty()) broadcast(server, board,
+                    Component.literal("救火英雄 · " + String.join("、", heroes)).withStyle(ChatFormatting.GOLD));
         }
         if (!allRounder.winners().isEmpty()) {
             broadcastTitle(server, board, "全能战士：", allRounder.winners(), "共 " + allRounder.rankSum() + " 个称号");
@@ -411,6 +428,12 @@ final class BombMatchTracker {
             MatchRow row = players.get(uuid);
             if (row == null) continue;
             if (countRound) row.roundsPlayed++;
+            if (rd.lifeStart >= 0) {
+                int life = Math.max(0, (rd.lifeEnd < 0 ? server.getTickCount() : rd.lifeEnd) - rd.lifeStart);
+                row.lives++;
+                row.aliveTicks += life;
+                row.longestLife = Math.max(row.longestLife, life);
+            }
             row.kills += rd.kills;
             row.grenadeKills += rd.grenadeKills;
             row.meleeKills += rd.meleeKills;
@@ -660,6 +683,8 @@ final class BombMatchTracker {
 
     private static final class RoundRow {
         final int team;
+        int lifeStart = -1;
+        int lifeEnd = -1;
         final OccludedTracking occludedTracking = new OccludedTracking();
         int kills;
         int grenadeKills;
@@ -685,6 +710,9 @@ final class BombMatchTracker {
         final List<OccludedTracking.Episode> occludedTracking = new ArrayList<>();
         String name;
         long roundsPlayed;
+        int lives;
+        int aliveTicks;
+        int longestLife;
         long kills;
         long grenadeKills;
         long meleeKills;
@@ -703,6 +731,7 @@ final class BombMatchTracker {
         long teamKills;
         long plants;
         long defuses;
+        long clutchDefuses;
         final Map<String, Long> tkVictims = new HashMap<>();
 
         MatchRow(UUID uuid, String name) {
@@ -727,6 +756,9 @@ final class BombMatchTracker {
             tag.putUUID("Player", uuid);
             tag.putString("Name", name);
             tag.putLong("RoundsPlayed", roundsPlayed);
+            tag.putInt("Respawns", Math.max(0, lives - 1));
+            tag.putInt("AliveSeconds", aliveTicks / 20);
+            tag.putInt("LongestLife", longestLife / 20);
             tag.putLong("Kills", kills);
             tag.putLong("GrenadeKills", grenadeKills);
             tag.putLong("MeleeKills", meleeKills);
@@ -751,6 +783,7 @@ final class BombMatchTracker {
             tag.putLong("TeamKills", teamKills);
             tag.putLong("Plants", plants);
             tag.putLong("Defuses", defuses);
+            tag.putLong("ClutchDefuses", clutchDefuses);
             CompoundTag victims = new CompoundTag();
             tkVictims.forEach(victims::putLong);
             tag.put("TkVictims", victims);

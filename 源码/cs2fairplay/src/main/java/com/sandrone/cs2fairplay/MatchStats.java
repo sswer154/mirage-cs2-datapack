@@ -39,12 +39,19 @@ final class MatchStats {
 
     static void recordResult(MinecraftServer server, String mode, UUID player, int kills, int deaths,
                              boolean topKills, WeaponStats weapons) {
+        recordResult(server, mode, player, kills, deaths, topKills, weapons, null);
+    }
+
+    static void recordResult(MinecraftServer server, String mode, UUID player, int kills, int deaths,
+                             boolean topKills, WeaponStats weapons, net.minecraft.nbt.CompoundTag details) {
         var commands = server.getCommands();
         if (commands.getDispatcher().findNode(List.of("cs2history", "record", mode)) == null) return;
         String command = "cs2history record " + mode + " " + player + " " + kills + " " + deaths + " " + topKills;
         if (weapons != null && commands.getDispatcher()
                 .findNode(List.of("cs2history", "record", mode, "player", "kills", "deaths", "top_kills", "weapon_stats")) != null) {
-            command += " " + weapons.save();
+            var payload = weapons.save();
+            if (details != null) payload.put("$Match", details);
+            command += " " + payload;
         }
         commands.performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), command);
     }

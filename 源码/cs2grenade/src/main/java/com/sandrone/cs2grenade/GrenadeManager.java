@@ -108,6 +108,7 @@ import net.minecraft.world.level.ItemLike;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.tags.FluidTags;
@@ -298,7 +299,18 @@ public final class GrenadeManager {
         return true;
     }
 
-    static boolean spawnGrenade(Player player, PracticeGrenadeReplay.Launch launch) {
+    public static boolean throwBotGrenade(LivingEntity bot, ResourceLocation grenadeId) {
+        if (!(bot.level() instanceof ServerLevel level) || !bot.getTags().contains("cs2_training_bot")) return false;
+        GrenadeLoader.ensureLoaded(level.getServer());
+        var type = GrenadeLoader.get(grenadeId);
+        if (type == null) return false;
+        var look = bot.getLookAngle();
+        var origin = bot.getEyePosition().add(look.scale(.4));
+        var velocity = look.scale(type.speed()).add(bot.getDeltaMovement().scale(type.inheritVelocity()));
+        return spawnGrenade(bot, new PracticeGrenadeReplay.Launch(level, origin, velocity, type.fuse(), type));
+    }
+
+    static boolean spawnGrenade(LivingEntity player, PracticeGrenadeReplay.Launch launch) {
         var level = launch.level();
         var pos = launch.origin();
         var type = launch.type();
@@ -666,7 +678,7 @@ public final class GrenadeManager {
         return true;
     }
 
-    private static boolean isEnemy(Player source, LivingEntity victim) {
+    private static boolean isEnemy(LivingEntity source, LivingEntity victim) {
         if (source == null || !(victim instanceof Player target) || target == source) {
             return false;
         }
@@ -675,7 +687,7 @@ public final class GrenadeManager {
         return sourceTeam != null && victimTeam != null && !sourceTeam.getName().equals(victimTeam.getName());
     }
 
-    private static void addDamageScore(Player source, String objectiveName, float amount) {
+    private static void addDamageScore(LivingEntity source, String objectiveName, float amount) {
         if (!(source instanceof ServerPlayer player) || amount <= 0.0f || serverRef == null) {
             return;
         }
@@ -759,53 +771,24 @@ public final class GrenadeManager {
         p.connection.send(new ClientboundSoundPacket(Holder.direct(sound), SoundSource.PLAYERS, pos.x, pos.y, pos.z, volume, pitch, seed));
     }
 
-    private static void playHit(Grenade g, Vec3 pos, String id, float volume, float pitch) {
-        int now = serverRef == null ? 0 : serverRef.getTickCount();
-        Cs2Grenade.debug("\u78b0\u649e\u89e6\u53d1 type={} effect={} speed={} \u8ddd\u4e0a\u6b21={}", g.type.id(), g.type.effect(), g.vel.length(), now - g.lastSoundTick);
-        volume = Math.max(0.8f, volume * 2.6f);
-        if (now - g.lastSoundTick < 3) {
-            return;
-        }
-        g.lastSoundTick = now;
-        String effect = g.type.effect();
-        String group = "collide_he";
-        int variants = 3;
-        if ("flash".equals(effect)) {
-            group = "impact_flash";
-            variants = 3;
-        } else if ("smoke".equals(effect) || "fire".equals(effect)) {
-            // 燃烧弹也是玻璃瓶，和烟雾弹同属轻质罐体，用同一组轻碰音
-            group = "impact_smoke";
-            variants = 3;
-        }
-        int pick = 1 + ThreadLocalRandom.current().nextInt(variants);
-        double speed = g.vel.length();
-        if ("collide_he".equals(group) && speed < 0.22) {
-            pick = 1 + ThreadLocalRandom.current().nextInt(3);
-            id = "cs2:grenade.collide_short_" + pick;
-        } else {
-            id = "cs2:grenade." + group + "_" + pick;
-        }
-        BlockState state = g.level.getBlockState(BlockPos.containing((Position)pos));
-        String mat = state.getSoundType().toString().toLowerCase(Locale.ROOT);
-        float matPitch = pitch;
-        if (mat.contains("metal")) {
-            matPitch *= 1.15f;
-        } else if (mat.contains("wood")) {
-            matPitch *= 1.3f;
-        } else if (mat.contains("gravel")) {
-            matPitch *= 0.9f;
-        } else if (mat.contains("grass")) {
-            matPitch *= 0.8f;
-        }
-        pitch = matPitch;
-        ResourceLocation loc = ResourceLocation.parse((String)id);
-        SoundEvent sound = SoundEvent.createVariableRangeEvent((ResourceLocation)loc);
-        double range = 16.0 * (double)volume;
-        for (ServerPlayer p : g.level.players()) {
-            if (p.distanceToSqr(pos) > range * range) continue;
-            GrenadeManager.sendSoundPacket(p, sound, pos, volume, pitch, g.level.getRandom().nextLong());
-        }
+    private static void playHit(Grenade grenade, Vec3 pos, BlockState surface, double normalSpeed,
+                                float baseVolume, float basePitch) {
+        int tick = grenade.level.getServer().getTickCount();
+        if (normalSpeed < .10 || tick - grenade.lastSoundTick < 10) return;
+        grenade.lastSoundTick = tick;
+        boolean heavy = normalSpeed >= .32;
+        String group = switch (grenade.type.effect()) {
+            case "flash" -> heavy ? "impact_flash" : "collide_flash";
+            case "smoke", "fire" -> heavy ? "impact_smoke" : "collide_smoke";
+            default -> heavy ? "collide_he" : "collide_short";
+        };
+        int variants = group.equals("collide_flash") || group.equals("collide_smoke") ? 4 : 3;
+        String event = "grenade." + group + "_" + (grenade.level.getRandom().nextInt(variants) + 1);
+        var sound = surface.getSoundType();
+        float materialPitch = sound == SoundType.METAL || sound == SoundType.CHAIN ? 1.12f
+                : sound == SoundType.WOOD ? .92f : 1f;
+        float gain = (float) Math.clamp(baseVolume * (heavy ? 1.8 : 1.05) * normalSpeed / .32, .12, 1);
+        GrenadeAudio.burst(grenade.level, pos, heavy ? 24 : 12, gain, basePitch * materialPitch, event, null);
     }
 
     /** 地面反弹时切向速度的保留比例（带一点摩擦，避免落地后像冰壶一样滑）。 */
@@ -872,9 +855,7 @@ public final class GrenadeManager {
         BlockHitResult hit = smoke ? clipSmoke(g.level, g.thrower, from, to)
                 : g.level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, fluidClip, g.thrower));
         if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
-            int nowTick;
             Vec3 normal = Vec3.atLowerCornerOf((Vec3i)hit.getDirection().getNormal());
-            double impactSpeed = g.vel.length();
             // 只对法向做反弹、切向按摩擦保留：以前整条速度一起乘 bounce，落地一脚就趴下
             double vn = g.vel.dot(normal);
             Vec3 normalPart = normal.scale(vn);
@@ -910,35 +891,10 @@ public final class GrenadeManager {
                 GrenadeManager.explode(g, hit.getLocation());
                 return;
             }
-            int n = nowTick = serverRef == null ? 0 : serverRef.getTickCount();
-            if (!g.soundTailPlayed && impactSpeed > 0.08 && nowTick >= g.wallSoundEndTick) {
-                GrenadeManager.playHit(g, hit.getLocation(), g.type.hitSoundWall(), g.type.hitVolumeWall(), g.type.hitPitchWall());
-                g.soundStarted = true;
-                g.soundPos = hit.getLocation();
-                g.wallSoundEndTick = nowTick + 5;
-            }
-        }
-        if (g.soundStarted && !g.soundTailPlayed && g.tailPendingAt == 0) {
-            if (g.vel.length() < 0.12) {
-                ++g.restTicks;
-                if (g.restTicks >= 3) {
-                    int nowTick;
-                    int n = nowTick = serverRef == null ? 0 : serverRef.getTickCount();
-                    if (g.wallSoundEndTick > nowTick) {
-                        g.tailPendingAt = g.wallSoundEndTick;
-                    } else {
-                        GrenadeManager.playHit(g, g.lastPos, g.type.hitSoundTail(), g.type.hitVolume() * 0.7f, g.type.hitPitch());
-                        g.soundTailPlayed = true;
-                    }
-                }
-            } else {
-                g.restTicks = 0;
-            }
-        }
-        if (g.tailPendingAt > 0 && serverRef != null && serverRef.getTickCount() >= g.tailPendingAt) {
-            GrenadeManager.playHit(g, g.lastPos, g.type.hitSoundTail(), g.type.hitVolume() * 0.7f, g.type.hitPitch());
-            g.soundTailPlayed = true;
-            g.tailPendingAt = 0;
+            boolean floor = normal.y > .7;
+            playHit(g, hit.getLocation(), g.level.getBlockState(hit.getBlockPos()), Math.abs(vn),
+                    floor ? g.type.hitVolume() : g.type.hitVolumeWall(),
+                    floor ? g.type.hitPitch() : g.type.hitPitchWall());
         }
         g.travel += from.distanceTo(to);
         Vec3 after = to;
@@ -1105,7 +1061,7 @@ public final class GrenadeManager {
         } else {
             FIRE_ZONES.add(zone);
         }
-        level.playSound(null, pos.x, pos.y, pos.z, SoundEvents.GLASS_BREAK, SoundSource.PLAYERS, 0.8f, 1.1f);
+        GrenadeAudio.burst(level, pos, 12.8, .8f, 1.1f, "grenade.explosion_fire_close", null);
         if (g.display != null && !g.display.isRemoved()) {
             g.display.discard();
         }
@@ -1559,7 +1515,7 @@ public final class GrenadeManager {
         int now = serverRef.getTickCount();
         ArrayList<FireZone> dead = new ArrayList<FireZone>();
         HashMap<UUID, LivingEntity> inFireNow = new HashMap<UUID, LivingEntity>();
-        HashMap<UUID, Player> fireSources = new HashMap<UUID, Player>();
+        HashMap<UUID, LivingEntity> fireSources = new HashMap<>();
         for (FireZone fireZone : FIRE_ZONES) {
             int elapsed = now - fireZone.startTick;
             if (elapsed > fireZone.lifeTicks) {
@@ -1597,7 +1553,7 @@ public final class GrenadeManager {
                 if (dx * dx + dz * dz > radius * radius) continue;
                 if (!inFire(fireZone, e)) continue;
                 inFireNow.putIfAbsent(e.getUUID(), e);
-                Player source = fireZone.thrower;
+                LivingEntity source = fireZone.thrower;
                 if (source != null) fireSources.putIfAbsent(e.getUUID(), source);
             }
             if (elapsed >= fireZone.lifeTicks) {
@@ -1619,7 +1575,7 @@ public final class GrenadeManager {
                 FIRE_VICTIMS.put(entry.getKey(), rec);
             }
             rec.lastSeenTick = now;
-            Player source = fireSources.get(entry.getKey());
+            LivingEntity source = fireSources.get(entry.getKey());
             if (source != null) rec.thrower = source;
             if (now < rec.nextHitTick) continue;
             float fireDamage = Math.min(4.0f, (float)(rec.stage + 1));
@@ -1633,7 +1589,7 @@ public final class GrenadeManager {
         FIRE_ZONES.removeAll(dead);
     }
 
-    private static boolean hurtFromFire(LivingEntity victim, Player thrower, float amount) {
+    private static boolean hurtFromFire(LivingEntity victim, LivingEntity thrower, float amount) {
         int previousCooldown = victim.invulnerableTime;
         float previousDamage = victim.lastHurt;
         try {
@@ -1740,7 +1696,7 @@ public final class GrenadeManager {
         SMOKE_HISS_LISTENERS.clear();
     }
 
-    private static boolean fireFragment(ServerLevel level, Vec3 origin, Vec3 dir, float fragDamage, double fragInner, double fragOuter, Player thrower, ResourceLocation grenadeId) {
+    private static boolean fireFragment(ServerLevel level, Vec3 origin, Vec3 dir, float fragDamage, double fragInner, double fragOuter, LivingEntity thrower, ResourceLocation grenadeId) {
         double segLen;
         Vec3 cur = origin;
         Vec3 d = dir.normalize();
@@ -1792,10 +1748,10 @@ public final class GrenadeManager {
     private static void flashExplode(Grenade g, Vec3 pos) {
         ServerLevel level = g.level;
         double range = g.type.radius() > 0.0 ? g.type.radius() : 50.0;
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(
+                new FlashDetonatedEvent(level, pos, range, g.type.maskSeconds()));
         double fullDist = Math.max(5.0, range * 0.125);
         double falloffSpan = Math.max(1.0, range - fullDist);
-        double nearSoundRange = range * 0.25;
-        double farSoundRange = range * 0.625;
         for (ServerPlayer p : level.players()) {
             if (p.position().distanceTo(pos) > range) continue;
             level.sendParticles(p, (ParticleOptions)ParticleTypes.FLASH, true, pos.x, pos.y, pos.z, 1, 0.0, 0.0, 0.0, 0.0);
@@ -1822,37 +1778,7 @@ public final class GrenadeManager {
                 flashPower.put(pp.getUUID(), it);
             }
         }
-        for (ServerPlayer p : level.players()) {
-            double d = p.position().distanceTo(pos);
-            if (d > range) {
-                continue;
-            }
-            // 被闪到的玩家也听得到这一发爆响，但按闪光强度衰减；耳鸣仍然盖在上面
-            double ownPower = flashPower.getOrDefault(p.getUUID(), 0.0);
-            String layer;
-            float loud;
-            float pitch;
-            if (d < nearSoundRange) {
-                layer = "grenade.flash_bang";
-                loud = 2.5f;
-                pitch = 1.15f;
-            } else if (d < farSoundRange) {
-                layer = "flash.far";
-                loud = 2.0f;
-                pitch = 1.08f;
-            } else {
-                layer = "flash.distant";
-                loud = 2.5f;
-                pitch = 1.0f;
-            }
-            if (ownPower >= 0.01) {
-                // 中闪越重，自己听到的爆响越轻，最低保留 0.6
-                loud = Math.max(0.6f, (float) (loud * (1.0 - 0.7 * Math.min(1.0, ownPower))));
-            }
-            GrenadeManager.sendSoundPacket(p, SoundEvent.createVariableRangeEvent(
-                            ResourceLocation.fromNamespaceAndPath("cs2", layer)),
-                    pos, loud, pitch, level.getRandom().nextLong());
-        }
+        GrenadeAudio.flash(level, pos, range, flashPower);
         for (ServerPlayer p : level.players()) {
             Double power = flashPower.get(p.getUUID());
             if (power == null) continue;
@@ -1975,30 +1901,7 @@ public final class GrenadeManager {
             level.sendParticles(p, (ParticleOptions)ParticleTypes.EXPLOSION, true, pos.x, pos.y, pos.z, 4, 0.6, 0.6, 0.6, 0.05);
         }
         level.sendParticles((ParticleOptions)ParticleTypes.EXPLOSION_EMITTER, pos.x, pos.y, pos.z, 1, 0.0, 0.0, 0.0, 0.0);
-        boolean fire = "fire".equals(g.type.effect());
-        for (ServerPlayer p : level.players()) {
-            double d = p.position().distanceTo(pos);
-            // 四档传播：0-20 / 20-40 / 40-60 / 60-80 格
-            if (d > 80.0) {
-                continue;
-            }
-            // 碰炸手雷用自己的四档素材，其余（高爆/燃烧）沿用通用层
-            String prefix = "impact".equals(g.type.effect()) ? "grenade.impact_explosion_" : "grenade.explosion_";
-            String layer;
-            if (d < 20.0) {
-                layer = fire ? "grenade.explosion_fire_close" : prefix + "close";
-            } else if (d < 40.0) {
-                layer = prefix + "far";
-            } else if (d < 60.0) {
-                layer = prefix + "distant";
-            } else {
-                layer = prefix + "far3";
-            }
-            float loud = 5.0f;
-            SoundEvent sound = SoundEvent.createVariableRangeEvent(
-                    ResourceLocation.fromNamespaceAndPath("cs2", layer));
-            GrenadeManager.sendSoundPacket(p, sound, pos, loud, 1.0f, level.getRandom().nextLong());
-        }
+        GrenadeAudio.explosion(level, pos, "impact".equals(g.type.effect()));
         if (g.display != null) {
             g.display.discard();
         }
@@ -2021,7 +1924,7 @@ public final class GrenadeManager {
     private static final class Grenade {
         final Display.ItemDisplay display;
         final ServerLevel level;
-        final Player thrower;
+        final LivingEntity thrower;
         final GrenadeType type;
         Vec3 vel;
         Vec3 lastPos;
@@ -2029,19 +1932,13 @@ public final class GrenadeManager {
         int bounces;
         int lastSoundTick = -100;
         int nextFuzeTick = 0;
-        boolean soundStarted;
-        boolean soundTailPlayed;
-        int restTicks;
         int smokeRest;
         /** 弹体存活的 tick 数，用于尾迹等周期性效果，不再借用 fuse。 */
         int age;
         int chunkWaitTicks;
-        Vec3 soundPos;
-        int wallSoundEndTick;
-        int tailPendingAt;
         double travel;
 
-        Grenade(Display.ItemDisplay display, ServerLevel level, Player thrower, Vec3 vel, int fuse, GrenadeType type) {
+        Grenade(Display.ItemDisplay display, ServerLevel level, LivingEntity thrower, Vec3 vel, int fuse, GrenadeType type) {
             this.display = display;
             this.level = level;
             this.thrower = thrower;
@@ -2144,14 +2041,14 @@ public final class GrenadeManager {
         final Vec3 center;
         final int startTick;
         final int lifeTicks;
-        final Player thrower;
+        final LivingEntity thrower;
         int lastDamageTick;
         int lastPlaceTick;
         final List<FireNode> nodes = new ArrayList<FireNode>();
         final Set<Vec3> extinguished = new HashSet<>();
         final Map<UUID, Integer> burnSteps = new HashMap<UUID, Integer>();
 
-        FireZone(ServerLevel level, Vec3 center, int startTick, int lifeTicks, Player thrower) {
+        FireZone(ServerLevel level, Vec3 center, int startTick, int lifeTicks, LivingEntity thrower) {
             this.level = level;
             this.center = center;
             this.startTick = startTick;
@@ -2163,7 +2060,7 @@ public final class GrenadeManager {
 
     /** 单个受害者的火区叠层：stage = 已经吃了几跳，nextHitTick = 下一跳的 tick。 */
     private static final class FireVictim {
-        Player thrower;
+        LivingEntity thrower;
         int stage;
         int nextHitTick;
         int lastSeenTick;

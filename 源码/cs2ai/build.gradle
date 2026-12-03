@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'com.sandrone.cs2ai'
-version = '0.1.0'
+version = '0.2.0'
 base { archivesName = 'cs2ai' }
 
 java {
@@ -24,7 +24,7 @@ repositories {
 }
 
 def taczPath = providers.gradleProperty('taczJar')
-def grenadePath = providers.gradleProperty('grenadeJar').orElse('../../模组/mods/服务端模组/cs2grenade-0.1.14.jar')
+def grenadePath = providers.gradleProperty('grenadeJar').orElse('../../模组/mods/服务端模组/cs2grenade-0.1.15.jar')
 if (!taczPath.isPresent() || !file(taczPath.get()).isFile()) {
     throw new GradleException('Pass -PtaczJar=<path to the NeoForge TaCZ JAR used by the server>.')
 }
@@ -36,4 +36,15 @@ dependencies {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+}
+
+sourceSets {
+    client {
+        compileClasspath += main.output + main.compileClasspath
+        runtimeClasspath += main.output + main.runtimeClasspath
+    }
+}
+
+tasks.named('jar') {
+    from sourceSets.client.output
 }

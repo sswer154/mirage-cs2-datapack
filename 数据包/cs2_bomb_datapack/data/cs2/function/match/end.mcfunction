@@ -42,3 +42,5 @@ execute as @a[scores={cs2_inmatch=1}] run function cs2:join/to_lobby
 function cs2:join/end_queue
 # 计分板仍保存离线参赛者的分数，比赛结束后也要撤销。
 scoreboard players set * cs2_inmatch 0
+
+kill @e[type=item,tag=cs2_defuse_kit_drop]

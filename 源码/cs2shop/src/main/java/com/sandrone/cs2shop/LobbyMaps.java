@@ -311,16 +311,12 @@ public final class LobbyMaps {
                     CACHE.put(source.getServer(), maps);
                     return reply(source, "已加载 " + maps.size() + " 张地图", 1);
                 })))
-                .then(Commands.literal("add").then(Commands.argument("key", StringArgumentType.word())
-                        .then(Commands.argument("mode", StringArgumentType.word()).executes(ctx ->
-                                change(ctx.getSource(), source -> add(source, StringArgumentType.getString(ctx, "key"),
-                                        StringArgumentType.getString(ctx, "mode"), "standard")))
-                                .then(Commands.argument("submode", StringArgumentType.word()).executes(ctx ->
-                                        change(ctx.getSource(), source -> add(source, StringArgumentType.getString(ctx, "key"),
-                                                StringArgumentType.getString(ctx, "mode"), StringArgumentType.getString(ctx, "submode"))))))))
+                .then(addCommand("add", true))
+                .then(addCommand("add_empty", false))
                 .then(Commands.literal("remove").then(Commands.argument("key", StringArgumentType.word()).executes(ctx ->
-                        change(ctx.getSource(), source -> update(source.getServer(), StringArgumentType.getString(ctx, "key"), map -> null)
-                                ? reply(source, "地图已移除", 1) : reply(source, "找不到地图", 0)))))
+                        reply(ctx.getSource(), "删除地图请在 ID 后加 confirm 确认。", 0))
+                        .then(Commands.literal("confirm").executes(ctx -> removeMap(ctx.getSource().getPlayerOrException(),
+                                StringArgumentType.getString(ctx, "key"), null)))))
                 .then(Commands.literal("import").then(Commands.literal("legacy")
                         .executes(ctx -> change(ctx.getSource(), source -> importLegacy(source, false)))
                         .then(Commands.literal("confirm").executes(ctx -> change(ctx.getSource(), source -> importLegacy(source, true))))))
@@ -347,15 +343,32 @@ public final class LobbyMaps {
                         })))));
     }
 
-    private static int add(CommandSourceStack source, String key, String mode, String submode) throws IOException {
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> addCommand(
+            String name, boolean inherit) {
+        return Commands.literal(name).then(Commands.argument("key", StringArgumentType.word())
+                .then(Commands.argument("mode", StringArgumentType.word())
+                        .executes(ctx -> change(ctx.getSource(), source -> add(source,
+                                StringArgumentType.getString(ctx, "key"), StringArgumentType.getString(ctx, "mode"),
+                                "standard", inherit)))
+                        .then(Commands.argument("submode", StringArgumentType.word())
+                                .executes(ctx -> change(ctx.getSource(), source -> add(source,
+                                        StringArgumentType.getString(ctx, "key"), StringArgumentType.getString(ctx, "mode"),
+                                        StringArgumentType.getString(ctx, "submode"), inherit))))));
+    }
+
+    private static int add(CommandSourceStack source, String key, String mode, String submode, boolean inherit) throws IOException {
         var server = source.getServer();
         var type = LobbyMenu.Mode.byId(mode);
         if (type == null) return reply(source, "模式可选 bomb、team_dm、solo_dm、pve", 0);
         String active = server.getCommandStorage().get(MAP).getString("active");
         var current = all(server).get(active);
-        List<Point> points = type == LobbyMenu.Mode.BOMB ? legacy(server).getOrDefault(active.isEmpty() ? "legacy" : active,
-                new MapEntry(key, mode, submode, List.of())).points : List.of();
-        if (current != null) points = current.points.stream().filter(point -> roles(type).contains(point.role)).toList();
+        List<Point> points = List.of();
+        if (inherit && current != null) {
+            points = current.points.stream().filter(point -> roles(type).contains(point.role)).toList();
+        } else if (inherit && type == LobbyMenu.Mode.BOMB) {
+            points = legacy(server).getOrDefault(active.isEmpty() ? "legacy" : active,
+                    new MapEntry(key, mode, submode, List.of())).points;
+        }
         return register(server, key, new MapEntry(key, mode, submode, points))
                 ? reply(source, "已登记地图 " + key + "，点位 " + points.size(), 1) : reply(source, "地图已存在", 0);
     }
@@ -403,6 +416,64 @@ public final class LobbyMaps {
             points.set(index, Point.of(expected.role, player));
             return new MapEntry(old.name, old.mode, old.submode, points);
         }) ? reply(source, "地图点位已更新", 1) : reply(source, "找不到地图", 0));
+    }
+
+    static int changeMode(ServerPlayer player, String key, LobbyMenu.Mode mode, String submode) {
+        if (!LobbyMapEditor.canEdit(player)) return LobbyMapEditor.denied(player);
+        var source = player.createCommandSourceStack();
+        if (mode == null || !mode.submodes.contains(submode)) return reply(source, "模式或子模式无效", 0);
+        var server = player.server;
+        int result = change(source, command -> update(server, key, old -> {
+            var invalid = old.points.stream().map(Point::role).distinct().filter(role -> !roles(mode).contains(role)).toList();
+            if (!invalid.isEmpty()) throw new IllegalArgumentException("目标模式不支持这些点位类型 · " + String.join("、", invalid));
+            return new MapEntry(old.name, mode.id, submode, old.points);
+        }) ? reply(command, "地图模式已更新", 1) : reply(command, "找不到地图", 0));
+        if (result != 0 && !LobbyMenu.mapMatches(all(server).get(key), LobbyMenu.mode(server), LobbyMenu.submode(server))) {
+            clearSelection(server, source, key);
+        }
+        return result;
+    }
+
+    static boolean canDelete(ServerPlayer player) {
+        return LobbyMapEditor.canEdit(player) && Cs2Shop.MAP_DELETE_ADMIN_UUIDS.get().stream()
+                .anyMatch(id -> id.equalsIgnoreCase(player.getUUID().toString()));
+    }
+
+    static int removeMap(ServerPlayer player, String key, MapEntry expected) {
+        var source = player.createCommandSourceStack();
+        if (!canDelete(player)) return reply(source, "仅限白名单管理员在大厅删除地图", 0);
+        var server = player.server;
+        if (server.getCommandStorage().get(MAP).getString("active").equals(key)) {
+            return reply(source, "不能删除当前已激活的地图", 0);
+        }
+        int result = change(source, command -> update(server, key, old -> {
+            if (expected != null && !expected.equals(old)) throw new IllegalArgumentException("地图已变更，请返回列表");
+            return null;
+        }) ? reply(command, "地图已删除", 1) : reply(command, "找不到地图", 0));
+        if (result != 0) clearSelection(server, source, key);
+        return result;
+    }
+
+    static int removePoint(ServerPlayer player, String key, int index, Point expected) {
+        var source = player.createCommandSourceStack();
+        if (!canDelete(player)) return reply(source, "仅限白名单管理员在大厅删除点位", 0);
+        return change(source, command -> update(player.server, key, old -> {
+            if (index < 0 || index >= old.points.size() || !expected.equals(old.points.get(index))) {
+                throw new IllegalArgumentException("点位已变更，请返回列表");
+            }
+            var points = new ArrayList<>(old.points);
+            points.remove(index);
+            return new MapEntry(old.name, old.mode, old.submode, points);
+        }) ? reply(command, "点位已删除", 1) : reply(command, "找不到地图", 0));
+    }
+
+    private static void clearSelection(MinecraftServer server, CommandSourceStack source, String key) {
+        var config = LobbyMenu.configuration(server).copy();
+        if (!key.equals(config.getString("map"))) return;
+        config.remove("map");
+        LobbyMenu.save(server, config);
+        LobbyMenu.resetReady(server);
+        reply(source, "已取消选择这张地图", 1);
     }
 
     static int reply(CommandSourceStack source, String message, int result) {

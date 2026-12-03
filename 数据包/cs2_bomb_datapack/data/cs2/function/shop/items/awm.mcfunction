@@ -1,6 +1,8 @@
 # AWM  $4750
 execute unless score #state cs2_state matches 2 unless score #state cs2_state matches 8..9 run return 0
 execute if score #state cs2_state matches 8 unless score @s cs2_dm matches 1 run return 0
+execute if score #state cs2_state matches 8 unless score @s cs2_dm_shop matches 1 run return 0
+execute if score #state cs2_state matches 8 unless score #state cs2_dm_weapon matches 0 unless score #state cs2_dm_weapon matches 3 run return 0
 execute if score #state cs2_state matches 9 unless score @s cs2_pve matches 1 run return 0
 execute if score #state cs2_state matches 2 unless score @s cs2_team matches 1..2 run return 0
 execute store result score #shop_purchase cs2_counts run cs2shop buy_gun primary 4750 tacz:modern_kinetic_gun[minecraft:custom_data={cs2_primary_gun:1b,AttachmentSCOPE:{components:{"minecraft:custom_data":{AttachmentId:"tacz:scope_standard_8x"}},count:1,id:"tacz:attachment"},GunCurrentAmmoCount:5,GunFireMode:"SEMI",GunId:"tacz:ai_awp",HasBulletInBarrel:1b}]

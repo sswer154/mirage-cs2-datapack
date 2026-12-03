@@ -65,6 +65,8 @@ public final class KillFeedHandler {
             return;
         }
 
+        BombMatchTracker.endLife(server, victim);
+
         // 爆炸伤害把伤害者放在 directEntity（explosion(exploder, cause)），
         // getEntity() 取的是 causingEntity，这里两者都兼容
         Entity attackerEntity = source.getEntity() != null ? source.getEntity() : source.getDirectEntity();
@@ -79,7 +81,7 @@ public final class KillFeedHandler {
         ItemStack weapon = source.getWeaponItem();
         ResourceLocation gunId = gunHit != null ? gunHit.gunId() : lethalGunId(source, weapon);
         Component message = buildMessage(source, victim, victimTeam, killer, killerTeam, selfKill,
-                weaponLabel(source, weapon, gunId));
+                source.is(Taser.DAMAGE) ? Component.literal("电击枪") : weaponLabel(source, weapon, gunId));
         for (ServerPlayer receiver : server.getPlayerList().getPlayers()) {
             if (isInMatch(server, receiver) || "cs2_cast".equals(teamName(receiver))) {
                 receiver.sendSystemMessage(message);
@@ -118,7 +120,13 @@ public final class KillFeedHandler {
                     grenadeKill, meleeKill, headshotKill, source, gunHit);
             // 击杀奖金/CT 团队击杀仍由数据包计算；同队击杀不会获得奖金。
             String rewardCommand;
-            if (isGrenadeDamage(source)) {
+            if (source.is(Taser.DAMAGE)) {
+                rewardCommand = "function cs2:econ/kill/reward_taser";
+                var sound = net.minecraft.sounds.SoundEvent.createVariableRangeEvent(
+                        ResourceLocation.fromNamespaceAndPath("cs2", "taser.kill"));
+                victim.serverLevel().playSound(null, victim.getX(), victim.getY(), victim.getZ(), sound,
+                        net.minecraft.sounds.SoundSource.PLAYERS, .85f, 1f);
+            } else if (isGrenadeDamage(source)) {
 
                 String enemyTeam = victimTeam == 1 ? "cs2_ct" : "cs2_t";
                 rewardCommand = "execute if entity @s[team=" + enemyTeam + "] run function cs2:econ/kill/reward_grenade";

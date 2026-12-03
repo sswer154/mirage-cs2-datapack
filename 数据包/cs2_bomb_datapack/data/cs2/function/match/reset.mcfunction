@@ -31,3 +31,5 @@ bossbar set cs2:round visible false
 bossbar set cs2:bomb visible false
 function cs2:econ/reset
 function cs2:panel/reset
+
+kill @e[type=item,tag=cs2_defuse_kit_drop]

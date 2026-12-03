@@ -1,6 +1,8 @@
 # M2火焰喷射器  $4500
 execute unless score #state cs2_state matches 2 unless score #state cs2_state matches 8..9 run return 0
 execute if score #state cs2_state matches 8 unless score @s cs2_dm matches 1 run return 0
+execute if score #state cs2_state matches 8 unless score @s cs2_dm_shop matches 1 run return 0
+execute if score #state cs2_state matches 8 unless score #state cs2_dm_weapon matches 0 unless score #state cs2_dm_weapon matches 4 run return 0
 execute if score #state cs2_state matches 9 unless score @s cs2_pve matches 1 run return 0
 execute if score #state cs2_state matches 2 unless score @s cs2_team matches 1..2 run return 0
 execute if score #state cs2_state matches 2 unless score @s cs2_team matches 1 run tellraw @s "该武器为T 专属，你无法购买。"

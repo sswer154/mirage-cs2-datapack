@@ -24,7 +24,7 @@ final class LobbyRules {
 
     private record Rule(String field, String group, String label, int defaultValue, int[] values, Kind kind) {}
 
-    private enum Kind { NUMBER, SECONDS, MONEY, MULTIPLIER, FRIENDLY_MULTIPLIER, TOGGLE }
+    private enum Kind { NUMBER, SECONDS, MONEY, MULTIPLIER, FRIENDLY_MULTIPLIER, TOGGLE, MINUTES, WEAPON, ARMOR, OPTIONAL, RESPAWN }
 
     private static final List<Rule> RULES = List.of(
             new Rule("reg_rounds", "structure", "总回合数", 24, new int[]{12, 18, 24, 32, 36}, Kind.NUMBER),
@@ -47,14 +47,71 @@ final class LobbyRules {
             new Rule("grenade_limit", "combat", "投掷物限购", 1, new int[]{0, 1}, Kind.TOGGLE)
     );
 
+    private static final int[] LIMITS = {20, 30, 50, 80, 100, 150, 200, 300, 0};
+    private static final int[] ENABLED = {0, 1};
+    private static final List<Rule> DM_RULES = List.of(
+            new Rule("kills", "structure", "目标击杀数", 30, LIMITS, Kind.OPTIONAL),
+            new Rule("minutes", "structure", "倒计时", 0, new int[]{0, 3, 4, 5, 8, 10, 15, 20, 30, 60}, Kind.MINUTES),
+            new Rule("tickets", "structure", "票数制", 0, LIMITS, Kind.OPTIONAL),
+            new Rule("bots", "structure", "Bot 数量", 0, new int[]{0, 1, 2, 3, 4, 6, 8, 10, 12, 16}, Kind.NUMBER),
+            new Rule("respawn", "timing", "复活延迟", 3, new int[]{0, 3, 5, 10, 15}, Kind.RESPAWN),
+            new Rule("protection", "timing", "复活保护", 5, new int[]{0, 1, 3, 5, 10, 15}, Kind.RESPAWN),
+            new Rule("shop_seconds", "timing", "选购窗口", 15, new int[]{5, 10, 15, 20, 25, 30}, Kind.SECONDS),
+            new Rule("weapon", "equipment", "武器限定", 0, new int[]{0, 1, 2, 3, 4, 5, 6}, Kind.WEAPON),
+            new Rule("armor", "equipment", "护甲限定", 0, new int[]{0, 1, 2, 3}, Kind.ARMOR),
+            new Rule("grenade_limit", "equipment", "投掷物限购", 1, ENABLED, Kind.TOGGLE),
+            new Rule("team_friendly", "combat", "友伤", 1, ENABLED, Kind.TOGGLE),
+            new Rule("headshot", "combat", "爆头额外计分", 1, new int[]{0, 1, 2, 3}, Kind.NUMBER),
+            new Rule("team_tk", "combat", "TK 惩罚", 1, new int[]{0, 1, 2, 3, 4, 5}, Kind.NUMBER));
+    private static final List<String> END_CONDITIONS = List.of("kills", "minutes", "tickets");
+    private static final List<String> WEAPONS = List.of("不限", "步枪", "冲锋枪", "狙击", "霰弹", "机枪", "手枪");
+    private static final List<String> ARMOR = List.of("不限", "无甲", "半甲", "全甲");
+
     private LobbyRules() {}
 
+    private static boolean teamDm(MinecraftServer server) {
+        return LobbyMenu.mode(server) == LobbyMenu.Mode.TEAM_DM;
+    }
+
+    private static boolean dm(MinecraftServer server) {
+        return teamDm(server) || LobbyMenu.mode(server) == LobbyMenu.Mode.SOLO_DM;
+    }
+
+    private static List<Rule> rules(MinecraftServer server) {
+        if (!dm(server)) return RULES;
+        return teamDm(server) ? DM_RULES : DM_RULES.stream().filter(rule -> !rule.field.startsWith("team_")).toList();
+    }
+
+    private static CompoundTag modeConfig(MinecraftServer server, CompoundTag root) {
+        if (!dm(server)) return root;
+        return root.getCompound(teamDm(server) ? "team_dm_rules" : "solo_dm_rules");
+    }
+
+    private static void saveModeConfig(MinecraftServer server, CompoundTag root, CompoundTag config) {
+        if (dm(server)) root.put(teamDm(server) ? "team_dm_rules" : "solo_dm_rules", config);
+        LobbyMenu.save(server, root);
+    }
+
+    static int botCount(MinecraftServer server) {
+        if (!dm(server) || LobbyMenu.submode(server).equals("infinite_he")) return 0;
+        return rules(server).stream().filter(rule -> rule.field.equals("bots")).findFirst()
+                .map(rule -> value(server, rule)).orElse(0);
+    }
+
+    static void applyDeathmatch(MinecraftServer server) {
+        var run = new CompoundTag();
+        run.putString("name", name(server));
+        run.putBoolean("standard", standard(server));
+        for (Rule rule : rules(server)) run.putInt(rule.field, value(server, rule));
+        server.getCommandStorage().set(LobbyMaps.id("deathmatch_rules"), run);
+    }
+
     private static CompoundTag presets(MinecraftServer server) {
-        return LobbyMenu.configuration(server).getCompound("presets");
+        return modeConfig(server, LobbyMenu.configuration(server)).getCompound("presets");
     }
 
     private static String selected(MinecraftServer server) {
-        String selected = LobbyMenu.configuration(server).getString("preset");
+        String selected = modeConfig(server, LobbyMenu.configuration(server)).getString("preset");
         return presets(server).contains(selected) ? selected : STANDARD;
     }
 
@@ -68,8 +125,9 @@ final class LobbyRules {
 
     private static int value(MinecraftServer server, Rule rule) {
         var preset = presets(server).getCompound(selected(server));
-        int value = preset.contains(rule.field) ? preset.getInt(rule.field) : rule.defaultValue;
-        return Arrays.stream(rule.values).anyMatch(option -> option == value) ? value : rule.defaultValue;
+        int fallback = teamDm(server) && rule.field.equals("kills") ? 50 : rule.defaultValue;
+        int value = preset.contains(rule.field) ? preset.getInt(rule.field) : fallback;
+        return Arrays.stream(rule.values).anyMatch(option -> option == value) ? value : fallback;
     }
 
     static void apply(MinecraftServer server, boolean bomb) {
@@ -91,23 +149,28 @@ final class LobbyRules {
     static String render(ServerPlayer player, String page, List<ShopDefinition.ShopEntry> entries) {
         var server = player.server;
         boolean bomb = LobbyMenu.mode(server) == LobbyMenu.Mode.BOMB;
+        boolean deathmatch = dm(server);
         boolean standard = standard(server);
-        entries.add(LobbyMenu.icon(4, Items.WRITABLE_BOOK, "当前预设 · " + (bomb ? name(server) : "标准"), "",
+        entries.add(LobbyMenu.icon(4, Items.WRITABLE_BOOK, "当前预设 · " + (bomb || deathmatch ? name(server) : "标准"), "",
                 bomb && standard ? "只读" : "设置仅在大厅生效"));
         if (page.equals("rules")) {
-            if (bomb) entries.add(LobbyMenu.icon(13, Items.BOOKSHELF, "预设", "page presets"));
+            if (bomb || deathmatch) entries.add(LobbyMenu.icon(13, Items.BOOKSHELF, "预设", "page presets"));
             entries.add(LobbyMenu.icon(20, Items.CLOCK, "比赛结构", "page structure"));
-            entries.add(LobbyMenu.icon(22, Items.REPEATER, "回合流程", "page timing"));
-            entries.add(LobbyMenu.icon(24, Items.GOLD_INGOT, "经济", "page economy"));
+            entries.add(LobbyMenu.icon(22, Items.REPEATER, deathmatch ? "复活" : "回合流程", "page timing"));
+            if (bomb) entries.add(LobbyMenu.icon(24, Items.GOLD_INGOT, "经济", "page economy"));
+            else if (deathmatch && !LobbyMenu.submode(server).equals("infinite_he")) {
+                entries.add(LobbyMenu.icon(24, Items.IRON_CHESTPLATE, "装备", "page equipment"));
+            }
             entries.add(LobbyMenu.icon(31, Items.IRON_SWORD, "战斗", "page combat"));
             return "比赛规则";
         }
         if (page.equals("presets")) {
             var map = presets(server);
             var keys = new ArrayList<>(map.getAllKeys());
+            keys.remove(STANDARD);
             keys.sort(java.util.Comparator.comparing(key -> map.getCompound(key).getString("name")));
             int selectedPage = Math.max(0, Math.min((keys.size() - 1) / 28, presetPage.getOrDefault(player.getUUID(), 0)));
-            entries.add(LobbyMenu.icon(9, standard ? Items.LIME_STAINED_GLASS_PANE : Items.BOOK, "标准比赛", "rule select standard", "不可修改或删除"));
+            entries.add(LobbyMenu.icon(9, standard ? Items.LIME_STAINED_GLASS_PANE : Items.BOOK, "标准比赛", "rule select standard", deathmatch ? "可修改比赛结构" : "不可修改或删除"));
             for (int i = 0; i < 28 && selectedPage * 28 + i < keys.size(); i++) {
                 String key = keys.get(selectedPage * 28 + i);
                 entries.add(LobbyMenu.icon(10 + i / 7 * 9 + i % 7, key.equals(selected(server)) ? Items.LIME_STAINED_GLASS_PANE : Items.BOOK,
@@ -124,25 +187,28 @@ final class LobbyRules {
             }
             return "规则预设";
         }
-        if (!bomb) {
+        if (!bomb && !deathmatch) {
             entries.add(LobbyMenu.icon(22, Items.PAPER, "此模式暂无可调规则", ""));
             return "比赛规则";
         }
         int i = 0;
-        for (Rule rule : RULES) {
+        for (Rule rule : rules(server)) {
             if (!rule.group.equals(page)) continue;
+            if (deathmatch && LobbyMenu.submode(server).equals("infinite_he")
+                    && (page.equals("equipment") || rule.field.equals("bots") || rule.field.equals("shop_seconds"))) continue;
             if ((rule.field.equals("ot_group") || rule.field.equals("ot_money")) && value(server, RULES.get(1)) == 0) continue;
             int value = value(server, rule);
             var icon = rule.kind == Kind.TOGGLE ? (value == 1 ? Items.LIME_WOOL : Items.RED_WOOL)
                     : rule.kind == Kind.FRIENDLY_MULTIPLIER ? (value == 0 ? Items.RED_WOOL : Items.LIME_WOOL)
                     : Items.PAPER;
             entries.add(LobbyMenu.icon(19 + i++, icon, rule.label + " · " + display(rule, value),
-                    "rule toggle " + rule.field, standard ? "标准比赛规则只读" : "点击切换至下一项"));
+                    "rule toggle " + rule.field,
+                    standard && (!deathmatch || !page.equals("structure")) ? "标准比赛规则只读" : "点击切换至下一项"));
         }
-        if (page.equals("structure")) {
+        if (bomb && page.equals("structure")) {
             int half = value(server, RULES.getFirst()) / 2;
             entries.add(LobbyMenu.icon(31, Items.COMPASS, "第 " + half + " 回合换边 · 先到 " + (half + 1), "", "从总回合数推导"));
-        } else if (page.equals("timing")) {
+        } else if (bomb && page.equals("timing")) {
             entries.add(LobbyMenu.icon(31, Items.SHEARS, "拆弹 · 10 秒 / 拆弹器 5 秒", "", "固定规则"));
         }
         return "比赛规则";
@@ -158,6 +224,11 @@ final class LobbyRules {
             case MULTIPLIER -> formatMultiplier(value);
             case FRIENDLY_MULTIPLIER -> value == 0 ? "关闭 (0 倍)" : formatMultiplier(value);
             case NUMBER -> Integer.toString(value);
+            case MINUTES -> value == 0 ? "关闭" : value + " 分钟";
+            case OPTIONAL -> value == 0 ? "关闭" : Integer.toString(value);
+            case RESPAWN -> value == 0 ? "无" : value + " 秒";
+            case WEAPON -> WEAPONS.get(value);
+            case ARMOR -> ARMOR.get(value);
         };
     }
 
@@ -168,7 +239,7 @@ final class LobbyRules {
     }
 
     private static boolean editable(ServerPlayer player) {
-        return player.hasPermissions(2) && LobbyMenu.idle(player.server) && LobbyMenu.mode(player.server) == LobbyMenu.Mode.BOMB;
+        return player.hasPermissions(2) && LobbyMenu.idle(player.server) && (LobbyMenu.mode(player.server) == LobbyMenu.Mode.BOMB || dm(player.server));
     }
 
     static int click(ServerPlayer player, String action, String arg) {
@@ -178,8 +249,9 @@ final class LobbyRules {
             catch (NumberFormatException ignored) { return 0; }
             return LobbyMenu.show(player, "presets");
         }
-        if (!editable(player)) return fail(player, "仅限管理员在大厅设置爆破规则");
-        var config = LobbyMenu.configuration(server).copy();
+        if (!editable(player)) return fail(player, "仅限管理员在大厅设置比赛规则");
+        var root = LobbyMenu.configuration(server).copy();
+        var config = modeConfig(server, root);
         var presets = config.getCompound("presets");
         String selected = selected(server);
         switch (action) {
@@ -210,26 +282,36 @@ final class LobbyRules {
                 config.putString("preset", STANDARD);
             }
             case "toggle" -> {
-                if (standard(server)) return fail(player, "标准比赛规则不可修改，请另存为自定义预设");
-                var rule = RULES.stream().filter(item -> item.field.equals(arg)).findFirst().orElse(null);
+                var rule = rules(server).stream().filter(item -> item.field.equals(arg)).findFirst().orElse(null);
                 if (rule == null || (arg.startsWith("ot_") && value(server, RULES.get(1)) == 0)) return 0;
+                if (standard(server) && (!dm(server) || !rule.group.equals("structure"))) {
+                    return fail(player, "请另存为自定义预设后修改此设置");
+                }
                 int current = value(server, rule);
                 int index = 0;
                 while (index < rule.values.length && rule.values[index] != current) index++;
-                presets.getCompound(selected).putInt(arg, rule.values[(index + 1) % rule.values.length]);
+                int next = rule.values[(index + 1) % rule.values.length];
+                if (dm(server) && next == 0 && END_CONDITIONS.contains(arg)
+                        && rules(server).stream().noneMatch(other -> END_CONDITIONS.contains(other.field)
+                        && !other.field.equals(arg) && value(server, other) > 0)) {
+                    return fail(player, "至少保留一种结算条件");
+                }
+                var values = presets.getCompound(selected);
+                values.putInt(arg, next);
+                presets.put(selected, values);
                 config.put("presets", presets);
-                saveRules(server, config);
+                saveRules(server, root, config);
                 return LobbyMenu.show(player, rule.group);
             }
             default -> { return 0; }
         }
         config.put("presets", presets);
-        saveRules(server, config);
+        saveRules(server, root, config);
         return LobbyMenu.show(player, "presets");
     }
 
-    private static void saveRules(MinecraftServer server, CompoundTag config) {
-        LobbyMenu.save(server, config);
+    private static void saveRules(MinecraftServer server, CompoundTag root, CompoundTag config) {
+        saveModeConfig(server, root, config);
         LobbyMenu.resetReady(server);
     }
 
@@ -239,7 +321,8 @@ final class LobbyRules {
         if (name.isEmpty() || name.length() > 32 || name.chars().anyMatch(Character::isISOControl)) {
             return fail(player, "预设名称需为 1–32 个字符");
         }
-        var config = LobbyMenu.configuration(player.server).copy();
+        var root = LobbyMenu.configuration(player.server).copy();
+        var config = modeConfig(player.server, root);
         var presets = config.getCompound("presets");
         if (!presets.contains(id)) return fail(player, "预设已被删除");
         for (String key : presets.getAllKeys()) {
@@ -248,7 +331,7 @@ final class LobbyRules {
         if (name.equals("标准比赛")) return fail(player, "预设名称已存在");
         presets.getCompound(id).putString("name", name);
         config.put("presets", presets);
-        LobbyMenu.save(player.server, config);
+        saveModeConfig(player.server, root, config);
         player.sendSystemMessage(Component.literal("预设已改名为 " + name));
         return 1;
     }

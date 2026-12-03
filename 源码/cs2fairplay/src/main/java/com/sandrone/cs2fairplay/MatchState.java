@@ -20,6 +20,8 @@ final class MatchState {
         RoundCheckpoint.register(modBus);
         RoundRewards.register();
         Deathmatch.register(modBus);
+        KitDrops.register();
+        Taser.register();
         ChallengeMode.register(modBus);
         ProneServer.register();
 

@@ -4,7 +4,7 @@ license="All rights reserved"
 
 [[mods]]
 modId="cs2footsteps"
-version="0.1.33"
+version="0.2.0"
 displayName="CS2 Footsteps"
 description="CS2 服务器专用的客户端脚步声，音效内置在模组中。"
 
@@ -21,6 +21,6 @@ side="BOTH"
 [[dependencies.cs2footsteps]]
 modId="cs2fairplay"
 type="required"
-versionRange="[0.2.26,)"
+versionRange="[0.3.12,)"
 ordering="AFTER"
 side="CLIENT"

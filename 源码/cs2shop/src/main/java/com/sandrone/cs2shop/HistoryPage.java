@@ -111,7 +111,7 @@ final class HistoryPage {
         entries.add(nav(10, Items.BOOK, "参赛场次", "已结算 " + stats.matches() + " 场，点击查看最近比赛", "cs2history page 4"));
         entries.add(card(12, Items.IRON_SWORD, "击杀与死亡",
                 "击杀 " + stats.kills() + "    死亡 " + stats.deaths(), "K/D  " + ratio));
-        entries.add(card(14, Items.GOLDEN_HELMET, "击杀王", "获得 " + stats.topKills() + " 次"));
+        entries.add(card(14, Items.GOLDEN_HELMET, "1st", "获得 " + stats.topKills() + " 次"));
         if (mode != Mode.DEATHMATCH) {
             entries.add(card(16, Items.PIGLIN_HEAD, "队友杀手", "获得 " + stats.topTk() + " 次"));
         }
@@ -136,29 +136,44 @@ final class HistoryPage {
                 "投掷物 " + stats.grenadeKills() + "    近战 " + stats.meleeKills(), "TK " + stats.teamKills()));
         String hsRate = percent(stats.headshotKills(), Math.max(0, stats.kills()));
         entries.add(card(11, Items.IRON_HELMET, "爆头", "爆头 " + stats.headshotKills() + "    爆头率 " + hsRate));
-        entries.add(card(13, Items.TOTEM_OF_UNDYING, "残局",
+        if (mode == Mode.BOMB) entries.add(card(13, Items.TOTEM_OF_UNDYING, "残局",
                 "1v1 进 " + stats.clutch1v1Attempts() + " 胜 " + stats.clutch1v1Wins(),
                 "1v2 进 " + stats.clutch1v2Attempts() + " 胜 " + stats.clutch1v2Wins(),
                 "1v3 进 " + stats.clutch1v3Attempts() + " 胜 " + stats.clutch1v3Wins(),
                 "1v4+ 进 " + stats.clutch1v4PlusAttempts() + " 胜 " + stats.clutch1v4PlusWins()));
-        entries.add(card(15, Items.ARROW, "首杀与首死", "首杀 " + stats.firstKills() + " 次", "首死 " + stats.firstDeaths() + " 次"));
-        entries.add(card(17, Items.MACE, "多杀",
+        if (mode == Mode.BOMB) entries.add(card(15, Items.ARROW, "首杀与首死", "首杀 " + stats.firstKills() + " 次", "首死 " + stats.firstDeaths() + " 次"));
+        if (mode == Mode.BOMB) entries.add(card(17, Items.MACE, "多杀",
                 "2K " + stats.multi2k() + "    3K " + stats.multi3k(), "4K " + stats.multi4k() + "    ACE " + stats.ace()));
         String adr = stats.roundsPlayed() == 0 ? "0.0" : String.format(Locale.ROOT, "%.1f", stats.totalDamage() / stats.roundsPlayed());
-        entries.add(card(18, Items.BLAZE_POWDER, "伤害与 ADR", "ADR " + adr, "总伤害 " + Math.round(stats.totalDamage())));
+        entries.add(mode == Mode.BOMB
+                ? card(18, Items.BLAZE_POWDER, "伤害与 ADR", "ADR " + adr, "总伤害 " + Math.round(stats.totalDamage()))
+                : card(18, Items.BLAZE_POWDER, "伤害", "总伤害 " + Math.round(stats.totalDamage())));
         entries.add(accuracy(20, stats.weapons()));
         entries.add(card(22, Items.NETHER_STAR, "称号（一）· PvP 通用",
-                "击杀王 " + stats.topKills(), "猎头者 " + stats.topHeadshot(),
+                "1st " + stats.topKills(), "猎头者 " + stats.topHeadshot(),
                 "先声夺人 " + stats.topFirstKill(), "陆战英豪 " + stats.topMultiKill(),
                 "刀锋战士 " + stats.topMelee(), "最佳掷弹兵 " + stats.topGrenade(),
                 "橘雪莉奖 " + stats.topAdr(), "神射手 " + stats.topSniper(),
                 "队友杀手 " + stats.topTk(), "全能战士 " + stats.allRounder()));
         if (mode != null && mode != Mode.BOMB) {
-            entries.add(card(24, Items.NETHER_STAR, "称号（二）· 模式独占", "该模式暂无独占称号"));
+            var titleCounts = new java.util.LinkedHashMap<String, Long>();
+            long noSurvivors = 0;
+            for (var match : MatchHistory.recentMatches(viewer.getServer(), target(viewer).uuid())) {
+                if (match.mode() != mode) continue;
+                var awards = match.details().getString("Awards");
+                if (!awards.isEmpty()) for (String award : awards.split(" · ")) titleCounts.merge(award, 1L, Long::sum);
+                if (match.details().getBoolean("NoSurvivors")) noSurvivors++;
+            }
+            var lore = new ArrayList<String>();
+            titleCounts.forEach((award, count) -> lore.add(award + " " + count + " 次"));
+            if (noSurvivors > 0) lore.add("无人生还 " + noSurvivors + " 场");
+            if (lore.isEmpty()) lore.add("近期暂无记录");
+            entries.add(card(24, Items.NETHER_STAR, "近期死斗称号", lore.toArray(String[]::new)));
         } else {
             entries.add(card(24, Items.NETHER_STAR, "称号（二）· 模式独占",
                     mode == Mode.BOMB ? "爆破专属" : "总览：包含全部模式",
                     "爆炸物专家 " + stats.topPlant(), "拆弹专家 " + stats.topDefuse(),
+                    "救火英雄 " + stats.clutchDefuses(),
                     "残局大师 " + stats.topClutch()));
         }
         entries.add(nav(35, Items.DIAMOND_SWORD, "武器使用分布", "点击查看全部武器数据", "cs2history allweapons"));
@@ -179,6 +194,7 @@ final class HistoryPage {
         if (t.topSniper() > 0) got.add("神射手");
         if (t.topPlant() > 0) got.add("爆炸物专家");
         if (t.topDefuse() > 0) got.add("拆弹专家");
+        if (t.clutchDefuses() > 0) got.add("救火英雄 " + t.clutchDefuses() + " 次");
         return got.isEmpty() ? "无" : String.join("、", got);
     }
 
@@ -261,6 +277,49 @@ final class HistoryPage {
                 "击杀 " + t.kills() + "    死亡 " + t.deaths(), "K/D  " + ratio(t)));
         entries.add(card(12, Items.IRON_HELMET, "爆头",
                 "爆头 " + t.headshotKills() + "    爆头率 " + percent(t.headshotKills(), Math.max(0, t.kills()))));
+        if (recent.mode() != Mode.BOMB) {
+            var details = recent.details();
+            if (!details.isEmpty()) {
+                int rank = details.getInt("Rank");
+                entries.add(card(14, Items.GOLDEN_HELMET, "名次", rank > 0 ? List.of("1st", "2nd", "3rd").get(rank - 1) : "—",
+                        "得分 " + details.getInt("Score"), "最长连杀 " + details.getInt("Streak"),
+                        "单次存活 2K " + details.getInt("Multi2K") + " · 3K " + details.getInt("Multi3K")
+                                + " · 4K " + details.getInt("Multi4K") + " · 5K+ " + details.getInt("Multi5K")));
+                entries.add(card(16, Items.CLOCK, "生存",
+                        "复活 " + details.getInt("Respawns") + " 次", "存活合计 " + details.getInt("AliveSeconds") + " 秒",
+                        "最长存活 " + details.getInt("LongestLife") + " 秒"));
+                entries.add(card(19, Items.MAP, "结算",
+                        details.getString("Reason"), "比赛 " + details.getInt("Duration") + " 秒",
+                        "参赛 " + details.getInt("Players") + " 人" + (details.getInt("Bots") > 0
+                                ? " · Bot " + details.getInt("Bots") : "") + (details.getBoolean("LateJoin") ? " · 中途加入" : "")));
+                String team = details.getString("Team");
+                String firstKill = details.getString("FirstKill");
+                if (!team.isEmpty()) {
+                    entries.add(card(29, Items.SHIELD, team + " 队",
+                            details.getString("TeamScore"), "队伍名次 " + details.getInt("TeamRank"),
+                            "队伍阵亡 " + details.getInt("TeamDeaths") + " · 队伍 TK " + details.getInt("TeamTk"),
+                            "首杀 " + (firstKill.isEmpty() ? "—" : firstKill), "个人 TK 扣票 " + details.getInt("TkPenalty")));
+                } else if (details.getBoolean("HasTickets")) {
+                    entries.add(card(29, Items.PAPER, "票数", "结算剩余 " + details.getInt("Tickets"),
+                            details.getBoolean("NoSurvivors") ? "本场无人生还" : "票数结算"));
+                }
+                String awards = details.getString("Awards");
+                entries.add(card(33, Items.NETHER_STAR, "本场称号", awards.isEmpty() ? "—" : awards));
+            }
+            entries.add(card(21, Items.BLAZE_POWDER, "伤害", "总伤害 " + Math.round(t.totalDamage()),
+                    "最远击杀 " + String.format(Locale.ROOT, "%.1f 格", details.getDouble("LongestKill"))));
+            entries.add(card(23, Items.SNOWBALL, "击杀方式",
+                    "投掷物 " + t.grenadeKills() + "    近战 " + t.meleeKills(), "TK " + t.teamKills()));
+            entries.add(accuracy(25, t.weapons()));
+            entries.add(nav(31, Items.DIAMOND, "武器种类", "本场使用 " + t.weapons().entries().size() + " 种，点击查看",
+                    "cs2history matchweapons " + index));
+            return new ShopDefinition(RECENT_DETAIL_ID, "个人战绩 · 比赛结算", 4, -1, entries);
+        }
+        if (recent.details().contains("Respawns")) {
+            var details = recent.details();
+            entries.add(card(27, Items.CLOCK, "生存", "复活 " + details.getInt("Respawns") + " 次",
+                    "存活合计 " + details.getInt("AliveSeconds") + " 秒", "最长存活 " + details.getInt("LongestLife") + " 秒"));
+        }
         entries.add(card(14, Items.ARROW, "首杀与首死", "首杀 " + t.firstKills() + "    首死 " + t.firstDeaths()));
         entries.add(card(16, Items.DIAMOND_SWORD, "多杀",
                 "2K " + t.multi2k() + "    3K " + t.multi3k(), "4K " + t.multi4k() + "    ACE " + t.ace()));
