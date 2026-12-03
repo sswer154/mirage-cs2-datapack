@@ -33,6 +33,10 @@ import java.util.Map;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import net.neoforged.fml.loading.FMLPaths;
+import net.neoforged.neoforge.event.server.ServerStartingEvent;
 
 public final class InputAuditServer {
     private static final int FINISHED_LIMIT = 8;
@@ -41,7 +45,7 @@ public final class InputAuditServer {
     private static final String EVIDENCE_SUFFIX = ".client-received.tsv";
     private static final Map<UUID, Match> FINISHED = new LinkedHashMap<>();
     private static boolean uploadEnabled;
-    private static VisibilityStudy.Mode visibilityMode = VisibilityStudy.Mode.OFF;
+    private static VisibilityStudy.Mode visibilityMode = VisibilityStudy.Mode.FILTER;
     private static Match active;
     private static Match pendingReview;
     private static final List<Match> PENDING_SEALS = new ArrayList<>();
@@ -191,6 +195,41 @@ public final class InputAuditServer {
         }
     }
 
+    private static java.nio.file.Path visibilityConfig() {
+        return FMLPaths.CONFIGDIR.get().resolve("cs2fairplay-visibility.json");
+    }
+
+    @SubscribeEvent
+    public static void starting(ServerStartingEvent event) {
+        visibilityMode = loadVisibilityMode();
+        event.getServer().sendSystemMessage(Component.literal(
+                "可见性过滤默认值：" + (visibilityMode == VisibilityStudy.Mode.FILTER ? "开启" : "关闭")));
+    }
+
+    private static VisibilityStudy.Mode loadVisibilityMode() {
+        try {
+            var path = visibilityConfig();
+            if (!java.nio.file.Files.isRegularFile(path)) return VisibilityStudy.Mode.FILTER;
+            var json = JsonParser.parseString(java.nio.file.Files.readString(path)).getAsJsonObject();
+            boolean filter = !json.has("filter") || json.get("filter").getAsBoolean();
+            return filter ? VisibilityStudy.Mode.FILTER : VisibilityStudy.Mode.OFF;
+        } catch (Exception error) {
+            Cs2FairPlay.LOGGER.warn("Could not read visibility config; defaulting to filter", error);
+            return VisibilityStudy.Mode.FILTER;
+        }
+    }
+
+    private static void saveVisibilityMode(VisibilityStudy.Mode mode) {
+        try {
+            var json = new JsonObject();
+            json.addProperty("filter", mode == VisibilityStudy.Mode.FILTER);
+            java.nio.file.Files.createDirectories(visibilityConfig().getParent());
+            java.nio.file.Files.writeString(visibilityConfig(), json.toString());
+        } catch (Exception error) {
+            Cs2FairPlay.LOGGER.warn("Could not save visibility config", error);
+        }
+    }
+
     static int setVisibilityStudy(CommandSourceStack source, VisibilityStudy.Mode mode) {
         var server = source.getServer();
         if (mode != VisibilityStudy.Mode.OFF && (active != null || MatchFairPlay.formal(server))) {
@@ -206,6 +245,7 @@ public final class InputAuditServer {
             active.visibility = null;
         }
         visibilityMode = mode;
+        saveVisibilityMode(mode);
         visibilityStudyStatus(source);
         return 1;
     }
