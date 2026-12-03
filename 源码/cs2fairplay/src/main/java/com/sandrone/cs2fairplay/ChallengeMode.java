@@ -189,6 +189,7 @@ final class ChallengeMode {
 
     private int start(CommandSourceStack source) {
         var server = source.getServer();
+        if (!LobbyModeGate.ready(source, "pve")) return 0;
         if (session != null || !idle(server)) return error(source, "请先结束当前对局。");
         if (server.getScoreboard().getObjective("cs2_state") == null || server.getFunctions().get(EQUIP).isEmpty()
                 || server.getCommands().getDispatcher().findNode(List.of("cs2shop", "challenge")) == null) {
@@ -202,7 +203,7 @@ final class ChallengeMode {
             return error(source, "当前地图的挑战点位需要在同一个维度。");
         }
         var ready = queue.stream().map(server.getPlayerList()::getPlayer)
-                .filter(player -> player != null && eligible(player)).toList();
+                .filter(player -> player != null && eligible(player) && LobbyModeGate.queued(player)).toList();
         if (ready.isEmpty()) return error(source, "没有在线玩家加入挑战队列。");
         playerPoints = starts;
         enemyPoints = waves;
@@ -214,6 +215,7 @@ final class ChallengeMode {
         enemyCount = 0;
         nextWave = server.getTickCount() + BREAK_TICKS;
         setScore(server, STATE, "cs2_state", PHASE);
+        LobbyModeGate.consume(source);
         setScore(server, SHOP, "cs2_pve", 1);
         for (var player : ready) enter(player);
         announce(server, "挑战开始 · 15 秒后进入第 1 波 · /cs2challenge shop");

@@ -258,7 +258,7 @@ final class BombMatchTracker {
             broadcastTitle(server, board, "最佳掷弹兵：", topGrenade.winners(), topGrenade.value() + " 杀");
         }
         if (!topMelee.winners().isEmpty()) {
-            broadcastTitle(server, board, "近战之王：", topMelee.winners(), topMelee.value() + " 杀");
+            broadcastTitle(server, board, "刀锋战士：", topMelee.winners(), topMelee.value() + " 杀");
         }
         if (!topHeadshot.winners().isEmpty()) {
             broadcastTitle(server, board, "枪王之王：", topHeadshot.winners(), "爆头 " + topHeadshot.value() + " 个");

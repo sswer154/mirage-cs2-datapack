@@ -34,6 +34,19 @@ public final class Cs2FairPlay {
         NeoForge.EVENT_BUS.register(InputAuditServer.class);
         NeoForge.EVENT_BUS.register(ServerFootsteps.class);
         TaCZAuditEvents.register();
+        NeoForge.EVENT_BUS.addListener(LobbyBook::commands);
+        if (ModList.get().isLoaded("cmagic")) {
+            NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.ChunkEvent.Load event) -> {
+                if (event.getLevel() instanceof net.minecraft.server.level.ServerLevel level
+                        && event.getChunk() instanceof net.minecraft.world.level.chunk.LevelChunk chunk) {
+                    var server = level.getServer();
+                    server.tell(new net.minecraft.server.TickTask(server.getTickCount(),
+                            () -> RoundBloodDecals.loaded(chunk, level)));
+                }
+            });
+            NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStoppingEvent event) ->
+                    RoundBloodDecals.stop(event.getServer()));
+        }
         if (FMLEnvironment.dist == Dist.CLIENT) {
             FairPlayClient.register(modBus);
             SpectatorGunRenderer.register();
@@ -48,6 +61,7 @@ public final class Cs2FairPlay {
         markers.playToServer(INSTALLED.type(), StreamCodec.unit(INSTALLED), (payload, context) -> {});
         markers.playToServer(current.type(), StreamCodec.unit(current), (payload, context) -> {});
         ProneWire.register(markers);
+        LobbyBook.register(markers);
         ModAdmission.register(markers);
 
         if (FMLEnvironment.dist == Dist.DEDICATED_SERVER || ModList.get().getModContainerById("cs2footsteps")

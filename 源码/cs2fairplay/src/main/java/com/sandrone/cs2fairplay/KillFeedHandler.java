@@ -16,6 +16,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageType;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -35,6 +36,8 @@ import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 public final class KillFeedHandler {
     private static final ResourceLocation TACZ_BULLET = ResourceLocation.fromNamespaceAndPath("tacz", "bullet");
     private static final ResourceLocation TACZ_GUN = ResourceLocation.fromNamespaceAndPath("tacz", "modern_kinetic_gun");
+    private static final ResourceLocation ZERO_TIME = ResourceLocation.fromNamespaceAndPath("claymore", "zerotime");
+    private static final ResourceLocation CEREMONIAL_SWORD = ResourceLocation.fromNamespaceAndPath("claymore", "ceremonial_sword");
     private static final ResourceLocation KILL_REWARD = ResourceLocation.fromNamespaceAndPath("cs2", "kill_reward");
     private static final ResourceKey<DamageType> FIRE_DAMAGE = ResourceKey.create(
             Registries.DAMAGE_TYPE, ResourceLocation.fromNamespaceAndPath("cs2", "fire"));
@@ -101,9 +104,9 @@ public final class KillFeedHandler {
             command(server, "scoreboard players add " + killer.getScoreboardName() + " cs2_kills 1");
             command(server, "scoreboard players add " + killer.getScoreboardName() + " cs2_round_kills 1");
             boolean grenadeKill = isGrenadeDamage(source);
-            boolean headshotKill = !grenadeKill && gunHit != null && gunHit.headshot();
-            boolean meleeKill = !grenadeKill && gunHit == null && gunId == null
-                    && source.getDirectEntity() == killer && weapon != null && !weapon.isEmpty();
+            boolean meleeKill = !grenadeKill && (ZERO_TIME.equals(gunId) || CEREMONIAL_SWORD.equals(gunId)
+                    || (gunHit == null && source.is(DamageTypes.PLAYER_ATTACK) && source.getDirectEntity() == killer));
+            boolean headshotKill = !grenadeKill && !meleeKill && gunHit != null && gunHit.headshot();
             if (grenadeKill) {
                 command(server, "scoreboard players add " + killer.getScoreboardName() + " cs2_grenade_kills 1");
             } else if (headshotKill) {

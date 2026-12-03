@@ -23,12 +23,16 @@ public class Cs2Shop {
     public static final Logger LOGGER = LogUtils.getLogger();
     public static final ModConfigSpec SPEC;
     public static final ModConfigSpec.BooleanValue DEBUG;
+    public static final ModConfigSpec.ConfigValue<String> RENAME_INPUT;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
         DEBUG = builder
                 .comment("输出逐点击 / 逐指令的调试日志（打开、切换、点击、执行指令）。默认关闭。")
                 .define("debug", false);
+        RENAME_INPUT = builder.comment("Preset rename input: chat, anvil or book.")
+                .define("lobbyRenameInput", "chat", value -> value instanceof String method
+                        && java.util.List.of("chat", "anvil", "book").contains(method));
         SPEC = builder.build();
     }
 
@@ -36,8 +40,20 @@ public class Cs2Shop {
         container.registerConfig(ModConfig.Type.COMMON, SPEC);
         NeoForge.EVENT_BUS.addListener(this::onReload);
         NeoForge.EVENT_BUS.addListener(this::onCommands);
+        NeoForge.EVENT_BUS.addListener(LobbyMenu::commands);
+        NeoForge.EVENT_BUS.addListener(LobbyMaps::commands);
+        NeoForge.EVENT_BUS.addListener(LobbyRename::chat);
+        NeoForge.EVENT_BUS.addListener(LobbyMenu::protect);
+        NeoForge.EVENT_BUS.addListener(LobbyRename::tick);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent event) -> {
+            if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player) {
+                LobbyMenu.forget(player);
+                LobbyRename.forget(player);
+            }
+        });
         NeoForge.EVENT_BUS.addListener(MatchHistory::register);
         NeoForge.EVENT_BUS.addListener(this::onRightClick);
+        NeoForge.EVENT_BUS.addListener(this::onLobbyBlockClick);
         NeoForge.EVENT_BUS.addListener(this::onContainerClose);
         NeoForge.EVENT_BUS.addListener(MatchLoot::onToss);
         NeoForge.EVENT_BUS.addListener(MatchLoot::beforePickup);
@@ -65,6 +81,15 @@ public class Cs2Shop {
 
     private void onCommands(RegisterCommandsEvent event) {
         ShopCommand.register(event.getDispatcher(), event.getBuildContext());
+    }
+
+    private void onLobbyBlockClick(PlayerInteractEvent.RightClickBlock event) {
+        if (!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)) return;
+        var data = event.getItemStack().get(net.minecraft.core.component.DataComponents.CUSTOM_DATA);
+        if (data == null || !data.copyTag().getString("cs2_shop_id").equals("cs2:lobby/menu")) return;
+        event.setCanceled(true);
+        event.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
+        LobbyMenu.open(player);
     }
 
     /** 手上拿着商店道具右键，直接打开界面。 */

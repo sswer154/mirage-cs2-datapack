@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.gradle.userdev' version '7.1.39'
 }
 
-version = '0.2.22'
+version = '0.2.25'
 group = 'com.sandrone.cs2fairplay'
 
 base {
@@ -27,7 +27,7 @@ repositories {
 }
 
 dependencies {
-    compileOnly files("../../模组/mods/服务端模组/cs2grenade-0.1.10.jar")
+    compileOnly files("../../模组/mods/服务端模组/cs2grenade-0.1.11.jar")
     implementation "net.neoforged:neoforge:21.1.250"
 }
 

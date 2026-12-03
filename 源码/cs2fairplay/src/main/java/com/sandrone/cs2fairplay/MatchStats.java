@@ -15,9 +15,21 @@ final class MatchStats {
         event.getDispatcher().register(Commands.literal("cs2stats").requires(source -> source.hasPermission(2))
                 .then(Commands.literal("begin").executes(ctx -> BombMatchTracker.begin(ctx.getSource().getServer())))
                 .then(Commands.literal("round_start").executes(ctx -> BombMatchTracker.roundStart(ctx.getSource().getServer())))
-                .then(Commands.literal("round_end").executes(ctx -> BombMatchTracker.roundEnd(ctx.getSource().getServer())))
-                .then(Commands.literal("round_rollback").executes(ctx -> BombMatchTracker.roundRollback(ctx.getSource().getServer())))
-                .then(Commands.literal("abort").executes(ctx -> BombMatchTracker.abort(ctx.getSource().getServer())))
+                .then(Commands.literal("round_end").executes(ctx -> {
+                    var server = ctx.getSource().getServer();
+                    RoundBloodDecals.clean(server);
+                    return BombMatchTracker.roundEnd(server);
+                }))
+                .then(Commands.literal("round_rollback").executes(ctx -> {
+                    var server = ctx.getSource().getServer();
+                    RoundBloodDecals.clean(server);
+                    return BombMatchTracker.roundRollback(server);
+                }))
+                .then(Commands.literal("abort").executes(ctx -> {
+                    var server = ctx.getSource().getServer();
+                    RoundBloodDecals.clean(server);
+                    return BombMatchTracker.abort(server);
+                }))
                 .then(Commands.literal("announce_top_kills").executes(ctx -> BombMatchTracker.announceAndExport(ctx.getSource().getServer()))));
     }
 

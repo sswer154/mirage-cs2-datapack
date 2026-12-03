@@ -195,6 +195,7 @@ final class Deathmatch {
 
     private int start(CommandSourceStack source, int kills, boolean team) {
         var server = source.getServer();
+        if (!LobbyModeGate.ready(source, team ? "team_dm" : "solo_dm")) return 0;
         if (running || !idle(phase(server))) return fail(source, "请先结束当前比赛。");
         if (server.getScoreboard().getObjective("cs2_state") == null
                 || server.getCommands().getDispatcher().findNode(List.of("cs2shop", "deathmatch")) == null
@@ -205,7 +206,7 @@ final class Deathmatch {
                 .filter(Objects::nonNull).toList();
         if (points.isEmpty()) return fail(source, "当前地图没有死斗出生点。");
         var ready = new ArrayList<>(server.getPlayerList().getPlayers().stream()
-                .filter(player -> queue.contains(player.getUUID()) && eligible(player)).toList());
+                .filter(player -> queue.contains(player.getUUID()) && eligible(player) && LobbyModeGate.queued(player)).toList());
         if (ready.isEmpty()) return fail(source, "没有在线玩家加入死斗队列。");
         if (team && ready.size() < 2) return fail(source, "团队死斗至少需要两名在线玩家。");
         if (team) Collections.shuffle(ready);
@@ -217,6 +218,7 @@ final class Deathmatch {
         settled = false;
         teams = team ? new TeamMatch(server.getScoreboard()) : null;
         setScore(server, STATE, "cs2_state", PHASE);
+        LobbyModeGate.consume(source);
         ready.forEach(this::enter);
         return 1;
     }
@@ -230,7 +232,8 @@ final class Deathmatch {
         original.putFloat("saturation", player.getFoodData().getSaturationLevel());
         var entry = new Participant(player.getScoreboardName());
         if (teams != null) {
-            entry.side = nextSide(player.getServer());
+            int preferred = MatchFairPlay.score(player.getServer(), player, "cs2_lobby_side");
+            entry.side = preferred == 1 ? Side.T : preferred == 2 ? Side.CT : nextSide(player.getServer());
             var temporaryTeam = teams.team(entry.side);
             original.putString("team", temporaryTeam.getName());
             player.getScoreboard().addPlayerToTeam(entry.name, temporaryTeam);
@@ -291,7 +294,8 @@ final class Deathmatch {
         var online = player.getServer().getPlayerList().getPlayers();
         var choices = new ArrayList<Spawn>();
         double best = -1;
-        for (var point : spawns) {
+        var candidates = spawns.stream().filter(point -> entry.side == null || point.side == null || point.side == entry.side).toList();
+        for (var point : candidates.isEmpty() ? spawns : candidates) {
             double nearest = online.stream().filter(other -> other != player && other.isAlive()
                             && other.level() == point.level && enemyOf(entry, participant(other)))
                     .mapToDouble(other -> other.position().distanceToSqr(point.position)).min()
@@ -639,7 +643,7 @@ final class Deathmatch {
         }
     }
 
-    record Spawn(ServerLevel level, Vec3 position, float yaw, float pitch) {
+    record Spawn(ServerLevel level, Vec3 position, float yaw, float pitch, Side side) {
         static CompoundTag capture(ServerPlayer player) {
             var tag = new CompoundTag();
             tag.putString("dimension", player.level().dimension().location().toString());
@@ -656,7 +660,11 @@ final class Deathmatch {
             var level = id == null ? null : server.getLevel(ResourceKey.create(Registries.DIMENSION, id));
             return level == null ? null : new Spawn(level,
                     new Vec3(tag.getDouble("x"), tag.getDouble("y"), tag.getDouble("z")),
-                    tag.getFloat("yaw"), tag.getFloat("pitch"));
+                    tag.getFloat("yaw"), tag.getFloat("pitch"), switch (tag.getString("role")) {
+                        case "spawn_t" -> Side.T;
+                        case "spawn_ct" -> Side.CT;
+                        default -> null;
+                    });
         }
 
         void teleport(ServerPlayer player) {

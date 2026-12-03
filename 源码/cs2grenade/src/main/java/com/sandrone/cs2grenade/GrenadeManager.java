@@ -123,6 +123,8 @@ import net.minecraft.world.scores.ScoreHolder;
 public final class GrenadeManager {
     private static final ResourceLocation MEDIA_MASK_CHANNEL =
             ResourceLocation.fromNamespaceAndPath("phantom_projection", "media_control");
+    private static final ResourceLocation FAIRPLAY_FLASH_CHANNEL =
+            ResourceLocation.fromNamespaceAndPath("cs2fairplay", "observed_flash_v2");
     static final ResourceKey<DamageType> FIRE_DAMAGE_TYPE = ResourceKey.create(Registries.DAMAGE_TYPE, ResourceLocation.fromNamespaceAndPath("cs2", "fire"));
     private static final List<Grenade> ACTIVE = new ArrayList<Grenade>();
     private static final String GRENADE_TAG = "cs2_grenade_visual";
@@ -411,7 +413,8 @@ public final class GrenadeManager {
         var mask = PENDING_MASKS.get(player.getUUID());
         if (mask == null || mask.immediate() || !player.isAlive() || player.isSpectator() || !inMatch(player)
                 || player.connection == null
-                || !net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(player.connection, MEDIA_MASK_CHANNEL)) {
+                || !(usesFairPlayFlash(player)
+                || net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(player.connection, MEDIA_MASK_CHANNEL))) {
             return null;
         }
         return mask.view();
@@ -442,9 +445,15 @@ public final class GrenadeManager {
     }
 
     private static void setFlashMask(ServerPlayer player, String color, int alpha, int transition) {
+        if (usesFairPlayFlash(player)) return;
         var source = player.createCommandSourceStack().withPermission(4).withSuppressedOutput();
         player.getServer().getCommands().performPrefixedCommand(source,
                 "media mask " + color + " " + alpha + " " + transition + " @s");
+    }
+
+    private static boolean usesFairPlayFlash(ServerPlayer player) {
+        return player.connection != null && net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(
+                player.connection, FAIRPLAY_FLASH_CHANNEL);
     }
 
     static void tick(boolean paused) {

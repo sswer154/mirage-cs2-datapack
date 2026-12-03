@@ -29,6 +29,7 @@ final class SpectatorFlashClient {
     static int currentColor(Minecraft game, long now) {
         if (snapshot == null) return 0;
         var target = FairPlayClient.watchedPlayer(game);
+        if (target == null && game.player != null && !game.player.isSpectator()) target = game.player;
         if (target == null || target.getId() != snapshot.target()) return 0;
         int alpha = snapshot.alpha();
         if (snapshot.fadeElapsedMillis() >= 0) {

@@ -68,7 +68,7 @@ final class SpectatorFlash {
 
     record Snapshot(int target, int color, int alpha, int fadeMillis, int fadeElapsedMillis)
             implements CustomPacketPayload {
-        static final Type<Snapshot> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "observed_flash"));
+        static final Type<Snapshot> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "observed_flash_v2"));
         static final StreamCodec<ByteBuf, Snapshot> CODEC = StreamCodec.composite(
                 ByteBufCodecs.VAR_INT, Snapshot::target, ByteBufCodecs.INT, Snapshot::color,
                 ByteBufCodecs.VAR_INT, Snapshot::alpha, ByteBufCodecs.VAR_INT, Snapshot::fadeMillis,

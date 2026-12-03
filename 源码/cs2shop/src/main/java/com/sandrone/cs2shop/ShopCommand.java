@@ -108,6 +108,7 @@ public final class ShopCommand {
 
     /** 给玩家打开某个菜单。 */
     public static int open(ServerPlayer player, ResourceLocation id) {
+        if (LobbyMenu.isPage(id)) return LobbyMenu.open(player);
         Cs2Shop.debug("请求打开 {} -> {}", player.getScoreboardName(), id);
         ShopDefinition def = definition(player, id);
         if (def == null) {

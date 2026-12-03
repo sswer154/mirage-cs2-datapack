@@ -110,7 +110,7 @@ public final class FairPlayClient {
                 FairPlayClient::renderCrosshair);
         event.registerAbove(VanillaGuiLayers.CHAT,
                 ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "spectator"), FairPlayClient::render);
-        event.registerAboveAll(ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "observed_flash"),
+        event.registerBelowAll(ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "observed_flash"),
                 SpectatorFlashClient::render);
     }
 
@@ -297,7 +297,11 @@ public final class FairPlayClient {
         var mc = Minecraft.getInstance();
         var target = watchedPlayer(mc);
         if (target instanceof AbstractClientPlayer clientTarget && target.getId() == action.target()) {
-            SpectatorGunRenderer.onObservedAction(clientTarget, action.kind());
+            switch (action.kind()) {
+                case SpectatorFov.ACTION_SWING_MAIN -> clientTarget.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
+                case SpectatorFov.ACTION_SWING_OFF -> clientTarget.swing(net.minecraft.world.InteractionHand.OFF_HAND);
+                default -> SpectatorGunRenderer.onObservedAction(clientTarget, action.kind());
+            }
         }
     }
 
@@ -450,15 +454,32 @@ public final class FairPlayClient {
     }
 
     private static boolean sendWatchInput(Minecraft mc, InputConstants.Key key, boolean clickedGround) {
-        if (watchingCast && (clickedGround || WATCH_EXIT.isActiveAndMatches(key))) {
-            if (!NetworkRegistry.hasChannel(mc.getConnection(), Cs2FairPlay.ExitFollow.TYPE.id())) return false;
-            PacketDistributor.sendToServer(new Cs2FairPlay.ExitFollow());
-            return true;
-        }
+        if (watchingCast && (clickedGround || matchesWatchExit(key))) return sendWatchExit(mc);
         boolean previous = WATCH_PREVIOUS.isActiveAndMatches(key);
         if (!previous && !WATCH_NEXT.isActiveAndMatches(key)) return false;
         if (!NetworkRegistry.hasChannel(mc.getConnection(), Cs2FairPlay.CycleTarget.TYPE.id())) return false;
         PacketDistributor.sendToServer(new Cs2FairPlay.CycleTarget(previous));
+        return true;
+    }
+
+    public static boolean handleCastExitKey(long window, int key, int scanCode, int action) {
+        var mc = Minecraft.getInstance();
+        if (window != mc.getWindow().getWindow() || action != GLFW.GLFW_PRESS || !watchingCast
+                || mc.screen != null || mc.getOverlay() != null
+                || !matchesWatchExit(InputConstants.getKey(key, scanCode))) return false;
+        return sendWatchExit(mc);
+    }
+
+    private static boolean matchesWatchExit(InputConstants.Key key) {
+        var modifier = WATCH_EXIT.getKeyModifier();
+        return WATCH_EXIT.getKey().equals(key)
+                && (modifier == net.neoforged.neoforge.client.settings.KeyModifier.NONE || modifier.isActive(WATCH_CONTEXT));
+    }
+
+    private static boolean sendWatchExit(Minecraft mc) {
+        var connection = mc.getConnection();
+        if (connection == null || !NetworkRegistry.hasChannel(connection, Cs2FairPlay.ExitFollow.TYPE.id())) return false;
+        PacketDistributor.sendToServer(new Cs2FairPlay.ExitFollow());
         return true;
     }
 

@@ -19,6 +19,8 @@ final class SpectatorFov {
     static final byte ACTION_RELOAD = 2;
     static final byte ACTION_DRAW = 3;
     static final byte ACTION_MELEE = 4;
+    static final byte ACTION_SWING_MAIN = 5;
+    static final byte ACTION_SWING_OFF = 6;
 
     private static final float IMMEDIATE_CHANGE = 8f;
     private static final float FOV_EPSILON = 0.05f;

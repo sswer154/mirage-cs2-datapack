@@ -48,6 +48,9 @@ final class RoundRewards {
 
     private static int distribute(MinecraftServer server, int side, int amount, boolean planterOnly) {
         Scoreboard board = server.getScoreboard();
+        var configured = board.getObjective("cs2_cfg");
+        var rate = configured == null ? null : board.getPlayerScoreInfo(ScoreHolder.forNameOnly("reward_rate"), configured);
+        if (rate != null) amount = (int) Math.min(Integer.MAX_VALUE, (long) amount * rate.value() / 100);
         Objective participants = board.getObjective("cs2_inmatch");
         Objective money = board.getObjective("cs2_money");
         Objective pending = board.getObjective("cs2_pending_pay");

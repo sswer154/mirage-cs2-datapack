@@ -1,0 +1,266 @@
+package com.sandrone.cs2shop;
+
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.scores.ScoreHolder;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.UUID;
+
+final class LobbyRules {
+    private static final String STANDARD = "standard";
+    private static final int[] MONEY = {0, 500, 800, 1000, 2000, 3000, 5000, 9000, 16000};
+    private static final int[] MULTIPLIER = {50, 100, 150, 200, 300, 500};
+
+    private record Rule(String field, String group, String label, int defaultValue, int[] values, Kind kind) {}
+
+    private enum Kind { NUMBER, SECONDS, MONEY, MULTIPLIER, TOGGLE }
+
+    private static final List<Rule> RULES = List.of(
+            new Rule("reg_rounds", "structure", "总回合数", 24, new int[]{12, 18, 24, 32, 36}, Kind.NUMBER),
+            new Rule("overtime", "structure", "加时", 1, new int[]{0, 1}, Kind.TOGGLE),
+            new Rule("ot_group", "structure", "每组加时回合", 6, new int[]{1, 4, 6, 8, 10}, Kind.NUMBER),
+            new Rule("ot_money", "structure", "每组加时初始经济", 9000, new int[]{-1, 0, 500, 800, 1000, 2000, 3000, 5000, 9000, 16000}, Kind.MONEY),
+            new Rule("warmup", "timing", "热身", 10, new int[]{0, 3, 5, 10, 30, 60}, Kind.SECONDS),
+            new Rule("freeze", "timing", "准备与购买", 25, new int[]{5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60}, Kind.SECONDS),
+            new Rule("round", "timing", "回合时长", 115, new int[]{55, 85, 115, 145, 175, 205, 235}, Kind.SECONDS),
+            new Rule("bomb", "timing", "炸弹引信", 40, new int[]{20, 40, 60, 80, 100, 120}, Kind.SECONDS),
+            new Rule("round_end", "timing", "回合结算", 8, new int[]{3, 5, 8, 10}, Kind.SECONDS),
+            new Rule("start_money", "economy", "初始经济", 800, MONEY, Kind.MONEY),
+            new Rule("reward_rate", "economy", "奖励倍率", 100, MULTIPLIER, Kind.MULTIPLIER),
+            new Rule("loss_gain_rate", "economy", "连败补偿倍率", 100, MULTIPLIER, Kind.MULTIPLIER),
+            new Rule("loss_cut_rate", "economy", "连败补偿削减倍率", 100, MULTIPLIER, Kind.MULTIPLIER),
+            new Rule("tk_penalty", "economy", "队伤惩罚", 300, new int[]{0, 100, 300, 500, 800, 1000, 2000, 3000}, Kind.MONEY),
+            new Rule("friendly", "combat", "友伤", 1, new int[]{0, 1}, Kind.TOGGLE),
+            new Rule("end_friendly", "combat", "结算阶段友伤", 0, new int[]{0, 1}, Kind.TOGGLE),
+            new Rule("end_enemy", "combat", "结算阶段敌伤", 1, new int[]{0, 1}, Kind.TOGGLE),
+            new Rule("grenade_limit", "combat", "投掷物限购", 1, new int[]{0, 1}, Kind.TOGGLE)
+    );
+
+    private LobbyRules() {}
+
+    private static CompoundTag presets(MinecraftServer server) {
+        return LobbyMenu.configuration(server).getCompound("presets");
+    }
+
+    private static String selected(MinecraftServer server) {
+        String selected = LobbyMenu.configuration(server).getString("preset");
+        return presets(server).contains(selected) ? selected : STANDARD;
+    }
+
+    static String name(MinecraftServer server) {
+        return selected(server).equals(STANDARD) ? "标准比赛" : presets(server).getCompound(selected(server)).getString("name");
+    }
+
+    static boolean standard(MinecraftServer server) {
+        return selected(server).equals(STANDARD);
+    }
+
+    private static int value(MinecraftServer server, Rule rule) {
+        var preset = presets(server).getCompound(selected(server));
+        int value = preset.contains(rule.field) ? preset.getInt(rule.field) : rule.defaultValue;
+        return Arrays.stream(rule.values).anyMatch(option -> option == value) ? value : rule.defaultValue;
+    }
+
+    static void apply(MinecraftServer server, boolean bomb) {
+        if (!bomb) return;
+        for (Rule rule : RULES) score(server, rule.field, value(server, rule));
+        var reg = RULES.getFirst();
+        var overtime = RULES.get(2);
+        score(server, "reg_half", value(server, reg) / 2);
+        score(server, "ot_half_rounds", value(server, overtime) / 2);
+        score(server, "defuse", 10);
+        score(server, "kit_time", 5);
+    }
+
+    private static void score(MinecraftServer server, String key, int value) {
+        var objective = server.getScoreboard().getObjective("cs2_cfg");
+        if (objective != null) server.getScoreboard().getOrCreatePlayerScore(ScoreHolder.forNameOnly(key), objective).set(value);
+    }
+
+    static String render(ServerPlayer player, String page, List<ShopDefinition.ShopEntry> entries) {
+        var server = player.server;
+        boolean bomb = LobbyMenu.mode(server) == LobbyMenu.Mode.BOMB;
+        boolean standard = standard(server);
+        entries.add(LobbyMenu.icon(4, Items.WRITABLE_BOOK, "当前预设 · " + (bomb ? name(server) : "标准"), "",
+                bomb && standard ? "只读" : "设置仅在大厅生效"));
+        if (page.equals("rules")) {
+            if (bomb) entries.add(LobbyMenu.icon(13, Items.BOOKSHELF, "预设", "page presets"));
+            entries.add(LobbyMenu.icon(20, Items.CLOCK, "比赛结构", "page structure"));
+            entries.add(LobbyMenu.icon(22, Items.REPEATER, "回合流程", "page timing"));
+            entries.add(LobbyMenu.icon(24, Items.GOLD_INGOT, "经济", "page economy"));
+            entries.add(LobbyMenu.icon(31, Items.IRON_SWORD, "战斗", "page combat"));
+            return "比赛规则";
+        }
+        if (page.equals("presets")) {
+            var map = presets(server);
+            var keys = new ArrayList<>(map.getAllKeys());
+            keys.sort(java.util.Comparator.comparing(key -> map.getCompound(key).getString("name")));
+            int selectedPage = Math.max(0, Math.min((keys.size() - 1) / 28, presetPage.getOrDefault(player.getUUID(), 0)));
+            entries.add(LobbyMenu.icon(9, standard ? Items.LIME_STAINED_GLASS_PANE : Items.BOOK, "标准比赛", "rule select standard", "不可修改或删除"));
+            for (int i = 0; i < 28 && selectedPage * 28 + i < keys.size(); i++) {
+                String key = keys.get(selectedPage * 28 + i);
+                entries.add(LobbyMenu.icon(10 + i / 7 * 9 + i % 7, key.equals(selected(server)) ? Items.LIME_STAINED_GLASS_PANE : Items.BOOK,
+                        map.getCompound(key).getString("name"), "rule select " + key, "自定义"));
+            }
+            if (selectedPage > 0) entries.add(LobbyMenu.icon(45, Items.ARROW, "上一页", "rule page " + (selectedPage - 1)));
+            if ((selectedPage + 1) * 28 < keys.size()) entries.add(LobbyMenu.icon(53, Items.ARROW, "下一页", "rule page " + (selectedPage + 1)));
+            if (player.hasPermissions(2)) {
+                entries.add(LobbyMenu.icon(46, Items.WRITABLE_BOOK, "另存为自定义预设", "rule copy"));
+                if (!standard) {
+                    entries.add(LobbyMenu.icon(48, Items.NAME_TAG, "改名", "rule rename"));
+                    entries.add(LobbyMenu.icon(51, Items.BARRIER, "删除当前预设", "rule confirm_delete"));
+                }
+            }
+            return "规则预设";
+        }
+        if (!bomb) {
+            entries.add(LobbyMenu.icon(22, Items.PAPER, "此模式暂无可调规则", ""));
+            return "比赛规则";
+        }
+        int i = 0;
+        for (Rule rule : RULES) {
+            if (!rule.group.equals(page)) continue;
+            if ((rule.field.equals("ot_group") || rule.field.equals("ot_money")) && value(server, RULES.get(1)) == 0) continue;
+            int value = value(server, rule);
+            var icon = rule.kind == Kind.TOGGLE ? value == 1 ? Items.LIME_WOOL : Items.RED_WOOL : Items.PAPER;
+            entries.add(LobbyMenu.icon(19 + i++, icon, rule.label + " · " + display(rule, value),
+                    "rule toggle " + rule.field, standard ? "标准比赛规则只读" : "点击切换至下一项"));
+        }
+        if (page.equals("structure")) {
+            int half = value(server, RULES.getFirst()) / 2;
+            entries.add(LobbyMenu.icon(31, Items.COMPASS, "第 " + half + " 回合换边 · 先到 " + (half + 1), "", "从总回合数推导"));
+        } else if (page.equals("timing")) {
+            entries.add(LobbyMenu.icon(31, Items.SHEARS, "拆弹 · 10 秒 / 拆弹器 5 秒", "", "固定规则"));
+        }
+        return "比赛规则";
+    }
+
+    private static final java.util.Map<UUID, Integer> presetPage = new java.util.HashMap<>();
+
+    private static String display(Rule rule, int value) {
+        return switch (rule.kind) {
+            case TOGGLE -> value == 0 ? "关闭" : "开启";
+            case SECONDS -> value == 0 ? "不热身" : value + " 秒";
+            case MONEY -> value < 0 ? "不重置" : "$" + value;
+            case MULTIPLIER -> (value / 100.0) + " 倍";
+            case NUMBER -> Integer.toString(value);
+        };
+    }
+
+    private static boolean editable(ServerPlayer player) {
+        return player.hasPermissions(2) && LobbyMenu.idle(player.server) && LobbyMenu.mode(player.server) == LobbyMenu.Mode.BOMB;
+    }
+
+    static int click(ServerPlayer player, String action, String arg) {
+        var server = player.server;
+        if (action.equals("page")) {
+            try { presetPage.put(player.getUUID(), Math.max(0, Integer.parseInt(arg))); }
+            catch (NumberFormatException ignored) { return 0; }
+            return LobbyMenu.show(player, "presets");
+        }
+        if (!editable(player)) return fail(player, "仅限管理员在大厅设置爆破规则");
+        var config = LobbyMenu.configuration(server).copy();
+        var presets = config.getCompound("presets");
+        String selected = selected(server);
+        switch (action) {
+            case "select" -> {
+                if (!arg.equals(STANDARD) && !presets.contains(arg)) return 0;
+                config.putString("preset", arg);
+            }
+            case "copy" -> {
+                String key = UUID.randomUUID().toString();
+                var copy = presets.getCompound(selected).copy();
+                copy.putString("name", "自定义 " + key.substring(0, 4));
+                presets.put(key, copy);
+                config.putString("preset", key);
+            }
+            case "rename" -> {
+                if (standard(server)) return fail(player, "标准比赛规则不可修改，请另存为自定义预设");
+                return LobbyRename.open(player, selected, name(server));
+            }
+            case "confirm_delete" -> {
+                if (standard(server)) return fail(player, "标准比赛规则不可删除");
+                var entries = List.of(LobbyMenu.icon(21, Items.RED_WOOL, "确认删除 " + name(server), "rule delete " + selected),
+                        LobbyMenu.icon(23, Items.ARROW, "返回", "page presets"));
+                return ShopCommand.open(player, new ShopDefinition(LobbyMaps.id("lobby/menu"), "删除预设", 6, -1, entries));
+            }
+            case "delete" -> {
+                if (standard(server) || !selected.equals(arg)) return 0;
+                presets.remove(arg);
+                config.putString("preset", STANDARD);
+            }
+            case "toggle" -> {
+                if (standard(server)) return fail(player, "标准比赛规则不可修改，请另存为自定义预设");
+                var rule = RULES.stream().filter(item -> item.field.equals(arg)).findFirst().orElse(null);
+                if (rule == null || (arg.startsWith("ot_") && value(server, RULES.get(1)) == 0)) return 0;
+                int current = value(server, rule);
+                int index = 0;
+                while (index < rule.values.length && rule.values[index] != current) index++;
+                presets.getCompound(selected).putInt(arg, rule.values[(index + 1) % rule.values.length]);
+                config.put("presets", presets);
+                saveRules(server, config);
+                return LobbyMenu.show(player, rule.group);
+            }
+            default -> { return 0; }
+        }
+        config.put("presets", presets);
+        saveRules(server, config);
+        return LobbyMenu.show(player, "presets");
+    }
+
+    private static void saveRules(MinecraftServer server, CompoundTag config) {
+        LobbyMenu.save(server, config);
+        LobbyMenu.resetReady(server);
+    }
+
+    static int rename(ServerPlayer player, String id, String raw) {
+        if (!editable(player) || id.equals(STANDARD)) return fail(player, "当前无法改名");
+        String name = raw.trim();
+        if (name.isEmpty() || name.length() > 32 || name.chars().anyMatch(Character::isISOControl)) {
+            return fail(player, "预设名称需为 1–32 个字符");
+        }
+        var config = LobbyMenu.configuration(player.server).copy();
+        var presets = config.getCompound("presets");
+        if (!presets.contains(id)) return fail(player, "预设已被删除");
+        for (String key : presets.getAllKeys()) {
+            if (!key.equals(id) && name.equals(presets.getCompound(key).getString("name"))) return fail(player, "预设名称已存在");
+        }
+        if (name.equals("标准比赛")) return fail(player, "预设名称已存在");
+        presets.getCompound(id).putString("name", name);
+        config.put("presets", presets);
+        LobbyMenu.save(player.server, config);
+        player.sendSystemMessage(Component.literal("预设已改名为 " + name));
+        return 1;
+    }
+
+    static LiteralArgumentBuilder<CommandSourceStack> command() {
+        return Commands.literal("preset").requires(source -> source.hasPermission(2))
+                .then(Commands.literal("rename_input").then(Commands.argument("method", StringArgumentType.word())
+                        .suggests((ctx, builder) -> net.minecraft.commands.SharedSuggestionProvider.suggest(List.of("chat", "anvil", "book"), builder))
+                        .executes(ctx -> LobbyRename.configure(ctx.getSource(), StringArgumentType.getString(ctx, "method")))))
+                .then(Commands.literal("book_response")
+                        .then(Commands.argument("token", net.minecraft.commands.arguments.UuidArgument.uuid())
+                                .then(Commands.argument("name", StringArgumentType.string()).executes(ctx ->
+                                        LobbyRename.book(ctx.getSource().getPlayerOrException(),
+                                                net.minecraft.commands.arguments.UuidArgument.getUuid(ctx, "token"),
+                                                StringArgumentType.getString(ctx, "name"))))))
+                .then(Commands.literal("rename").then(Commands.argument("name", StringArgumentType.greedyString()).executes(ctx -> {
+                    var player = ctx.getSource().getPlayerOrException();
+                    return rename(player, selected(player.server), StringArgumentType.getString(ctx, "name"));
+                })));
+    }
+
+    private static int fail(ServerPlayer player, String message) {
+        return LobbyMaps.reply(player.createCommandSourceStack(), message, 0);
+    }
+}

@@ -11,6 +11,21 @@ scoreboard players set defuse cs2_cfg 10
 scoreboard players set kit_time cs2_cfg 5
 scoreboard players set kit cs2_cfg 1
 scoreboard players set overtime cs2_cfg 1
+scoreboard players set reg_rounds cs2_cfg 24
+scoreboard players set reg_half cs2_cfg 12
+scoreboard players set ot_group cs2_cfg 6
+scoreboard players set ot_half_rounds cs2_cfg 3
+scoreboard players set ot_money cs2_cfg 9000
+scoreboard players set start_money cs2_cfg 800
+scoreboard players set reward_rate cs2_cfg 100
+scoreboard players set loss_gain_rate cs2_cfg 100
+scoreboard players set loss_cut_rate cs2_cfg 100
+scoreboard players set tk_penalty cs2_cfg 300
+scoreboard players set friendly cs2_cfg 1
+scoreboard players set end_friendly cs2_cfg 0
+scoreboard players set end_enemy cs2_cfg 1
+scoreboard players set grenade_limit cs2_cfg 1
+scoreboard players set infinite_dm cs2_cfg 0
 scoreboard players set #music_preset cs2_cfg 8
 
 scoreboard players set #cfg_ready cs2_const 1
