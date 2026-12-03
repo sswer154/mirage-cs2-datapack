@@ -275,7 +275,7 @@ final class LobbyMenu {
             default -> {
                 entries.add(head(10, viewer, "我的战绩", "history", sideName(viewer), rosterStatus(viewer)));
                 entries.add(icon(12, mode.icon, mode.name, "page modes", submodeName(submode(server)),
-                        "已加入 · " + participants(server).size() + " 人"));
+                        "已加入 · " + (participants(server).size() + LobbyBots.list(server).size()) + " 人"));
                 entries.add(icon(14, Items.MAP, currentMap == null ? "选择地图" : currentMap.name(), "page maps",
                         mode.name + " · " + submodeName(submode(server)), idle(server) ? "等待开赛" : "比赛进行中"));
                 entries.add(icon(16, Items.PLAYER_HEAD, "队伍", "page team", sideName(viewer)));
@@ -293,7 +293,7 @@ final class LobbyMenu {
             }
         }
         if (!name.equals("home") && !name.startsWith("edit_")) entries.add(icon(49, Items.ARROW, "返回", "page "
-                + (List.of("presets", "structure", "timing", "economy", "combat").contains(name) ? "rules"
+                + (List.of("presets", "structure", "timing", "economy", "combat", "equipment").contains(name) ? "rules"
                         : name.equals("submodes") ? "modes" : "home")));
         // 统一标题为「大厅」，翻页时复用同一容器，避免重开界面把鼠标拉回中心。
         var def = new ShopDefinition(PAGE, "大厅", ROWS, -1, entries);
@@ -493,7 +493,8 @@ final class LobbyMenu {
                 yield open(player);
             }
             case "team" -> chooseTeam(player, rawPage(arg));
-            case "start" -> player.hasPermissions(2) ? start(source) : LobbyMaps.reply(source, "只有管理员能开赛", 0);
+            case "start" -> player.hasPermissions(2) || "cs2_cast".equals(teamName(player))
+                    ? start(source) : LobbyMaps.reply(source, "只有管理员或解说能开赛", 0);
             case "mode", "submode", "map" -> select(player, args[0], arg);
             case "bot" -> bot(player, arg, more);
             case "mapedit" -> LobbyMapEditor.click(player, arg, more);
@@ -713,9 +714,13 @@ final class LobbyMenu {
         if (!audience.contains(source.getEntity())) source.sendFailure(message);
     }
 
+    private static int botCount(MinecraftServer server, int side) {
+        return (int) LobbyBots.list(server).stream().filter(bot -> bot.side() == side).count();
+    }
+
     private static int checkSides(CommandSourceStack source, List<ServerPlayer> players) {
-        long t = players.stream().filter(player -> side(player) == 1).count();
-        long ct = players.size() - t;
+        long t = players.stream().filter(player -> side(player) == 1).count() + botCount(source.getServer(), 1);
+        long ct = players.stream().filter(player -> side(player) == 2).count() + botCount(source.getServer(), 2);
         int bots = LobbyRules.botCount(source.getServer());
         if ((t == 0 || ct == 0) && bots == 0) return LobbyMaps.reply(source, "双方至少各需一名参战者", 0);
         if (Math.abs(t - ct) > bots + 1) return LobbyMaps.reply(source, "双方人数不平衡 · T " + t + " / CT " + ct, 0);
