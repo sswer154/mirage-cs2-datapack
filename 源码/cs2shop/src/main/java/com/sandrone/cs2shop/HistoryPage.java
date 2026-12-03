@@ -150,9 +150,9 @@ final class HistoryPage {
         entries.add(card(22, Items.NETHER_STAR, "称号（一）",
                 "最佳掷弹兵 " + stats.topGrenade(), "刀锋战士 " + stats.topMelee(),
                 "枪王之王 " + stats.topHeadshot(), "首杀王 " + stats.topFirstKill(),
-                "多杀之王 " + stats.topMultiKill()));
+                "陆战英豪 " + stats.topMultiKill()));
         entries.add(card(24, Items.NETHER_STAR, "称号（二）",
-                "残局大师 " + stats.topClutch(), "伤害王 " + stats.topAdr(),
+                "残局大师 " + stats.topClutch(), "橘雪莉奖 " + stats.topAdr(),
                 "全能战士 " + stats.allRounder(), "神射手 " + stats.topSniper()));
         entries.add(nav(35, Items.DIAMOND_SWORD, "武器使用分布", "点击查看全部武器数据", "cs2history allweapons"));
         return new ShopDefinition(DETAIL_ID, "个人战绩 · 细节", 4, -1, entries);
@@ -164,9 +164,9 @@ final class HistoryPage {
         if (t.topMelee() > 0) got.add("刀锋战士");
         if (t.topHeadshot() > 0) got.add("枪王之王");
         if (t.topFirstKill() > 0) got.add("首杀王");
-        if (t.topMultiKill() > 0) got.add("多杀之王");
+        if (t.topMultiKill() > 0) got.add("陆战英豪");
         if (t.topClutch() > 0) got.add("残局大师");
-        if (t.topAdr() > 0) got.add("伤害王");
+        if (t.topAdr() > 0) got.add("橘雪莉奖");
         if (t.topTk() > 0) got.add("队友杀手");
         if (t.allRounder() > 0) got.add("全能战士");
         if (t.topSniper() > 0) got.add("神射手");
