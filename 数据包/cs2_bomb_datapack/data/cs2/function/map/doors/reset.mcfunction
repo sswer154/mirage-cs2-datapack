@@ -3,3 +3,4 @@
 execute if data storage cs2:map {active:"nuke"} run function cs2:map/doors/nuke
 execute if data storage cs2:map {active:"overpass"} run function cs2:map/doors/overpass
 execute if data storage cs2:map {active:"inferno"} run function cs2:map/doors/inferno
+execute if data storage cs2:map {active:"cache"} run function cs2:map/doors/cache
