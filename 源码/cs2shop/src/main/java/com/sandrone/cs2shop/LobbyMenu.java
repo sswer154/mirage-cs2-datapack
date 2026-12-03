@@ -261,13 +261,13 @@ final class LobbyMenu {
                 var bots = LobbyBots.list(server);
                 int tBots = (int) bots.stream().filter(bot -> bot.side() == 1).count();
                 int ctBots = bots.size() - tBots;
-                int pages = Math.max(1, Math.max((t.size() + tBots + 3) / 4, (ct.size() + ctBots + 3) / 4));
+                int pages = Math.max(1, Math.max((t.size() + tBots + 15) / 16, (ct.size() + ctBots + 15) / 16));
                 int page = Math.min(pages - 1, Math.max(0, rawPage(argument)));
                 teamColumn(entries, t, bots, mode, 1, page);
                 teamColumn(entries, ct, bots, mode, 2, page);
                 entries.add(icon(47, Items.CARVED_PUMPKIN, "添加 T Bot", "bot add 1", "加入 T 阵营 · 点击添加"));
                 entries.add(icon(51, Items.CARVED_PUMPKIN, "添加 CT Bot", "bot add 2", "加入 CT 阵营 · 点击添加"));
-                arrows(entries, "team", page, pages * 4, 4);
+                arrows(entries, "team", page, pages * 16, 16);
             }
             case "rules", "presets", "structure", "timing", "economy", "equipment", "combat" -> {
                 title = LobbyRules.render(viewer, name, entries);
@@ -307,8 +307,11 @@ final class LobbyMenu {
     /** 每个阵营一列：T 在第 3 列、CT 在第 7 列，从第二行往下排，人不满时 Bot 补在后面。 */
     private static void teamColumn(List<ShopDefinition.ShopEntry> entries, List<ServerPlayer> players,
                                    List<LobbyBots.Entry> bots, Mode mode, int side, int page) {
-        int column = side == 1 ? 2 : 6;
-        int[] slots = {9 + column, 18 + column, 27 + column, 36 + column};
+        int[] slots = new int[16];
+        int base = side == 1 ? 0 : 5;
+        for (int row = 0; row < 4; row++) {
+            for (int col = 0; col < 4; col++) slots[row * 4 + col] = 9 + row * 9 + base + col;
+        }
         int start = page * slots.length;
         String label = (mode == Mode.SOLO_DM ? "外观 · " : "阵营 · ") + (side == 1 ? "T" : "CT");
         for (int i = 0; i < slots.length; i++) {
