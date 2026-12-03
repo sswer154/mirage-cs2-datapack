@@ -180,6 +180,7 @@ final class BombMatchTracker {
         RoundRow killerRow = tracker.currentRound.computeIfAbsent(killer.getUUID(), id -> new RoundRow(killerTeam));
         RoundRow victimRow = tracker.currentRound.computeIfAbsent(victim.getUUID(), id -> new RoundRow(victimTeam));
         killerRow.kills++;
+        killerRow.longestKill = Math.max(killerRow.longestKill, killer.distanceTo(victim));
         killerRow.weapons.kill(source, gunHit);
         if (grenade) killerRow.grenadeKills++;
         if (melee) killerRow.meleeKills++;
@@ -249,6 +250,7 @@ final class BombMatchTracker {
         TitleResult topClutch = pickMaxLong(participants, MatchRow::clutchWinsTotal, 1);
         AdrTitleResult topAdr = pickMaxAdr(participants);
         TitleResult topTk = pickMaxLong(participants, r -> r.teamKills, 1);
+        TitleResult topSniper = pickMaxLong(participants, r -> Math.round(r.longestKill), 51);
         AllRounderResult allRounder = pickAllRounder(participants);
 
         // Broadcast announcements.
@@ -282,6 +284,9 @@ final class BombMatchTracker {
         if (!topTk.winners().isEmpty()) {
             broadcastTitle(server, board, "队友杀手：", topTk.winners(), topTk.value() + " 次");
         }
+        if (!topSniper.winners().isEmpty()) {
+            broadcastTitle(server, board, "神射手：", topSniper.winners(), topSniper.value() + " 米击杀");
+        }
         if (!allRounder.winners().isEmpty()) {
             broadcastTitle(server, board, "全能战士：", allRounder.winners(), "综合名次和 " + allRounder.rankSum());
         }
@@ -300,6 +305,7 @@ final class BombMatchTracker {
             tag.putBoolean("TopClutch", topClutch.ids().contains(row.uuid));
             tag.putBoolean("TopAdr", topAdr.ids().contains(row.uuid));
             tag.putBoolean("TopTk", topTk.ids().contains(row.uuid));
+            tag.putBoolean("TopSniper", topSniper.ids().contains(row.uuid));
             tag.putBoolean("AllRounder", allRounder.ids().contains(row.uuid));
             list.add(tag);
         }
@@ -379,6 +385,7 @@ final class BombMatchTracker {
             row.firstKills += rd.firstKills;
             row.firstDeaths += rd.firstDeaths;
             row.totalDamage += rd.damage;
+            row.longestKill = Math.max(row.longestKill, rd.longestKill);
             row.weapons.add(rd.weapons);
             for (var episode : rd.occludedTracking.evidence()) {
                 if (row.occludedTracking.size() == OccludedTracking.MAX_EVIDENCE) break;
@@ -595,6 +602,7 @@ final class BombMatchTracker {
         int firstKills;
         int firstDeaths;
         double damage;
+        double longestKill;
         final WeaponStats weapons = new WeaponStats();
         int teamKills;
         final Map<String, Long> tkVictims = new HashMap<>();
@@ -624,6 +632,7 @@ final class BombMatchTracker {
         final long[] clutchAttempts = new long[4];
         final long[] clutchWins = new long[4];
         double totalDamage;
+        double longestKill;
         final WeaponStats weapons = new WeaponStats();
         long teamKills;
         final Map<String, Long> tkVictims = new HashMap<>();
@@ -669,6 +678,7 @@ final class BombMatchTracker {
             tag.putLong("Clutch1v4PlusAttempts", clutchAttempts[3]);
             tag.putLong("Clutch1v4PlusWins", clutchWins[3]);
             tag.putDouble("TotalDamage", totalDamage);
+            tag.putDouble("LongestKill", longestKill);
             tag.put("WeaponStats", weapons.save());
             tag.putLong("TeamKills", teamKills);
             CompoundTag victims = new CompoundTag();

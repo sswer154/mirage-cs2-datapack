@@ -152,7 +152,7 @@ final class HistoryPage {
                 "多杀之王 " + stats.topMultiKill()));
         entries.add(card(24, Items.NETHER_STAR, "称号（二）",
                 "残局大师 " + stats.topClutch(), "伤害王 " + stats.topAdr(),
-                "全能战士 " + stats.allRounder()));
+                "全能战士 " + stats.allRounder(), "神射手 " + stats.topSniper()));
         entries.add(nav(35, Items.DIAMOND_SWORD, "武器使用分布", "点击查看全部武器数据", "cs2history allweapons"));
         return new ShopDefinition(DETAIL_ID, "个人战绩 · 细节", 4, -1, entries);
     }
@@ -168,6 +168,7 @@ final class HistoryPage {
         if (t.topAdr() > 0) got.add("伤害王");
         if (t.topTk() > 0) got.add("队友杀手");
         if (t.allRounder() > 0) got.add("全能战士");
+        if (t.topSniper() > 0) got.add("神射手");
         return got.isEmpty() ? "无" : String.join("、", got);
     }
 
