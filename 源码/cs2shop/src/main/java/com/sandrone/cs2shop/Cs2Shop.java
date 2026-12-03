@@ -27,6 +27,7 @@ public class Cs2Shop {
     public static final ModConfigSpec SPEC;
     public static final ModConfigSpec.BooleanValue DEBUG;
     public static final ModConfigSpec.ConfigValue<String> RENAME_INPUT;
+    static final ModConfigSpec.ConfigValue<java.util.List<? extends String>> MAP_DELETE_ADMIN_UUIDS;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -36,6 +37,9 @@ public class Cs2Shop {
         RENAME_INPUT = builder.comment("Preset rename input: chat, anvil or book.")
                 .define("lobbyRenameInput", "chat", value -> value instanceof String method
                         && java.util.List.of("chat", "anvil", "book").contains(method));
+        MAP_DELETE_ADMIN_UUIDS = builder.comment("Administrator UUIDs allowed to delete maps and use point-delete buttons.")
+                .defineListAllowEmpty("mapDeleteAdminUuids", java.util.List.of(), value -> value instanceof String id
+                        && id.matches("(?i)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"));
         SPEC = builder.build();
     }
 
@@ -74,6 +78,8 @@ public class Cs2Shop {
     }
 
     private void onContainerClose(net.neoforged.neoforge.event.entity.player.PlayerContainerEvent.Close event) {
+        if (event.getEntity() instanceof ServerPlayer player && event.getContainer() instanceof ShopMenu menu
+                && menu.displays(LobbyMaps.id("lobby/menu"))) LobbyMapEditor.forgetDelete(player);
         if (!(event.getContainer() instanceof ShopMenu)) {
             return;
         }
@@ -94,9 +100,9 @@ public class Cs2Shop {
 
     private void onPlayerTick(PlayerTickEvent.Post event) {
         // A match can restore a saved inventory long after the player logs in.
-        if (event.getEntity() instanceof ServerPlayer player && (player.tickCount + player.getId()) % 20 == 0) {
-            LobbyMenu.migrateLegacyItems(player);
-        }
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        if (player.containerMenu instanceof ShopMenu menu && !menu.stillValid(player)) player.closeContainer();
+        if ((player.tickCount + player.getId()) % 20 == 0) LobbyMenu.migrateLegacyItems(player);
     }
 
     private void onLobbyBlockClick(PlayerInteractEvent.RightClickBlock event) {

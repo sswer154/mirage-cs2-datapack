@@ -87,3 +87,5 @@ title @a[tag=cs2_feed_target,scores={cs2_hud=1}] title {"text":"比赛开始","c
 title @a[tag=cs2_feed_target,scores={cs2_hud=1}] subtitle {"text":"热身阶段","color":"gray"}
 tellraw @a[tag=cs2_feed_target] {"text":"比赛开始：热身结束后自动进入第 1 回合。","color":"gold"}
 function cs2:match/status_broadcast
+
+kill @e[type=item,tag=cs2_defuse_kit_drop]

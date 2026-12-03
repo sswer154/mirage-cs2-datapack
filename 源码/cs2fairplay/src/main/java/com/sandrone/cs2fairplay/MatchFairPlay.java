@@ -599,6 +599,10 @@ public final class MatchFairPlay {
             return false;
         }
         if (candidates.isEmpty()) {
+            if (state(viewer.getServer(), "#state", "cs2_state") == 2 && !queuedViewer(viewer)) {
+                if (viewer.getCamera() != viewer) viewer.setCamera(null);
+                return true;
+            }
             if (WAITING.add(viewer)) {
                 viewer.setCamera(null);
                 boolean inLobby = sendToLobby(viewer);

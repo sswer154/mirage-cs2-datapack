@@ -15,3 +15,4 @@ scoreboard players set @a[scores={cs2_inmatch=1}] cs2_killer_timer 0
 tag @a remove cs2_recent_killer
 tag @a remove cs2_tk_recent
 scoreboard players set #top_kills cs2_econ 0
+scoreboard players reset * cs2_clutch_defuse

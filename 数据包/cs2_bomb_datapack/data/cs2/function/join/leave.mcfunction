@@ -1,5 +1,8 @@
 scoreboard players reset @s cs2_leave
 scoreboard players enable @s cs2_leave
+cs2lobby clear_seat
+execute if entity @s[team=cs2dm_lobby_t] run return run cs2dm leave
+execute if entity @s[team=cs2dm_lobby_ct] run return run cs2dm leave
 execute if score @s cs2_dm matches 1 run return run cs2dm leave
 execute if score @s cs2_pve matches 1 run return run cs2challenge leave
 execute unless entity @s[team=cs2_cast] unless score @s cs2_team matches 1..3 unless score @s cs2_inmatch matches 1 unless function cs2:player/has_saved_inventory run return 0

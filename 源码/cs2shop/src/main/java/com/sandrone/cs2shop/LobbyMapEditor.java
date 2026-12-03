@@ -2,11 +2,15 @@ package com.sandrone.cs2shop;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.WeakHashMap;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Items;
 
 final class LobbyMapEditor {
     private static final int PAGE_SIZE = 28;
+    private static final Map<ServerPlayer, Deletion> DELETIONS = new WeakHashMap<>();
 
     private LobbyMapEditor() {}
 
@@ -14,6 +18,8 @@ final class LobbyMapEditor {
         String argument() { return key + ":" + mapsPage + ":" + pointsPage; }
         View withPointsPage(int page) { return new View(key, mapsPage, page); }
     }
+
+    private record Deletion(UUID token, View view, LobbyMaps.MapEntry map, int index, int expiry) {}
 
     static boolean canEdit(ServerPlayer player) {
         return player.hasPermissions(2) && LobbyMenu.idle(player.server);
@@ -34,6 +40,43 @@ final class LobbyMapEditor {
         }
 
         switch (page) {
+            case "edit_delete" -> {
+                Deletion pending = DELETIONS.get(player);
+                if (pending != null && view.equals(pending.view) && LobbyMaps.canDelete(player)
+                        && player.server.getTickCount() < pending.expiry) {
+                    String subject = pending.index < 0 ? map.name()
+                            : roleName(pending.map.points().get(pending.index).role());
+                    entries.add(LobbyMenu.icon(13, Items.PAPER, subject, ""));
+                    entries.add(LobbyMenu.icon(31, Items.RED_WOOL, "确认删除",
+                            "mapedit confirm " + view.argument() + " " + pending.token, "确认后将从地图配置移除"));
+                } else {
+                    entries.add(LobbyMenu.icon(22, Items.BARRIER, "删除确认已失效", ""));
+                }
+                backToPoints(entries, view);
+                return "确认删除";
+            }
+            case "edit_map_mode" -> {
+                var modes = LobbyMenu.Mode.values();
+                for (int i = 0; i < modes.length; i++) {
+                    var mode = modes[i];
+                    entries.add(LobbyMenu.icon(20 + i, mode.icon, mode.name,
+                            "page edit_map_submode " + view.argument() + " " + mode.id));
+                }
+                backToPoints(entries, view);
+                return "修改地图模式";
+            }
+            case "edit_map_submode" -> {
+                var mode = parts.length == 2 ? LobbyMenu.Mode.byId(parts[1]) : null;
+                if (mode != null) {
+                    for (int i = 0; i < mode.submodes.size(); i++) {
+                        String submode = mode.submodes.get(i);
+                        entries.add(LobbyMenu.icon(20 + i, mode.icon, LobbyMenu.submodeName(submode),
+                                "mapedit setmode " + view.argument() + " " + mode.id + " " + submode));
+                    }
+                }
+                arrow(entries, 49, "返回模式列表", "edit_map_mode", view.argument());
+                return "修改地图子模式";
+            }
             case "edit_add" -> {
                 var roles = LobbyMaps.roles(LobbyMenu.Mode.byId(map.mode()));
                 for (int i = 0; i < roles.size(); i++) {
@@ -55,6 +98,12 @@ final class LobbyMapEditor {
                     entries.add(LobbyMenu.icon(31, Items.ENDER_PEARL, "用当前位置更新",
                             "mapedit replace " + view.argument() + " " + index + " " + fingerprint,
                             "保留点位类型，更新维度、坐标和朝向"));
+                    entries.add(LobbyMenu.icon(29, Items.ENDER_EYE, "传送到点位",
+                            "mapedit teleport " + view.argument() + " " + index + " " + fingerprint));
+                    if (LobbyMaps.canDelete(player)) {
+                        entries.add(LobbyMenu.icon(33, Items.BARRIER, "删除点位",
+                                "mapedit delete " + view.argument() + " " + index + " " + fingerprint));
+                    }
                 }
                 backToPoints(entries, view);
                 return "查看点位";
@@ -74,7 +123,13 @@ final class LobbyMapEditor {
                 if (indexPage > 0) arrow(entries, 45, "上一页", "edit_map", current.withPointsPage(indexPage - 1).argument());
                 if (indexPage < lastPage) arrow(entries, 53, "下一页", "edit_map", current.withPointsPage(indexPage + 1).argument());
                 entries.add(LobbyMenu.icon(47, Items.NAME_TAG, "修改地图名称", "mapedit rename " + current.argument()));
+                entries.add(LobbyMenu.icon(48, Items.COMPARATOR, "修改模式与子模式",
+                        "page edit_map_mode " + current.argument(), LobbyMenu.Mode.byId(map.mode()).name,
+                        LobbyMenu.submodeName(map.submode())));
                 entries.add(LobbyMenu.icon(51, Items.ENDER_PEARL, "新增点位", "page edit_add " + current.argument()));
+                if (LobbyMaps.canDelete(player)) {
+                    entries.add(LobbyMenu.icon(52, Items.BARRIER, "删除地图", "mapedit delete " + current.argument()));
+                }
                 arrow(entries, 49, "返回地图编辑列表", "edit_maps", Integer.toString(view.mapsPage));
                 return "编辑地图";
             }
@@ -111,6 +166,47 @@ final class LobbyMapEditor {
                 if (parts.length != 2 || !LobbyMaps.roles(LobbyMenu.Mode.byId(map.mode())).contains(parts[1])) return 0;
                 changed = LobbyMaps.addPoint(player, view.key, parts[1]);
             }
+            case "setmode" -> {
+                if (parts.length != 3) return 0;
+                changed = LobbyMaps.changeMode(player, view.key, LobbyMenu.Mode.byId(parts[1]), parts[2]);
+            }
+            case "teleport" -> {
+                if (parts.length != 3) return 0;
+                var point = findPoint(map, number(parts[1], -1), integer(parts[2]));
+                if (point == null) return LobbyMaps.reply(player.createCommandSourceStack(), "点位已变更，请返回列表刷新", 0);
+                var level = point.level(player.server);
+                if (level == null || point.y() < level.getMinBuildHeight() || point.y() >= level.getMaxBuildHeight()) {
+                    return LobbyMaps.reply(player.createCommandSourceStack(), "点位维度或高度不可用", 0);
+                }
+                player.closeContainer();
+                player.teleportTo(level, point.x(), point.y(), point.z(), point.yaw(), point.pitch());
+                return 1;
+            }
+            case "delete" -> {
+                if (!LobbyMaps.canDelete(player)) return denied(player);
+                int index = -1;
+                if (parts.length != 1) {
+                    if (parts.length != 3) return 0;
+                    index = number(parts[1], -1);
+                    if (findPoint(map, index, integer(parts[2])) == null) {
+                        return LobbyMaps.reply(player.createCommandSourceStack(), "点位已变更，请返回列表刷新", 0);
+                    }
+                }
+                DELETIONS.put(player, new Deletion(UUID.randomUUID(), view, map, index, player.server.getTickCount() + 200));
+                return LobbyMenu.show(player, "edit_delete", view.argument());
+            }
+            case "confirm" -> {
+                Deletion pending = DELETIONS.remove(player);
+                if (!LobbyMaps.canDelete(player) || pending == null || parts.length != 2 || !view.equals(pending.view)
+                        || !pending.token.toString().equals(parts[1]) || player.server.getTickCount() >= pending.expiry) {
+                    return LobbyMaps.reply(player.createCommandSourceStack(), "删除确认已失效", 0);
+                }
+                if (pending.index < 0) {
+                    changed = LobbyMaps.removeMap(player, view.key, pending.map);
+                    return changed == 0 ? 0 : LobbyMenu.show(player, "edit_maps", Integer.toString(view.mapsPage));
+                }
+                changed = LobbyMaps.removePoint(player, view.key, pending.index, pending.map.points().get(pending.index));
+            }
             case "replace" -> {
                 if (parts.length != 3) return 0;
                 int index = number(parts[1], -1);
@@ -121,6 +217,10 @@ final class LobbyMapEditor {
             default -> { return 0; }
         }
         return changed == 0 ? 0 : LobbyMenu.show(player, "edit_map", view.argument());
+    }
+
+    static void forgetDelete(ServerPlayer player) {
+        DELETIONS.remove(player);
     }
 
     private static LobbyMaps.Point findPoint(LobbyMaps.MapEntry map, int index, Integer fingerprint) {

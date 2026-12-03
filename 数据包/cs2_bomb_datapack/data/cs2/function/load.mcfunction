@@ -183,4 +183,10 @@ execute unless score infinite_dm cs2_cfg = infinite_dm cs2_cfg run scoreboard pl
 # 爆破统计：每场安包/拆包次数
 execute unless score #plant_ready cs2_const matches 1 run scoreboard objectives add cs2_plants dummy
 execute unless score #plant_ready cs2_const matches 1 run scoreboard objectives add cs2_defuses dummy
+execute unless score #clutch_defuse_ready cs2_const matches 1 run scoreboard objectives add cs2_clutch_defuse dummy
+scoreboard players set #clutch_defuse_ready cs2_const 1
 execute unless score #plant_ready cs2_const matches 1 run scoreboard players set #plant_ready cs2_const 1
+
+execute unless score #taser_ready cs2_const matches 1 run scoreboard objectives add cs2_taser_ready dummy
+execute unless score #taser_ready cs2_const matches 1 run scoreboard objectives add cs2_taser_round dummy
+scoreboard players set #taser_ready cs2_const 1

@@ -5,6 +5,11 @@ execute if score @s cs2_pve matches 1 run return run tellraw @s {"text":"请先�
 # 只有非参赛者才能转解说，避免从 T/CT 拉人影响回合人数/胜负
 execute if score @s cs2_inmatch matches 1 run tellraw @s {"text":"你正在参加比赛，不能直接转为解说。请先结束/离开当前对局。","color":"red"}
 execute if score @s cs2_inmatch matches 1 run return 0
+execute if entity @s[team=cs2dm_lobby_t] run cs2dm leave
+execute if entity @s[team=cs2dm_lobby_ct] run cs2dm leave
+execute if entity @s[team=cs2dm_lobby_t] run return fail
+execute if entity @s[team=cs2dm_lobby_ct] run return fail
+cs2lobby clear_seat
 execute if entity @s[team=cs2_t] run team leave @s
 execute if entity @s[team=cs2_ct] run team leave @s
 execute unless entity @s[team=cs2_cast] run team join cs2_cast @s

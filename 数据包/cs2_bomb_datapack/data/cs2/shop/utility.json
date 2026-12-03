@@ -473,6 +473,23 @@
       "commands": [
         "cs2shop switch cs2:main"
       ]
+    },
+    {
+      "slot": 20,
+      "display": {
+        "id": "minecraft:blaze_rod",
+        "count": 1
+      },
+      "name": "电击枪",
+      "lore": [
+        "价格 $200",
+        "击杀悬赏 $100",
+        "射程 4 格 · 30 秒充能"
+      ],
+      "commands": [
+        "function cs2:shop/items/taser"
+      ],
+      "group": "电击枪"
     }
   ]
 }

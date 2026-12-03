@@ -20,6 +20,11 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.Comparator;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.HitResult;
 import java.util.Map;
 
 /** Detects and plays footsteps using the movement already visible to this client. */
@@ -29,7 +34,8 @@ public final class ClientFootsteps {
 
     private static final class State {
         Vec3 last = null;
-        double accum = 0.0;
+        double speed;
+        int poseChangedAt = -100;
         boolean wasOnGround = true;
         double airFall = 0.0;
         double lastGroundY = Double.NaN;
@@ -37,7 +43,6 @@ public final class ClientFootsteps {
         int lastPlayedTick = -100;
         int lastJumpTick = -100;
         final Map<String, Integer> lastVariant = new HashMap<>();
-        int parity;
         int jitterTicks;
         boolean wasProne;
         int stepTicks;
@@ -186,9 +191,12 @@ public final class ClientFootsteps {
     );
 
 
-    private static final double STEP_SNEAK = 1.20;
-    private static final double STEP_WALK = 1.55;
-    private static final double STEP_SPRINT = 1.55;
+    private static final int MAX_REMOTE_VOICES = 12;
+    private static final int MAX_REMOTE_PER_PLAYER = 2;
+    private static final ArrayList<Voice> playing = new ArrayList<>();
+    private static final ArrayList<Voice> pending = new ArrayList<>();
+
+    private record Voice(FootstepSound sound, Player player, double priority, int start) {}
 
     // sounds.json defines attenuation independently of the playback gain.
     private static final float GAIN_JUMP = 0.75f;
@@ -204,6 +212,9 @@ public final class ClientFootsteps {
         LocalPlayer localPlayer = mc.player;
         if (lastLevel != level || lastLocalPlayer != localPlayer) {
             STATES.clear();
+            playing.forEach(voice -> mc.getSoundManager().stop(voice.sound()));
+            playing.clear();
+            pending.clear();
             lastLevel = level;
             lastLocalPlayer = localPlayer;
         }
@@ -213,6 +224,8 @@ public final class ClientFootsteps {
         var players = level.players();
         STATES.keySet().retainAll(players);
         int now = localPlayer.tickCount;
+        var manager = mc.getSoundManager();
+        playing.removeIf(voice -> now - voice.start() > 2 && !manager.isActive(voice.sound()));
         for (Player p : players) {
             if (!replacesFootsteps(p)) {
                 STATES.remove(p);
@@ -220,16 +233,39 @@ public final class ClientFootsteps {
             }
             step(p, level, now);
         }
+        pending.sort(Comparator.comparingDouble(Voice::priority).reversed());
+        for (var voice : pending) {
+            if (voice.player() != localPlayer) {
+                long sourceVoices = playing.stream().filter(active -> active.player() == voice.player()).count();
+                long remoteVoices = playing.stream().filter(active -> active.player() != localPlayer).count();
+                if (sourceVoices >= MAX_REMOTE_PER_PLAYER || remoteVoices >= MAX_REMOTE_VOICES) {
+                    var weakest = playing.stream().filter(active -> active.player() != localPlayer
+                                    && (sourceVoices < MAX_REMOTE_PER_PLAYER || active.player() == voice.player()))
+                            .min(Comparator.comparingDouble(Voice::priority)).orElse(null);
+                    if (weakest == null || weakest.priority() >= voice.priority()) continue;
+                    manager.stop(weakest.sound());
+                    playing.remove(weakest);
+                }
+            }
+            manager.play(voice.sound());
+            playing.add(voice);
+        }
+        pending.clear();
     }
 
     private static void step(Player p, ClientLevel level, int now) {
         State st = STATES.computeIfAbsent(p, k -> new State());
         Vec3 pos = p.position();
         boolean onGround = p.onGround();
+        boolean prone = p.getPose() == Pose.SWIMMING && !p.isInWater();
 
         if (st.last == null || st.last.distanceToSqr(pos) >= 2.25) {
             st.last = pos;
-            st.accum = 0;
+            st.speed = 0;
+            st.wasProne = prone;
+            st.stepTicks = 0;
+            st.moving = false;
+            st.poseChangedAt = now;
             st.airFall = 0;
             st.wasOnGround = onGround;
             st.lastGroundY = pos.y;
@@ -244,7 +280,7 @@ public final class ClientFootsteps {
         if (!onGround) {
             st.peakY = st.wasOnGround ? Math.max(st.lastGroundY, pos.y) : Math.max(st.peakY, pos.y);
             st.airFall = Math.max(st.airFall, p.fallDistance);
-            st.accum = 0.0;
+            st.speed *= .8;
         } else if (!st.wasOnGround) {
             boolean steppedUp = !Double.isNaN(st.lastGroundY) && pos.y > st.lastGroundY + 0.4;
             if (Math.max(st.airFall, st.peakY - pos.y) > 0.7 || steppedUp) {
@@ -262,9 +298,11 @@ public final class ClientFootsteps {
         double moved = Math.sqrt(dx * dx + dz * dz);
         String state;
         int interval;
-        boolean prone = p.getPose() == Pose.SWIMMING && !p.isInWater();
-        if (prone != st.wasProne) {
+        st.speed = Mth.lerp(.35, st.speed, moved);
+        if (prone != st.wasProne && now - st.poseChangedAt >= 4) {
             st.wasProne = prone;
+            st.poseChangedAt = now;
+            if (onGround && !p.isInWater()) play(p, level, st, prone ? "prone_down" : "prone_up", .8f, 0, false);
         }
         if (prone) {
             state = "prone";
@@ -290,7 +328,7 @@ public final class ClientFootsteps {
                 st.moving = true;
                 st.stepTicks = 0;
                 st.lastPlayedTick = now;
-                play(p, level, st, state, 1.0f, 0.03, true);
+                play(p, level, st, state, movingGain(state, Math.max(st.speed, moved * .75)), .03, true);
             } else if (!st.moving) {
                 st.moving = true;
                 st.stepTicks = 0;
@@ -300,7 +338,7 @@ public final class ClientFootsteps {
                 st.stepTicks = 0;
                 st.lastPlayedTick = now;
                 st.jitterTicks = level.getRandom().nextInt(4) == 0 ? 1 : 0;
-                play(p, level, st, state, 1.0f, 0.03, false);
+                play(p, level, st, state, movingGain(state, st.speed), .03, false);
             }
         }
         st.last = pos;
@@ -316,9 +354,12 @@ public final class ClientFootsteps {
             case "jump" -> Kind.JUMP;
             case "landing" -> Kind.LANDING;
             case "prone" -> Kind.PRONE;
+            case "prone_down" -> Kind.PRONE_DOWN;
+            case "prone_up" -> Kind.PRONE_UP;
             default -> Kind.WALK;
         };
-        MatInfo mat = materialOf(level, p.getOnPos());
+        MatInfo mat = kind == Kind.PRONE_DOWN || kind == Kind.PRONE_UP
+                ? new MatInfo("body", 1f, 1f) : materialOf(level, p.getOnPos());
         if ("prone".equals(state) && !VARIANTS.containsKey(mat.id + ".prone")) {
             state = "walk";
             gain *= 0.45f;
@@ -327,35 +368,61 @@ public final class ClientFootsteps {
         }
         String variantKey = mat.id + "." + state;
         int variants = Math.max(1, VARIANTS.getOrDefault(variantKey, 4));
-        boolean stepState = "run".equals(state) || "sprint".equals(state) || "sneak".equals(state);
-        int variant;
-        if (stepState && variants >= 4) {
-            // 左右脚交替，各用一半变体，节奏和音色更规律
-            int half = variants / 2;
-            int side = st.parity++ & 1;
-            variant = 1 + side * half + level.getRandom().nextInt(half);
-        } else {
-            variant = 1 + level.getRandom().nextInt(variants);
-            if (firstStep && variants > 1) {
-                variant = 1;
-            }
-        }
-        if (variants > 1) {
-            Integer last = st.lastVariant.get(variantKey);
-            if (last != null && last == variant && variants > 1) {
-                variant = variant % variants + 1;
-            }
-            st.lastVariant.put(variantKey, variant);
-        }
+        // Cadence identifies the step. Clip numbering carries no left/right information.
+        int previous = st.lastVariant.getOrDefault(variantKey, 0);
+        int variant = 1 + level.getRandom().nextInt(previous > 0 && variants > 1 ? variants - 1 : variants);
+        if (previous > 0 && variants > 1 && variant >= previous) variant++;
+        st.lastVariant.put(variantKey, variant);
         String id = "step." + mat.id + "." + state + "." + variant;
         SoundEvent sound = SoundEvent.createVariableRangeEvent(
                 ResourceLocation.fromNamespaceAndPath(Cs2Footsteps.MODID, id));
-        float pitch = (float) (1.0 + (level.getRandom().nextDouble() - 0.5) * 0.012)
+        float pitch = (float) (1.0 + (level.getRandom().nextDouble() - 0.5) * pitchJitter)
                 * mat.pitchMul * (firstStep ? 1.03f : 1.0f);
         float finalGain = gain * mat.gainMul * (firstStep ? 1.05f : 1.0f)
                 * (float) (0.985 + level.getRandom().nextDouble() * 0.03);
-        Minecraft.getInstance().getSoundManager().play(
-                new FootstepSound(sound, finalGain, pitch, p, level.getRandom().nextLong(), kind));
+        var mc = Minecraft.getInstance();
+        var camera = mc.gameRenderer.getMainCamera();
+        boolean ownStep = mc.getCameraEntity() == p;
+        Vec3 origin = p.position().add(0, .12, 0);
+        double distance = camera.isInitialized() ? camera.getPosition().distanceTo(origin) : 0;
+        int range = FootstepWire.localDistance(kind);
+        if (!ownStep && distance >= range) return;
+        if (!ownStep && camera.isInitialized()) {
+            finalGain *= occlusion(level, p, camera.getPosition(), origin);
+        }
+        finalGain = Mth.clamp(finalGain, .06f, 1f);
+        double priority = ownStep ? 2 : finalGain * (1 - distance / range);
+        pending.add(new Voice(new FootstepSound(sound, finalGain, pitch, p, level.getRandom().nextLong(), kind),
+                p, priority, mc.player.tickCount));
+    }
+
+    private static float movingGain(String state, double speed) {
+        double reference = switch (state) {
+            case "sneak" -> .075;
+            case "prone" -> .065;
+            case "sprint" -> .28;
+            default -> .21;
+        };
+        float scale = switch (state) {
+            case "sneak" -> .62f;
+            case "prone" -> .67f;
+            case "sprint" -> .97f;
+            default -> .88f;
+        };
+        return scale * (float) Mth.lerp(Mth.clamp(speed / reference, 0, 1), .4, 1);
+    }
+
+    private static float occlusion(ClientLevel level, Player source, Vec3 ear, Vec3 step) {
+        if (!level.hasChunkAt(BlockPos.containing(ear)) || !level.hasChunkAt(source.blockPosition())) return 1f;
+        int walls = solidWall(level, source, ear, step) ? 1 : 0;
+        if (solidWall(level, source, ear, step.add(0, .85, 0))) walls++;
+        return walls == 2 ? .48f : walls == 1 ? .8f : 1f;
+    }
+
+    private static boolean solidWall(ClientLevel level, Player source, Vec3 ear, Vec3 step) {
+        var hit = level.clip(new ClipContext(ear, step, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, source));
+        return hit.getType() == HitResult.Type.BLOCK && hit.getLocation().distanceToSqr(step) > .05
+                && level.getBlockState(hit.getBlockPos()).isSolidRender(level, hit.getBlockPos());
     }
 
     private record MatInfo(String id, float pitchMul, float gainMul) {

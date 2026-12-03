@@ -7,8 +7,10 @@ import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.util.Mth;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
@@ -20,11 +22,12 @@ final class BotBrain {
     private final TrainingBot bot;
     private final ServerLevel level;
     private final BotProfile profile;
+    private final BotConfig.Tuning tuning;
     private final Vec3 anchor;
     private final List<Vec3> patrol = new ArrayList<>();
     private final List<Vec3> cover = new ArrayList<>();
     private State state = State.IDLE;
-    private ServerPlayer candidate;
+    private LivingEntity candidate;
     private Vec3 lastSeen;
     private Vec3 soundPoint;
     private Vec3 destination;
@@ -37,11 +40,19 @@ final class BotBrain {
     private int nextShot;
     private int recoveryEnds;
     private int patrolIndex;
+    private boolean grenadeUsed;
+    private double awareness;
+    private int pressureUntil;
+    private int shotsInBurst;
+    private Vec3 pathProgress;
+    private Vec3 retreat;
+    private int progressAt;
 
     BotBrain(TrainingBot bot, BotProfile profile) {
         this.bot = bot;
         level = (ServerLevel) bot.level();
         this.profile = profile;
+        tuning = BotConfig.tuning(profile);
         anchor = bot.position();
     }
 
@@ -75,18 +86,37 @@ final class BotBrain {
     }
 
     void hit(int now) {
-        recoveryEnds = now + profile.recoveryTicks;
+        recoveryEnds = now + tuning.recovery().get();
+        retreat = null;
+        pressureUntil = now + tuning.recovery().get() + 30;
+        shotsInBurst = 0;
         nextSense = now;
+    }
+
+    void flash(Vec3 origin, double range, double holdSeconds) {
+        Vec3 eye = bot.getEyePosition();
+        double distance = eye.distanceTo(origin);
+        if (distance >= range || !canSee(eye, origin)) return;
+        double angle = Math.max(0, bot.getLookAngle().dot(origin.subtract(eye).normalize()));
+        double power = (1 - distance / range) * Math.max(0.03, angle * angle);
+        bot.addEffect(new MobEffectInstance(MobEffects.BLINDNESS,
+                Math.max(4, (int) Math.round(holdSeconds * 20 * power)), 0));
+        candidate = null;
+        awareness = 0;
     }
 
     void tick(int now) {
         bot.updateMagazine(now);
         if (candidate == null && now >= nextSense) sense(now);
         if (candidate != null) {
-            Vec3 point = Cs2Ai.validTarget(candidate, level) && inArea(candidate.position())
+            Vec3 point = Cs2Ai.validTarget(bot, candidate, level) && inArea(candidate.position())
                     ? visiblePoint(candidate) : null;
             if (point != null) {
-                if (now < confirmAt) {
+                if (now >= nextSense) {
+                    awareness = Math.min(1, awareness + visibility(candidate));
+                    nextSense = now + 5;
+                }
+                if (now < confirmAt || awareness < 0.7) {
                     state = State.AIM;
                     stop();
                     turnToward(point);
@@ -99,6 +129,8 @@ final class BotBrain {
                 return;
             }
             candidate = null;
+            awareness = 0;
+            shotsInBurst = 0;
         }
 
         if (lastSeen != null && now < expiresMemory) {
@@ -122,18 +154,22 @@ final class BotBrain {
     private void sense(int now) {
         nextSense = now + 8 + bot.getId() % 3;
         if (bot.hasEffect(MobEffects.BLINDNESS)) return;
-        double limit = profile.sightRange * profile.sightRange;
-        var nearby = level.players().stream()
+        double limit = tuning.sightRange().get() * tuning.sightRange().get();
+        var nearby = java.util.stream.Stream.concat(level.players().stream(),
+                        level.getEntitiesOfClass(TrainingBot.class, bot.getBoundingBox().inflate(tuning.sightRange().get())).stream())
                 .filter(player -> bot.distanceToSqr(player) < limit && inArea(player.position())
-                        && Cs2Ai.validTarget(player, level) && insideCone(player))
+                        && Cs2Ai.validTarget(bot, player, level) && insideCone(player))
                 .sorted(Comparator.comparingDouble(bot::distanceToSqr))
                 .limit(4).toList();
-        for (ServerPlayer player : nearby) {
+        for (LivingEntity player : nearby) {
             if (visiblePoint(player) == null) continue;
             double distance = bot.distanceToSqr(player);
             int extra = distance < 16 * 16 ? 0 : distance < 28 * 28 ? 3 : 6;
             candidate = player;
-            confirmAt = now + profile.reactionTicks + extra;
+            awareness = visibility(player);
+            nextSense = now + 5;
+            confirmAt = now + tuning.reactionTicks().get() + extra;
+            if (distance < 9) pressureUntil = now + 18;
             return;
         }
     }
@@ -141,36 +177,82 @@ final class BotBrain {
     private void engage(Vec3 point, int now) {
         if (now < recoveryEnds) {
             state = State.COVER;
-            Vec3 chosen = anchor;
-            double closest = Double.POSITIVE_INFINITY;
-            for (Vec3 marker : cover) {
-                double distance = bot.distanceToSqr(marker);
-                if (distance >= closest || blocksClear(point, marker.add(0, 1.3, 0))) continue;
-                closest = distance;
-                chosen = marker;
-            }
-            moveAndWatch(chosen, now);
+            if (retreat == null) retreat = selectCover(point);
+            if (retreat != null) moveAndWatch(retreat, now);
+            else stop();
             return;
         }
+        retreat = null;
         state = State.ENGAGE;
         boolean moving = bot.getDeltaMovement().horizontalDistanceSqr() > 0.012;
         stop();
-        if (!turnToward(point) || now < nextShot) return;
-        nextShot = now + profile.shotInterval;
-        float error = profile.aimError * (moving ? 1.6f : 1.0f);
-        bot.shootAt(bot.getXRot() + scatter(error), bot.getYRot() + scatter(error), now);
+        if (!turnToward(point) || now < nextShot || !blocksClear(bot.getEyePosition(), point)) return;
+        double distance = bot.distanceTo(candidate);
+        if (!grenadeUsed && tuning.grenades().get() > 0 && distance >= 9 && distance <= 15 && awareness >= .85) {
+            var he = net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("cs2", "he");
+            if (GrenadeManager.throwBotGrenade(bot, he)) {
+                grenadeUsed = true;
+                nextShot = now + tuning.recovery().get();
+                Cs2Ai.audit(level, bot.getId(), "grenade");
+                return;
+            }
+        }
+        float error = tuning.error().get().floatValue() * (moving ? 1.6f : 1.0f) * (bot.onGround() ? 1.0f : 1.55f)
+                * (candidate.onGround() ? 1.0f : 1.25f)
+                * (candidate.getDeltaMovement().horizontalDistanceSqr() > .025 ? 1.22f : 1.0f)
+                * (now < pressureUntil ? 1.65f : 1.0f)
+                * (float) Mth.clamp(distance / 22, 0.6, 1.9);
+        if (profile == BotProfile.HARD && shotsInBurst == 0 && distance < 18
+                && canSee(bot.getEyePosition(), candidate.getEyePosition())) {
+            if (!turnToward(candidate.getEyePosition())) return;
+        }
+        nextShot = now + tuning.shotInterval().get();
+        if (bot.shootAt(bot.getXRot() + scatter(error), bot.getYRot() + scatter(error), now)
+                && ++shotsInBurst >= profile.ordinal() + 2) {
+            shotsInBurst = 0;
+            nextShot += tuning.recovery().get();
+            recoveryEnds = now + Math.min(12, tuning.recovery().get());
+        }
+    }
+
+    private Vec3 selectCover(Vec3 enemy) {
+        var candidates = new ArrayList<>(cover);
+        var centre = bot.position();
+        for (int i = 0; i < 8; i++) {
+            double angle = i * Math.PI / 4;
+            var point = centre.add(Math.cos(angle) * 3.0, 0, Math.sin(angle) * 3.0);
+            var floor = BlockPos.containing(point).below();
+            if (inArea(point) && level.hasChunkAt(floor)
+                    && level.getBlockState(floor).isFaceSturdy(level, floor, Direction.UP)
+                    && level.noCollision(bot, bot.getBoundingBox().move(point.subtract(centre)))) candidates.add(point);
+        }
+        return candidates.stream().filter(point -> !blocksClear(enemy, point.add(0, 1.3, 0)))
+                .min(Comparator.comparingDouble(bot::distanceToSqr)).orElse(null);
     }
 
     private float scatter(float range) {
         return (bot.getRandom().nextFloat() + bot.getRandom().nextFloat() - 1) * range;
     }
 
-    private boolean insideCone(ServerPlayer player) {
+    private double visibility(LivingEntity player) {
+        Vec3 offset = player.getEyePosition().subtract(bot.getEyePosition());
+        double distance = offset.length() / tuning.sightRange().get();
+        double distanceFactor = 1.18 - Math.min(1, distance * distance) * 0.70;
+        double angle = Math.max(0.18, bot.getLookAngle().dot(offset.normalize()));
+        int light = level.getMaxLocalRawBrightness(player.blockPosition());
+        double lightFactor = 0.42 + 0.58 * light / 15;
+        double posture = player.isCrouching() ? .62 : player.isSprinting() ? 1.14 : 1.0;
+        double vegetation = level.getBlockState(player.blockPosition()).is(BlockTags.LEAVES)
+                || level.getBlockState(BlockPos.containing(player.getEyePosition())).is(BlockTags.LEAVES) ? .45 : 1;
+        return Mth.clamp(.43 * distanceFactor * angle * lightFactor * posture * vegetation, .015, .62);
+    }
+
+    private boolean insideCone(LivingEntity player) {
         Vec3 direction = player.getEyePosition().subtract(bot.getEyePosition()).normalize();
         return bot.getLookAngle().dot(direction) >= 0.5;
     }
 
-    private Vec3 visiblePoint(ServerPlayer player) {
+    private Vec3 visiblePoint(LivingEntity player) {
         if (bot.hasEffect(MobEffects.BLINDNESS)) return null;
         Vec3 origin = bot.getEyePosition();
         Vec3 chest = player.position().add(0, player.getBbHeight() * 0.62, 0);
@@ -180,10 +262,12 @@ final class BotBrain {
     }
 
     private boolean canSee(Vec3 origin, Vec3 target) {
-        return blocksClear(origin, target) && !GrenadeManager.isRayOccludedBySmoke(level, origin, target);
+        return knownChunks(origin, target)
+                && !com.sandrone.cs2grenade.VisibilityGeometry.solidWallBetween(bot, origin, target, false)
+                && !GrenadeManager.isRayOccludedBySmoke(level, origin, target);
     }
 
-    private boolean blocksClear(Vec3 origin, Vec3 target) {
+    private boolean knownChunks(Vec3 origin, Vec3 target) {
         int minX = Mth.floor(Math.min(origin.x, target.x)) >> 4;
         int minZ = Mth.floor(Math.min(origin.z, target.z)) >> 4;
         int maxX = Mth.floor(Math.max(origin.x, target.x)) >> 4;
@@ -193,6 +277,11 @@ final class BotBrain {
                 if (!level.getChunkSource().hasChunk(x, z)) return false;
             }
         }
+        return true;
+    }
+
+    private boolean blocksClear(Vec3 origin, Vec3 target) {
+        if (!knownChunks(origin, target)) return false;
         var hit = level.clip(new ClipContext(origin, target, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, bot));
         return hit.getType() == HitResult.Type.MISS;
     }
@@ -205,6 +294,18 @@ final class BotBrain {
                 bot.setYRot(bot.getYRot() + 4);
                 bot.setYHeadRot(bot.getYRot());
             }
+            return;
+        }
+        if (pathProgress == null || bot.distanceToSqr(pathProgress) > .16) {
+            pathProgress = bot.position();
+            progressAt = now;
+        } else if (now - progressAt >= 45) {
+            stop();
+            progressAt = now;
+            if (state == State.PATROL) patrolIndex = (patrolIndex + 1) % patrol.size();
+            else if (state == State.SEARCH) lastSeen = null;
+            else if (state == State.INVESTIGATE) soundPoint = null;
+            nextPath = now + 5;
             return;
         }
         if (now >= nextPath && level.hasChunkAt(BlockPos.containing(point))
@@ -228,10 +329,10 @@ final class BotBrain {
         float pitch = (float) (-Mth.atan2(delta.y, delta.horizontalDistance()) * Mth.RAD_TO_DEG);
         float yawChange = Mth.wrapDegrees(yaw - bot.getYRot());
         float pitchChange = pitch - bot.getXRot();
-        bot.setYRot(bot.getYRot() + Mth.clamp(yawChange, -profile.turnPerTick, profile.turnPerTick));
+        bot.setYRot(bot.getYRot() + Mth.clamp(yawChange, -tuning.turn().get().floatValue(), tuning.turn().get().floatValue()));
         bot.setYHeadRot(bot.getYRot());
-        bot.setXRot(bot.getXRot() + Mth.clamp(pitchChange, -profile.turnPerTick, profile.turnPerTick));
-        return Math.abs(yawChange) <= profile.turnPerTick && Math.abs(pitchChange) <= profile.turnPerTick;
+        bot.setXRot(bot.getXRot() + Mth.clamp(pitchChange, -tuning.turn().get().floatValue(), tuning.turn().get().floatValue()));
+        return Math.abs(yawChange) <= tuning.turn().get().floatValue() && Math.abs(pitchChange) <= tuning.turn().get().floatValue();
     }
 
     String status() {
