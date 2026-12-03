@@ -545,10 +545,17 @@ final class LobbyMenu {
             Mode next = Mode.byId(arg);
             if (next == null) return 0;
             if (next != mode) {
+                for (var online : server.getPlayerList().getPlayers()) {
+                    if (side(online) > 0 || "cs2_t".equals(teamName(online)) || "cs2_ct".equals(teamName(online))) {
+                        run(online.createCommandSourceStack().withPermission(2), "function cs2:join/leave");
+                    }
+                }
                 config.putString("mode", arg);
                 config.putString("submode", "standard");
                 config.remove("map");
                 seats(server).clear();
+                server.getPlayerList().broadcastSystemMessage(
+                        Component.literal("模式已切换，所有人的阵营与准备状态已重置。").withStyle(ChatFormatting.YELLOW), false);
             }
             save(server, config);
             return page(player, "modes", "");
