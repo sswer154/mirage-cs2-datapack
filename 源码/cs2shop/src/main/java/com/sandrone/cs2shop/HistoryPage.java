@@ -147,7 +147,7 @@ final class HistoryPage {
         entries.add(card(18, Items.BLAZE_POWDER, "伤害与 ADR", "ADR " + adr, "总伤害 " + Math.round(stats.totalDamage())));
         entries.add(accuracy(20, stats.weapons()));
         entries.add(card(22, Items.NETHER_STAR, "称号（一）",
-                "最佳掷弹兵 " + stats.topGrenade(), "近战之王 " + stats.topMelee(),
+                "最佳掷弹兵 " + stats.topGrenade(), "刀锋战士 " + stats.topMelee(),
                 "枪王之王 " + stats.topHeadshot(), "首杀王 " + stats.topFirstKill(),
                 "多杀之王 " + stats.topMultiKill()));
         entries.add(card(24, Items.NETHER_STAR, "称号（二）",
@@ -160,7 +160,7 @@ final class HistoryPage {
     private static String titles(Totals t) {
         var got = new ArrayList<String>();
         if (t.topGrenade() > 0) got.add("最佳掷弹兵");
-        if (t.topMelee() > 0) got.add("近战之王");
+        if (t.topMelee() > 0) got.add("刀锋战士");
         if (t.topHeadshot() > 0) got.add("枪王之王");
         if (t.topFirstKill() > 0) got.add("首杀王");
         if (t.topMultiKill() > 0) got.add("多杀之王");
@@ -244,7 +244,8 @@ final class HistoryPage {
         String time = java.time.Instant.ofEpochMilli(recent.time())
                 .atZone(java.time.ZoneId.systemDefault())
                 .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
-        entries.add(card(4, Items.CLOCK, time, recent.mode().label));
+        entries.add(card(4, Items.CLOCK, time, recent.mode().label,
+                "预设 · " + recent.preset() + (recent.standard() ? "（标准）" : "（自定义）")));
         entries.add(card(10, Items.IRON_SWORD, "击杀与死亡",
                 "击杀 " + t.kills() + "    死亡 " + t.deaths(), "K/D  " + ratio(t)));
         entries.add(card(12, Items.IRON_HELMET, "爆头",

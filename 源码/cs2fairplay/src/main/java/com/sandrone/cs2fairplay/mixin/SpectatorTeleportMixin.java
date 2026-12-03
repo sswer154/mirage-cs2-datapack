@@ -2,6 +2,7 @@ package com.sandrone.cs2fairplay.mixin;
 
 import com.sandrone.cs2fairplay.MatchFairPlay;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
+import net.minecraft.network.protocol.game.ServerboundSwingPacket;
 import net.minecraft.network.protocol.game.ServerboundTeleportToEntityPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
@@ -23,6 +24,11 @@ abstract class SpectatorTeleportMixin {
         if (MatchFairPlay.handleCasterTeleport(player, packet) || MatchFairPlay.blocksSpectatorTeleport(player)) {
             callback.cancel();
         }
+    }
+
+    @Inject(method = "handleAnimate", at = @At("TAIL"))
+    private void cs2fairplay$relayWatchedSwing(ServerboundSwingPacket packet, CallbackInfo callback) {
+        MatchFairPlay.broadcastHandSwing(player, packet.getHand());
     }
 
     @Inject(method = "handleMovePlayer", at = @At("HEAD"), cancellable = true)

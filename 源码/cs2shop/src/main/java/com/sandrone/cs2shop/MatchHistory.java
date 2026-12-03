@@ -118,7 +118,7 @@ final class MatchHistory extends SavedData {
                                      WeaponHistory weapons) {
         get(ctx.getSource().getServer()).record(UuidArgument.getUuid(ctx, "player"), mode,
                 Totals.basic(1, IntegerArgumentType.getInteger(ctx, "kills"), IntegerArgumentType.getInteger(ctx, "deaths"),
-                        0, 0, BoolArgumentType.getBool(ctx, "top_kills") ? 1 : 0, weapons));
+                        0, 0, BoolArgumentType.getBool(ctx, "top_kills") ? 1 : 0, weapons), "标准", true);
         return 1;
     }
 
@@ -166,10 +166,10 @@ final class MatchHistory extends SavedData {
         return 0;
     }
 
-    private void record(UUID player, Mode mode, Totals result) {
+    private void record(UUID player, Mode mode, Totals result, String preset, boolean standard) {
         totals.computeIfAbsent(player, id -> new EnumMap<>(Mode.class)).merge(mode, result, Totals::plus);
         var list = recent.computeIfAbsent(player, id -> new ArrayList<>());
-        list.add(0, new Recent(mode, System.currentTimeMillis(), result));
+        list.add(0, new Recent(mode, System.currentTimeMillis(), result, preset, standard));
         if (list.size() > RECENT_LIMIT) list.subList(RECENT_LIMIT, list.size()).clear();
         setDirty();
     }
@@ -178,7 +178,7 @@ final class MatchHistory extends SavedData {
         return get(server).recent.getOrDefault(player, List.of());
     }
 
-    record Recent(Mode mode, long time, Totals totals) {}
+    record Recent(Mode mode, long time, Totals totals, String preset, boolean standard) {}
 
     private static MatchHistory get(MinecraftServer server) {
         return server.overworld().getDataStorage().computeIfAbsent(FACTORY, "cs2_match_history");
@@ -319,7 +319,7 @@ final class MatchHistory extends SavedData {
                     matchWinner > 0 && finalSide == matchWinner ? 1 : 0,
                     matchWinner > 0 && finalSide > 0 && finalSide != matchWinner ? 1 : 0,
                     matchWinner == 0 && finalSide > 0 ? 1 : 0);
-            data.record(playerId, Mode.BOMB, match);
+            data.record(playerId, Mode.BOMB, match, LobbyRules.name(server), LobbyRules.standard(server));
             data.lastBombMatches.put(playerId, new LastMatch(
                     entry.kills, entry.deaths, entry.roundWins, entry.roundLosses,
                     grenadeKills, meleeKills, headshotKills, firstKills, firstDeaths,
@@ -402,7 +402,9 @@ final class MatchHistory extends SavedData {
                 var mode = Mode.read(row.getString("Mode"));
                 if (mode != null) {
                     data.recent.computeIfAbsent(row.getUUID("Player"), id -> new ArrayList<>())
-                            .add(new Recent(mode, row.getLong("Time"), Totals.load(row)));
+                            .add(new Recent(mode, row.getLong("Time"), Totals.load(row),
+                                    row.contains("RulesPreset") ? row.getString("RulesPreset") : "标准",
+                                    !row.contains("RulesStandard") || row.getBoolean("RulesStandard")));
                 }
             }
         }
@@ -430,6 +432,8 @@ final class MatchHistory extends SavedData {
             for (var entry : list) {
                 var row = entry.totals().save(id, entry.mode());
                 row.putLong("Time", entry.time());
+                row.putString("RulesPreset", entry.preset());
+                row.putBoolean("RulesStandard", entry.standard());
                 savedRecent.add(row);
             }
         });

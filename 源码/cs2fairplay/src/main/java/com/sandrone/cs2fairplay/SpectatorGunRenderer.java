@@ -32,6 +32,7 @@ import java.util.Optional;
 
 final class SpectatorGunRenderer {
     private static final String TACZ = "com.tacz.guns.";
+    private static final ResourceLocation BF1_HANDGUN = ResourceLocation.fromNamespaceAndPath("bf1", "handgun");
     private static Adapter adapter;
     private static boolean adapterLoaded;
     private static Object posedDisplay;
@@ -46,6 +47,7 @@ final class SpectatorGunRenderer {
     private static int aimTick;
     private static Clip action;
     private static long actionStart;
+    private static float actionSoundTime;
     private static long lastDrawRemaining;
 
     private SpectatorGunRenderer() {}
@@ -199,7 +201,8 @@ final class SpectatorGunRenderer {
 
     private record MeleeSwing(AbstractClientPlayer actor, long start) {}
 
-    private record Clip(Object pose, float duration) {}
+    private record SoundCue(double time, ResourceLocation sound) {}
+    private record Clip(Object pose, float duration, List<SoundCue> sounds) {}
 
     private record Crosshair(Field configValue, Method getValue, Method textureLocation) {
         static Crosshair load() {
@@ -226,7 +229,8 @@ final class SpectatorGunRenderer {
     private record Adapter(Class<?> gun, Method gunId, Method display, Method model, Method texture,
                            Method transparent, Method idlePath, Method ironPath, Method inverse,
                            Method applyConstraint, Method matrixLerp, Method getHands, Method setHands,
-                           Method draw, Method restorePose, Animation animation, GunState state, Optics optics,
+                           Method draw, Method restorePose, Method getNode, Field nodeVisible,
+                           Animation animation, GunState state, Optics optics,
                            Method sound, String fire3p, String fire1p, String silence3p, String silence1p,
                            Method clientOperator, Method clientAim, Crosshair crosshair) {
         static Adapter load() {
@@ -265,7 +269,9 @@ final class SpectatorGunRenderer {
                         gunModel.getMethod("getRenderHand"), gunModel.getMethod("setRenderHand", boolean.class),
                         gunModel.getMethod("render", PoseStack.class, ItemStack.class, ItemDisplayContext.class,
                                 RenderType.class, int.class, int.class),
-                        gunModel.getMethod("cleanAnimationTransform"), Animation.load(data), GunState.load(),
+                        gunModel.getMethod("cleanAnimationTransform"), gunModel.getMethod("getNode", String.class),
+                        Class.forName(TACZ + "client.model.bedrock.BedrockPart").getField("visible"),
+                        Animation.load(data), GunState.load(),
                         Optics.load(gunItem, gunModel), data.getMethod("getSounds", String.class),
                         (String) sounds.getField("SHOOT_3P_SOUND").get(null), (String) sounds.getField("SHOOT_SOUND").get(null),
                         (String) sounds.getField("SILENCE_3P_SOUND").get(null), (String) sounds.getField("SILENCE_SOUND").get(null),
@@ -298,7 +304,8 @@ final class SpectatorGunRenderer {
             if (data == null) return false;
             Object viewModel = model.invoke(data);
             if (viewModel == null) return false;
-            if (shot != null && (shot.shooter != target || !Objects.equals(shot.gunId, gunId.invoke(stack.getItem(), stack)))) {
+            var observedGunId = (ResourceLocation) gunId.invoke(stack.getItem(), stack);
+            if (shot != null && (shot.shooter != target || !Objects.equals(shot.gunId, observedGunId))) {
                 shot = null;
             }
             if (meleeSwing != null && meleeSwing.actor != target) {
@@ -330,6 +337,11 @@ final class SpectatorGunRenderer {
             var skin = (ResourceLocation) texture.invoke(data);
             var type = (boolean) transparent.invoke(data) ? RenderType.entityTranslucent(skin) : RenderType.entityCutout(skin);
             boolean handsVisible = (boolean) getHands.invoke(viewModel);
+            // This gun pack's shoot clip expands a screen-filling effect mesh to 1000x.
+            // The observer samples the clip outside the gun pack's own first-person state machine.
+            Object screenEffect = BF1_HANDGUN.equals(observedGunId)
+                    ? getNode.invoke(viewModel, "pew_illuminated") : null;
+            boolean screenEffectVisible = screenEffect != null && nodeVisible.getBoolean(screenEffect);
             float interpolatedAim = aimingBlocked ? 0f : (hasSyncedAim ? syncedAim : Mth.lerp(partialTick, previousAim, currentAim));
             float smoothAim = (float) Mth.smoothstep(Mth.clamp(interpolatedAim, 0f, 1f));
             pose.pushPose();
@@ -339,7 +351,16 @@ final class SpectatorGunRenderer {
                     float idleTime = idle.duration > 0.01f
                             ? (float) (((System.nanoTime() - idleStart) / 1_000_000_000.0) % idle.duration) : 0f;
                     animation.sample(idle, idleTime);
-                    animate(target, stack, data);
+                }
+                boolean meleePose = animate(target, stack, data);
+                if (!meleePose) {
+                    float swing = target.getAttackAnim(partialTick);
+                    if (meleeSwing != null) {
+                        float elapsed = (System.nanoTime() - meleeSwing.start) / 300_000_000f;
+                        if (elapsed < 1f) swing = Math.max(swing, elapsed);
+                        else meleeSwing = null;
+                    }
+                    pose.mulPose(Axis.XP.rotationDegrees(-35f * Mth.sin(Mth.PI * swing)));
                 }
                 pose.translate(0, 1.5, 0);
                 pose.mulPose(Axis.ZP.rotationDegrees(180));
@@ -348,12 +369,14 @@ final class SpectatorGunRenderer {
                     applyConstraint.invoke(null, pose, viewModel, smoothAim);
                 }
                 setHands.invoke(viewModel, idle != null);
+                if (screenEffect != null) nodeVisible.setBoolean(screenEffect, false);
                 SpectatorHands.setScopeAim(interpolatedAim);
                 draw.invoke(viewModel, pose, stack, ItemDisplayContext.FIRST_PERSON_RIGHT_HAND,
                         type, light, OverlayTexture.NO_OVERLAY);
             } finally {
                 SpectatorHands.setScopeAim(Float.NaN);
                 pose.popPose();
+                if (screenEffect != null) nodeVisible.setBoolean(screenEffect, screenEffectVisible);
                 setHands.invoke(viewModel, handsVisible);
                 restorePose.invoke(viewModel);
             }
@@ -390,7 +413,7 @@ final class SpectatorGunRenderer {
             return null;
         }
 
-        private void animate(AbstractClientPlayer target, ItemStack stack, Object data)
+        private boolean animate(AbstractClientPlayer target, ItemStack stack, Object data)
                 throws ReflectiveOperationException {
             Object reload = state.reload.invoke(target);
             Enum<?> mode = (Enum<?>) state.type.invoke(reload);
@@ -400,20 +423,20 @@ final class SpectatorGunRenderer {
                 Clip reloadClip = optics.extendedMagazine(stack)
                         ? firstClip(data, primary + "_xmag", primary, "reload")
                         : firstClip(data, primary, "reload");
-                sampleAction(reloadClip, (long) state.remaining.invoke(reload));
-                return;
+                sampleAction(target, data, reloadClip, (long) state.remaining.invoke(reload), primary);
+                return true;
             }
             long drawing = (long) state.draw.invoke(target);
             if (drawing > 0) {
                 if (drawing > lastDrawRemaining + 100) action = null;
                 lastDrawRemaining = drawing;
-                sampleAction(firstClip(data, "draw", "put_away"), drawing);
-                return;
+                sampleAction(target, data, firstClip(data, "draw", "put_away"), drawing, "draw");
+                return true;
             }
             lastDrawRemaining = 0;
             if ((boolean) state.bolt.invoke(target)) {
-                sampleAction(clip(data, "bolt"), -1);
-                return;
+                sampleAction(target, data, firstClip(data, "bolt", "bolt_action"), -1, "bolt");
+                return true;
             }
             long meleeCd = state.melee != null ? (long) state.melee.invoke(target) : 0L;
             if (meleeCd > 0 || meleeSwing != null) {
@@ -422,12 +445,12 @@ final class SpectatorGunRenderer {
                     float elapsed = (System.nanoTime() - meleeSwing.start) / 1_000_000_000.0f;
                     if (elapsed <= meleeClip.duration) {
                         animation.sample(meleeClip, elapsed);
-                        return;
+                        return true;
                     }
                     meleeSwing = null;
                 } else if (meleeCd > 0 && meleeClip != null) {
-                    sampleAction(meleeClip, meleeCd);
-                    return;
+                    sampleAction(target, data, meleeClip, meleeCd, "melee_stock");
+                    return true;
                 }
             }
             action = null;
@@ -437,9 +460,10 @@ final class SpectatorGunRenderer {
                 if (shooting != null && elapsed <= shooting.duration) animation.sample(shooting, elapsed);
                 else shot = null;
             }
+            return shot != null;
         }
 
-        private void sampleAction(Clip clip, long remaining) throws ReflectiveOperationException {
+        private void sampleAction(AbstractClientPlayer target, Object data, Clip clip, long remaining, String soundKey) throws ReflectiveOperationException {
             if (clip == null) {
                 action = null;
                 return;
@@ -449,8 +473,20 @@ final class SpectatorGunRenderer {
                 action = clip;
                 float initial = remaining < 0 ? 0 : Math.max(0, clip.duration - remaining / 1000f);
                 actionStart = now - (long) (initial * 1_000_000_000L);
+                actionSoundTime = initial == 0f ? -0.001f : initial;
+                if (clip.sounds.isEmpty() && initial < 0.25f) {
+                    var resource = (ResourceLocation) sound.invoke(data, soundKey);
+                    if (resource != null) animation.playFallback.invoke(null, target, resource, 1f, 1f, 16);
+                }
             }
-            animation.sample(clip, Math.min(clip.duration, (now - actionStart) / 1_000_000_000f));
+            float seconds = Math.min(clip.duration, (now - actionStart) / 1_000_000_000f);
+            animation.sample(clip, seconds);
+            for (SoundCue cue : clip.sounds) {
+                if (actionSoundTime < cue.time && cue.time <= seconds) {
+                    animation.playFallback.invoke(null, target, cue.sound, 1f, 1f, 16);
+                }
+            }
+            actionSoundTime = seconds;
         }
     }
 
@@ -520,9 +556,10 @@ final class SpectatorGunRenderer {
         }
     }
 
-    // Copy clips before binding model transforms. Sampling updates bones without playing TaCZ's sounds.
+    // Copy clips before binding model transforms. Play action sounds separately so idle and firing do not duplicate audio.
     private record Animation(Method stateMachine, Method controller, Field prototypes, Field listeners,
-                             Constructor<?> copy, Method bind, Method update, Method length) {
+                             Constructor<?> copy, Method bind, Method update, Method length, Method soundChannel, Field soundContent,
+                             Field soundTimes, Field soundNames, Method displaySound, Method playFallback) {
         static Animation load(Class<?> data) throws ReflectiveOperationException {
             String prefix = TACZ + "api.client.animation.";
             Class<?> type = Class.forName(prefix + "ObjectAnimation");
@@ -530,11 +567,17 @@ final class SpectatorGunRenderer {
             Field poses = animationController.getDeclaredField("prototypes");
             Field listenerSupplier = animationController.getDeclaredField("listenerSupplier");
             if (!poses.trySetAccessible() || !listenerSupplier.trySetAccessible()) return null;
+            Class<?> soundContent = Class.forName(prefix + "AnimationSoundChannelContent");
             return new Animation(data.getMethod("getAnimationStateMachine"),
                     Class.forName(prefix + "statemachine.AnimationStateMachine").getMethod("getAnimationController"),
                     poses, listenerSupplier, type.getConstructor(type),
                     type.getMethod("applyAnimationListeners", Class.forName(prefix + "AnimationListenerSupplier")),
-                    type.getMethod("update", boolean.class, float.class), type.getMethod("getMaxEndTimeS"));
+                    type.getMethod("update", boolean.class, float.class), type.getMethod("getMaxEndTimeS"),
+                    type.getMethod("getSoundChannel"), Class.forName(prefix + "ObjectAnimationSoundChannel").getField("content"),
+                    soundContent.getField("keyframeTimeS"), soundContent.getField("keyframeSoundName"),
+                    data.getMethod("getSounds", String.class),
+                    Class.forName(TACZ + "client.sound.SoundPlayManager").getMethod("playAnimationSound",
+                            net.minecraft.world.entity.Entity.class, ResourceLocation.class, float.class, float.class, int.class));
         }
 
         Clip load(Object data, String name) throws ReflectiveOperationException {
@@ -546,7 +589,28 @@ final class SpectatorGunRenderer {
             if (prototype == null) return null;
             Object pose = copy.newInstance(prototype);
             bind.invoke(pose, listeners.get(animationController));
-            return new Clip(pose, (float) length.invoke(pose));
+            return new Clip(pose, (float) length.invoke(pose), sounds(data, prototype));
+        }
+
+        private List<SoundCue> sounds(Object data, Object prototype) throws ReflectiveOperationException {
+            Object channel = soundChannel.invoke(prototype);
+            if (channel == null) return List.of();
+            Object content = soundContent.get(channel);
+            if (content == null) return List.of();
+            var names = (ResourceLocation[]) soundNames.get(content);
+            var times = (double[]) soundTimes.get(content);
+            if (names == null || times == null) return List.of();
+            var manager = Minecraft.getInstance().getResourceManager();
+            List<SoundCue> result = new ArrayList<>();
+            for (int i = 0; i < Math.min(names.length, times.length); i++) {
+                ResourceLocation id = names[i];
+                if (id == null) continue;
+                var resolved = (ResourceLocation) displaySound.invoke(data, id.getPath());
+                if (resolved != null) id = resolved;
+                var file = id.withPath("tacz_sounds/" + id.getPath() + ".ogg");
+                if (manager.getResource(file).isPresent()) result.add(new SoundCue(times[i], id));
+            }
+            return result;
         }
 
         void sample(Clip clip, float seconds) throws ReflectiveOperationException {

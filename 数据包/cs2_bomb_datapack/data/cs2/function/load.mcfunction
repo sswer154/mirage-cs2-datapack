@@ -9,6 +9,7 @@ scoreboard objectives add cs2_formal_epoch dummy
 scoreboard objectives add cs2_empty dummy
 scoreboard objectives add cs2_pending_pay dummy
 scoreboard objectives add cs2_ready_team dummy
+scoreboard objectives add cs2_lobby_side dummy
 scoreboard objectives add cs2_queued_team dummy
 scoreboard objectives add cs2_queue_round dummy
 scoreboard objectives add cs2_cancel_queue trigger
@@ -38,6 +39,7 @@ execute unless score #shop_ready cs2_const matches 1 run scoreboard objectives a
 execute unless score #shop_ready cs2_const matches 1 run scoreboard objectives add cs2_wclass dummy
 execute unless score #shop_ready cs2_const matches 1 run scoreboard players set #shop_ready cs2_const 1
 scoreboard players set #5 cs2_const 5
+scoreboard players set #10 cs2_const 10
 scoreboard players set #20 cs2_const 20
 scoreboard players set #100 cs2_const 100
 scoreboard players set #50 cs2_const 50
@@ -161,3 +163,20 @@ execute unless score #sfx_ready cs2_const matches 1 run scoreboard players set #
 # C4 蜂鸣计时
 execute unless score #beep_ready cs2_const matches 1 run scoreboard objectives add cs2_beep dummy
 execute unless score #beep_ready cs2_const matches 1 run scoreboard players set #beep_ready cs2_const 1
+
+# Initialize new lobby rules in existing worlds.
+execute unless score reg_rounds cs2_cfg = reg_rounds cs2_cfg run scoreboard players set reg_rounds cs2_cfg 24
+execute unless score reg_half cs2_cfg = reg_half cs2_cfg run scoreboard players set reg_half cs2_cfg 12
+execute unless score ot_group cs2_cfg = ot_group cs2_cfg run scoreboard players set ot_group cs2_cfg 6
+execute unless score ot_half_rounds cs2_cfg = ot_half_rounds cs2_cfg run scoreboard players set ot_half_rounds cs2_cfg 3
+execute unless score ot_money cs2_cfg = ot_money cs2_cfg run scoreboard players set ot_money cs2_cfg 9000
+execute unless score start_money cs2_cfg = start_money cs2_cfg run scoreboard players set start_money cs2_cfg 800
+execute unless score reward_rate cs2_cfg = reward_rate cs2_cfg run scoreboard players set reward_rate cs2_cfg 100
+execute unless score loss_gain_rate cs2_cfg = loss_gain_rate cs2_cfg run scoreboard players set loss_gain_rate cs2_cfg 100
+execute unless score loss_cut_rate cs2_cfg = loss_cut_rate cs2_cfg run scoreboard players set loss_cut_rate cs2_cfg 100
+execute unless score tk_penalty cs2_cfg = tk_penalty cs2_cfg run scoreboard players set tk_penalty cs2_cfg 300
+execute unless score friendly cs2_cfg = friendly cs2_cfg run scoreboard players set friendly cs2_cfg 1
+execute unless score end_friendly cs2_cfg = end_friendly cs2_cfg run scoreboard players set end_friendly cs2_cfg 0
+execute unless score end_enemy cs2_cfg = end_enemy cs2_cfg run scoreboard players set end_enemy cs2_cfg 1
+execute unless score grenade_limit cs2_cfg = grenade_limit cs2_cfg run scoreboard players set grenade_limit cs2_cfg 1
+execute unless score infinite_dm cs2_cfg = infinite_dm cs2_cfg run scoreboard players set infinite_dm cs2_cfg 0

@@ -116,7 +116,7 @@ public final class MatchFairPlay {
             return 0;
         }
         if (livingParticipant(target)) {
-            attachCast(viewer, target, true);
+            attachCast(viewer, target);
             return 1;
         }
         if (participant(target)) {
@@ -135,9 +135,8 @@ public final class MatchFairPlay {
         }
     }
 
-    private static void attachCast(ServerPlayer viewer, ServerPlayer target, boolean announceFollow) {
+    private static void attachCast(ServerPlayer viewer, ServerPlayer target) {
         var session = CAST_SESSIONS.computeIfAbsent(viewer, ignored -> new CastSession());
-        boolean changed = session.target != target;
         session.target = target;
         session.preferredTarget = target.getUUID();
         session.waitingNotified = false;
@@ -147,10 +146,7 @@ public final class MatchFairPlay {
         SpectatorFov.clearViewer(viewer);
         SpectatorFov.update(viewer, target);
         SpectatorFlash.update(viewer, target);
-        if (announceFollow && changed) {
-            viewer.sendSystemMessage(Component.literal("正在跟随 " + target.getGameProfile().getName()
-                    + "。也可使用 /cs2watch stop 退出。"));
-        }
+
     }
 
     private static void enterCastWaiting(ServerPlayer viewer) {
@@ -174,7 +170,7 @@ public final class MatchFairPlay {
             return true;
         }
         var next = nextAfterUuid(pool, deadTarget.getUUID());
-        attachCast(viewer, next, false);
+        attachCast(viewer, next);
         if (announceSkip) {
             viewer.displayClientMessage(Component.literal("目标已阵亡，已自动切换至 " + next.getGameProfile().getName()), true);
         }
@@ -347,7 +343,7 @@ public final class MatchFairPlay {
                             UUID anchor = session.target != null ? session.target.getUUID() : session.preferredTarget;
                             next = anchor != null ? nextAfterUuid(pool, anchor) : pool.getFirst();
                         }
-                        attachCast(player, next, false);
+                        attachCast(player, next);
                         castTarget = next;
                     } else {
                         enterCastWaiting(player);
@@ -373,15 +369,20 @@ public final class MatchFairPlay {
                     SpectatorFov.update(player, target);
                     SpectatorFlash.update(player, target);
                 } else {
-                    SpectatorFlash.clear(player);
+                    updateOwnFlash(player);
                     SpectatorFov.clearViewer(player);
                 }
             } else {
                 SENT.remove(player);
                 SpectatorFov.forget(player);
-                SpectatorFlash.logout(player);
+                updateOwnFlash(player);
             }
         }
+    }
+
+    private static void updateOwnFlash(ServerPlayer player) {
+        if (!player.isSpectator() && player.isAlive()) SpectatorFlash.update(player, player);
+        else SpectatorFlash.clear(player);
     }
 
     public static boolean restrictsPlayerInput(ServerPlayer player) {
@@ -426,7 +427,16 @@ public final class MatchFairPlay {
             case "melee" -> SpectatorFov.ACTION_MELEE;
             default -> 0;
         };
-        if (kind == 0 || !livingParticipant(actor)) return;
+        if (kind != 0) broadcastAction(actor, kind);
+    }
+
+    public static void broadcastHandSwing(ServerPlayer actor, net.minecraft.world.InteractionHand hand) {
+        broadcastAction(actor, hand == net.minecraft.world.InteractionHand.MAIN_HAND
+                ? SpectatorFov.ACTION_SWING_MAIN : SpectatorFov.ACTION_SWING_OFF);
+    }
+
+    private static void broadcastAction(ServerPlayer actor, byte kind) {
+        if (!livingParticipant(actor)) return;
         for (var viewer : actor.getServer().getPlayerList().getPlayers()) {
             if (viewer != actor && isWatchingPlayer(viewer, actor)) {
                 SpectatorFov.sendAction(viewer, actor, kind);
@@ -517,7 +527,7 @@ public final class MatchFairPlay {
         int current = session.target != null ? pool.indexOf(session.target) : -1;
         var target = pool.get(cycleIndex(current, direction, pool.size()));
         if (target != session.target || viewer.getCamera() != target) {
-            attachCast(viewer, target, false);
+            attachCast(viewer, target);
         }
         return true;
     }
@@ -550,7 +560,7 @@ public final class MatchFairPlay {
                 return true;
             }
             if (livingParticipant(target)) {
-                attachCast(viewer, target, true);
+                attachCast(viewer, target);
             } else {
                 skipDeadAndAttach(viewer, target, true);
             }
@@ -590,17 +600,13 @@ public final class MatchFairPlay {
         if (target instanceof ServerPlayer player) {
             if (canFollow(viewer, player)) {
                 var session = CAST_SESSIONS.computeIfAbsent(viewer, ignored -> new CastSession());
-                boolean changed = session.target != player;
                 session.target = player;
                 session.preferredTarget = player.getUUID();
                 session.waitingNotified = false;
                 SpectatorFov.clearViewer(viewer);
                 SpectatorFov.update(viewer, player);
                 SpectatorFlash.update(viewer, player);
-                if (changed) {
-                    viewer.sendSystemMessage(Component.literal("正在跟随 " + player.getGameProfile().getName()
-                            + "。也可使用 /cs2watch stop 退出。"));
-                }
+
                 return true;
             }
             if (Cs2FairPlay.ready(viewer) && followPhase(viewer.getServer())

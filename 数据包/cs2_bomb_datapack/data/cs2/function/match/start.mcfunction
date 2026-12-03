@@ -1,4 +1,5 @@
 # 开始一场比赛
+execute unless function cs2:lobby/check_start run return fail
 execute if score #state cs2_state matches 9 run return run tellraw @s {"text":"请先结束挑战，再开始爆破比赛。","color":"red"}
 execute if score #state cs2_state matches 8 run return run tellraw @s {"text":"请先结束死斗，再开始爆破比赛。","color":"red"}
 execute unless function cs2:fairplay/check_start run return fail
@@ -58,8 +59,10 @@ execute unless entity @a[team=cs2_ct,scores={cs2_inmatch=1}] run scoreboard play
 cs2history begin
 cs2stats begin
 scoreboard players set #round cs2_round 1
-scoreboard players set #target cs2_score_t 13
+scoreboard players operation #target cs2_score_t = reg_half cs2_cfg
+scoreboard players add #target cs2_score_t 1
 scoreboard players set #state cs2_state 1
+cs2lobby consume_ready
 cs2audit_lifecycle begin
 function cs2:pvp/off
 scoreboard players operation #timer cs2_timer = warmup cs2_cfg

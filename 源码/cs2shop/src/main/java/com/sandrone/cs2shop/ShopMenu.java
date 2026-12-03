@@ -250,7 +250,12 @@ public class ShopMenu extends AbstractContainerMenu {
                             return;
                         }
                     }
-                    ShopActions.runCommands(sp, entry.commands());
+                    if (button == 1 && slotId == 32 && LobbyMenu.isPage(def.id())
+                            && def.title().equals("大厅") && sp.hasPermissions(2)) {
+                        LobbyMenu.startFromMenu(sp);
+                    } else {
+                        ShopActions.runCommands(sp, entry.commands());
+                    }
                 } catch (Exception ex) {
                     Cs2Shop.LOGGER.warn("执行商品指令失败: {}", ex.toString());
                     sp.displayClientMessage(Component.literal("购买失败，请联系管理员查看日志"), true);
