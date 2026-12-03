@@ -27,7 +27,6 @@ public class Cs2Shop {
     public static final ModConfigSpec SPEC;
     public static final ModConfigSpec.BooleanValue DEBUG;
     public static final ModConfigSpec.ConfigValue<String> RENAME_INPUT;
-    static final ModConfigSpec.ConfigValue<java.util.List<? extends String>> MAP_DELETE_ADMIN_UUIDS;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -37,9 +36,6 @@ public class Cs2Shop {
         RENAME_INPUT = builder.comment("Preset rename input: chat, anvil or book.")
                 .define("lobbyRenameInput", "chat", value -> value instanceof String method
                         && java.util.List.of("chat", "anvil", "book").contains(method));
-        MAP_DELETE_ADMIN_UUIDS = builder.comment("Administrator UUIDs allowed to delete maps and use point-delete buttons.")
-                .defineListAllowEmpty("mapDeleteAdminUuids", java.util.List.of(), value -> value instanceof String id
-                        && id.matches("(?i)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"));
         SPEC = builder.build();
     }
 

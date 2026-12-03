@@ -299,6 +299,12 @@ public final class LobbyMaps {
 
     static void commands(RegisterCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("cs2map").requires(source -> source.hasPermission(2))
+                .then(Commands.literal("whitelist").then(Commands.literal("reload").executes(ctx -> {
+                    boolean ok = MapWhitelist.reload(ctx.getSource().getServer());
+                    ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(
+                            ok ? "地图白名单已重载 · " + MapWhitelist.file() : "地图白名单读取失败"), false);
+                    return ok ? 1 : 0;
+                })))
                 .then(Commands.literal("list").executes(ctx -> {
                     var src = ctx.getSource();
                     all(src.getServer()).entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry ->
@@ -435,8 +441,7 @@ public final class LobbyMaps {
     }
 
     static boolean canDelete(ServerPlayer player) {
-        return LobbyMapEditor.canEdit(player) && Cs2Shop.MAP_DELETE_ADMIN_UUIDS.get().stream()
-                .anyMatch(id -> id.equalsIgnoreCase(player.getUUID().toString()));
+        return LobbyMapEditor.canEdit(player) && MapWhitelist.canDelete(player);
     }
 
     static int removeMap(ServerPlayer player, String key, MapEntry expected) {
