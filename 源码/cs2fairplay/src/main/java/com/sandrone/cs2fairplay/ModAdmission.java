@@ -39,9 +39,11 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 final class ModAdmission {
     static final String FILE = "mod-admission.tsv";
     static final Set<String> RESTRICTED = Set.of(
-            "nearbyradar", "xaerominimap", "xaeroplus", "journeymap", "voxelmap", "map_atlases", "antiqueatlas");
+            "nearbyradar", "xaerominimap", "xaeroplus", "journeymap", "voxelmap", "map_atlases", "antiqueatlas", "taczaim");
     private static final Set<String> BUILT_IN = Set.of("minecraft", "neoforge");
-    private static final String RADAR_SHA256 = "513fd2a026a8c8a5f5cbbad9c13f3d4d21023938660871c479915ab93e7aab08";
+    private static final Set<String> KNOWN_CHEAT_SHA256 = Set.of(
+            "513fd2a026a8c8a5f5cbbad9c13f3d4d21023938660871c479915ab93e7aab08",
+            "7cc94b4504dcc08b00bba7d130e8b0f7af02e7135327f8839d141484e77b03f7");
     private static final String CONFIG_FILE = "cs2fairplay-mod-admission.json";
     static final int MAX_CHARS = 24_576;
     static final int MAX_MODS = 256;
@@ -126,7 +128,7 @@ final class ModAdmission {
         int unapproved = 0;
         Entry firstUnapproved = null;
         for (var entry : manifest.mods()) {
-            if (RESTRICTED.contains(entry.id()) || RADAR_SHA256.equals(entry.hash()) || policy.deniedSha256().contains(entry.hash())) {
+            if (RESTRICTED.contains(entry.id()) || KNOWN_CHEAT_SHA256.contains(entry.hash()) || policy.deniedSha256().contains(entry.hash())) {
                 return new Decision("denied", entry, unapproved);
             }
             if (!BUILT_IN.contains(entry.id()) && !policy.approvedSha256().contains(entry.hash())) {

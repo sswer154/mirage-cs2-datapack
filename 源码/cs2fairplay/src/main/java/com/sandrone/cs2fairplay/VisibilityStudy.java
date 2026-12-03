@@ -20,6 +20,8 @@ import net.minecraft.world.phys.Vec3;
 final class VisibilityStudy {
     static final String FILE = "visibility-study.tsv";
     private static final int INTERVAL = 5;
+    private static final int RANGE_BLOCKS = 64;
+    private static final double SIDE_MARGIN = 2.0;
     private static final int HOLD_TICKS = 10;
     private static final int MAX_SAMPLE_GAP = 15;
     private static final int CACHE_TICKS = 10;
@@ -89,7 +91,7 @@ final class VisibilityStudy {
         pendingFile = directory.resolve(FILE + ".pending");
         journal = new AuditJournal(pendingFile, 4L * 1024 * 1024);
         journal.write(0, 0, "mode", mode.name().toLowerCase(Locale.ROOT)
-                + " interval_ticks=5 hold_ticks=10 range_blocks=" + range() + " pass_budget_us=1500");
+                + " interval_ticks=5 hold_ticks=10 range_blocks=" + RANGE_BLOCKS + " pass_budget_us=1500");
     }
 
     static LiteralArgumentBuilder<CommandSourceStack> command() {
@@ -104,7 +106,7 @@ final class VisibilityStudy {
     Mode mode() { return mode; }
 
     boolean blocks(ServerPlayer viewer, ServerPlayer target) {
-        if (filtered.isEmpty()) return false;
+        if (mode != Mode.FILTER || filtered.isEmpty()) return false;
         var value = filtered.get(new Pair(viewer.getUUID(), target.getUUID()));
         return value != null && value.viewer() == viewer && value.target() == target && canFilter(viewer, target);
     }
@@ -121,15 +123,14 @@ final class VisibilityStudy {
         lastTickNanos = start;
         if (!combat) return;
 
-        boolean applyFilter = mode == Mode.FILTER;
-        if (applyFilter && (tickGap || server.getAverageTickTimeNanos() >= HIGH_MSPT_NANOS)) {
+        if (tickGap || server.getAverageTickTimeNanos() >= HIGH_MSPT_NANOS) {
             if (tick >= resumeAt || !filtered.isEmpty()) journal.write(tick, round, "fail_open", "server_slow");
             resumeAt = tick + 20;
             restoreAll(tick, "server_slow");
             studies.clear();
         }
-        applyFilter = applyFilter && tick >= resumeAt;
-        if (applyFilter) recheckFiltered(tick, start);
+        if (tick < resumeAt) return;
+        recheckFiltered(tick, start);
         if (tick % INTERVAL != 0) return;
 
         List<ServerPlayer> players = server.getPlayerList().getPlayers().stream()
@@ -146,8 +147,8 @@ final class VisibilityStudy {
             var viewer = players.get(index / count);
             var target = players.get(index % count);
             if (viewer.getTeam() == target.getTeam() || viewer.level() != target.level()
-                    || viewer.distanceToSqr(target) > range() * range()) continue;
-            sample(viewer, target, tick, currentRound, applyFilter);
+                    || viewer.distanceToSqr(target) > RANGE_BLOCKS * RANGE_BLOCKS) continue;
+            sample(viewer, target, tick, currentRound);
         }
         cursor %= combinations;
         studies.values().removeIf(s -> tick - s.window.lastTick > MAX_SAMPLE_GAP);
@@ -162,7 +163,7 @@ final class VisibilityStudy {
         }
     }
 
-    private void sample(ServerPlayer viewer, ServerPlayer target, int tick, int round, boolean applyFilter) {
+    private void sample(ServerPlayer viewer, ServerPlayer target, int tick, int round) {
         var pair = new Pair(viewer.getUUID(), target.getUUID());
         boolean filteredNow = filtered.containsKey(pair);
         if (!filteredNow && !viewer.serverLevel().getChunkSource().chunkMap.getPlayersWatching(target).contains(viewer)) {
@@ -184,21 +185,20 @@ final class VisibilityStudy {
                     + " viewer_rtt_ms=" + viewer.connection.latency() + " target_rtt_ms=" + target.connection.latency());
         }
         state.lastGeometry = geometry;
-        if (applyFilter && candidate && !filteredNow && canFilter(viewer, target) && filtered.size() < MAX_FILTERED_PAIRS) {
+        if (candidate && !filteredNow && canFilter(viewer, target) && filtered.size() < MAX_FILTERED_PAIRS) {
             filtered.put(pair, new TrackedPair(viewer, target));
-            VisibilityTracking.refresh(viewer, target);
+            if (mode == Mode.FILTER) VisibilityTracking.refresh(viewer, target);
             filteredStarts++;
-            journal.write(tick, round, "filter_drop", viewer.getScoreboardName() + " -> " + target.getScoreboardName());
+            journal.write(tick, round, mode == Mode.FILTER ? "filter_drop" : "shadow_drop",
+                    viewer.getScoreboardName() + " -> " + target.getScoreboardName());
         }
     }
-
-    private int range() { return mode == Mode.FILTER ? 64 : 32; }
 
     private boolean canFilter(ServerPlayer viewer, ServerPlayer target) {
         if (viewer.connection == null || target.connection == null || viewer.level() != target.level()
                 || viewer.getCamera() != viewer || viewer.isSpectator() || target.isSpectator()
                 || !viewer.isAlive() || !target.isAlive() || viewer.getTeam() == target.getTeam()
-                || viewer.distanceToSqr(target) > range() * range()
+                || viewer.distanceToSqr(target) > RANGE_BLOCKS * RANGE_BLOCKS
                 || viewer.connection.latency() >= MAX_RTT_MILLIS || target.connection.latency() >= MAX_RTT_MILLIS) return false;
         var server = viewer.getServer();
         return MatchFairPlay.participant(viewer) && MatchFairPlay.participant(target)
@@ -234,9 +234,9 @@ final class VisibilityStudy {
     }
 
     private void restore(TrackedPair tracked, int tick, String reason) {
-        VisibilityTracking.refresh(tracked.viewer(), tracked.target());
+        if (mode == Mode.FILTER) VisibilityTracking.refresh(tracked.viewer(), tracked.target());
         filteredRestores++;
-        journal.write(tick, round, "filter_restore", tracked.viewer().getScoreboardName()
+        journal.write(tick, round, mode == Mode.FILTER ? "filter_restore" : "shadow_restore", tracked.viewer().getScoreboardName()
                 + " -> " + tracked.target().getScoreboardName() + " reason=" + reason);
     }
 
@@ -246,11 +246,10 @@ final class VisibilityStudy {
         var centre = target.getBoundingBox().getCenter();
         var low = centre.lerp(target.position(), 0.6);
         var level = viewer.serverLevel();
-        double sideMargin = mode == Mode.FILTER ? 2.0 : 1.5;
-        if (!level.hasChunksAt(BlockPos.containing(Math.min(eye.x, head.x) - sideMargin, Math.min(eye.y, head.y),
-                                                  Math.min(eye.z, head.z) - sideMargin),
-                               BlockPos.containing(Math.max(eye.x, head.x) + sideMargin, Math.max(eye.y, head.y),
-                                                  Math.max(eye.z, head.z) + sideMargin))) return Geometry.UNAVAILABLE;
+        if (!level.hasChunksAt(BlockPos.containing(Math.min(eye.x, head.x) - SIDE_MARGIN, Math.min(eye.y, head.y),
+                                                  Math.min(eye.z, head.z) - SIDE_MARGIN),
+                               BlockPos.containing(Math.max(eye.x, head.x) + SIDE_MARGIN, Math.max(eye.y, head.y),
+                                                  Math.max(eye.z, head.z) + SIDE_MARGIN))) return Geometry.UNAVAILABLE;
         if (!wall(viewer, eye, head) || !wall(viewer, eye, centre) || !wall(viewer, eye, low)) return Geometry.OPEN;
 
         // Cache permissive results only. The exact view is always checked and a cached result never hides a target.
@@ -260,7 +259,7 @@ final class VisibilityStudy {
         if (margin != null && tick <= margin.expires() && a.equals(margin.viewer()) && b.equals(margin.target())) {
             return Geometry.MARGIN_OPEN;
         }
-        Vec3 sideways = new Vec3(head.z - eye.z, 0, eye.x - head.x).normalize().scale(sideMargin);
+        Vec3 sideways = new Vec3(head.z - eye.z, 0, eye.x - head.x).normalize().scale(SIDE_MARGIN);
         if (!wall(viewer, eye.add(sideways), head) || !wall(viewer, eye.subtract(sideways), head)
                 || !wall(viewer, eye, head.add(sideways)) || !wall(viewer, eye, head.subtract(sideways))
                 || !wall(viewer, eye.add(JUMP_MARGIN), head.add(JUMP_MARGIN))) {
@@ -271,7 +270,7 @@ final class VisibilityStudy {
     }
 
     private boolean wall(ServerPlayer viewer, Vec3 start, Vec3 end) {
-        return OccludedTracking.solidWallBetween(viewer, start, end, mode == Mode.FILTER);
+        return OccludedTracking.solidWallBetween(viewer, start, end, true);
     }
 
     private static BlockPos cell(Vec3 point) {
@@ -286,7 +285,8 @@ final class VisibilityStudy {
         return "sampled_pairs=" + pairs + " candidate_pairs=" + candidates + " unavailable_pairs=" + unavailable
                 + " direct_open_after_candidate=" + directOpenAfterCandidate + " passes=" + passes
                 + " clipped_passes=" + clippedPasses + " mean_pass_ms=" + ms(passes == 0 ? 0 : totalNanos / passes)
-                + " max_pass_ms=" + ms(maxNanos) + " filter_drop=" + filteredStarts + " filter_restore=" + filteredRestores;
+                + " max_pass_ms=" + ms(maxNanos) + (mode == Mode.FILTER ? " filter_drop=" : " shadow_drop=") + filteredStarts
+                + (mode == Mode.FILTER ? " filter_restore=" : " shadow_restore=") + filteredRestores;
     }
 
     void finish(int tick, boolean restore) {

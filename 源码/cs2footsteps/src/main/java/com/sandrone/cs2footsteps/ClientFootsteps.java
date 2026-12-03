@@ -1,14 +1,14 @@
 package com.sandrone.cs2footsteps;
 
+import com.sandrone.cs2fairplay.FootstepSound;
 import com.sandrone.cs2fairplay.FootstepWire;
+import com.sandrone.cs2fairplay.FootstepWire.Kind;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.resources.sounds.EntityBoundSoundInstance;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvent;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.Player;
@@ -50,8 +50,6 @@ public final class ClientFootsteps {
     private static LocalPlayer lastLocalPlayer;
 
     private static final Map<String, Integer> VARIANTS = Map.ofEntries(
-            Map.entry("body.prone_down", 4),
-            Map.entry("body.prone_up", 4),
             Map.entry("dirt.jump", 2),
             Map.entry("dirt.landing", 2),
             Map.entry("dirt.prone", 4),
@@ -267,7 +265,6 @@ public final class ClientFootsteps {
         boolean prone = p.getPose() == Pose.SWIMMING && !p.isInWater();
         if (prone != st.wasProne) {
             st.wasProne = prone;
-            if (!fairplayOwnsProneSounds()) playBody(p, level, st, prone ? "prone_down" : "prone_up");
         }
         if (prone) {
             state = "prone";
@@ -312,6 +309,15 @@ public final class ClientFootsteps {
 
     private static void play(Player p, ClientLevel level, State st, String state,
                              float gain, double pitchJitter, boolean firstStep) {
+        Kind kind = switch (state) {
+            case "sneak" -> Kind.SNEAK;
+            case "run" -> Kind.RUN;
+            case "sprint" -> Kind.SPRINT;
+            case "jump" -> Kind.JUMP;
+            case "landing" -> Kind.LANDING;
+            case "prone" -> Kind.PRONE;
+            default -> Kind.WALK;
+        };
         MatInfo mat = materialOf(level, p.getOnPos());
         if ("prone".equals(state) && !VARIANTS.containsKey(mat.id + ".prone")) {
             state = "walk";
@@ -344,17 +350,12 @@ public final class ClientFootsteps {
         String id = "step." + mat.id + "." + state + "." + variant;
         SoundEvent sound = SoundEvent.createVariableRangeEvent(
                 ResourceLocation.fromNamespaceAndPath(Cs2Footsteps.MODID, id));
-        Vec3 vel = p.position().subtract(st.last);
-        double x = p.getX() + vel.x * 0.18;
-        double z = p.getZ() + vel.z * 0.18;
-        double y = p.getY() + 0.05;
         float pitch = (float) (1.0 + (level.getRandom().nextDouble() - 0.5) * 0.012)
                 * mat.pitchMul * (firstStep ? 1.03f : 1.0f);
         float finalGain = gain * mat.gainMul * (firstStep ? 1.05f : 1.0f)
                 * (float) (0.985 + level.getRandom().nextDouble() * 0.03);
         Minecraft.getInstance().getSoundManager().play(
-                new EntityBoundSoundInstance(sound, SoundSource.PLAYERS, finalGain, pitch, p,
-                        level.getRandom().nextLong()));
+                new FootstepSound(sound, finalGain, pitch, p, level.getRandom().nextLong(), kind));
     }
 
     private record MatInfo(String id, float pitchMul, float gainMul) {
@@ -364,35 +365,6 @@ public final class ClientFootsteps {
         BlockPos feet = p.blockPosition();
         return !level.getBlockState(feet).getFluidState().isEmpty()
                 || !level.getBlockState(feet.above()).getFluidState().isEmpty();
-    }
-
-    /** cs2fairplay 0.2.0 起接管趴下/起身音效，并在切换开始时播放。 */
-    private static boolean fairplayOwnsProneSounds() {
-        var container = net.neoforged.fml.ModList.get().getModContainerById("cs2fairplay");
-        if (container.isEmpty()) return false;
-        String[] parts = container.get().getModInfo().getVersion().toString().split("\\.");
-        try {
-            int major = Integer.parseInt(parts[0]);
-            int minor = Integer.parseInt(parts[1]);
-            return major > 0 || minor >= 2;
-        } catch (RuntimeException error) {
-            return false;
-        }
-    }
-
-    private static void playBody(Player p, ClientLevel level, State st, String kind) {
-        String variantKey = "body." + kind;
-        int variants = Math.max(1, VARIANTS.getOrDefault(variantKey, 4));
-        int variant = 1 + level.getRandom().nextInt(variants);
-        String id = "step.body." + kind + "." + variant;
-        SoundEvent sound = SoundEvent.createVariableRangeEvent(
-                ResourceLocation.fromNamespaceAndPath(Cs2Footsteps.MODID, id));
-        Vec3 vel = p.getDeltaMovement();
-        double x = p.getX() + vel.x * 0.1;
-        double z = p.getZ() + vel.z * 0.1;
-        Minecraft.getInstance().getSoundManager().play(
-                new EntityBoundSoundInstance(sound, SoundSource.PLAYERS, 0.9f, 1.0f, p,
-                        level.getRandom().nextLong()));
     }
 
     private static MatInfo materialOf(ClientLevel level, BlockPos pos) {

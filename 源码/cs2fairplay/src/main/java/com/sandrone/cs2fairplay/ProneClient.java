@@ -9,7 +9,6 @@ import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvent;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Pose;
@@ -83,7 +82,9 @@ public final class ProneClient {
         int variant = 1 + local.getRandom().nextInt(4);
         SoundEvent event = SoundEvent.createVariableRangeEvent(
                 ResourceLocation.fromNamespaceAndPath("cs2footsteps", "step.body." + name + "." + variant));
-        local.level().playLocalSound(local.getX(), local.getY(), local.getZ(), event, SoundSource.PLAYERS, 0.9f, 1f, false);
+        var kind = up ? FootstepWire.Kind.PRONE_UP : FootstepWire.Kind.PRONE_DOWN;
+        Minecraft.getInstance().getSoundManager().play(
+                new FootstepSound(event, 0.9f, 1f, local, local.getRandom().nextLong(), kind));
     }
 
     private static void setPose(Pose pose) {

@@ -54,8 +54,8 @@ execute if score #solo cs2_counts matches 1..2 run function cs2:practice/cleanup
 function cs2:match/reset
 function cs2:stats/reset
 function cs2:econ/start
-execute unless entity @a[team=cs2_t,scores={cs2_inmatch=1}] run scoreboard players set #solo cs2_counts 2
-execute unless entity @a[team=cs2_ct,scores={cs2_inmatch=1}] run scoreboard players set #solo cs2_counts 1
+# 只按开赛前在大厅明确选择的子模式开启训练。
+execute if data storage cs2:lobby {mode:"bomb",submode:"training"} run scoreboard players set #solo cs2_counts 1
 cs2history begin
 cs2stats begin
 scoreboard players set #round cs2_round 1
@@ -84,6 +84,4 @@ title @a[tag=cs2_feed_target] times 10 40 10
 title @a[tag=cs2_feed_target,scores={cs2_hud=1}] title {"text":"比赛开始","color":"gold","bold":true}
 title @a[tag=cs2_feed_target,scores={cs2_hud=1}] subtitle {"text":"热身阶段","color":"gray"}
 tellraw @a[tag=cs2_feed_target] {"text":"比赛开始：热身结束后自动进入第 1 回合。","color":"gold"}
-execute if score #solo cs2_counts matches 1 run tellraw @a[tag=cs2_feed_target] {"text":"测试模式：仅 T 队有玩家，CT 空位不会自动判负。","color":"yellow"}
-execute if score #solo cs2_counts matches 2 run tellraw @a[tag=cs2_feed_target] {"text":"测试模式：仅 CT 队有玩家，T 空位不会自动判负。","color":"yellow"}
 function cs2:match/status_broadcast

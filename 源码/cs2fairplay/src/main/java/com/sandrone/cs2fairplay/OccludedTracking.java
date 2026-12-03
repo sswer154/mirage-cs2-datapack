@@ -3,6 +3,7 @@ package com.sandrone.cs2fairplay;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
@@ -15,10 +16,14 @@ final class OccludedTracking {
     private static final int RECENT_VISIBILITY = 40;
     static final int MAX_EVIDENCE = 20;
 
-    record Episode(UUID target, String targetId, int startTick, int endTick,
-                   double bearingTurnDegrees, double viewTurnDegrees) {}
+    record Context(int serverTick, int round, String tracking, float yaw, float pitch, int rttMillis,
+                   Integer targetFireTick) {}
 
-    private record Trace(UUID target, int start, int last, Vec3 eye, Vec3 direction, Vec3 bearing, boolean recorded) {}
+    record Episode(UUID target, String targetId, int startTick, int endTick,
+                   double bearingTurnDegrees, double viewTurnDegrees, Context startContext, Context endContext) {}
+
+    private record Trace(UUID target, int start, int last, Vec3 eye, Vec3 direction, Vec3 bearing,
+                         boolean recorded, Context startContext) {}
 
     private final List<Episode> evidence = new ArrayList<>();
     private Trace trace;
@@ -51,14 +56,21 @@ final class OccludedTracking {
 
         Vec3 bearing = target.getBoundingBox().getCenter().subtract(eye).normalize();
         int size = evidence.size();
-        observe(id, target.getScoreboardName(), tick, eye, direction, bearing, config);
+        Context context = viewer instanceof ServerPlayer observer && target instanceof ServerPlayer opponent
+                ? InputAuditServer.observation(observer, opponent, tick) : null;
+        observe(id, target.getScoreboardName(), tick, eye, direction, bearing, config, context);
         return evidence.size() == size ? null : evidence.getLast();
     }
 
     void observe(UUID id, String targetId, int tick, Vec3 eye, Vec3 direction, Vec3 bearing, MatchReview.Config config) {
+        observe(id, targetId, tick, eye, direction, bearing, config, null);
+    }
+
+    private void observe(UUID id, String targetId, int tick, Vec3 eye, Vec3 direction, Vec3 bearing,
+                         MatchReview.Config config, Context context) {
         if (trace == null || !trace.target().equals(id) || tick - trace.last() != INTERVAL
                 || eye.distanceToSqr(trace.eye()) > 0.64) {
-            trace = new Trace(id, tick, tick, eye, direction, bearing, false);
+            trace = new Trace(id, tick, tick, eye, direction, bearing, false, context);
             return;
         }
 
@@ -68,13 +80,13 @@ final class OccludedTracking {
             double lookTurn = angleDegrees(trace.direction(), direction);
             if (targetTurn >= config.minTurnDegrees() && lookTurn >= config.minTurnDegrees()) {
                 if (evidence.size() < MAX_EVIDENCE) {
-                    evidence.add(new Episode(id, targetId, trace.start(), tick, targetTurn, lookTurn));
+                    evidence.add(new Episode(id, targetId, trace.start(), tick, targetTurn, lookTurn, trace.startContext(), context));
                 }
                 lastEpisode = tick;
                 recorded = true;
             }
         }
-        trace = new Trace(id, trace.start(), tick, trace.eye(), trace.direction(), trace.bearing(), recorded);
+        trace = new Trace(id, trace.start(), tick, trace.eye(), trace.direction(), trace.bearing(), recorded, trace.startContext());
     }
 
     static double angleDegrees(Vec3 a, Vec3 b) {
