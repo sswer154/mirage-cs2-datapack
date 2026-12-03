@@ -47,10 +47,10 @@ public final class Pipeline {
         thread.start();
     }
 
-    public void play(String clip, Vec3 position, float gain, float pitch, double occlusion,
+    public void play(String namespace, String clip, Vec3 position, float gain, float pitch, double occlusion,
                      boolean indoor, boolean throughWall, boolean reverb) {
         if (!ready) return;
-        queue.add(new Task(clip, position, gain, pitch, occlusion, indoor, throughWall, reverb));
+        queue.add(new Task(namespace, clip, position, gain, pitch, occlusion, indoor, throughWall, reverb));
     }
 
     private void run() {
@@ -80,7 +80,7 @@ public final class Pipeline {
     }
 
     private void render(Task t) {
-        float[] pcm = sample(t.clip);
+        float[] pcm = sample(t.namespace, t.clip);
         if (pcm == null) return;
         float[] out = pcm.clone();
         int rate = 48000;
@@ -94,7 +94,15 @@ public final class Pipeline {
         AL10.alSourcei(source, AL10.AL_BUFFER, buffer);
         AL10.alSourcef(source, AL10.AL_GAIN, t.gain);
         AL10.alSourcef(source, AL10.AL_PITCH, t.pitch);
-        AL10.alSource3f(source, AL10.AL_POSITION, (float) t.position.x, (float) t.position.y, (float) t.position.z);
+        var player = Minecraft.getInstance().player;
+        boolean near = player != null && player.position().distanceTo(t.position) < 2.5;
+        if (near) {
+            AL10.alSourcei(source, AL10.AL_SOURCE_RELATIVE, AL10.AL_TRUE);
+            AL10.alSource3f(source, AL10.AL_POSITION, 0f, 0f, 0f);
+            AL10.alSourcef(source, AL10.AL_GAIN, t.gain * 1.25f);
+        } else {
+            AL10.alSource3f(source, AL10.AL_POSITION, (float) t.position.x, (float) t.position.y, (float) t.position.z);
+        }
         AL10.alSourcef(source, AL10.AL_ROLLOFF_FACTOR, 0f);
         AL10.alSourcePlay(source);
         // 简易回收：等播放结束再释放，短片段直接按长度等待
@@ -104,10 +112,12 @@ public final class Pipeline {
         AL10.alDeleteBuffers(buffer);
     }
 
-    private float[] sample(String clip) {
+    private float[] sample(String clip) { return sample("cs2footsteps", clip); }
+
+    private float[] sample(String namespace, String clip) {
         float[] cached = cache.get(clip);
         if (cached != null) return cached;
-        ResourceLocation id = ResourceLocation.fromNamespaceAndPath("cs2footsteps", clip);
+        ResourceLocation id = ResourceLocation.fromNamespaceAndPath(namespace, clip);
         try (InputStream in = Minecraft.getInstance().getResourceManager().open(id)) {
             var stream = new JOrbisAudioStream(in);
             var out = new java.util.ArrayList<Float>(16384);
@@ -131,6 +141,6 @@ public final class Pipeline {
         return buffer;
     }
 
-    private record Task(String clip, Vec3 position, float gain, float pitch, double occlusion,
+    private record Task(String namespace, String clip, Vec3 position, float gain, float pitch, double occlusion,
                         boolean indoor, boolean throughWall, boolean reverb) {}
 }
