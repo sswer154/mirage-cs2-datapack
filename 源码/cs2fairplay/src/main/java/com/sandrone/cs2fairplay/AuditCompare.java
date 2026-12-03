@@ -26,12 +26,24 @@ final class AuditCompare {
         return directory.resolve(directory.getFileName() + "-" + playerId + "-" + player + suffix);
     }
 
+    static void migrate(Path directory) throws IOException {
+        try (var files = Files.list(directory)) {
+            for (var legacy : files.filter(p -> p.getFileName().toString().endsWith(".client.tsv")).toList()) {
+                var name = legacy.getFileName().toString();
+                var received = directory.resolve(name.substring(0, name.length() - ".client.tsv".length()) + ".client-received.tsv");
+                if (Files.exists(received)) Files.deleteIfExists(legacy);
+                else Files.move(legacy, received);
+            }
+        }
+    }
+
     static boolean save(Path path, UUID player, String playerId, byte[] bytes) {
         try {
             var client = read(new String(bytes, StandardCharsets.UTF_8), true);
             var serverPath = file(path, player, playerId, ".server.tsv");
             var server = Files.exists(serverPath) ? read(Files.readString(serverPath), false) : List.<Entry>of();
-            Files.write(file(path, player, playerId, ".client.tsv"), bytes);
+            Files.write(file(path, player, playerId, ".client-received.tsv"), bytes);
+            Files.deleteIfExists(file(path, player, playerId, ".client.tsv"));
             Files.writeString(file(path, player, playerId, ".review.txt"), summarize(server, client));
             return true;
         } catch (IOException | IllegalArgumentException e) {
