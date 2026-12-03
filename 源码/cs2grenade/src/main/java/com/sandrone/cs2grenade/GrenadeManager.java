@@ -516,9 +516,9 @@ public final class GrenadeManager {
         if (GrenadeManager.throwGrenade((Player)player, player.getMainHandItem(), 0)) {
             int pick = 1 + ThreadLocalRandom.current().nextInt(3);
             GrenadeManager.playCs2((ServerLevel)player.level(), player.position(), "grenade.fuze_" + pick, 0.55f, 1.0f);
-        } else {
-            resyncThrowInventory(player);
         }
+        // Right-click is predicted on the client, but the throw resolves later on the server.
+        resyncThrowInventory(player);
     }
 
     private static void resyncThrowInventory(ServerPlayer player) {
