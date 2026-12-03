@@ -32,13 +32,7 @@ public final class ProneTaCZ {
         var server = player.getServer();
         if (server == null || !player.isAlive() || player.isSpectator()) return;
         int phase = MatchFairPlay.state(server, "#state", "cs2_state");
-        boolean activePlayer = switch (phase) {
-            case 3, 4, 5 -> MatchFairPlay.participant(player) && MatchFairPlay.score(server, player, "cs2_alive") == 1;
-            case 8 -> MatchFairPlay.score(server, player, "cs2_dm") == 1;
-            case 9 -> MatchFairPlay.score(server, player, "cs2_pve") == 1;
-            default -> false;
-        };
-        if (!activePlayer) return;
+        if (phase != 0 && phase != 7) return;
         var heldItem = BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem());
         if (!GunDraw.GUN_ITEM.equals(heldItem)) return;
         var inventory = player.getInventory();
