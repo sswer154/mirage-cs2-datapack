@@ -235,6 +235,10 @@ final class BombMatchTracker {
             if (sbMelee > row.meleeKills) row.meleeKills = sbMelee;
             int sbHeadshot = score(server, row.name, "cs2_headshot_kills");
             if (sbHeadshot > row.headshotKills) row.headshotKills = sbHeadshot;
+            int sbPlants = score(server, row.name, "cs2_plants");
+            if (sbPlants > row.plants) row.plants = sbPlants;
+            int sbDefuses = score(server, row.name, "cs2_defuses");
+            if (sbDefuses > row.defuses) row.defuses = sbDefuses;
             if (inMatch == null || score(server, row.name, "cs2_inmatch") == 1 || row.roundsPlayed > 0 || row.kills > 0) {
                 participants.add(row);
             }
@@ -251,6 +255,9 @@ final class BombMatchTracker {
         AdrTitleResult topAdr = pickMaxAdr(participants);
         TitleResult topTk = pickMaxLong(participants, r -> r.teamKills, 1);
         TitleResult topSniper = pickMaxLong(participants, r -> Math.round(r.longestKill), 51);
+        boolean bombMode = "bomb".equals(lobbyMode(server));
+        TitleResult topPlant = bombMode ? pickMaxLong(participants, r -> r.plants, 1) : new TitleResult(0, List.of(), Set.of());
+        TitleResult topDefuse = bombMode ? pickMaxLong(participants, r -> r.defuses, 1) : new TitleResult(0, List.of(), Set.of());
         java.util.Map<UUID, Integer> titleCounts = new HashMap<>();
         for (var ids : List.of(topKills.ids(), topGrenade.ids(), topMelee.ids(), topHeadshot.ids(),
                 topFirstKill.ids(), topMultiKill.ids(), topClutch.ids(), topAdr.ids(), topTk.ids(), topSniper.ids())) {
@@ -292,6 +299,12 @@ final class BombMatchTracker {
         if (!topSniper.winners().isEmpty()) {
             broadcastTitle(server, board, "神射手：", topSniper.winners(), topSniper.value() + " 米击杀");
         }
+        if (!topPlant.winners().isEmpty()) {
+            broadcastTitle(server, board, "爆炸物专家：", topPlant.winners(), topPlant.value() + " 次");
+        }
+        if (!topDefuse.winners().isEmpty()) {
+            broadcastTitle(server, board, "拆弹专家：", topDefuse.winners(), topDefuse.value() + " 次");
+        }
         if (!allRounder.winners().isEmpty()) {
             broadcastTitle(server, board, "全能战士：", allRounder.winners(), "共 " + allRounder.rankSum() + " 个称号");
         }
@@ -311,6 +324,8 @@ final class BombMatchTracker {
             tag.putBoolean("TopAdr", topAdr.ids().contains(row.uuid));
             tag.putBoolean("TopTk", topTk.ids().contains(row.uuid));
             tag.putBoolean("TopSniper", topSniper.ids().contains(row.uuid));
+            tag.putBoolean("TopPlant", topPlant.ids().contains(row.uuid));
+            tag.putBoolean("TopDefuse", topDefuse.ids().contains(row.uuid));
             tag.putBoolean("AllRounder", allRounder.ids().contains(row.uuid));
             list.add(tag);
         }
@@ -611,6 +626,13 @@ final class BombMatchTracker {
         return score(server, player.getScoreboardName(), "cs2_team");
     }
 
+    private static String lobbyMode(MinecraftServer server) {
+        var storage = server.getCommandStorage().get(net.minecraft.resources.ResourceLocation
+                .fromNamespaceAndPath("cs2", "lobby"));
+        if (storage == null || !storage.contains("mode")) return "bomb";
+        return storage.getString("mode");
+    }
+
     private static int score(MinecraftServer server, String holderName, String objectiveName) {
         Scoreboard scoreboard = server.getScoreboard();
         Objective objective = scoreboard.getObjective(objectiveName);
@@ -666,6 +688,8 @@ final class BombMatchTracker {
         double longestKill;
         final WeaponStats weapons = new WeaponStats();
         long teamKills;
+        long plants;
+        long defuses;
         final Map<String, Long> tkVictims = new HashMap<>();
 
         MatchRow(UUID uuid, String name) {
@@ -712,6 +736,8 @@ final class BombMatchTracker {
             tag.putDouble("LongestKill", longestKill);
             tag.put("WeaponStats", weapons.save());
             tag.putLong("TeamKills", teamKills);
+            tag.putLong("Plants", plants);
+            tag.putLong("Defuses", defuses);
             CompoundTag victims = new CompoundTag();
             tkVictims.forEach(victims::putLong);
             tag.put("TkVictims", victims);

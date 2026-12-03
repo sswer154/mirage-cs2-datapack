@@ -180,3 +180,7 @@ execute unless score end_friendly cs2_cfg = end_friendly cs2_cfg run scoreboard 
 execute unless score end_enemy cs2_cfg = end_enemy cs2_cfg run scoreboard players set end_enemy cs2_cfg 1
 execute unless score grenade_limit cs2_cfg = grenade_limit cs2_cfg run scoreboard players set grenade_limit cs2_cfg 1
 execute unless score infinite_dm cs2_cfg = infinite_dm cs2_cfg run scoreboard players set infinite_dm cs2_cfg 0
+# 爆破统计：每场安包/拆包次数
+execute unless score #plant_ready cs2_const matches 1 run scoreboard objectives add cs2_plants dummy
+execute unless score #plant_ready cs2_const matches 1 run scoreboard objectives add cs2_defuses dummy
+execute unless score #plant_ready cs2_const matches 1 run scoreboard players set #plant_ready cs2_const 1

@@ -7,5 +7,6 @@ function cs2:util/feed_target
 # 拆除成功提示音：只给参赛者与解说
 scoreboard players set #c4_sfx cs2_sfx 2
 tag @s add cs2_last_defuser
+scoreboard players add @s cs2_defuses 1
 function cs2:round/end_ct
 function cs2:bomb/clear

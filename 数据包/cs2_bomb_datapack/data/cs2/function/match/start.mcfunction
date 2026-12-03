@@ -47,6 +47,8 @@ scoreboard players set #halftime cs2_side_epoch 0
 scoreboard players set #ot_reset cs2_side_epoch 0
 scoreboard players set #side_mod cs2_side_epoch 2
 scoreboard players set #transition cs2_formal_epoch 0
+scoreboard players set @a[scores={cs2_inmatch=1}] cs2_plants 0
+scoreboard players set @a[scores={cs2_inmatch=1}] cs2_defuses 0
 execute unless entity @a[scores={cs2_inmatch=1}] run return fail
 scoreboard players reset * cs2_ready_team
 function cs2:join/end_queue
