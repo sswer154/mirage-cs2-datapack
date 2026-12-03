@@ -406,7 +406,7 @@ final class LobbyMenu {
                 resetReady(server);
             }
             save(server, config);
-            return page(player, "maps", "");
+            return page(player, "submodes", "");
         }
         var map = LobbyMaps.all(server).get(arg);
         if (map == null || !mapMatches(map, mode, submode(server))) return 0;
