@@ -207,14 +207,14 @@ execute as @p run function cs2:map/switch {map:"dust"}
 
 ### 3.2 可操作门重置
 
-`nuke`、`overpass`、`inferno` 三张地图在回合开始时会把配置过的门恢复为关闭状态，门类型、朝向和铰链关系不变：
+`nuke`、`overpass`、`inferno`、`cache` 四张地图在回合开始时会把配置过的门恢复为关闭状态，门类型、朝向和铰链关系不变：
 
 ```mcfunction
 # 内置地图（按 cs2:map 的 active 字段自动分派）
 /function cs2:map/doors/reset
 ```
 
-三个地图的函数分别是 `map/doors/nuke`、`map/doors/overpass`、`map/doors/inferno`，内部会先用 `fill ... air` 清空上下半门，再按 `lower` / `upper` 顺序放回，避免打开状态的门残留旧方块状态。新增地图时复制一份函数并把坐标改成自己的门即可；`reset` 只对已配置的地图生效，未知地图不会误动。
+四个地图的函数分别是 `map/doors/nuke`、`map/doors/overpass`、`map/doors/inferno`、`map/doors/cache`，内部会先用 `fill ... air` 清空上下半门，再按 `lower` / `upper` 顺序放回，避免打开状态的门残留旧方块状态。新增地图时复制一份函数并把坐标改成自己的门即可；`reset` 只对已配置的地图生效，未知地图不会误动。
 
 需要重来：
 
