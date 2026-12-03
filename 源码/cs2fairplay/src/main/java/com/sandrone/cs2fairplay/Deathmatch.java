@@ -242,10 +242,14 @@ final class Deathmatch {
             player.getScoreboard().removePlayerFromTeam(player.getScoreboardName(), player.getTeam());
             setScore(player.getServer(), player, "cs2_lobby_side", 0);
             queue.remove(player.getUUID());
+            setScore(player.getServer(), player, "cs2_dm", 0);
+            setScore(player.getServer(), player, "cs2_lobby_side", 0);
             player.sendSystemMessage(Component.literal("已离开死斗队伍。"));
             return 1;
         }
         if (queue.remove(player.getUUID())) {
+            setScore(player.getServer(), player, "cs2_dm", 0);
+            setScore(player.getServer(), player, "cs2_lobby_side", 0);
             player.sendSystemMessage(Component.literal("已离开死斗队列。"));
             return 1;
         }
@@ -258,6 +262,8 @@ final class Deathmatch {
         entry.withdrawn = true;
         entry.endLife(player.getServer().getTickCount());
         if (player.isAlive()) restore(player);
+        setScore(player.getServer(), player, "cs2_dm", 0);
+        setScore(player.getServer(), player, "cs2_lobby_side", 0);
         return 1;
     }
 
