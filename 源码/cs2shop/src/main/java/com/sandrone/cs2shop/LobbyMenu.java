@@ -1,6 +1,7 @@
 package com.sandrone.cs2shop;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -318,16 +319,39 @@ final class LobbyMenu {
                 List.of(), 0, "");
     }
 
-    private static ItemStack compass() {
-        var compass = new ItemStack(Items.COMPASS);
+    private static ItemStack menuItem() {
+        var item = new ItemStack(Items.AMETHYST_SHARD);
         var tag = new CompoundTag();
         tag.putBoolean("cs2_shop_item", true);
         tag.putString("cs2_shop_id", PAGE.toString());
-        compass.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
-        compass.set(DataComponents.CUSTOM_NAME, Component.literal("大厅菜单 · 右键打开"));
-        compass.set(DataComponents.LORE, new ItemLore(List.of(Component.literal("选择模式、地图、队伍并准备"))));
-        compass.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
-        return compass;
+        item.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        item.set(DataComponents.ITEM_NAME, Component.literal("大厅菜单 · 右键打开"));
+        item.set(DataComponents.LORE, new ItemLore(List.of(Component.literal("选择模式、地图、队伍并准备")
+                .withStyle(ChatFormatting.GRAY))));
+        item.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+        return item;
+    }
+
+    static boolean replaceLegacyMenuItems(ServerPlayer player) {
+        var inventory = player.getInventory();
+        boolean replaced = false;
+        for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
+            var stack = inventory.getItem(slot);
+            if (!stack.is(Items.COMPASS)) continue;
+            var data = stack.get(DataComponents.CUSTOM_DATA);
+            if (data == null) continue;
+            var tag = data.copyTag();
+            if (!tag.getBoolean("cs2_shop_item") || !PAGE.toString().equals(tag.getString("cs2_shop_id"))) continue;
+            inventory.setItem(slot, menuItem().copyWithCount(stack.getCount()));
+            replaced = true;
+        }
+        return replaced;
+    }
+
+    private static int giveMenuItem(CommandSourceStack source) throws CommandSyntaxException {
+        var player = source.getPlayerOrException();
+        if (replaceLegacyMenuItems(player) || player.getInventory().add(menuItem())) return 1;
+        return LobbyMaps.reply(source, "背包已满", 0);
     }
 
     static void commands(RegisterCommandsEvent event) {
@@ -338,11 +362,10 @@ final class LobbyMenu {
                     if (!(player.containerMenu instanceof ShopMenu shop) || !shop.displays(PAGE)) return 0;
                     return click(player, StringArgumentType.getString(ctx, "action"));
                 })))
-                .then(Commands.literal("compass").requires(src -> src.hasPermission(2)).executes(ctx -> {
-                    var player = ctx.getSource().getPlayerOrException();
-                    if (!player.getInventory().add(compass())) return LobbyMaps.reply(ctx.getSource(), "背包已满", 0);
-                    return 1;
-                }))
+                .then(Commands.literal("item").requires(src -> src.hasPermission(2))
+                        .executes(ctx -> giveMenuItem(ctx.getSource())))
+                .then(Commands.literal("compass").requires(src -> src.hasPermission(2))
+                        .executes(ctx -> giveMenuItem(ctx.getSource())))
                 .then(Commands.literal("start").requires(src -> src.hasPermission(2)).executes(ctx -> start(ctx.getSource())))
                 .then(Commands.literal("check_start").requires(src -> src.hasPermission(2)).executes(ctx ->
                         checkExistingStart(ctx.getSource(), Mode.BOMB))

@@ -9,6 +9,7 @@ import net.neoforged.neoforge.common.ModConfigSpec;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.AddReloadListenerEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedInEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import org.slf4j.Logger;
 
@@ -45,6 +46,11 @@ public class Cs2Shop {
         NeoForge.EVENT_BUS.addListener(LobbyRename::chat);
         NeoForge.EVENT_BUS.addListener(LobbyMenu::protect);
         NeoForge.EVENT_BUS.addListener(LobbyRename::tick);
+        NeoForge.EVENT_BUS.addListener((PlayerLoggedInEvent event) -> {
+            if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player) {
+                LobbyMenu.replaceLegacyMenuItems(player);
+            }
+        });
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent event) -> {
             if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player) {
                 LobbyMenu.forget(player);

@@ -121,7 +121,7 @@ final class HistoryPage {
                         + "    平 " + stats.matchDraws(), "胜率 " + winRate,
                         "已记录整局结果 " + trackedOutcomes + " / " + stats.matches() + " 场"));
         entries.add(nav(35, Items.OAK_HANGING_SIGN, "更多数据", "查看击杀方式、残局、武器分布与称号", "cs2history page 2"));
-        entries.add(nav(33, Items.COMPASS, "返回大厅", "回到大厅菜单", "cs2lobby"));
+        entries.add(nav(33, Items.AMETHYST_SHARD, "返回大厅", "回到大厅菜单", "cs2lobby"));
         return new ShopDefinition(PAGE_ID, "个人战绩", 4, -1, entries);
     }
 
