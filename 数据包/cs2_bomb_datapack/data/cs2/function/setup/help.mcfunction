@@ -7,7 +7,7 @@ tellraw @s {"text":"5. 站在大厅执行 /function cs2:setup/lobby","color":"gr
 tellraw @s {"text":"可选：分别站在双方大厅执行 /function cs2:setup/lobby_t 或 /function cs2:setup/lobby_ct","color":"gray"}
 tellraw @s {"text":"6. 用 /function cs2:setup/check 检查","color":"gray"}
 tellraw @s {"text":"7. 玩家用 /trigger cs2_join_t 或 cs2_join_ct 加入","color":"gray"}
-tellraw @s {"text":"8. 管理员 /function cs2:match/start 开始","color":"gray"}
+tellraw @s {"text":"8. 用 /cs2lobby 打开大厅，选择爆破的标准或训练子模式；玩家准备后由管理员开赛。","color":"gray"}
 tellraw @s {"text":"--- 多地图 ---","color":"gold"}
 tellraw @s {"text":"建图: /function cs2:setup/map/spawn_t {map:\"dust\"}","color":"gray"}
 tellraw @s {"text":"      spawn_ct / site_a / site_b / lobby / lobby_t / lobby_ct 同理","color":"gray"}

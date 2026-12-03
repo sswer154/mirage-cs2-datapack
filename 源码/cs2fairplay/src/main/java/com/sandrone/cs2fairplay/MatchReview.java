@@ -11,6 +11,8 @@ import java.nio.file.StandardOpenOption;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import net.minecraft.Util;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -74,6 +76,8 @@ final class MatchReview {
                 .then(Commands.literal("recent").executes(c -> recent(c.getSource(), 5))
                         .then(Commands.argument("limit", IntegerArgumentType.integer(1, 20))
                                 .executes(c -> recent(c.getSource(), IntegerArgumentType.getInteger(c, "limit")))))
+                .then(Commands.literal("verify").then(Commands.argument("match", StringArgumentType.string())
+                        .executes(c -> verify(c.getSource(), StringArgumentType.getString(c, "match"), false))))
                 .then(Commands.literal("show").then(Commands.argument("match", StringArgumentType.string())
                         .executes(c -> show(c.getSource(), StringArgumentType.getString(c, "match"))))));
     }
@@ -109,11 +113,47 @@ final class MatchReview {
     }
 
     private static int show(CommandSourceStack source, String match) {
+        return verify(source, match, true);
+    }
+
+    private static int verify(CommandSourceStack source, String match, boolean show) {
         if (!AuditWire.validName(match)) {
             source.sendFailure(Component.literal("场次名称无效。请使用 /cs2review recent 查询。"));
             return 0;
         }
+        var server = source.getServer();
         Path directory = root(source).resolve(match);
+        Path anchors = AuditIntegrity.anchors(server);
+        CompletableFuture.supplyAsync(() -> AuditIntegrity.verify(anchors, directory), Util.ioPool())
+                .thenAccept(result -> server.execute(() -> {
+                    String message = match + " · " + result.detail();
+                    if (result.state() == AuditIntegrity.State.INVALID
+                            || result.state() == AuditIntegrity.State.UNSEALED) {
+                        source.sendFailure(Component.literal(message));
+                        return;
+                    }
+                    deliver(source, message);
+                    if (show) {
+                        boolean hasAim = result.state() == AuditIntegrity.State.VERIFIED && showAimFiles(source, directory);
+                        showReport(source, directory, match, hasAim);
+                    }
+                }));
+        return 1;
+    }
+
+    private static boolean showAimFiles(CommandSourceStack source, Path directory) {
+        try (var files = Files.list(directory)) {
+            var traces = files.filter(path -> path.getFileName().toString().endsWith(AimTrace.FILE_SUFFIX))
+                    .sorted().toList();
+            for (var trace : traces) deliver(source, "服务端瞄准与命中复核 " + trace.getFileName());
+            return !traces.isEmpty();
+        } catch (IOException error) {
+            source.sendFailure(Component.literal("无法列出服务端瞄准记录。"));
+            return false;
+        }
+    }
+
+    private static int showReport(CommandSourceStack source, Path directory, String match, boolean hasAim) {
         var report = read(directory);
         boolean hasVisibility = Files.isRegularFile(directory.resolve(VisibilityStudy.FILE));
         if (report == null) {
@@ -121,6 +161,7 @@ final class MatchReview {
                 deliver(source, match + " · 可见性试验记录 " + VisibilityStudy.FILE);
                 return 1;
             }
+            if (hasAim) return 1;
             source.sendFailure(Component.literal("找不到这场比赛的复核报告。"));
             return 0;
         }
@@ -140,9 +181,27 @@ final class MatchReview {
                         + episode.startTick() + "–" + episode.endTick()
                         + String.format(java.util.Locale.ROOT, " · 朝向变化 %.1f° · 目标方位变化 %.1f°",
                                 episode.viewTurnDegrees(), episode.bearingTurnDegrees()));
+                showContext(source, report.auditStartGameTick(), "起点", episode.startContext());
+                showContext(source, report.auditStartGameTick(), "终点", episode.endContext());
             }
         }
         return 1;
+    }
+
+    private static void showContext(CommandSourceStack source, int matchStart, String label,
+                                    OccludedTracking.Context context) {
+        if (context == null) return;
+        String tracking = switch (context.tracking()) {
+            case "filtered" -> "服务端过滤";
+            case "tracked" -> "服务端正在跟踪";
+            default -> "服务端未跟踪";
+        };
+        String fire = context.targetFireTick() == null ? ""
+                : " · 目标最近开火审计 tick " + (context.targetFireTick() - matchStart);
+        deliver(source, String.format(java.util.Locale.ROOT,
+                "    %s · 第 %d 回合 · 审计 tick %d · %s · 视角 %.1f° / %.1f°%s%s",
+                label, context.round(), context.serverTick() - matchStart, tracking, context.yaw(), context.pitch(),
+                context.rttMillis() < 0 ? "" : " · RTT " + context.rttMillis() + " ms", fire));
     }
 
     private static Report read(Path path) {

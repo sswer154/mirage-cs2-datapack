@@ -32,9 +32,10 @@ final class LobbyMenu {
     private static final net.minecraft.resources.ResourceLocation PAGE = LobbyMaps.id("lobby/menu");
     private static final Map<MinecraftServer, Map<UUID, Seat>> SEATS = new WeakHashMap<>();
     private static final int ROWS = 6;
+    private static final String TRAINING = "training";
 
     enum Mode {
-        BOMB("bomb", "爆破", Items.TNT, "攻防、安包与拆包", "function cs2:match/start", "standard"),
+        BOMB("bomb", "爆破", Items.TNT, "攻防、安包与拆包", "function cs2:match/start", "standard", TRAINING),
         TEAM_DM("team_dm", "团队死斗", Items.PLAYER_HEAD, "双方争夺击杀分数", "cs2dm start_team", "standard", "infinite_he"),
         SOLO_DM("solo_dm", "个人死斗", Items.SKELETON_SKULL, "各自争夺击杀分数", "cs2dm start", "standard"),
         PVE("pve", "合作 PvE", Items.ZOMBIE_HEAD, "合作挑战敌人波次", "cs2challenge start", "standard");
@@ -99,7 +100,16 @@ final class LobbyMenu {
     }
 
     private static String submodeName(String id) {
-        return id.equals("infinite_he") ? "无限高爆手雷" : "标准";
+        return switch (id) {
+            case TRAINING -> "训练";
+            case "infinite_he" -> "无限高爆手雷";
+            default -> "标准";
+        };
+    }
+
+    private static boolean mapMatches(LobbyMaps.MapEntry map, Mode mode, String selected) {
+        return map.mode().equals(mode.id) && (map.submode().equals(selected)
+                || mode == Mode.BOMB && selected.equals(TRAINING) && map.submode().equals("standard"));
     }
 
     private static Map<UUID, Seat> seats(MinecraftServer server) {
@@ -167,8 +177,10 @@ final class LobbyMenu {
                 entries.add(icon(4, mode.icon, "当前模式 · " + mode.name, "", "子模式 · " + submodeName(submode(server))));
                 int slot = 20;
                 for (String choice : mode.submodes) {
-                    entries.add(icon(slot, submode(server).equals(choice) ? Items.LIME_STAINED_GLASS_PANE : mode.icon,
-                            submodeName(choice), "submode " + choice));
+                    Item choiceIcon = TRAINING.equals(choice) ? Items.TARGET : mode.icon;
+                    entries.add(icon(slot, submode(server).equals(choice) ? Items.LIME_STAINED_GLASS_PANE : choiceIcon,
+                            submodeName(choice), "submode " + choice,
+                            TRAINING.equals(choice) ? "可单边开局，提供训练商店和训练工具" : ""));
                     slot += 4;
                 }
             }
@@ -176,8 +188,9 @@ final class LobbyMenu {
                 title = "选择地图";
                 entries.add(icon(4, Items.MAP, "当前地图 · " + (currentMap == null ? "未选择" : currentMap.name()), "",
                         mode.name + " · " + submodeName(submode(server))));
-                var filtered = maps.entrySet().stream().filter(entry -> entry.getValue().mode().equals(mode.id)
-                        && entry.getValue().submode().equals(submode(server))).sorted(Map.Entry.comparingByKey()).toList();
+                String selected = submode(server);
+                var filtered = maps.entrySet().stream().filter(entry -> mapMatches(entry.getValue(), mode, selected))
+                        .sorted(Map.Entry.comparingByKey()).toList();
                 int page = pageIndex(argument, filtered.size(), 28);
                 int start = page * 28;
                 for (int i = start; i < Math.min(start + 28, filtered.size()); ++i) {
@@ -380,15 +393,17 @@ final class LobbyMenu {
         if (action.equals("submode")) {
             if (!mode.submodes.contains(arg)) return 0;
             if (!arg.equals(submode(server))) {
+                config.putString("mode", mode.id);
                 config.putString("submode", arg);
-                config.remove("map");
+                var currentMap = LobbyMaps.all(server).get(config.getString("map"));
+                if (currentMap == null || !mapMatches(currentMap, mode, arg)) config.remove("map");
                 resetReady(server);
             }
             save(server, config);
             return page(player, "maps", "");
         }
         var map = LobbyMaps.all(server).get(arg);
-        if (map == null || !map.mode().equals(mode.id) || !map.submode().equals(submode(server))) return 0;
+        if (map == null || !mapMatches(map, mode, submode(server))) return 0;
         if (!arg.equals(config.getString("map"))) resetReady(server);
         config.putString("map", arg);
         save(server, config);
@@ -420,14 +435,23 @@ final class LobbyMenu {
 
     private static int checkExistingStart(CommandSourceStack source, Mode wanted) {
         var config = configuration(source.getServer());
-        if (!config.contains("mode") && !config.contains("map")) return 1;
+        if (!config.contains("mode") && !config.contains("map")) {
+            if (wanted != Mode.BOMB) return 1;
+            if (!idle(source.getServer())) return LobbyMaps.reply(source, "请先结束当前比赛", 0);
+            var roster = participants(source.getServer());
+            if (roster.stream().noneMatch(player -> side(player) == 1)
+                    || roster.stream().noneMatch(player -> side(player) == 2)) {
+                return LobbyMaps.reply(source, "标准爆破需要 T、CT 各一名玩家，单边练习请在大厅选择训练", 0);
+            }
+            return 1;
+        }
         if (mode(source.getServer()) != wanted) return LobbyMaps.reply(source, "所选模式与开赛指令不一致", 0);
         if (checkSeats(source) == 0) return 0;
         String key = config.getString("map");
         var entry = LobbyMaps.all(source.getServer()).get(key);
         String issue = LobbyMaps.issue(source.getServer(), entry);
         if (!issue.isEmpty()) return LobbyMaps.reply(source, issue, 0);
-        if (!entry.mode().equals(wanted.id) || !entry.submode().equals(submode(source.getServer()))) {
+        if (!mapMatches(entry, wanted, submode(source.getServer()))) {
             return LobbyMaps.reply(source, "地图与当前模式不匹配", 0);
         }
         if (wanted == Mode.BOMB) {
@@ -443,14 +467,18 @@ final class LobbyMenu {
         var players = participants(server);
         var mode = mode(server);
         if (players.isEmpty()) return LobbyMaps.reply(source, "人数不足，没有玩家加入队伍", 0);
-        if (mode.hasSides()) {
-            long t = players.stream().filter(player -> side(player) == 1).count();
-            long ct = players.size() - t;
-            if (t == 0 || ct == 0) return LobbyMaps.reply(source, "双方至少各需一名玩家", 0);
-            if (Math.abs(t - ct) > 1) return LobbyMaps.reply(source, "双方人数不平衡 · T " + t + " / CT " + ct, 0);
-        }
+        boolean training = mode == Mode.BOMB && submode(server).equals(TRAINING);
+        if (mode.hasSides() && !training && checkSides(source, players) == 0) return 0;
         var waiting = players.stream().filter(player -> !ready(player)).map(ServerPlayer::getScoreboardName).toList();
         return waiting.isEmpty() ? 1 : LobbyMaps.reply(source, "以下玩家未准备 · " + String.join("、", waiting), 0);
+    }
+
+    private static int checkSides(CommandSourceStack source, List<ServerPlayer> players) {
+        long t = players.stream().filter(player -> side(player) == 1).count();
+        long ct = players.size() - t;
+        if (t == 0 || ct == 0) return LobbyMaps.reply(source, "双方至少各需一名玩家", 0);
+        if (Math.abs(t - ct) > 1) return LobbyMaps.reply(source, "双方人数不平衡 · T " + t + " / CT " + ct, 0);
+        return 1;
     }
 
     private static int start(CommandSourceStack source) {
@@ -461,7 +489,7 @@ final class LobbyMenu {
         var map = LobbyMaps.all(server).get(key);
         String issue = LobbyMaps.issue(server, map);
         if (!issue.isEmpty()) return LobbyMaps.reply(source, issue, 0);
-        if (!map.mode().equals(mode.id) || !map.submode().equals(submode(server))) {
+        if (!mapMatches(map, mode, submode(server))) {
             return LobbyMaps.reply(source, "地图与当前模式不匹配", 0);
         }
         if (mode != Mode.BOMB) LobbyMaps.activate(server, key, map);

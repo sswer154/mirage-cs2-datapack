@@ -34,6 +34,7 @@ public final class WeaponStats {
     public static void fired(ServerPlayer player, ItemStack stack) {
         var id = gunId(stack);
         if (id == null || player.getServer() == null) return;
+        InputAuditServer.acceptedGunShot(player, id.toString());
         var stats = forUse(player);
         if (stats != null) stats.counts(new Weapon("gun", id.toString())).shots++;
     }

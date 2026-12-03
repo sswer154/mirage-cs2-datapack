@@ -164,6 +164,9 @@ final class BombMatchTracker {
         rd.damage += event.getNewDamage();
 
         rd.weapons.hit(source, gunHit, event.getNewDamage());
+        if (gunHit != null && gunHit.countForStats()) {
+            InputAuditServer.confirmedGunHit(attacker, victim, event.getNewDamage());
+        }
     }
 
     static void recordEnemyKill(MinecraftServer server, ServerPlayer killer, ServerPlayer victim,

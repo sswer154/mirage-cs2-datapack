@@ -38,6 +38,7 @@ final class C4Objective {
     private static final String BOMB_STATE = "cs2_bomb_state";
     private static final String CARRIER = "cs2_carrier";
     private static final String DROP_ROUND = "cs2grenade:c4_round";
+    private static final int PICKUP_DELAY = 10;
     private static final String PICKUP_AT = "cs2grenade:c4_pickup_at";
     private static final String[] DIRECTIONS = {"↑", "↗", "→", "↘", "↓", "↙", "←", "↖"};
 
@@ -66,16 +67,27 @@ final class C4Objective {
 
     private boolean giveBomb(ServerPlayer player, ItemStack stack) {
         Scoreboard board = player.getScoreboard();
-        if (!isBomb(stack) || !isT(player) || phase(board) != 3 || score(board, BOMB, BOMB_STATE) != 0) {
+        if (!isBomb(stack) || !canCarryBomb(player) || phase(board) != 3 || score(board, BOMB, BOMB_STATE) != 0) {
             return false;
         }
-        if (player.getInventory().add(stack)) {
-            write(board, player, CARRIER, 1);
-            write(board, BOMB, BOMB_STATE, 1);
-            return true;
+        ServerPlayer receiver = player;
+        if (!hasRoomForBomb(player)) {
+            List<ServerPlayer> teammates = player.serverLevel().getServer().getPlayerList().getPlayers().stream()
+                    .filter(other -> other != player && canCarryBomb(other) && hasRoomForBomb(other))
+                    .toList();
+            if (teammates.isEmpty()) {
+                return spawnDrop(player, stack);
+            }
+            receiver = teammates.get(player.getRandom().nextInt(teammates.size()));
         }
-        // Full inventory: place the original round C4 on the ground.
-        return spawnDrop(player, stack);
+        if (!receiver.getInventory().add(stack)) {
+            return spawnDrop(player, stack);
+        }
+        markCarried(receiver);
+        if (receiver != player) {
+            receiver.displayClientMessage(Component.literal("你拿到了 C4，去 A/B 包点安放"), true);
+        }
+        return true;
     }
 
     private void onDeath(LivingDeathEvent event) {
@@ -129,8 +141,9 @@ final class C4Objective {
 
     private static void prepareDrop(ItemEntity item, ServerLevel level) {
         item.getPersistentData().putInt(DROP_ROUND, round(level.getScoreboard()));
-        item.getPersistentData().putLong(PICKUP_AT, level.getGameTime() + 10);
-        item.setNeverPickUp();
+        item.getPersistentData().putLong(PICKUP_AT, level.getGameTime() + PICKUP_DELAY);
+        item.setPickUpDelay(PICKUP_DELAY);
+        item.setTarget(null);
         item.setUnlimitedLifetime();
         item.setInvulnerable(true);
     }
@@ -158,18 +171,21 @@ final class C4Objective {
         }
         Scoreboard board = player.getScoreboard();
         boolean allowed = item == dropped && canUseUnplantedBomb(board) && score(board, BOMB, BOMB_STATE) == 2
-                && belongsToRound(item, board) && isT(player) && player.isAlive() && !player.isSpectator()
-                && score(board, player, "cs2_alive") == 1 && carriedBomb(player).isEmpty()
+                && belongsToRound(item, board) && canCarryBomb(player) && hasRoomForBomb(player)
                 && player.serverLevel().getGameTime() >= item.getPersistentData().getLong(PICKUP_AT);
-        event.setCanPickup(allowed ? TriState.TRUE : TriState.FALSE);
+        if (!allowed) {
+            event.setCanPickup(TriState.FALSE);
+            return;
+        }
+        // Older drops can still have an infinite vanilla delay.
+        item.setNoPickUpDelay();
+        item.setTarget(null);
     }
 
     private void afterPickup(ItemEntityPickupEvent.Post event) {
         if (event.getItemEntity() == dropped && event.getPlayer() instanceof ServerPlayer player
                 && isBomb(event.getOriginalStack()) && dropped.getItem().isEmpty()) {
-            Scoreboard board = player.getScoreboard();
-            write(board, player, CARRIER, 1);
-            write(board, BOMB, BOMB_STATE, 1);
+            markCarried(player);
             dropped = null;
             player.displayClientMessage(Component.literal("已拾取 C4"), true);
         }
@@ -250,7 +266,7 @@ final class C4Objective {
         }
         write(board, former, CARRIER, 0);
         List<ServerPlayer> livingTs = server.getPlayerList().getPlayers().stream()
-                .filter(p -> isT(p) && p.isAlive() && !p.isSpectator() && score(board, p, "cs2_alive") == 1)
+                .filter(C4Objective::canCarryBomb)
                 .toList();
         if (!livingTs.isEmpty()) {
             write(board, BOMB, BOMB_STATE, 0);
@@ -295,6 +311,12 @@ final class C4Objective {
                 && item.getPersistentData().getInt(DROP_ROUND) == round(board);
     }
 
+    private static void markCarried(ServerPlayer player) {
+        Scoreboard board = player.getScoreboard();
+        write(board, player, CARRIER, 1);
+        write(board, BOMB, BOMB_STATE, 1);
+    }
+
     private static void markDropped(Scoreboard board) {
         var objective = board.getObjective(CARRIER);
         if (objective != null) {
@@ -323,6 +345,16 @@ final class C4Objective {
     private static boolean isT(ServerPlayer player) {
         return player.getTeam() != null && "cs2_t".equals(player.getTeam().getName())
                 && score(player.getScoreboard(), player, "cs2_inmatch") == 1;
+    }
+
+    private static boolean canCarryBomb(ServerPlayer player) {
+        return isT(player) && player.isAlive() && !player.isSpectator()
+                && !player.getTags().contains("cs2_bomb_switching")
+                && score(player.getScoreboard(), player, "cs2_alive") == 1;
+    }
+
+    private static boolean hasRoomForBomb(ServerPlayer player) {
+        return player.getInventory().getFreeSlot() >= 0 && carriedBomb(player).isEmpty();
     }
 
     private static ItemStack carriedBomb(ServerPlayer player) {

@@ -17,6 +17,8 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
+import org.apache.maven.artifact.versioning.DefaultArtifactVersion;
+
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 
@@ -33,6 +35,7 @@ public final class Cs2FairPlay {
         NeoForge.EVENT_BUS.register(MatchAudit.class);
         NeoForge.EVENT_BUS.register(InputAuditServer.class);
         NeoForge.EVENT_BUS.register(ServerFootsteps.class);
+        NeoForge.EVENT_BUS.register(FootstepDistanceConfig.class);
         TaCZAuditEvents.register();
         NeoForge.EVENT_BUS.addListener(LobbyBook::commands);
         if (ModList.get().isLoaded("cmagic")) {
@@ -67,6 +70,12 @@ public final class Cs2FairPlay {
         if (FMLEnvironment.dist == Dist.DEDICATED_SERVER || ModList.get().getModContainerById("cs2footsteps")
                 .filter(mod -> footstepsCompatible(mod.getModInfo().getVersion().toString())).isPresent()) {
             FootstepWire.register(markers);
+        }
+
+        if (FMLEnvironment.dist == Dist.DEDICATED_SERVER || ModList.get().getModContainerById("cs2footsteps")
+                .filter(mod -> mod.getModInfo().getVersion().compareTo(new DefaultArtifactVersion("0.1.33")) >= 0)
+                .isPresent()) {
+            FootstepWire.registerDistances(markers);
         }
 
         // With a known map mod installed the client declines the competitive channel.
@@ -125,7 +134,7 @@ public final class Cs2FairPlay {
         return VersionMarker.VERSION;
     }
 
-    private static boolean hasChannel(ServerPlayer player, ResourceLocation id) {
+    static boolean hasChannel(ServerPlayer player, ResourceLocation id) {
         return player.connection != null && NetworkRegistry.hasChannel(player.connection, id);
     }
 
