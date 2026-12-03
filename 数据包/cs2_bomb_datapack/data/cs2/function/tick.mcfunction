@@ -4,6 +4,9 @@ scoreboard players add #tick cs2_const 1
 # 先处理上一 tick 标记的死亡播报/击杀标签过期；死亡检测在本 tick 稍后发生，
 # 这样击杀 advancement 的标签一定已经写入，避免把击杀死亡误报成环境死亡。
 
+# Test HE refills only a remaining marked stack in the main hand.
+execute as @a if items entity @s weapon.mainhand minecraft:snowball[minecraft:custom_data~{cs2_util:"he",cs2_test_infinite:1b},count=1] run function cs2:util/refill_test_he
+
 # 实验性投掷物：烟雾弹 / 高爆手雷
 # 死亡掉落物品规则：每 5 tick 扫描一次，避免每 tick 全实体查询
 scoreboard players add #item_tick cs2_counts 1
