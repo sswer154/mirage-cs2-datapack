@@ -208,6 +208,28 @@
       ]
     },
     {
+      "slot": 28,
+      "display": {
+        "id": "minecraft:snowball",
+        "count": 1,
+        "components": {
+          "minecraft:custom_model_data": 722002,
+          "minecraft:item_name": "{\"text\":\"无限高爆手雷\",\"color\":\"green\"}"
+        }
+      },
+      "name": "无限高爆手雷",
+      "lore": [
+        "训练中可连续投掷，主手自动补充",
+        "测试 · 免费"
+      ],
+      "commands": [
+        "function cs2:util/give_test_infinite_he"
+      ],
+      "conditions": [
+        "if score #testshop cs2_testshop matches 1"
+      ]
+    },
+    {
       "slot": 0,
       "display": {
         "id": "minecraft:black_stained_glass_pane",
