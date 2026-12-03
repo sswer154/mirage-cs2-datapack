@@ -170,7 +170,7 @@ final class LobbyMenu {
         switch (name) {
             case "modes" -> {
                 title = "选择模式";
-                entries.add(icon(4, mode.icon, "当前模式 · " + mode.name, "", "子模式 · " + submodeName(submode(server))));
+                entries.add(icon(4, mode.icon, "当前模式 · " + mode.name, "page submodes", "子模式 · " + submodeName(submode(server))));
                 int slot = 19;
                 for (Mode choice : Mode.values()) {
                     entries.add(icon(slot, mode == choice ? Items.LIME_STAINED_GLASS_PANE : choice.icon, choice.name,
@@ -402,7 +402,7 @@ final class LobbyMenu {
                 seats(server).clear();
             }
             save(server, config);
-            return page(player, next.submodes.size() > 1 ? "submodes" : "maps", "");
+            return page(player, "modes", "");
         }
         if (action.equals("submode")) {
             if (!mode.submodes.contains(arg)) return 0;
