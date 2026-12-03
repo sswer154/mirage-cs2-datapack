@@ -50,7 +50,8 @@ public final class RoundBloodDecals {
     private static boolean onMapDimension(ServerPlayer player) {
         var map = player.getServer().getCommandStorage().get(MAP_STORAGE);
         var active = map.getCompound("points").getCompound(map.getString("active"));
-        String point = "cs2_ct".equals(player.getTeam().getName()) ? "spawn_ct" : "spawn_t";
+        var team = player.getTeam();
+        String point = team != null && "cs2_ct".equals(team.getName()) ? "spawn_ct" : "spawn_t";
         String dimension = map.getCompound("lobby_points").getCompound(point).getString("dimension");
         if (dimension.isEmpty()) dimension = active.getCompound(point).getString("dimension");
         return dimension.isEmpty() || dimension.equals(player.serverLevel().dimension().location().toString());
