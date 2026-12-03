@@ -401,7 +401,7 @@ public final class ClientFootsteps {
             boolean indoor = !level.canSeeSky(BlockPos.containing(origin));
             double occl = 1.0 - Math.min(1.0, Math.max(0.0, finalGain / Math.max(0.01f, gain)));
             boolean wall = occl > 0.05;
-            com.sandrone.cs2footsteps.audio.Pipeline.get().play(clip, origin, finalGain, pitch, occl, indoor, wall, indoor);
+            com.sandrone.cs2footsteps.audio.Pipeline.get().play("cs2footsteps", clip, origin, finalGain, pitch, occl, indoor, wall, indoor);
             return;
         }
         double priority = ownStep ? 2 : finalGain * (1 - distance / range);
