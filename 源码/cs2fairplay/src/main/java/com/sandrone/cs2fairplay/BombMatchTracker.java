@@ -251,7 +251,12 @@ final class BombMatchTracker {
         AdrTitleResult topAdr = pickMaxAdr(participants);
         TitleResult topTk = pickMaxLong(participants, r -> r.teamKills, 1);
         TitleResult topSniper = pickMaxLong(participants, r -> Math.round(r.longestKill), 51);
-        AllRounderResult allRounder = pickAllRounder(participants);
+        java.util.Map<UUID, Integer> titleCounts = new HashMap<>();
+        for (var ids : List.of(topKills.ids(), topGrenade.ids(), topMelee.ids(), topHeadshot.ids(),
+                topFirstKill.ids(), topMultiKill.ids(), topClutch.ids(), topAdr.ids(), topTk.ids(), topSniper.ids())) {
+            for (UUID id : ids) titleCounts.merge(id, 1, Integer::sum);
+        }
+        AllRounderResult allRounder = pickMostTitles(participants, titleCounts);
 
         // Broadcast announcements.
         if (topKills.winners().isEmpty()) {
@@ -272,13 +277,13 @@ final class BombMatchTracker {
             broadcastTitle(server, board, "首杀王：", topFirstKill.winners(), topFirstKill.value() + " 次");
         }
         if (!topMultiKill.winners().isEmpty()) {
-            broadcastTitle(server, board, "多杀之王：", topMultiKill.winners(), topMultiKill.value() + " 次");
+            broadcastTitle(server, board, "陆战英豪：", topMultiKill.winners(), topMultiKill.value() + " 次");
         }
         if (!topClutch.winners().isEmpty()) {
             broadcastTitle(server, board, "残局大师：", topClutch.winners(), topClutch.value() + " 胜");
         }
         if (!topAdr.winners().isEmpty()) {
-            broadcastTitle(server, board, "伤害王：", topAdr.winners(),
+            broadcastTitle(server, board, "橘雪莉奖：", topAdr.winners(),
                     String.format(Locale.ROOT, "%.1f ADR", topAdr.adr()));
         }
         if (!topTk.winners().isEmpty()) {
@@ -288,7 +293,7 @@ final class BombMatchTracker {
             broadcastTitle(server, board, "神射手：", topSniper.winners(), topSniper.value() + " 米击杀");
         }
         if (!allRounder.winners().isEmpty()) {
-            broadcastTitle(server, board, "全能战士：", allRounder.winners(), "综合名次和 " + allRounder.rankSum());
+            broadcastTitle(server, board, "全能战士：", allRounder.winners(), "共 " + allRounder.rankSum() + " 个称号");
         }
 
         // Export snapshot into CommandStorage for cs2shop MatchHistory.finish().
@@ -499,6 +504,32 @@ final class BombMatchTracker {
         return new AdrTitleResult(best, names, ids);
     }
 
+    private static AllRounderResult pickMostTitles(List<MatchRow> rows, java.util.Map<UUID, Integer> counts) {
+        int best = 2;
+        List<MatchRow> winners = new ArrayList<>();
+        for (MatchRow row : rows) {
+            int count = counts.getOrDefault(row.uuid, 0);
+            if (count < 3) continue;
+            if (count > best) {
+                best = count;
+                winners.clear();
+                winners.add(row);
+            } else if (count == best) {
+                winners.add(row);
+            }
+        }
+        if (winners.isEmpty()) return new AllRounderResult(0, List.of(), Set.of());
+        winners.sort(Comparator.comparing(r -> r.name));
+        Set<UUID> ids = new HashSet<>();
+        List<String> names = new ArrayList<>();
+        for (MatchRow row : winners) {
+            ids.add(row.uuid);
+            names.add(row.name);
+        }
+        return new AllRounderResult(best, names, ids);
+    }
+
+    @Deprecated
     private static AllRounderResult pickAllRounder(List<MatchRow> rows) {
         List<MatchRow> eligible = rows.stream()
                 .filter(r -> r.roundsPlayed > 0 && (r.kills > 0 || r.firstKills > 0 || r.clutchWinsTotal() > 0 || r.totalDamage > 0.0))
