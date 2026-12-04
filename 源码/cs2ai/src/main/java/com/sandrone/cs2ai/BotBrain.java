@@ -353,7 +353,7 @@ final class BotBrain {
             followRoute(now);
         } else {
             state = State.IDLE;
-            if (wander == null || now >= nextWander) {
+            if (now >= nextWander) {
                 wander = reachableNearby(anchor, 3, 8);
                 nextWander = now + (wander == null ? 20 : 120 + bot.getRandom().nextInt(100));
             }
@@ -378,7 +378,7 @@ final class BotBrain {
                 return;
             }
             if (route.size() == 1) {
-                if (wander == null || now >= nextWander) {
+                if (now >= nextWander) {
                     wander = reachableNearby(goal, 2, 6);
                     nextWander = now + 65;
                 }
