@@ -354,10 +354,11 @@ final class Deathmatch {
         var rules = server.getCommandStorage().get(RULES);
         boolean wantsInfiniteGrenades = team && MatchFairPlay.score(server, ScoreHolder.forNameOnly("infinite_dm"), "cs2_cfg") == 1;
         int botCount = wantsInfiniteGrenades ? 0 : option(rules, "bots", 0, 16);
-        if (botCount > 0 && server.getCommands().getDispatcher().findNode(List.of("cs2ai", "match_spawn")) == null) {
+        int totalBots = lobbyBots.isEmpty() ? botCount : lobbyBots.size();
+        if (totalBots > 0 && server.getCommands().getDispatcher().findNode(List.of("cs2ai", "match_spawn")) == null) {
             return fail(source, "启用 Bot 需要安装支持死斗的 CS2 AI 模组。");
         }
-        if (team && ready.size() + botCount < 2) return fail(source, "团队死斗至少需要两名参战者。");
+        if (team && ready.size() + totalBots < 2) return fail(source, "团队死斗至少需要两名参战者。");
         if (team) Collections.shuffle(ready);
         queue.clear();
         spawns = points;
