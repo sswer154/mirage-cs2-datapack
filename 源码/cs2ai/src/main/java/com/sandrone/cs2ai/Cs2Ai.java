@@ -89,8 +89,14 @@ public final class Cs2Ai {
         interactions.register();
         var regionEditor = new RegionEditor();
         regionEditor.register();
+        var expeditionEditor = new ExpeditionEditor(authoring);
+        expeditionEditor.register();
         modBus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) -> {
             BotWire.register(event);
+            ExpeditionEditorWire.register(event, (payload, context) -> {}, (payload, context) ->
+                    context.enqueueWork(() -> {
+                        if (context.player() instanceof ServerPlayer player) expeditionEditor.edit(player, payload);
+                    }));
             InteractionWire.register(event, (payload, context) -> {}, (payload, context) ->
                     context.enqueueWork(() -> {
                         if (context.player() instanceof ServerPlayer player) interactions.edit(player, payload);
@@ -550,7 +556,16 @@ public final class Cs2Ai {
 
     private void shareContact(TrainingBot sender, Vec3 position) {
         var team = sender.getTeam();
-        if (team == null || !(sender.level() instanceof ServerLevel level)) return;
+        if (!(sender.level() instanceof ServerLevel level)) return;
+        if (!sender.expeditionGroup.isEmpty()) {
+            bots.stream().filter(ally -> ally != sender && ally.isAlive() && ally.level() == level
+                    && ally.expeditionGroup.equals(sender.expeditionGroup) && ally.brain.withinExpeditionBounds(position)
+                    && ally.distanceToSqr(sender) <= ally.brain.sightRangeSquared())
+                    .min(java.util.Comparator.comparingDouble(ally -> ally.distanceToSqr(position)))
+                    .ifPresent(ally -> ally.brain.receiveContact(position, level.getServer().getTickCount()));
+            return;
+        }
+        if (team == null) return;
         int now = level.getServer().getTickCount();
         for (var ally : bots) {
             if (ally == sender || !ally.isAlive() || ally.level() != level || ally.getTeam() != team
@@ -586,7 +601,7 @@ public final class Cs2Ai {
     static boolean validTarget(TrainingBot bot, LivingEntity target, ServerLevel level) {
         if (bot.getTags().contains(ExpeditionRun.BOT)) {
             return ExpeditionRun.inPhase(level.getServer()) && target instanceof ServerPlayer player && player.level() == level
-                    && ExpeditionRun.participating(player);
+                    && ExpeditionRun.participating(player) && bot.brain.withinExpeditionBounds(player.position());
         }
         if (target instanceof ServerPlayer player) return validTarget(player, level) && !bot.isAlliedTo(player);
         return target instanceof TrainingBot && !target.getTags().contains("cs2_editor_bot") && target.isAlive() && target != bot && target.level() == level

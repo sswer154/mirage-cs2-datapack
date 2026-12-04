@@ -25,6 +25,7 @@ public final class RegionEditorAccess {
                     row.putString("key", entry.getKey());
                     row.putString("name", entry.getValue().name());
                     row.putString("mode", entry.getValue().mode());
+                    row.putString("submode", entry.getValue().submode());
                     row.putInt("regions", entry.getValue().regions().size());
                     maps.add(row);
                 });
@@ -40,6 +41,7 @@ public final class RegionEditorAccess {
             var row = box(region.minX(), region.minY(), region.minZ(), region.maxX() + 1d,
                     region.maxY() + 1d, region.maxZ() + 1d, 1);
             row.putString("dimension", region.dimension());
+            row.putString("name", region.name());
             result.put(region.id(), row);
         }
         return result;

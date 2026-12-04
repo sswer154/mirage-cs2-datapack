@@ -23,6 +23,7 @@ final class RegionEditorScreen extends Screen {
     private EditBox name;
     private Button mapButton;
     private Button save;
+    private Button expedition;
 
     RegionEditorScreen(CompoundTag data) {
         super(Component.literal(data.getBoolean("preview_only") ? "CS2 地图预览" : "CS2 地图区域"));
@@ -65,6 +66,15 @@ final class RegionEditorScreen extends Screen {
             onClose();
         }).bounds(left + PANEL - 122, top + 132, 110, 20).build());
         preview.active = !maps.isEmpty();
+        if (previewOnly && !maps.isEmpty()) {
+            expedition = addRenderableWidget(Button.builder(Component.literal("副本编辑"), button -> {
+                var request = new CompoundTag();
+                request.putString("op", "open");
+                request.putString("map", maps.get(selected).getString("key"));
+                PacketDistributor.sendToServer(new ExpeditionEditorWire.Edit(request));
+            }).bounds(left + 12, top + 132, 110, 20).build());
+            refreshExpedition();
+        }
         mode.visible = name.visible = save.visible = !previewOnly;
         refreshSave();
     }
@@ -77,6 +87,11 @@ final class RegionEditorScreen extends Screen {
         if (maps.isEmpty()) return;
         selected = Math.floorMod(selected + offset, maps.size());
         mapButton.setMessage(mapLabel());
+        refreshExpedition();
+    }
+
+    private void refreshExpedition() {
+        if (expedition != null) expedition.active = maps.get(selected).getString("submode").equals("expedition");
     }
 
     private Component mapLabel() {

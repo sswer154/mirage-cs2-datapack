@@ -108,8 +108,8 @@ final class BotEditorScreen extends Screen {
                 .bounds(left + 136, top + 229, 36, 20).build());
         addRenderableWidget(Button.builder(Component.literal("撤销点"), button -> send(9, "undo", 20))
                 .bounds(left + 176, top + 229, 41, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("逆序"), button -> send(9, "reverse", 20))
-                .bounds(left + 221, top + 229, 41, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("点位"), button -> send(14, "", 20))
+                .bounds(left + 221, top + 229, 41, 20).build()).active = data.contains("placement");
         var groupPreview = addRenderableWidget(Button.builder(Component.literal("预览当前小队"), button -> {
             send(11, data.getString("group"), 20);
             onClose();
