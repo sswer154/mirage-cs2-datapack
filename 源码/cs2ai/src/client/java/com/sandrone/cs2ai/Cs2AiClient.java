@@ -41,10 +41,13 @@ public final class Cs2AiClient {
         bus.addListener(Cs2AiClient::addEditorTools);
         bus.addListener((EntityRenderersEvent.AddLayers event) -> renderer = new BotRenderer(event.getContext()));
         bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) -> {
+            ExpeditionEditorWire.register(event, (payload, context) -> context.enqueueWork(() ->
+                    Minecraft.getInstance().setScreen(new ExpeditionEditorScreen(payload.data()))), (payload, context) -> {});
             InteractionWire.register(event, (payload, context) -> context.enqueueWork(() ->
                     Minecraft.getInstance().setScreen(new InteractionEditorScreen(payload.data()))), (payload, context) -> {});
             BotEditorWire.register(event, (payload, context) -> context.enqueueWork(() ->
-                    Minecraft.getInstance().setScreen(new BotEditorScreen(payload.data()))), (payload, context) -> {});
+                    Minecraft.getInstance().setScreen(payload.data().getBoolean("points_page")
+                            ? new BotPointsScreen(payload.data()) : new BotEditorScreen(payload.data()))), (payload, context) -> {});
             RegionEditorWire.register(event, (payload, context) -> context.enqueueWork(() -> {
                 if (payload.data().contains("preview_dimension")) mapPreview.show(payload.data());
                 else Minecraft.getInstance().setScreen(new RegionEditorScreen(payload.data()));

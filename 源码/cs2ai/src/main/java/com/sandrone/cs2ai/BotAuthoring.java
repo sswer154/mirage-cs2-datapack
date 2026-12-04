@@ -64,6 +64,8 @@ final class BotAuthoring {
         TrainingBot preview;
         UUID placement;
         CompoundTag openedPlacement;
+        boolean pointsPage;
+        PointEdit pointEdit;
         String map = "";
         int token;
         ListTag trialRoute = new ListTag();
@@ -72,8 +74,10 @@ final class BotAuthoring {
         boolean running;
     }
 
+    private record PointEdit(UUID placement, String kind, int index, boolean insert, CompoundTag baseline) {}
+
     private static final int MAX_TRIAL_GROUP = 8;
-    private final Map<UUID, List<TrainingBot>> groupTrials = new HashMap<>();
+    private final Map<UUID, List<Session>> groupTrials = new HashMap<>();
     private final Map<UUID, Session> sessions = new HashMap<>();
     private final Spawner spawner;
 
@@ -93,7 +97,7 @@ final class BotAuthoring {
         bus.addListener((ServerStoppingEvent event) -> {
             sessions.values().forEach(BotAuthoring::clear);
             sessions.clear();
-            groupTrials.values().forEach(group -> group.forEach(TrainingBot::discard));
+            groupTrials.values().forEach(group -> group.forEach(BotAuthoring::clear));
             groupTrials.clear();
         });
     }
@@ -206,6 +210,12 @@ final class BotAuthoring {
             data.putString("group", placement.getString("group"));
             data.putInt("spawns", placement.getList("spawns", Tag.TAG_COMPOUND).size());
             data.putInt("path", placement.getList("path", Tag.TAG_COMPOUND).size());
+            data.putBoolean("points_page", session.pointsPage);
+            if (session.pointsPage) {
+                data.put("spawn_points", placement.getList("spawns", Tag.TAG_COMPOUND).copy());
+                data.put("route_points", placement.getList("path", Tag.TAG_COMPOUND).copy());
+                data.putBoolean("patrol_return", placement.getBoolean("patrol_return"));
+            }
         }
         PacketDistributor.sendToPlayer(player, new BotEditorWire.Open(data));
     }
@@ -225,6 +235,8 @@ final class BotAuthoring {
         if (!session.map.equals(request.map())) {
             session.map = request.map();
             session.placement = null;
+            session.pointsPage = false;
+            session.pointEdit = null;
             session.running = false;
             if (session.preview != null) session.preview.getNavigation().stop();
         }
@@ -246,9 +258,11 @@ final class BotAuthoring {
                 if (session.preview != null && session.running) stopTrial(player, session, "已停止试跑。");
                 clearGroup(player.getUUID());
             }
+            case 14 -> session.pointsPage = !session.pointsPage && session.placement != null;
+            case 15 -> editPoint(player, session, request.name());
             default -> { }
         }
-        if (request.action() != 2 && request.action() != 11) open(player);
+        if (request.action() != 2 && request.action() != 11 && !(request.action() == 15 && session.pointEdit != null)) open(player);
     }
 
     private void selectMap(ServerPlayer player, Session session) {
@@ -336,6 +350,60 @@ final class BotAuthoring {
         player.server.getCommandStorage().set(STORAGE, root);
     }
 
+    private static void editPoint(ServerPlayer player, Session session, String request) {
+        session.pointEdit = null;
+        if (!session.pointsPage || session.placement == null || session.openedPlacement == null) return;
+        var storage = player.server.getCommandStorage();
+        var root = storage.get(STORAGE).copy();
+        var placement = root.getCompound("placements").getCompound(session.placement.toString());
+        if (!session.map.equals(placement.getString("map")) || !session.openedPlacement.equals(placement)) {
+            RegionEditor.say(player, "布置有变动，请重新选择要编辑的点。");
+            return;
+        }
+        if (request.equals("return")) {
+            placement.putBoolean("patrol_return", !placement.getBoolean("patrol_return"));
+            storage.set(STORAGE, root);
+            return;
+        }
+        var parts = request.split(":", -1);
+        if (parts.length != 3 || !java.util.Set.of("spawns", "path").contains(parts[0])) return;
+        String kind = parts[0];
+        int index;
+        try {
+            index = Integer.parseInt(parts[1]);
+        } catch (NumberFormatException invalid) {
+            return;
+        }
+        var list = placement.getList(kind, Tag.TAG_COMPOUND);
+        if (index < 0 || index >= list.size()) return;
+        switch (parts[2]) {
+            case "locate" -> {
+                var row = list.getCompound(index);
+                String dimension = row.getString("dimension");
+                RegionEditor.say(player, dimension + " · " + BlockPos.of(row.getLong("pos")).toShortString());
+                return;
+            }
+            case "move", "insert" -> {
+                if (parts[2].equals("insert") && list.size() >= 64) return;
+                session.pointEdit = new PointEdit(session.placement, kind, index, parts[2].equals("insert"), placement.copy());
+                RegionEditor.say(player, "打开快捷栏中的对应布点工具，右键新位置。");
+                return;
+            }
+            case "delete" -> list.remove(index);
+            case "up" -> {
+                if (index == 0) return;
+                java.util.Collections.swap(list, index, index - 1);
+            }
+            case "down" -> {
+                if (index + 1 >= list.size()) return;
+                java.util.Collections.swap(list, index, index + 1);
+            }
+            default -> { return; }
+        }
+        placement.put(kind, list);
+        storage.set(STORAGE, root);
+    }
+
     private void apply(ServerPlayer player, Session session, BotEditorWire.Edit request) {
         String name = request.name().strip();
         String weapon = request.weapon().strip();
@@ -413,7 +481,17 @@ final class BotAuthoring {
             return;
         }
         var points = placement.getList(kind, Tag.TAG_COMPOUND);
-        if (points.size() >= 64) {
+        var edit = session.pointEdit;
+        if (edit != null && (!edit.placement.equals(session.placement) || !edit.baseline.equals(placement))) {
+            session.pointEdit = null;
+            RegionEditor.say(player, "布置已变更，请重新选择要编辑的点。");
+            return;
+        }
+        if (edit != null && !edit.kind.equals(kind)) {
+            RegionEditor.say(player, "请使用与待编辑点位对应的布点工具。");
+            return;
+        }
+        if (points.size() >= 64 && (edit == null || edit.insert)) {
             RegionEditor.say(player, "点位已达上限。");
             return;
         }
@@ -421,13 +499,19 @@ final class BotAuthoring {
         row.putLong("pos", point.asLong());
         row.putFloat("yaw", player.getYRot());
         row.putString("dimension", level.dimension().location().toString());
-        if (points.stream().map(t -> (CompoundTag) t)
-                .anyMatch(existing -> existing.getLong("pos") == row.getLong("pos")
-                        && existing.getString("dimension").equals(row.getString("dimension")))) {
-            RegionEditor.say(player, "这个点位已经存在。");
-            return;
+        for (int index = 0; index < points.size(); index++) {
+            if (edit != null && !edit.insert && edit.index == index) continue;
+            var existing = points.getCompound(index);
+            if (existing.getLong("pos") == row.getLong("pos")
+                    && existing.getString("dimension").equals(row.getString("dimension"))) {
+                RegionEditor.say(player, "这个点位已经存在。");
+                return;
+            }
         }
-        points.add(row);
+        if (edit == null) points.add(row);
+        else if (edit.insert) points.add(edit.index + 1, row);
+        else points.set(edit.index, row);
+        session.pointEdit = null;
         placement.putString("map", session.map);
         if (!placement.contains("setup")) placement.put("setup", session.setup.write());
         placement.put(kind, points);
@@ -468,47 +552,79 @@ final class BotAuthoring {
     }
 
     private void previewGroup(ServerPlayer player, Session session, String id) {
+        RegionEditor.say(player, tryGroupPreview(player, session.map, java.util.Set.of(id)));
+    }
+
+    String tryGroupPreview(ServerPlayer player, String map, java.util.Set<String> groupIds) {
+        if (!RegionEditor.canEdit(player)) return "当前无法试跑。";
         var storage = player.server.getCommandStorage().get(STORAGE);
-        var group = storage.getCompound("groups").getCompound(id);
-        if (session.map.isEmpty() || !session.map.equals(group.getString("map"))) return;
+        var groups = storage.getCompound("groups");
+        if (map.isEmpty() || groupIds.isEmpty() || groupIds.stream().anyMatch(id -> !map.equals(groups.getCompound(id).getString("map")))) {
+            return "请在当前地图选择要试跑的小队。";
+        }
         clearGroup(player.getUUID());
         var placements = storage.getCompound("placements");
         var members = placements.getAllKeys().stream().sorted().map(placements::getCompound)
-                .filter(p -> session.map.equals(p.getString("map")) && id.equals(p.getString("group"))).toList();
-        if (members.size() > MAX_TRIAL_GROUP) {
-            RegionEditor.say(player, "整组预览最多支持 " + MAX_TRIAL_GROUP + " 名 Bot。");
-            return;
-        }
-        var previews = new java.util.ArrayList<TrainingBot>();
-        int failed = 0;
+                .filter(p -> map.equals(p.getString("map")) && groupIds.contains(p.getString("group"))).toList();
+        if (members.isEmpty()) return "所选小队没有布置成员。";
+        if (members.size() > MAX_TRIAL_GROUP) return "一次试跑最多支持 " + MAX_TRIAL_GROUP + " 名 Bot。";
+        var previews = new java.util.ArrayList<Session>();
+        var skipped = new java.util.LinkedHashMap<String, Integer>();
+        var level = player.serverLevel();
+        String dimension = level.dimension().location().toString();
         for (var member : members) {
             TrainingBot bot = null;
             for (var raw : member.getList("spawns", Tag.TAG_COMPOUND)) {
                 var point = (CompoundTag) raw;
-                if (!point.getString("dimension").equals(player.serverLevel().dimension().location().toString())) continue;
-                var pos = Vec3.atBottomCenterOf(BlockPos.of(point.getLong("pos")));
-                if (previews.stream().anyMatch(existing -> existing.distanceToSqr(pos) < 1)) continue;
-                var source = player.createCommandSourceStack().withRotation(new net.minecraft.world.phys.Vec2(0, point.getFloat("yaw")));
+                if (!dimension.equals(point.getString("dimension"))) {
+                    skipped.merge("维度不同", 1, Integer::sum);
+                    continue;
+                }
+                var block = BlockPos.of(point.getLong("pos"));
+                var pos = Vec3.atBottomCenterOf(block);
+                if (!level.hasChunkAt(block)) {
+                    skipped.merge("区块未加载", 1, Integer::sum);
+                    continue;
+                }
+                if (previews.stream().anyMatch(existing -> existing.preview.distanceToSqr(pos) < 1)) {
+                    skipped.merge("生成点被占用", 1, Integer::sum);
+                    continue;
+                }
+                var source = player.createCommandSourceStack().withRotation(new net.minecraft.world.phys.Vec2(0, point.getFloat("yaw")))
+                        .withSuppressedOutput();
                 bot = spawner.make(source, pos, Setup.read(member.getCompound("setup")));
                 if (bot != null) break;
+                skipped.merge("空间或装备无效", 1, Integer::sum);
             }
-            if (bot != null) previews.add(bot);
-            else failed++;
+            if (bot != null) {
+                var trial = new Session();
+                trial.preview = bot;
+                trial.trialRoute = member.getList("path", Tag.TAG_COMPOUND).copy();
+                trial.running = !trial.trialRoute.isEmpty();
+                if (trial.running) bot.setNoAi(false);
+                previews.add(trial);
+            }
+            else if (member.getList("spawns", Tag.TAG_COMPOUND).isEmpty()) skipped.merge("未设置生成点", 1, Integer::sum);
         }
         if (!previews.isEmpty()) groupTrials.put(player.getUUID(), previews);
-        RegionEditor.say(player, "小队预览 · 已生成 " + previews.size() + " · 无可用生成点 " + failed);
+        String details = skipped.entrySet().stream().map(row -> row.getKey() + " " + row.getValue())
+                .collect(java.util.stream.Collectors.joining("，"));
+        return "试跑已生成 " + previews.size() + "/" + members.size() + " 名 Bot" + (details.isEmpty() ? "。" : " · " + details);
     }
 
-    private void clearGroup(UUID owner) {
+    void clearGroup(UUID owner) {
         var previous = groupTrials.remove(owner);
-        if (previous != null) previous.forEach(TrainingBot::discard);
+        if (previous != null) previous.forEach(BotAuthoring::clear);
     }
 
     private void tick(ServerTickEvent.Post event) {
         groupTrials.entrySet().removeIf(entry -> {
             var player = event.getServer().getPlayerList().getPlayer(entry.getKey());
-            if (player != null && RegionEditor.canEdit(player)) return false;
-            entry.getValue().forEach(TrainingBot::discard);
+            if (player != null && RegionEditor.canEdit(player)) {
+                for (var trial : entry.getValue()) advanceTrial(player, trial);
+                return false;
+            }
+            entry.getValue().forEach(BotAuthoring::clear);
             return true;
         });
         for (var entry : sessions.entrySet()) {
@@ -519,28 +635,32 @@ final class BotAuthoring {
                 clear(session);
                 continue;
             }
-            if (!session.running) continue;
-            int now = event.getServer().getTickCount();
-            if (session.pathDeadline != 0 && !session.preview.getNavigation().isDone() && now < session.pathDeadline) continue;
-            var route = session.trialRoute;
-            if (session.pathDeadline != 0 && (now >= session.pathDeadline
-                    || session.preview.distanceToSqr(Vec3.atBottomCenterOf(BlockPos.of(route.getCompound(session.nextWaypoint - 1)
-                            .getLong("pos")))) > 4)) {
-                stopTrial(player, session, "未能到达第 " + session.nextWaypoint + " 个巡逻点。");
-                continue;
-            }
-            if (session.nextWaypoint >= route.size()) {
-                stopTrial(player, session, "巡逻试跑已完成。");
-                continue;
-            }
-            var point = route.getCompound(session.nextWaypoint++);
-            var pos = BlockPos.of(point.getLong("pos"));
-            if (!point.getString("dimension").equals(player.serverLevel().dimension().location().toString())
-                    || !player.serverLevel().hasChunkAt(pos)
-                    || !session.preview.getNavigation().moveTo(pos.getX() + .5, pos.getY(), pos.getZ() + .5, 1)) {
-                stopTrial(player, session, "第 " + session.nextWaypoint + " 个巡逻点不可达。");
-            } else session.pathDeadline = now + 200;
+            advanceTrial(player, session);
         }
+    }
+
+    private static void advanceTrial(ServerPlayer player, Session session) {
+        if (!session.running || !session.preview.isAlive()) return;
+        int now = player.server.getTickCount();
+        if (session.pathDeadline != 0 && !session.preview.getNavigation().isDone() && now < session.pathDeadline) return;
+        var route = session.trialRoute;
+        if (session.pathDeadline != 0 && (now >= session.pathDeadline
+                || session.preview.distanceToSqr(Vec3.atBottomCenterOf(BlockPos.of(route.getCompound(session.nextWaypoint - 1)
+                        .getLong("pos")))) > 4)) {
+            stopTrial(player, session, "未能到达第 " + session.nextWaypoint + " 个巡逻点。");
+            return;
+        }
+        if (session.nextWaypoint >= route.size()) {
+            stopTrial(player, session, "巡逻试跑已完成。");
+            return;
+        }
+        var point = route.getCompound(session.nextWaypoint++);
+        var pos = BlockPos.of(point.getLong("pos"));
+        if (!point.getString("dimension").equals(player.serverLevel().dimension().location().toString())
+                || !player.serverLevel().hasChunkAt(pos)
+                || !session.preview.getNavigation().moveTo(pos.getX() + .5, pos.getY(), pos.getZ() + .5, 1)) {
+            stopTrial(player, session, "第 " + session.nextWaypoint + " 个巡逻点不可达。");
+        } else session.pathDeadline = now + 200;
     }
 
     private static void stopTrial(ServerPlayer player, Session session, String message) {

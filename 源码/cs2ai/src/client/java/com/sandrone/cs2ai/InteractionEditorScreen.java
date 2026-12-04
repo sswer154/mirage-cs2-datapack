@@ -21,7 +21,7 @@ final class InteractionEditorScreen extends Screen {
     private int map = -1;
     private int target = -1;
     private int group = -1;
-    private boolean evacuate;
+    private int action = 1;
     private EditBox name;
     private Button save;
     private Button groupButton;
@@ -55,7 +55,7 @@ final class InteractionEditorScreen extends Screen {
             refresh();
         }).bounds(x + 12, y + 55, 244, 20).build());
         addRenderableWidget(Button.builder(actionLabel(), button -> {
-            evacuate = !evacuate;
+            action = action == 3 ? 1 : action + 1;
             button.setMessage(actionLabel());
             refresh();
         }).bounds(x + 12, y + 80, 119, 20).build());
@@ -68,7 +68,7 @@ final class InteractionEditorScreen extends Screen {
         name.setHint(Component.literal("输入交互名称"));
         name.setMaxLength(48);
         name.setResponder(ignored -> refresh());
-        save = addRenderableWidget(Button.builder(Component.literal("保存布置"), button -> send(evacuate ? 2 : 1))
+        save = addRenderableWidget(Button.builder(Component.literal("保存布置"), button -> send(action))
                 .bounds(x + 12, y + 139, 119, 20).build());
         addRenderableWidget(Button.builder(Component.literal("返回"), button -> onClose())
                 .bounds(x + 137, y + 139, 119, 20).build());
@@ -76,9 +76,9 @@ final class InteractionEditorScreen extends Screen {
     }
 
     private void refresh() {
-        if (groupButton != null) groupButton.active = !evacuate && !groups.isEmpty();
+        if (groupButton != null) groupButton.active = action == 1 && !groups.isEmpty();
         if (save != null) save.active = map >= 0 && !name.getValue().isBlank()
-                && (evacuate ? target >= 0 : group >= 0 && (target >= 0 || data.contains("point")));
+                && (action == 2 ? target >= 0 : (action == 3 || group >= 0) && (target >= 0 || data.contains("point")));
     }
 
     private Component targetLabel() {
@@ -88,7 +88,11 @@ final class InteractionEditorScreen extends Screen {
     }
 
     private Component actionLabel() {
-        return Component.literal(evacuate ? "撤离布置" : "小队激活布置");
+        return Component.literal(switch (action) {
+            case 2 -> "撤离布置";
+            case 3 -> "任务交互";
+            default -> "小队激活布置";
+        });
     }
 
     private void send(int action) {

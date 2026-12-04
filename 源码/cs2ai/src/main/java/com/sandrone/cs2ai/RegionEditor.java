@@ -86,7 +86,7 @@ final class RegionEditor {
         return stack.is(Items.BLAZE_ROD) && tag != null && tag.copyTag().getBoolean(TOOL);
     }
 
-    private static boolean previewTool(ItemStack stack) {
+    static boolean previewTool(ItemStack stack) {
         var tag = stack.get(DataComponents.CUSTOM_DATA);
         return stack.is(Items.PAPER) && tag != null && tag.copyTag().getBoolean(PREVIEW_TOOL);
     }

@@ -148,8 +148,9 @@ final class InteractionAuthoring {
     private static void save(ServerPlayer player, Draft draft, InteractionWire.Edit request, CompoundTag map) {
         String name = request.name().strip();
         boolean evacuation = request.action() == 2;
+        boolean task = request.action() == 3;
         boolean point = request.target().isEmpty();
-        if ((request.action() != 1 && !evacuation) || name.isBlank() || name.codePoints().anyMatch(Character::isISOControl)) {
+        if ((request.action() != 1 && !evacuation && !task) || name.isBlank() || name.codePoints().anyMatch(Character::isISOControl)) {
             RegionEditor.say(player, "请填写有效的交互名称。");
             return;
         }
@@ -159,7 +160,7 @@ final class InteractionAuthoring {
             RegionEditor.say(player, "请选择有效区域，或重新绑定一个交互点。");
             return;
         }
-        if (!evacuation && groups(player, draft.map).stream().map(t -> (CompoundTag)t)
+        if (!evacuation && !task && groups(player, draft.map).stream().map(t -> (CompoundTag)t)
                 .noneMatch(row -> request.group().equals(row.getString("id")))) {
             RegionEditor.say(player, "请先为当前地图创建并选择一个小队。");
             return;
@@ -174,8 +175,8 @@ final class InteractionAuthoring {
         var row = new CompoundTag();
         row.putString("map", draft.map);
         row.putString("name", name);
-        row.putString("action", evacuation ? "evacuate" : "activate_group");
-        row.putString("group", evacuation ? "" : request.group());
+        row.putString("action", evacuation ? "evacuate" : task ? "update_task" : "activate_group");
+        row.putString("group", evacuation || task ? "" : request.group());
         if (point) {
             row.putLong("point", draft.point.asLong());
             row.putString("dimension", draft.dimension);

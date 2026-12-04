@@ -43,6 +43,7 @@ final class BotBrain {
     private final List<Vec3> route = new ArrayList<>();
     private final List<Vec3> cover = new ArrayList<>();
     private boolean configuredRoute;
+    private net.minecraft.world.phys.AABB expeditionBounds;
     private boolean reachedRoute;
     private State state = State.IDLE;
     private LivingEntity candidate;
@@ -80,6 +81,8 @@ final class BotBrain {
     private int nextShot;
     private int recoveryEnds;
     private int patrolIndex;
+    private int patrolDirection = 1;
+    private boolean patrolReturns;
     private boolean grenadeUsed;
     private double awareness;
     private int pressureUntil;
@@ -112,6 +115,19 @@ final class BotBrain {
         this.debug = debug;
     }
 
+    void setPatrolReturns(boolean value) {
+        patrolReturns = value;
+    }
+
+    private void advancePatrol() {
+        if (patrol.size() <= 1) return;
+        if (patrolReturns) {
+            if (patrolIndex == patrol.size() - 1) patrolDirection = -1;
+            else if (patrolIndex == 0) patrolDirection = 1;
+            patrolIndex += patrolDirection;
+        } else patrolIndex = (patrolIndex + 1) % patrol.size();
+    }
+
     boolean addPoint(Vec3 point, boolean isCover) {
         List<Vec3> points = isCover ? cover : patrol;
         BlockPos floor = BlockPos.containing(point).below();
@@ -122,7 +138,16 @@ final class BotBrain {
         return true;
     }
 
+    void setExpeditionBounds(net.minecraft.world.phys.AABB bounds) {
+        expeditionBounds = bounds;
+    }
+
+    boolean withinExpeditionBounds(Vec3 point) {
+        return expeditionBounds == null || expeditionBounds.contains(point);
+    }
+
     private boolean inArea(Vec3 point) {
+        if (expeditionBounds != null) return expeditionBounds.contains(point);
         if (point.distanceToSqr(anchor) <= 48 * 48) return true;
         return route.stream().anyMatch(goal -> goal.distanceToSqr(point) <= 48 * 48)
                 || !route.isEmpty() && bot.distanceToSqr(point) <= 36 * 36;
@@ -236,7 +261,8 @@ final class BotBrain {
 
     private void remember(Vec3 point, int now) {
         var offset = point.subtract(anchor);
-        lastSeen = !route.isEmpty() || inArea(point) ? point : anchor.add(offset.normalize().scale(47));
+        lastSeen = expeditionBounds != null ? inArea(point) ? point : anchor
+                : !route.isEmpty() || inArea(point) ? point : anchor.add(offset.normalize().scale(47));
         contactAt = now;
         pursuitUntil = now + Math.clamp(100 + (int) (bot.position().distanceTo(lastSeen) * 8),
                 180, MAX_PURSUIT_TICKS);
@@ -345,7 +371,7 @@ final class BotBrain {
         } else if (!patrol.isEmpty() && (!configuredRoute || reachedRoute || now < routeRetryAt)) {
             state = State.PATROL;
             if (bot.distanceToSqr(patrol.get(patrolIndex)) < 1.8) {
-                patrolIndex = (patrolIndex + 1) % patrol.size();
+                advancePatrol();
             }
             moveAndWatch(patrol.get(patrolIndex), now);
         } else if (!route.isEmpty() && now >= routeRetryAt) {
@@ -707,7 +733,7 @@ final class BotBrain {
         } else if (now - progressAt >= 45) {
             stop();
             progressAt = now;
-            if (state == State.PATROL) patrolIndex = (patrolIndex + 1) % patrol.size();
+            if (state == State.PATROL) advancePatrol();
             else if (state == State.ROUTE) {
                 nextRouteStep = now + 10;
                 skipRoutePoint(now);

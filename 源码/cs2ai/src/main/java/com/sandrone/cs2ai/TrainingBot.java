@@ -22,6 +22,7 @@ import net.minecraft.world.phys.Vec3;
 
 final class TrainingBot extends Vindicator {
     final BotBrain brain;
+    String expeditionGroup = "";
     private final int magazineSize;
     private final Bolt bolt;
     private final int emptyReloadTicks;

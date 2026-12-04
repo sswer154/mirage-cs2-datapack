@@ -215,7 +215,10 @@ final class ChallengeMode {
             try {
                 int readyToPlay = server.getCommands().getDispatcher().execute("cs2expedition prepare " + key,
                         server.createCommandSourceStack().withSuppressedOutput());
-                if (readyToPlay != 1) return error(source, "探索地图缺少有效的小队触发或撤离区域。");
+                if (readyToPlay != 1) {
+                    String reason = server.getCommandStorage().get(EXPEDITION_STATUS).getString("reason");
+                    return error(source, reason.isBlank() ? "探索地图尚未准备就绪。" : "探索地图配置有误 · " + reason);
+                }
             } catch (com.mojang.brigadier.exceptions.CommandSyntaxException missing) {
                 return error(source, "请安装支持探索的 CS2 AI 服务端模组。");
             }
