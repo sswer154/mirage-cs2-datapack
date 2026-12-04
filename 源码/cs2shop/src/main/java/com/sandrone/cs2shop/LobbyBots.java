@@ -24,8 +24,11 @@ final class LobbyBots {
         var out = new ArrayList<Entry>();
         ListTag tag = root.getList("bots", Tag.TAG_COMPOUND);
         for (int i = 0; i < tag.size(); i++) {
-            CompoundTag entry = tag.getCompound(i);
-            out.add(new Entry(entry.getUUID("Id"), entry.getString("Name"), entry.getInt("Side")));
+            var raw = tag.get(i);
+            if (!(raw instanceof CompoundTag entry) || !entry.hasUUID("Id")) continue;
+            int side = entry.getInt("Side");
+            if (side < 1 || side > 2) continue;
+            out.add(new Entry(entry.getUUID("Id"), entry.getString("Name"), side));
         }
         return out;
     }
