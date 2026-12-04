@@ -50,6 +50,8 @@ final class BotBrain {
     private int hitPenaltyUntil;
     private float hitOffset;
     private int panicUntil;
+    private Vec3 wander;
+    private int nextWander;
 
     BotBrain(TrainingBot bot, BotProfile profile) {
         this.bot = bot;
@@ -155,7 +157,13 @@ final class BotBrain {
             moveAndWatch(patrol.get(patrolIndex), now);
         } else {
             state = State.IDLE;
-            moveAndWatch(anchor, now);
+            if (wander == null || now >= nextWander) {
+                double angle = bot.getRandom().nextDouble() * Math.TAU;
+                double radius = 3 + bot.getRandom().nextDouble() * 5;
+                wander = anchor.add(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
+                nextWander = now + 120 + bot.getRandom().nextInt(100);
+            }
+            moveAndWatch(wander, now);
         }
     }
 
