@@ -1,0 +1,77 @@
+package com.sandrone.cs2ai;
+
+import com.sandrone.cs2grenade.GrenadeLoader;
+import com.sandrone.cs2grenade.GrenadeManager;
+import com.sandrone.cs2grenade.GrenadeType;
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+
+final class BotGrenades {
+    private static final int[] PITCHES = {-25, -12, 0, 12, 24, 38, -42, -55};
+
+    private BotGrenades() {}
+
+    static String throwAt(TrainingBot bot, Vec3 contact, boolean behindCover) {
+        var level = (ServerLevel) bot.level();
+        double distance = bot.distanceToSqr(contact);
+        if (distance < 36 || distance > 36 * 36 || bot.getDeltaMovement().horizontalDistanceSqr() > .025) return null;
+        if (distance > 24 * 24 && bot.getRandom().nextInt(4) != 0) return null;
+        String kind = behindCover && distance >= 12 * 12 ? "smoke" : distance < 14 * 14 ? "he" : "flash";
+        Vec3 target = kind.equals("smoke") ? bot.position().lerp(contact, .72) : contact;
+        ResourceLocation id = ResourceLocation.fromNamespaceAndPath("cs2", kind);
+        GrenadeLoader.ensureLoaded(level.getServer());
+        GrenadeType type = GrenadeLoader.get(id);
+        if (type == null) return null;
+
+        Vec3 eye = bot.getEyePosition();
+        Vec3 toward = target.subtract(eye);
+        float yaw = (float) Math.toDegrees(Math.atan2(-toward.x, toward.z));
+        if (!airClear(level, bot, eye, eye.add(Vec3.directionFromRotation(0, yaw).scale(.45)))) return null;
+        double best = kind.equals("he") ? 9 : 16;
+        Integer bestPitch = null;
+        for (int pitch : PITCHES) {
+            Vec3 direction = Vec3.directionFromRotation(pitch, yaw);
+            Vec3 impact = firstImpact(level, bot, eye, direction, type);
+            if (impact == null || bot.distanceToSqr(impact) < (kind.equals("he") ? 36 : 16)) continue;
+            double error = target.distanceToSqr(impact);
+            if (error < best) {
+                best = error;
+                bestPitch = pitch;
+            }
+        }
+        if (bestPitch == null || level.getEntitiesOfClass(LivingEntity.class,
+                net.minecraft.world.phys.AABB.ofSize(target, 10, 6, 10),
+                entity -> entity != bot && entity.isAlive() && bot.isAlliedTo(entity)).size() > 0) return null;
+
+        bot.setYRot(yaw);
+        bot.setYHeadRot(yaw);
+        bot.setXRot(bestPitch);
+        return GrenadeManager.throwBotGrenade(bot, id) ? kind : null;
+    }
+
+    private static Vec3 firstImpact(ServerLevel level, TrainingBot bot, Vec3 eye, Vec3 direction, GrenadeType type) {
+        Vec3 pos = eye.add(direction.scale(.4));
+        if (!airClear(level, bot, eye, pos)) return null;
+        Vec3 vel = direction.scale(type.speed()).add(bot.getDeltaMovement().scale(type.inheritVelocity()));
+        for (int tick = 0; tick < Math.min(type.fuse(), 38); tick++) {
+            vel = vel.add(0, -type.gravity(), 0).scale(type.drag());
+            Vec3 next = pos.add(vel);
+            if (!level.hasChunkAt(BlockPos.containing(next))) return null;
+            var hit = level.clip(new ClipContext(pos, next, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, bot));
+            if (hit.getType() != HitResult.Type.MISS) return hit.getLocation();
+            pos = next;
+        }
+        return null;
+    }
+
+    private static boolean airClear(ServerLevel level, TrainingBot bot, Vec3 from, Vec3 to) {
+        return level.hasChunkAt(BlockPos.containing(to))
+                && level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, bot))
+                        .getType() == HitResult.Type.MISS;
+    }
+}

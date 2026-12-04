@@ -17,7 +17,40 @@ final class LobbyBots {
 
     private LobbyBots() {}
 
-    record Entry(UUID id, String name, int side) {}
+    record Entry(UUID id, String name, int side, int difficulty) {}
+
+    static int globalDifficulty(MinecraftServer server) {
+        int value = server.getCommandStorage().get(STORAGE).getInt("difficulty");
+        return value >= 1 && value <= 4 ? value : 2;
+    }
+
+    static String difficultyName(int value) {
+        return switch (value) {
+            case 1 -> "SCAV";
+            case 2 -> "Raider";
+            case 3 -> "PMC";
+            case 4 -> "Boss";
+            default -> "跟随全局";
+        };
+    }
+
+    static void setGlobalDifficulty(MinecraftServer server, int value) {
+        var root = server.getCommandStorage().get(STORAGE).copy();
+        root.putInt("difficulty", value);
+        server.getCommandStorage().set(STORAGE, root);
+    }
+
+    static boolean setDifficulty(MinecraftServer server, UUID id, int value) {
+        var entries = list(server);
+        for (int i = 0; i < entries.size(); i++) {
+            var entry = entries.get(i);
+            if (!entry.id().equals(id)) continue;
+            entries.set(i, new Entry(id, entry.name(), entry.side(), value));
+            save(server, entries);
+            return true;
+        }
+        return false;
+    }
 
     static List<Entry> list(MinecraftServer server) {
         var root = server.getCommandStorage().get(STORAGE);
@@ -28,7 +61,9 @@ final class LobbyBots {
             if (!(raw instanceof CompoundTag entry) || !entry.hasUUID("Id")) continue;
             int side = entry.getInt("Side");
             if (side < 1 || side > 2) continue;
-            out.add(new Entry(entry.getUUID("Id"), entry.getString("Name"), side));
+            int difficulty = entry.getInt("Difficulty");
+            out.add(new Entry(entry.getUUID("Id"), entry.getString("Name"), side,
+                    difficulty >= 1 && difficulty <= 4 ? difficulty : 0));
         }
         return out;
     }
@@ -37,8 +72,11 @@ final class LobbyBots {
         if (side < 1 || side > 2) return null;
         var entries = list(server);
         if (entries.size() >= 16) return null;
-        String name = NAMES[server.overworld().getRandom().nextInt(NAMES.length)];
-        var entry = new Entry(UUID.randomUUID(), name, side);
+        var usedNames = entries.stream().map(Entry::name).collect(java.util.stream.Collectors.toSet());
+        var available = java.util.Arrays.stream(NAMES).filter(name -> !usedNames.contains(name)).toList();
+        if (available.isEmpty()) return null;
+        String name = available.get(server.overworld().getRandom().nextInt(available.size()));
+        var entry = new Entry(UUID.randomUUID(), name, side, 0);
         entries.add(entry);
         save(server, entries);
         return entry;
@@ -63,6 +101,7 @@ final class LobbyBots {
             record.putUUID("Id", entry.id());
             record.putString("Name", entry.name());
             record.putInt("Side", entry.side());
+            if (entry.difficulty() > 0) record.putInt("Difficulty", entry.difficulty());
             tag.add(record);
         }
         root.put("bots", tag);

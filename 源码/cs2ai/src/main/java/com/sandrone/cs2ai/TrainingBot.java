@@ -3,7 +3,11 @@ package com.sandrone.cs2ai;
 import com.tacz.guns.api.entity.IGunOperator;
 import com.tacz.guns.api.entity.ShootResult;
 import com.tacz.guns.api.item.IGun;
+import com.tacz.guns.resource.pojo.data.gun.Bolt;
 import net.minecraft.network.chat.Component;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.EntityType;
@@ -17,18 +21,24 @@ import net.minecraft.world.phys.Vec3;
 final class TrainingBot extends Vindicator {
     final BotBrain brain;
     private final int magazineSize;
+    private final Bolt bolt;
+    private final int reloadTicks;
     private final ServerLevel serverLevel;
     private int reloadReady;
     private ShootResult lastShot;
 
-    TrainingBot(ServerLevel level, BotProfile profile, ItemStack weapon, int magazineSize, Vec3 pos, float yaw) {
+    TrainingBot(ServerLevel level, BotProfile profile, ItemStack weapon, int magazineSize, Bolt bolt, int reloadTicks,
+                Vec3 pos, float yaw, double weaponSight,
+                java.util.function.BiConsumer<TrainingBot, Vec3> reportContact) {
         super(EntityType.VINDICATOR, level);
         ((GroundPathNavigation) getNavigation()).setCanOpenDoors(true);
         this.magazineSize = magazineSize;
+        this.bolt = bolt;
+        this.reloadTicks = reloadTicks;
         this.serverLevel = level;
         moveTo(pos.x, pos.y, pos.z, yaw, 0);
         setYHeadRot(yaw);
-        brain = new BotBrain(this, profile);
+        brain = new BotBrain(this, profile, weaponSight, reportContact);
         setCustomName(Component.literal("训练 Bot · " + profile.name()));
         setCustomNameVisible(true);
         setAggressive(true);
@@ -49,20 +59,38 @@ final class TrainingBot extends Vindicator {
         ItemStack gun = getMainHandItem();
         IGun weapon = IGun.getIGunOrNull(gun);
         if (weapon != null) {
-            weapon.setCurrentAmmoCount(gun, magazineSize);
-            weapon.setBulletInBarrel(gun, true);
+            boolean chambered = bolt != Bolt.OPEN_BOLT;
+            weapon.setCurrentAmmoCount(gun, Math.max(0, magazineSize - (chambered ? 1 : 0)));
+            weapon.setBulletInBarrel(gun, chambered);
         }
         reloadReady = 0;
     }
 
     boolean shootAt(float pitch, float yaw, int now) {
         if (reloadReady != 0) return false;
+        ItemStack stack = getMainHandItem();
+        IGun gun = IGun.getIGunOrNull(stack);
+        if (gun == null) return false;
+        if (roundsLeft(gun, stack) == 0) {
+            beginReload(now);
+            return false;
+        }
         IGunOperator operator = IGunOperator.fromLivingEntity(this);
         lastShot = operator.shoot(() -> pitch, () -> yaw);
-        if (lastShot == ShootResult.NO_AMMO) reloadReady = now + 44;
         if (lastShot == ShootResult.NEED_BOLT) operator.bolt();
-        if (lastShot == ShootResult.SUCCESS) Cs2Ai.audit(serverLevel, getId(), "shot");
-        return lastShot == ShootResult.SUCCESS;
+        if (lastShot != ShootResult.SUCCESS) return false;
+        Cs2Ai.audit(serverLevel, getId(), "shot");
+        return true;
+    }
+
+    private int roundsLeft(IGun gun, ItemStack stack) {
+        return Math.max(0, gun.getCurrentAmmoCount(stack)) + (bolt != Bolt.OPEN_BOLT && gun.hasBulletInBarrel(stack) ? 1 : 0);
+    }
+
+    private void beginReload(int now) {
+        lastShot = ShootResult.NO_AMMO;
+        reloadReady = now + reloadTicks;
+        Cs2Ai.audit(serverLevel, getId(), "reload");
     }
 
     String weaponStatus() {
@@ -72,6 +100,15 @@ final class TrainingBot extends Vindicator {
     @Override public boolean isAlliedTo(net.minecraft.world.entity.Entity other) {
         if (other instanceof TrainingBot && getTeam() == null && other.getTeam() == null) return other == this;
         return super.isAlliedTo(other);
+    }
+
+    @Override
+    protected void playStepSound(BlockPos pos, BlockState state) {
+        if (isSilent()) return;
+        var sound = state.getSoundType(serverLevel, pos, this);
+        // The vanilla packet carries the source entity so the client can replace just this bot's step.
+        serverLevel.playSeededSound(null, this, Holder.direct(sound.getStepSound()),
+                getSoundSource(), sound.getVolume() * .15f, sound.getPitch(), getRandom().nextLong());
     }
 
     @Override protected void registerGoals() { goalSelector.addGoal(0, new OpenDoorGoal(this, false)); }

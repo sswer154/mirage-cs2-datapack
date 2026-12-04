@@ -235,6 +235,9 @@ public class ShopMenu extends AbstractContainerMenu {
         return stack;
     }
 
+    private int lastDeathmatchSlot = -1;
+    private int lastDeathmatchTick = -100;
+
     @Override
     public void clicked(int slotId, int button, ClickType clickType, Player player) {
         if (!stillValid(player)) return;
@@ -257,6 +260,13 @@ public class ShopMenu extends AbstractContainerMenu {
                             sp.displayClientMessage(Component.literal("条件不满足，买不了"), true);
                             return;
                         }
+                    }
+                    if (DeathmatchShop.isPage(def.id()) && !DeathmatchShop.challengePage(def.id())
+                            && entry.commands().stream().anyMatch(command -> command.startsWith("function cs2:deathmatch/shop/"))) {
+                        int now = sp.server.getTickCount();
+                        if (lastDeathmatchSlot == slotId && now - lastDeathmatchTick <= 1) return;
+                        lastDeathmatchSlot = slotId;
+                        lastDeathmatchTick = now;
                     }
                     if (button == 1 && slotId == 32 && LobbyMenu.isPage(def.id())
                             && def.title().equals("大厅") && sp.hasPermissions(2)) {

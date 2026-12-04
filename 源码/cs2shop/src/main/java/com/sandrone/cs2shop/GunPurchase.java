@@ -108,6 +108,7 @@ final class GunPurchase {
             return 0;
         }
         int newBalance = Math.toIntExact(remaining);
+        removeExternalAttachmentComponents(gun);
         if (free) {
             clearPurchase(gun);
         } else {
@@ -127,6 +128,20 @@ final class GunPurchase {
                     ? "旧枪退回 " + refund + " 份补给积分。" : "旧枪退款 $" + refund + "。"));
         }
         return 1;
+    }
+
+    private static void removeExternalAttachmentComponents(ItemStack stack) {
+        CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> {
+            for (String key : tag.getAllKeys()) {
+                if (!key.startsWith("Attachment")) continue;
+                var attachment = tag.getCompound(key);
+                if (!attachment.contains("components", Tag.TAG_COMPOUND)) continue;
+                var components = attachment.getCompound("components");
+                for (String component : Set.copyOf(components.getAllKeys())) {
+                    if (component.startsWith("cmagic:")) components.remove(component);
+                }
+            }
+        });
     }
 
     static Slot slotOf(ItemStack stack) {
