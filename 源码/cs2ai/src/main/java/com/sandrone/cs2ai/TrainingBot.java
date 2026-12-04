@@ -28,7 +28,6 @@ final class TrainingBot extends Vindicator {
     private final int tacticalReloadTicks;
     private final ServerLevel serverLevel;
     private final java.util.function.Consumer<TrainingBot> reportReload;
-    private final BotWork work;
     private int reloadReady;
     private ShootResult lastShot;
 
@@ -44,7 +43,6 @@ final class TrainingBot extends Vindicator {
         this.emptyReloadTicks = emptyReloadTicks;
         this.tacticalReloadTicks = tacticalReloadTicks;
         this.reportReload = reportReload;
-        this.work = work;
         this.serverLevel = level;
         moveTo(pos.x, pos.y, pos.z, yaw, 0);
         setYHeadRot(yaw);
@@ -89,8 +87,6 @@ final class TrainingBot extends Vindicator {
         lastShot = operator.shoot(() -> pitch, () -> yaw);
         if (lastShot == ShootResult.NEED_BOLT) operator.bolt();
         if (lastShot != ShootResult.SUCCESS) return false;
-        work.shot();
-        Cs2Ai.audit(serverLevel, getId(), "shot");
         return true;
     }
 

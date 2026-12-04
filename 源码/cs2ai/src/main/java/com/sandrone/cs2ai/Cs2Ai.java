@@ -84,7 +84,7 @@ public final class Cs2Ai {
         bus.addListener(this::registerCommands);
         bus.addListener(this::tick);
         bus.addListener(this::stop);
-        bus.addListener(this::trackProjectile);
+        bus.addListener(EventPriority.LOWEST, this::trackProjectile);
         bus.addListener(EventPriority.LOWEST, this::damage);
         bus.addListener(EventPriority.LOWEST, this::hurt);
         bus.addListener(EventPriority.LOWEST, this::gunshot);
@@ -336,7 +336,8 @@ public final class Cs2Ai {
             botViewers.remove(bot.getUUID());
             return true;
         });
-        projectiles.removeIf(Entity::isRemoved);
+        projectiles.removeIf(projectile -> projectile.isRemoved()
+                || projectile.level() instanceof ServerLevel level && level.getEntity(projectile.getId()) != projectile);
         if (bots.isEmpty()) {
             noises.clear();
             previousSteps.clear();
@@ -384,8 +385,13 @@ public final class Cs2Ai {
     private void gunshot(GunFireEvent event) {
         if (event.getLogicalSide() != LogicalSide.SERVER || event.isCanceled()) return;
         var shooter = event.getShooter();
-        if (shooter.level() instanceof ServerLevel level
-                && (shooter instanceof TrainingBot || shooter instanceof ServerPlayer player && validTarget(player, level))) {
+        if (!(shooter.level() instanceof ServerLevel level)) return;
+        if (shooter instanceof TrainingBot && projectileCapacityReached()) {
+            event.setCanceled(true);
+            work.blockShot();
+            return;
+        }
+        if (shooter instanceof TrainingBot || shooter instanceof ServerPlayer player && validTarget(player, level)) {
             var properties = IGunOperator.fromLivingEntity(shooter).getCacheProperty();
             Pair<?, ?> silence = properties == null ? null : properties.getCache(SilenceModifier.ID);
             double range = 44;
@@ -395,6 +401,8 @@ public final class Cs2Ai {
             queueNoise(level, shooter.getEyePosition(), range, shooter, NoiseKind.SHOT);
         }
         if (shooter instanceof TrainingBot bot) {
+            work.shot();
+            audit(level, bot.getId(), "shot");
             for (var viewer : botViewers.getOrDefault(bot.getUUID(), Set.of())) {
                 if (viewer.connection != null && NetworkRegistry.hasChannel(viewer.connection, BotWire.TYPE.id())) {
                     PacketDistributor.sendToPlayer(viewer, new BotWire(bot.getUUID(), 2));
@@ -445,12 +453,18 @@ public final class Cs2Ai {
     }
 
     private void trackProjectile(EntityJoinLevelEvent event) {
-        if (!(event.getEntity() instanceof Projectile projectile) || !(projectile.getOwner() instanceof TrainingBot)) return;
-        projectiles.removeIf(Entity::isRemoved);
-        if (projectiles.size() >= MAX_PROJECTILES) {
+        if (event.isCanceled() || !(event.getEntity() instanceof Projectile projectile)
+                || !(projectile.getOwner() instanceof TrainingBot)) return;
+        if (projectileCapacityReached()) {
             event.setCanceled(true);
             work.cancelProjectile();
         } else projectiles.add(projectile);
+    }
+
+    private boolean projectileCapacityReached() {
+        if (projectiles.size() < MAX_PROJECTILES) return false;
+        projectiles.removeIf(Entity::isRemoved);
+        return projectiles.size() >= MAX_PROJECTILES;
     }
 
     private void damage(LivingIncomingDamageEvent event) {
@@ -474,7 +488,7 @@ public final class Cs2Ai {
 
     private void hurt(net.neoforged.neoforge.event.entity.living.LivingDamageEvent.Post event) {
         if (event.getNewDamage() > 0 && event.getSource().getDirectEntity() instanceof Projectile
-                && botAttacker(event.getSource()) != null) work.hit();
+                && botAttacker(event.getSource()) != null) work.hit(event.getNewDamage());
         if (event.getNewDamage() <= 0 || !(event.getEntity() instanceof TrainingBot bot)
                 || !(bot.level() instanceof ServerLevel level)) return;
         var source = event.getSource();
