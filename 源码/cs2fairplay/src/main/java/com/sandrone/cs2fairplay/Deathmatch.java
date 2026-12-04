@@ -28,6 +28,9 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
@@ -59,6 +62,11 @@ final class Deathmatch {
     private static final int PHASE = 8;
     private static final int DEFAULT_KILLS = 30;
     private static final int DEFAULT_TEAM_KILLS = 50;
+    private static final ResourceLocation LOBBY_BOTS = ResourceLocation.fromNamespaceAndPath("cs2", "lobby_bots");
+    private static final TicketType<ChunkPos> BOT_CHUNK = TicketType.create("cs2_deathmatch_bot",
+            Comparator.comparingLong(ChunkPos::toLong));
+    private static final int BOT_TICKET_DISTANCE = 3;
+    private static final int BOT_START_TIMEOUT = 200;
     private static final ResourceLocation RULES = ResourceLocation.fromNamespaceAndPath("cs2", "deathmatch_rules");
     private static final String SHOP_SCORE = "cs2_dm_shop";
     private static final int DEFAULT_SHOP_SECONDS = 15;
@@ -77,6 +85,9 @@ final class Deathmatch {
     private List<Spawn> spawns = List.of();
     private final Map<UUID, BotSlot> liveBots = new HashMap<>();
     private final List<BotSlot> bots = new ArrayList<>();
+    private final Set<BotChunk> botChunks = new HashSet<>();
+    private int initialSpawnDeadline;
+    private boolean generatedBotRoster;
     private final ListTag botEvents = new ListTag();
     private int deadline;
     private int limit;
@@ -171,30 +182,41 @@ final class Deathmatch {
                         })))
                 .then(Commands.literal("bot_join").requires(source -> source.hasPermission(2))
                         .then(Commands.argument("side", IntegerArgumentType.integer(1, 2))
+                                .then(Commands.argument("id", net.minecraft.commands.arguments.UuidArgument.uuid())
                                 .then(Commands.argument("name", com.mojang.brigadier.arguments.StringArgumentType.greedyString()).executes(ctx -> {
                                     var match = game(ctx.getSource().getServer());
                                     if (!match.running || match.finished(ctx.getSource().getServer().getTickCount())) return 0;
                                     String name = com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "name");
                                     int side = IntegerArgumentType.getInteger(ctx, "side");
-                                    var bot = new BotSlot(match.bots.size(), side == 1 ? Side.T : Side.CT,
-                                            match.startingTickets, name);
-                                    if (!match.spawnBot(ctx.getSource().getServer(), bot)) return 0;
+                                    if (match.infiniteGrenades || match.bots.size() >= 16) return 0;
+                                    int slot = java.util.stream.IntStream.range(0, 16)
+                                            .filter(index -> match.bots.stream().noneMatch(bot -> bot.index == index))
+                                            .findFirst().orElseThrow();
+                                    UUID id = net.minecraft.commands.arguments.UuidArgument.getUuid(ctx, "id");
+                                    if (match.bots.stream().anyMatch(bot -> bot.rosterId.equals(id))) return 0;
+                                    var bot = new BotSlot(slot, match.teams == null ? null : side == 1 ? Side.T : Side.CT,
+                                            match.startingTickets, name, id);
+                                    if (match.spawnBot(ctx.getSource().getServer(), bot) == BotSpawn.FAILED) return 0;
                                     match.bots.add(bot);
+                                    match.updateBotChunks();
                                     return 1;
-                                }))))
+                                })))))
                 .then(Commands.literal("bot_remove").requires(source -> source.hasPermission(2))
-                        .then(Commands.argument("name", com.mojang.brigadier.arguments.StringArgumentType.greedyString())
+                        .then(Commands.argument("id", net.minecraft.commands.arguments.UuidArgument.uuid())
                                 .executes(ctx -> {
                                     var match = game(ctx.getSource().getServer());
-                                    String name = com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "name");
+                                    var id = net.minecraft.commands.arguments.UuidArgument.getUuid(ctx, "id");
                                     for (var bot : new java.util.ArrayList<>(match.bots)) {
-                                        if (!bot.entry.name.equals(name)) continue;
+                                        if (!bot.rosterId.equals(id)) continue;
                                         if (bot.entity != null) {
                                             match.liveBots.remove(bot.entity.getUUID());
+                                            if (match.teams != null) ctx.getSource().getServer().getScoreboard()
+                                                    .removePlayerFromTeam(bot.entity.getScoreboardName(), match.teams.team(bot.entry.side));
                                             bot.entity.discard();
                                             bot.entity = null;
                                         }
                                         match.bots.remove(bot);
+                                        match.updateBotChunks();
                                         return 1;
                                     }
                                     return 0;
@@ -210,6 +232,7 @@ final class Deathmatch {
                                             if (bot == null) return 0;
                                             var action = com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "action");
                                             if (!action.equals("shot") && !action.equals("grenade")) return 0;
+                                            bot.entry.breakProtection(src.getServer().getTickCount());
                                             match.botEvent(src.getServer().getTickCount(), action, bot.entry.name, "");
                                             return 1;
                                         }))))
@@ -354,7 +377,7 @@ final class Deathmatch {
         var rules = server.getCommandStorage().get(RULES);
         boolean wantsInfiniteGrenades = team && MatchFairPlay.score(server, ScoreHolder.forNameOnly("infinite_dm"), "cs2_cfg") == 1;
         int botCount = wantsInfiniteGrenades ? 0 : option(rules, "bots", 0, 16);
-        int totalBots = lobbyBots.isEmpty() ? botCount : lobbyBots.size();
+        int totalBots = wantsInfiniteGrenades ? 0 : lobbyBots.isEmpty() ? botCount : lobbyBots.size();
         if (totalBots > 0 && server.getCommands().getDispatcher().findNode(List.of("cs2ai", "match_spawn")) == null) {
             return fail(source, "启用 Bot 需要安装支持死斗的 CS2 AI 模组。");
         }
@@ -379,7 +402,7 @@ final class Deathmatch {
         setScore(server, STATE, "cs2_dm_armor", option(rules, "armor", 0, 3));
         setScore(server, STATE, "cs2_dm_grenades", option(rules, "grenade_limit", 1, 1));
         ticketEnding = false;
-        initialPlayers = ready.size() + botCount;
+        initialPlayers = ready.size() + totalBots;
         botEvents.clear();
         startedAt = server.getTickCount();
         startedMillis = System.currentTimeMillis();
@@ -394,66 +417,165 @@ final class Deathmatch {
         setScore(server, STATE, "cs2_state", PHASE);
         LobbyModeGate.consume(source);
         ready.forEach(player -> enter(player, false));
-        int total = lobbyBots.isEmpty() ? botCount : lobbyBots.size();
-        for (int index = 0; index < total; index++) {
+        for (int index = 0; index < totalBots; index++) {
             Side side;
             String name;
+            UUID rosterId;
             if (lobbyBots.isEmpty()) {
+                rosterId = UUID.randomUUID();
                 side = teams == null ? null : nextSide(server);
                 name = "Bot " + (index + 1);
             } else {
                 var entry = lobbyBots.get(index);
-                side = entry.side == 1 ? Side.T : Side.CT;
+                side = teams == null ? null : entry.side == 1 ? Side.T : Side.CT;
                 name = entry.name;
+                rosterId = entry.id;
             }
-            var bot = new BotSlot(index, side, startingTickets, name);
+            var bot = new BotSlot(index, side, startingTickets, name, rosterId);
             bots.add(bot);
-            if (!spawnBot(server, bot)) {
-                finish(server, false);
+            if (spawnBot(server, bot) == BotSpawn.FAILED) {
+                finish(server, false, false);
                 return fail(source, "无法生成配置的 Bot，请核对死斗出生点与 CS2 AI 枪械配置。");
             }
         }
-        if (!lobbyBots.isEmpty()) server.getCommandStorage().set(
-                ResourceLocation.fromNamespaceAndPath("cs2", "lobby_bots"), new CompoundTag());
+        if (bots.stream().anyMatch(bot -> !bot.spawned)) {
+            initialSpawnDeadline = server.getTickCount() + BOT_START_TIMEOUT;
+        }
+        if (lobbyBots.isEmpty() && !bots.isEmpty()) {
+            generatedBotRoster = true;
+            var entries = new ListTag();
+            for (var bot : bots) {
+                var entry = new CompoundTag();
+                entry.putUUID("Id", bot.rosterId);
+                entry.putString("Name", bot.entry.name);
+                entry.putInt("Side", bot.entry.side == Side.CT ? 2 : 1);
+                entries.add(entry);
+            }
+            var roster = server.getCommandStorage().get(LOBBY_BOTS).copy();
+            roster.put("bots", entries);
+            server.getCommandStorage().set(LOBBY_BOTS, roster);
+        }
+        updateBotChunks();
         return 1;
     }
 
-    private record LobbyBot(String name, int side) {}
+    private record LobbyBot(UUID id, String name, int side) {}
 
     private static java.util.List<LobbyBot> lobbyBots(MinecraftServer server) {
-        var root = server.getCommandStorage().get(ResourceLocation.fromNamespaceAndPath("cs2", "lobby_bots"));
+        var root = server.getCommandStorage().get(LOBBY_BOTS);
         var list = root.getList("bots", net.minecraft.nbt.Tag.TAG_COMPOUND);
         var out = new java.util.ArrayList<LobbyBot>();
         for (int i = 0; i < list.size(); i++) {
             var entry = list.getCompound(i);
-            out.add(new LobbyBot(entry.getString("Name"), entry.getInt("Side")));
+            if (!entry.hasUUID("Id") || entry.getInt("Side") < 1 || entry.getInt("Side") > 2) continue;
+            out.add(new LobbyBot(entry.getUUID("Id"), entry.getString("Name"), entry.getInt("Side")));
         }
         return out;
     }
 
-    private boolean spawnBot(MinecraftServer server, BotSlot bot) {
+    private enum BotSpawn { SPAWNED, WAITING, FAILED }
+
+    private BotSpawn spawnBot(MinecraftServer server, BotSlot bot) {
         var points = new ArrayList<>(spawns.stream()
                 .filter(point -> bot.entry.side == null || point.side == null || point.side == bot.entry.side).toList());
         Collections.shuffle(points);
+        var dispatcher = server.getCommands().getDispatcher();
+        var spawnCommand = "cs2ai match_spawn " + bot.index;
+        if (dispatcher.findNode(List.of("cs2ai", "match_spawn", "slot", "difficulty")) != null) {
+            spawnCommand += " " + botDifficulty(server, bot.rosterId);
+        }
+        var previous = bot.pendingSpawn;
+        if (previous != null && points.remove(previous)) points.addFirst(previous);
+        bot.pendingSpawn = null;
         for (var spawn : points) {
+            var position = BlockPos.containing(spawn.position);
+            if (spawn.level.isOutsideBuildHeight(position) || !spawn.level.getWorldBorder().isWithinBounds(position)) continue;
+            if (!spawn.level.isPositionEntityTicking(position)) {
+                if (bot.pendingSpawn == null) bot.pendingSpawn = spawn;
+                continue;
+            }
             var source = server.createCommandSourceStack().withLevel(spawn.level).withPosition(spawn.position)
                     .withRotation(new net.minecraft.world.phys.Vec2(spawn.pitch, spawn.yaw)).withSuppressedOutput();
             int id;
             try {
-                id = server.getCommands().getDispatcher().execute("cs2ai match_spawn " + bot.index, source);
+                id = dispatcher.execute(spawnCommand, source);
             } catch (com.mojang.brigadier.exceptions.CommandSyntaxException ignored) {
-                return false;
+                return BotSpawn.FAILED;
             }
             if (!(spawn.level.getEntity(id) instanceof LivingEntity entity) || !entity.getTags().contains("cs2_training_bot")) continue;
             bot.entity = entity;
-            entity.setCustomName(Component.literal(bot.entry.name));
+            bot.pendingSpawn = null;
+            bot.spawned = true;
+            var botName = Component.literal(bot.entry.name);
+            if (bot.entry.side != null) botName.withStyle(bot.entry.side == Side.T ? ChatFormatting.GOLD : ChatFormatting.AQUA);
+            entity.setCustomName(botName);
             bot.entry.protectedUntil = server.getTickCount() + protectionTicks;
             liveBots.put(entity.getUUID(), bot);
             if (teams != null) server.getScoreboard().addPlayerToTeam(entity.getScoreboardName(), teams.team(bot.entry.side));
-            return true;
+            setBotRoute(server, source, id, spawn, bot.entry.side);
+            return BotSpawn.SPAWNED;
         }
-        return false;
+        return bot.pendingSpawn == null ? BotSpawn.FAILED : BotSpawn.WAITING;
     }
+
+    private static int botDifficulty(MinecraftServer server, UUID id) {
+        var lobby = server.getCommandStorage().get(LOBBY_BOTS);
+        var records = lobby.getList("bots", net.minecraft.nbt.Tag.TAG_COMPOUND);
+        for (int i = 0; i < records.size(); i++) {
+            var record = records.getCompound(i);
+            if (!record.hasUUID("Id") || !record.getUUID("Id").equals(id)) continue;
+            int specific = record.getInt("Difficulty");
+            if (specific >= 1 && specific <= 4) return specific;
+            break;
+        }
+        int global = lobby.getInt("difficulty");
+        return global >= 1 && global <= 4 ? global : 2;
+    }
+
+    private void setBotRoute(MinecraftServer server, CommandSourceStack source, int id, Spawn spawn, Side side) {
+        var dispatcher = server.getCommands().getDispatcher();
+        if (dispatcher.findNode(List.of("cs2ai", "match_route")) == null) return;
+        var destinations = spawns.stream().filter(point -> point.level == spawn.level
+                && (side == null || point.side == null || point.side != side)
+                && point.position.distanceToSqr(spawn.position) >= 16
+                && point.position.distanceToSqr(spawn.position) <= 160 * 160)
+                .map(Spawn::position).distinct()
+                .sorted(java.util.Comparator.comparingDouble(spawn.position::distanceToSqr)).limit(4).toList();
+        for (var point : destinations) {
+            String command = String.format(java.util.Locale.ROOT, "cs2ai match_route %d %.5f %.5f %.5f",
+                    id, point.x, point.y, point.z);
+            try {
+                dispatcher.execute(command, source);
+            } catch (com.mojang.brigadier.exceptions.CommandSyntaxException ignored) {
+                return;
+            }
+        }
+    }
+
+    private void updateBotChunks() {
+        var needed = new HashSet<BotChunk>();
+        for (var bot : bots) {
+            if (bot.entity != null) {
+                needed.add(new BotChunk((ServerLevel) bot.entity.level(), bot.entity.chunkPosition()));
+            } else if (bot.pendingSpawn != null) {
+                var spawn = bot.pendingSpawn;
+                needed.add(new BotChunk(spawn.level, new ChunkPos(BlockPos.containing(spawn.position))));
+            }
+        }
+        // Add the new ticket before releasing the old one when a bot crosses a chunk boundary.
+        for (var chunk : needed) {
+            if (botChunks.add(chunk)) chunk.level.getChunkSource().addRegionTicket(
+                    BOT_CHUNK, chunk.pos, BOT_TICKET_DISTANCE, chunk.pos, true);
+            chunk.level.resetEmptyTime();
+        }
+        botChunks.removeIf(chunk -> {
+            if (needed.contains(chunk)) return false;
+            chunk.level.getChunkSource().removeRegionTicket(BOT_CHUNK, chunk.pos, BOT_TICKET_DISTANCE, chunk.pos, true);
+            return true;
+        });
+    }
+
+    private record BotChunk(ServerLevel level, ChunkPos pos) {}
 
     private void botDeath(LivingEntity victim, DamageSource source) {
         var bot = liveBots.remove(victim.getUUID());
@@ -840,32 +962,60 @@ final class Deathmatch {
         }
         if (!finished(now)) for (var bot : bots) {
             if (bot.entity == null && !bot.entry.eliminated && bot.entry.respawnAt - now <= 0) {
-                if (!spawnBot(server, bot)) bot.entry.respawnAt = now + 20;
+                var result = spawnBot(server, bot);
+                if (result == BotSpawn.FAILED && !bot.spawned && initialSpawnDeadline != 0) {
+                    abortBotStart(server);
+                    return;
+                }
+                if (result != BotSpawn.SPAWNED) bot.entry.respawnAt = now + 10;
             }
+        }
+        updateBotChunks();
+        if (initialSpawnDeadline != 0) {
+            if (bots.stream().allMatch(bot -> bot.spawned)) initialSpawnDeadline = 0;
+            else if (now - initialSpawnDeadline >= 0) {
+                abortBotStart(server);
+                return;
+            } else if (timed) deadline++;
         }
         int remaining = deadline - now;
         if (finished(server.getTickCount())) {
             finish(server, true);
         } else if (now % 20 == 0) {
             String scores = teams == null
-                    ? "领先 " + participants.values().stream().filter(entry -> !entry.withdrawn)
-                            .mapToInt(entry -> entry.score).max().orElse(0)
+                    ? "领先 " + java.util.stream.Stream.concat(participants.values().stream(), bots.stream().map(bot -> bot.entry))
+                            .filter(entry -> !entry.withdrawn).mapToInt(entry -> entry.score).max().orElse(0)
                     : teams.scores();
             if (limit > 0) scores += " · 目标 " + limit;
             int seconds = remaining / 20;
             for (var player : server.getPlayerList().getPlayers()) {
+                var team = player.getTeam();
+                boolean caster = team != null && team.getName().equals("cs2_cast");
                 var entry = participant(player);
-                if (entry == null) continue;
-                player.displayClientMessage(Component.literal(String.format(
-                        "%s%s  ·  击杀 %d  ·  %s%s%s",
-                        modeName(), timed ? String.format(" %d:%02d", seconds / 60, seconds % 60) : "",
-                        entry.kills, scores, teams == null && startingTickets > 0 ? " · 剩余票数 " + entry.tickets : "",
-                        entry.protectedAt(server.getTickCount()) ? "  ·  复活保护" : "")), true);
+                if (entry == null && !caster) continue;
+                String hud = modeName() + (timed ? String.format(" %d:%02d", seconds / 60, seconds % 60) : "");
+                if (!caster) hud += "  ·  击杀 " + entry.kills;
+                hud += "  ·  " + scores;
+                if (!caster && teams == null && startingTickets > 0) hud += " · 剩余票数 " + entry.tickets;
+                if (!caster && entry.protectedAt(now)) hud += "  ·  复活保护";
+                player.displayClientMessage(Component.literal(hud), true);
             }
         }
     }
 
+    private void abortBotStart(MinecraftServer server) {
+        var message = Component.literal("死斗 Bot 生成失败，请核对出生点和区块加载状态。");
+        server.getPlayerList().getPlayers().stream().filter(player -> participants.containsKey(player.getUUID()))
+                .forEach(player -> player.sendSystemMessage(message));
+        Cs2FairPlay.LOGGER.warn(message.getString());
+        finish(server, false, false);
+    }
+
     private void finish(MinecraftServer server, boolean scoreMatch) {
+        finish(server, scoreMatch, true);
+    }
+
+    private void finish(MinecraftServer server, boolean scoreMatch, boolean clearRoster) {
         var result = Component.literal(!scoreMatch ? modeName() + "已停止。"
                 : teams == null ? soloResult() : teams.result(ticketEnding));
         if (scoreMatch) {
@@ -888,6 +1038,14 @@ final class Deathmatch {
         running = false;
         for (var bot : bots) if (bot.entity != null) bot.entity.discard();
         bots.clear();
+        initialSpawnDeadline = 0;
+        updateBotChunks();
+        if (clearRoster || generatedBotRoster) {
+            var roster = server.getCommandStorage().get(LOBBY_BOTS).copy();
+            roster.remove("bots");
+            server.getCommandStorage().set(LOBBY_BOTS, roster);
+        }
+        generatedBotRoster = false;
         liveBots.clear();
         botEvents.clear();
         for (var player : server.getPlayerList().getPlayers()) {
@@ -1215,15 +1373,15 @@ final class Deathmatch {
 
     private static final class BotSlot {
         final int index;
+        final UUID rosterId;
         final Participant entry;
         LivingEntity entity;
+        Spawn pendingSpawn;
+        boolean spawned;
 
-        BotSlot(int index, Side side, int tickets) {
-            this(index, side, tickets, "Bot " + (index + 1));
-        }
-
-        BotSlot(int index, Side side, int tickets, String name) {
+        BotSlot(int index, Side side, int tickets, String name, UUID rosterId) {
             this.index = index;
+            this.rosterId = rosterId;
             entry = new Participant(name);
             entry.bot = true;
             entry.side = side;

@@ -10,7 +10,7 @@ execute store result score #util_smoke cs2_counts run clear @s minecraft:snowbal
 scoreboard players operation #util_total cs2_counts += #util_smoke cs2_counts
 execute store result score #util_fire cs2_counts run clear @s minecraft:snowball[minecraft:custom_data~{cs2_util:"fire"}] 0
 scoreboard players operation #util_total cs2_counts += #util_fire cs2_counts
-execute store result score #util_impact cs2_counts run clear @s minecraft:snowball[minecraft:custom_data~{cs2_util:"impact"}] 0
+execute store result score #util_impact cs2_counts run clear @s minecraft:snowball[minecraft:custom_data~{cs2_util:"he_impact"}] 0
 scoreboard players operation #util_total cs2_counts += #util_impact cs2_counts
 execute store result score #util_surgery cs2_counts run clear @s minecraft:paper[minecraft:custom_data~{cs2_util:"surgery_kit"}] 0
 scoreboard players operation #util_total cs2_counts += #util_surgery cs2_counts

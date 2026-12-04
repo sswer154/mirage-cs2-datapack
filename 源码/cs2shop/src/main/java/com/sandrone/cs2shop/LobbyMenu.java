@@ -274,7 +274,30 @@ final class LobbyMenu {
                 teamColumn(entries, ct, bots, mode, 2, page);
                 entries.add(icon(47, Items.CARVED_PUMPKIN, "添加 T Bot", "bot add 1", "加入 T 阵营 · 点击添加"));
                 entries.add(icon(51, Items.CARVED_PUMPKIN, "添加 CT Bot", "bot add 2", "加入 CT 阵营 · 点击添加"));
+                if (!bots.isEmpty()) entries.add(icon(52, Items.COMPARATOR, "Bot 全局难度", "page bot_global",
+                        LobbyBots.difficultyName(LobbyBots.globalDifficulty(server))));
                 arrows(entries, "team", page, pages * 16, 16);
+            }
+            case "bot_global", "bot_detail" -> {
+                boolean global = name.equals("bot_global");
+                var bot = LobbyBots.list(server).stream().filter(entry -> entry.id().toString().equals(argument))
+                        .findFirst().orElse(null);
+                if (!global && bot == null) return page(viewer, "team", "");
+                if (global && LobbyBots.list(server).isEmpty()) return page(viewer, "team", "");
+                int selected = global ? LobbyBots.globalDifficulty(server) : bot.difficulty();
+                for (int value = 1; value <= 4; value++) {
+                    var choice = LobbyBots.difficultyName(value);
+                    entries.add(icon(18 + value * 2, value == selected ? Items.LIME_WOOL : Items.GRAY_WOOL,
+                            choice, global ? "bot global " + value : "bot difficulty " + argument + " " + value,
+                            value == selected ? "当前选项" : "点击选择", "下次生成时生效"));
+                }
+                if (!global) {
+                    entries.add(icon(31, Items.COMPARATOR, "跟随全局", "bot difficulty " + argument + " 0",
+                            "全局当前为 " + LobbyBots.difficultyName(LobbyBots.globalDifficulty(server)),
+                            selected == 0 ? "当前选项" : "点击选择"));
+                    entries.add(icon(53, Items.BARRIER, "移除 " + bot.name(), "bot remove " + argument));
+                    entries.add(icon(4, Items.PLAYER_HEAD, bot.name(), ""));
+                }
             }
             case "rules", "presets", "structure", "timing", "economy", "equipment", "combat" -> {
                 title = LobbyRules.render(viewer, name, entries);
@@ -301,7 +324,7 @@ final class LobbyMenu {
         }
         if (!name.equals("home") && !name.startsWith("edit_")) entries.add(icon(49, Items.ARROW, "返回", "page "
                 + (List.of("presets", "structure", "timing", "economy", "combat", "equipment").contains(name) ? "rules"
-                        : name.equals("submodes") ? "modes" : "home")));
+                        : name.equals("submodes") ? "modes" : name.startsWith("bot_") ? "team" : "home")));
         // 统一标题为「大厅」，翻页时复用同一容器，避免重开界面把鼠标拉回中心。
         var def = new ShopDefinition(PAGE, "大厅", ROWS, -1, entries);
         if (viewer.containerMenu instanceof ShopMenu menu && menu.displays(PAGE)) {
@@ -333,8 +356,8 @@ final class LobbyMenu {
             var sideBots = bots.stream().filter(bot -> bot.side() == side).toList();
             if (botIndex >= sideBots.size()) continue;
             var bot = sideBots.get(botIndex);
-            entries.add(icon(slots[i], Items.PLAYER_HEAD, bot.name(), "bot remove " + bot.id(),
-                    label, "Bot · 已准备", "点击移除"));
+            entries.add(icon(slots[i], Items.PLAYER_HEAD, bot.name(), "page bot_detail " + bot.id(),
+                    label, "Bot · " + LobbyBots.difficultyName(bot.difficulty()), "点击查看设置"));
         }
     }
 
@@ -522,18 +545,34 @@ final class LobbyMenu {
             try { side = Integer.parseInt(id); } catch (NumberFormatException error) { return 0; }
             var entry = LobbyBots.add(server, side);
             if (entry == null) return LobbyMaps.reply(source, "Bot 已达上限", 0);
-            if (deathmatch) run(source.withPermission(2),
-                    "cs2dm bot_join " + entry.side() + " " + entry.name());
+            if (deathmatch && executeLobbyCommand(source.withPermission(2),
+                    "cs2dm bot_join " + entry.side() + " " + entry.id() + " " + entry.name()) == 0) {
+                LobbyBots.remove(server, entry.id());
+                return LobbyMaps.reply(source, "本场无法添加 Bot", 0);
+            }
             return page(player, "team", "");
+        }
+        if ("global".equals(action)) {
+            int value = rawPage(id);
+            if (value < 1 || value > 4 || LobbyBots.list(server).isEmpty()) return 0;
+            LobbyBots.setGlobalDifficulty(server, value);
+            return page(player, "bot_global", "");
+        }
+        if ("difficulty".equals(action)) {
+            String[] parts = id.split(" ", 2);
+            if (parts.length != 2 || !parts[1].matches("[0-4]")) return 0;
+            java.util.UUID uuid;
+            try { uuid = java.util.UUID.fromString(parts[0]); } catch (IllegalArgumentException error) { return 0; }
+            if (!LobbyBots.setDifficulty(server, uuid, Integer.parseInt(parts[1]))) return page(player, "team", "");
+            return page(player, "bot_detail", parts[0]);
         }
         if ("remove".equals(action)) {
             java.util.UUID uuid;
             try { uuid = java.util.UUID.fromString(id); } catch (IllegalArgumentException error) { return 0; }
-            if (uuid == null) return 0;
-            String name = LobbyBots.list(server).stream().filter(entry -> entry.id().equals(uuid))
-                    .map(LobbyBots.Entry::name).findFirst().orElse("");
+            if (deathmatch && executeLobbyCommand(source.withPermission(2), "cs2dm bot_remove " + uuid) == 0) {
+                return LobbyMaps.reply(source, "该 Bot 已不在当前对局", 0);
+            }
             LobbyBots.remove(server, uuid);
-            if (deathmatch && !name.isEmpty()) run(source.withPermission(2), "cs2dm bot_remove " + name);
             return page(player, "team", "");
         }
         return 0;
@@ -618,28 +657,46 @@ final class LobbyMenu {
         if (!inLobby && (phase == 9 || (phase == 8 && !mode.deathmatch()) || (phase < 8 && mode != Mode.BOMB))) {
             return LobbyMaps.reply(source, "当前对局不支持从该模式加入", 0);
         }
+        if (mode == Mode.BOMB && !inLobby && !canQueueBomb(player, side)) {
+            return LobbyMaps.reply(source, "该阵营人数较多，请选择另一阵营", 0);
+        }
         String team = teamName(player);
-        if (team.equals("cs2_cast") || (inLobby && mode != Mode.BOMB && (team.equals("cs2_t") || team.equals("cs2_ct")))) {
+        boolean wasCaster = team.equals("cs2_cast");
+        if (wasCaster || (inLobby && mode != Mode.BOMB && (team.equals("cs2_t") || team.equals("cs2_ct")))) {
             run(source.withPermission(2), "function cs2:join/leave");
-            if (team.equals(teamName(player))) return 0;
+            if (team.equals(teamName(player))) return LobbyMaps.reply(source, "退出原队伍失败，仍保留原身份", 0);
+            if (wasCaster) {
+                player.setGameMode(net.minecraft.world.level.GameType.ADVENTURE);
+                source = player.createCommandSourceStack();
+            }
         } else if (inLobby && !mode.deathmatch() && deathmatchColor(team) > 0) {
             if (executeLobbyCommand(source.withPermission(2), "cs2dm leave") == 0) return 0;
         }
         if (mode == Mode.BOMB) {
             String suffix = side == 1 ? "t" : "ct";
-            if (!inLobby && !canQueueBomb(player, side)) {
-                return LobbyMaps.reply(source, "该阵营人数较多，请选择另一阵营", 0);
-            }
             String command = inLobby ? "function cs2:join/" + suffix : "function cs2:join/lobby_queue_" + suffix;
             run(source.withPermission(2), command);
+            boolean joined = inLobby ? side(player) == side : score(player, "cs2_queued_team") == side;
+            if (!joined) return restoreCasterOnFailedJoin(player, wasCaster);
             if (!inLobby) return page(player, "team", "");
-            if (side(player) != side) return 0;
         } else if (mode.deathmatch()) {
-            if (executeLobbyCommand(source.withPermission(2), "cs2dm lobby_join " + side) == 0) return 0;
+            if (executeLobbyCommand(source.withPermission(2), "cs2dm lobby_join " + side) == 0) {
+                return restoreCasterOnFailedJoin(player, wasCaster);
+            }
             if (!inLobby) return page(player, "team", "");
         }
         seats(server).put(player.getUUID(), new Seat(side, false));
         return page(player, "team", "");
+    }
+
+    private static int restoreCasterOnFailedJoin(ServerPlayer player, boolean wasCaster) {
+        if (wasCaster) {
+            var source = player.createCommandSourceStack();
+            run(source.withPermission(2), "function cs2:join/cast");
+            if (teamName(player).equals("cs2_cast")) LobbyMaps.reply(source, "未加入阵营，已恢复解说身份", 0);
+            else LobbyMaps.reply(source, "未加入阵营，恢复解说身份也失败", 0);
+        }
+        return 0;
     }
 
     private static boolean canQueueBomb(ServerPlayer player, int desiredSide) {

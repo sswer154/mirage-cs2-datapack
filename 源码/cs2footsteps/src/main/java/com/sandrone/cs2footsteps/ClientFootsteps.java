@@ -11,6 +11,8 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.monster.Vindicator;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SnowLayerBlock;
@@ -50,7 +52,7 @@ public final class ClientFootsteps {
         int lastLandingTick = -100;
     }
 
-    private static final Map<Player, State> STATES = new HashMap<>();
+    private static final Map<LivingEntity, State> STATES = new HashMap<>();
     private static ClientLevel lastLevel;
     private static LocalPlayer lastLocalPlayer;
 
@@ -196,7 +198,7 @@ public final class ClientFootsteps {
     private static final ArrayList<Voice> playing = new ArrayList<>();
     private static final ArrayList<Voice> pending = new ArrayList<>();
 
-    private record Voice(FootstepSound sound, Player player, double priority, int start) {}
+    private record Voice(FootstepSound sound, LivingEntity player, double priority, int start) {}
 
     // sounds.json defines attenuation independently of the playback gain.
     private static final float GAIN_JUMP = 0.75f;
@@ -222,7 +224,10 @@ public final class ClientFootsteps {
             return;
         }
         var players = level.players();
-        STATES.keySet().retainAll(players);
+        boolean botsEnabled = BotFootsteps.available() && replacesFootsteps(localPlayer);
+        STATES.keySet().removeIf(entity -> entity.isRemoved() || entity.level() != level
+                || entity instanceof Player player && !players.contains(player)
+                || entity instanceof Vindicator bot && (!botsEnabled || !BotFootsteps.tracked(bot)));
         int now = localPlayer.tickCount;
         var manager = mc.getSoundManager();
         playing.removeIf(voice -> now - voice.start() > 2 && !manager.isActive(voice.sound()));
@@ -232,6 +237,18 @@ public final class ClientFootsteps {
                 continue;
             }
             step(p, level, now);
+        }
+        if (botsEnabled) {
+            var camera = mc.getCameraEntity();
+            if (camera != null) {
+                int range = Math.max(FootstepWire.localDistance(Kind.SPRINT), FootstepWire.localDistance(Kind.WALK));
+                range = Math.max(range, FootstepWire.localDistance(Kind.RUN));
+                range = Math.max(range, FootstepWire.localDistance(Kind.LANDING));
+                for (var bot : level.getEntitiesOfClass(Vindicator.class, camera.getBoundingBox().inflate(range + 2),
+                        entity -> entity.isAlive() && !entity.isSilent() && BotFootsteps.tracked(entity))) {
+                    step(bot, level, now);
+                }
+            }
         }
         pending.sort(Comparator.comparingDouble(Voice::priority).reversed());
         for (var voice : pending) {
@@ -253,7 +270,7 @@ public final class ClientFootsteps {
         pending.clear();
     }
 
-    private static void step(Player p, ClientLevel level, int now) {
+    private static void step(LivingEntity p, ClientLevel level, int now) {
         State st = STATES.computeIfAbsent(p, k -> new State());
         Vec3 pos = p.position();
         boolean onGround = p.onGround();
@@ -313,6 +330,9 @@ public final class ClientFootsteps {
         } else if (p.isSprinting()) {
             state = "sprint";
             interval = 6;
+        } else if (p instanceof Vindicator && moved < .14) {
+            state = "walk";
+            interval = 11;
         } else {
             state = "run";
             interval = 8;
@@ -345,7 +365,7 @@ public final class ClientFootsteps {
         st.wasOnGround = onGround;
     }
 
-    private static void play(Player p, ClientLevel level, State st, String state,
+    private static void play(LivingEntity p, ClientLevel level, State st, String state,
                              float gain, double pitchJitter, boolean firstStep) {
         Kind kind = switch (state) {
             case "sneak" -> Kind.SNEAK;
@@ -425,14 +445,14 @@ public final class ClientFootsteps {
         return scale * (float) Mth.lerp(Mth.clamp(speed / reference, 0, 1), .4, 1);
     }
 
-    private static float occlusion(ClientLevel level, Player source, Vec3 ear, Vec3 step) {
+    private static float occlusion(ClientLevel level, LivingEntity source, Vec3 ear, Vec3 step) {
         if (!level.hasChunkAt(BlockPos.containing(ear)) || !level.hasChunkAt(source.blockPosition())) return 1f;
         int walls = solidWall(level, source, ear, step) ? 1 : 0;
         if (solidWall(level, source, ear, step.add(0, .85, 0))) walls++;
         return walls == 2 ? .48f : walls == 1 ? .8f : 1f;
     }
 
-    private static boolean solidWall(ClientLevel level, Player source, Vec3 ear, Vec3 step) {
+    private static boolean solidWall(ClientLevel level, LivingEntity source, Vec3 ear, Vec3 step) {
         var hit = level.clip(new ClipContext(ear, step, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, source));
         return hit.getType() == HitResult.Type.BLOCK && hit.getLocation().distanceToSqr(step) > .05
                 && level.getBlockState(hit.getBlockPos()).isSolidRender(level, hit.getBlockPos());
@@ -441,7 +461,7 @@ public final class ClientFootsteps {
     private record MatInfo(String id, float pitchMul, float gainMul) {
     }
 
-    private static boolean isWaterAt(ClientLevel level, Player p) {
+    private static boolean isWaterAt(ClientLevel level, LivingEntity p) {
         BlockPos feet = p.blockPosition();
         return !level.getBlockState(feet).getFluidState().isEmpty()
                 || !level.getBlockState(feet.above()).getFluidState().isEmpty();

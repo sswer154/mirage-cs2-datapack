@@ -24,7 +24,11 @@ import net.neoforged.neoforge.common.NeoForge;
 
 @Mod(value = "cs2ai", dist = Dist.CLIENT)
 public final class Cs2AiClient {
-    private final Map<UUID, Long> bots = new HashMap<>();
+    private static final Map<UUID, Long> bots = new HashMap<>();
+
+    public static boolean isTrackedBot(UUID id) {
+        return bots.containsKey(id);
+    }
     private BotRenderer renderer;
     private final Map<UUID, Long> emitted = new HashMap<>();
 
@@ -73,6 +77,9 @@ public final class Cs2AiClient {
     }
 
     private static final class BotRenderer extends HumanoidMobRenderer<Vindicator, PlayerModel<Vindicator>> {
+        private static final ResourceLocation T_SKIN = ResourceLocation.withDefaultNamespace("textures/entity/player/wide/steve.png");
+        private static final ResourceLocation CT_SKIN = ResourceLocation.withDefaultNamespace("textures/entity/player/wide/kai.png");
+
         BotRenderer(EntityRendererProvider.Context context) {
             super(context, new PlayerModel<>(context.bakeLayer(ModelLayers.PLAYER), false), .5f);
         }
@@ -86,6 +93,11 @@ public final class Cs2AiClient {
 
         @Override
         public ResourceLocation getTextureLocation(Vindicator bot) {
+            var team = bot.getTeam();
+            if (team != null) {
+                if (team.getName().startsWith("cs2dm_ct_")) return CT_SKIN;
+                if (team.getName().startsWith("cs2dm_t_")) return T_SKIN;
+            }
             return DefaultPlayerSkin.get(bot.getUUID()).texture();
         }
     }

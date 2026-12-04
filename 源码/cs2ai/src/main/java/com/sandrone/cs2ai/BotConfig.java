@@ -23,8 +23,8 @@ final class BotConfig {
                     config.define("weapon", switch (profile) {
                         case EASY -> "tacz:glock_17";
                         case NORMAL -> "tacz:mp5a5";
-                        case HARD -> "tacz:m4a1";
-                    }), config.defineInRange("armor", profile.ordinal(), 0, 2),
+                        case HARD, BOSS -> "tacz:m4a1";
+                    }), config.defineInRange("armor", Math.min(2, profile.ordinal()), 0, 2),
                     config.defineInRange("grenades", profile == BotProfile.EASY ? 0 : 1, 0, 1)));
             config.pop();
         }
