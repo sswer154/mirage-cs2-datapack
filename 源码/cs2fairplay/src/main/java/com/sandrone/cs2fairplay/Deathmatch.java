@@ -73,6 +73,7 @@ final class Deathmatch {
     private static final ScoreHolder STATE = ScoreHolder.forNameOnly("#state");
     private static final ResourceLocation MAP = ResourceLocation.fromNamespaceAndPath("cs2", "map");
     private static final ResourceLocation POINTS = ResourceLocation.fromNamespaceAndPath("cs2", "deathmatch_spawns");
+    private static final ResourceLocation BOT_MAP_POINTS = ResourceLocation.fromNamespaceAndPath("cs2", "bot_map_points");
     private static final DeferredRegister<AttachmentType<?>> ATTACHMENTS =
             DeferredRegister.create(NeoForgeRegistries.Keys.ATTACHMENT_TYPES, Cs2FairPlay.MOD_ID);
     private static final Supplier<AttachmentType<CompoundTag>> RETURN_STATE =
@@ -223,19 +224,15 @@ final class Deathmatch {
                                 })))
                 .then(Commands.literal("bot_event").requires(source -> source.hasPermission(2) && source.getEntity() == null)
                         .then(Commands.argument("entity", IntegerArgumentType.integer(1))
-                                .then(Commands.argument("action", com.mojang.brigadier.arguments.StringArgumentType.word())
-                                        .executes(ctx -> {
-                                            var src = ctx.getSource();
-                                            var entity = src.getLevel().getEntity(IntegerArgumentType.getInteger(ctx, "entity"));
-                                            var match = game(src.getServer());
-                                            var bot = entity == null ? null : match.liveBots.get(entity.getUUID());
-                                            if (bot == null) return 0;
-                                            var action = com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "action");
-                                            if (!action.equals("shot") && !action.equals("grenade")) return 0;
-                                            bot.entry.breakProtection(src.getServer().getTickCount());
-                                            match.botEvent(src.getServer().getTickCount(), action, bot.entry.name, "");
-                                            return 1;
-                                        }))))
+                                .then(Commands.literal("shot").executes(ctx -> recordBotAttack(ctx.getSource(),
+                                        IntegerArgumentType.getInteger(ctx, "entity"), "shot", "")))
+                                .then(Commands.literal("grenade")
+                                        .executes(ctx -> recordBotAttack(ctx.getSource(),
+                                                IntegerArgumentType.getInteger(ctx, "entity"), "grenade", ""))
+                                        .then(Commands.argument("kind", com.mojang.brigadier.arguments.StringArgumentType.word())
+                                                .executes(ctx -> recordBotAttack(ctx.getSource(),
+                                                        IntegerArgumentType.getInteger(ctx, "entity"), "grenade",
+                                                        com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "kind")))))))
                 .then(Commands.literal("shop").executes(ctx -> {
                     ServerPlayer player = ctx.getSource().getPlayerOrException();
                     if (!game(player.getServer()).shopOpen(player)) {
@@ -512,7 +509,7 @@ final class Deathmatch {
             bot.entry.protectedUntil = server.getTickCount() + protectionTicks;
             liveBots.put(entity.getUUID(), bot);
             if (teams != null) server.getScoreboard().addPlayerToTeam(entity.getScoreboardName(), teams.team(bot.entry.side));
-            setBotRoute(server, source, id, spawn, bot.entry.side);
+            setBotRoute(server, source, id, spawn, bot);
             return BotSpawn.SPAWNED;
         }
         return bot.pendingSpawn == null ? BotSpawn.FAILED : BotSpawn.WAITING;
@@ -532,9 +529,34 @@ final class Deathmatch {
         return global >= 1 && global <= 4 ? global : 2;
     }
 
-    private void setBotRoute(MinecraftServer server, CommandSourceStack source, int id, Spawn spawn, Side side) {
+    private void setBotRoute(MinecraftServer server, CommandSourceStack source, int id, Spawn spawn, BotSlot bot) {
         var dispatcher = server.getCommands().getDispatcher();
         if (dispatcher.findNode(List.of("cs2ai", "match_route")) == null) return;
+        Side side = bot.entry.side;
+        String map = server.getCommandStorage().get(MAP).getString("active");
+        var stored = server.getCommandStorage().get(BOT_MAP_POINTS).getList(map, net.minecraft.nbt.Tag.TAG_COMPOUND);
+        boolean configuredRoute = false;
+        if (!stored.isEmpty() && dispatcher.findNode(List.of("cs2ai", "match_point")) != null) {
+            int teammate = (int) bots.stream().filter(other -> other.index < bot.index && other.entry.side == side).count();
+            boolean hasMain = hasBotRoute(stored, spawn, "bot_route");
+            boolean hasAlternate = hasBotRoute(stored, spawn, "bot_route_alt");
+            String route = hasAlternate && (!hasMain || teammate % 2 == 1) ? "bot_route_alt" : "bot_route";
+            for (int i = 0; i < stored.size(); i++) {
+                var tag = stored.getCompound(i);
+                if (!tag.getString("dimension").equals(spawn.level.dimension().location().toString())) continue;
+                String role = tag.getString("role");
+                String kind = switch (role) {
+                    case "bot_patrol" -> "patrol";
+                    case "bot_cover" -> "cover";
+                    default -> role.equals(route) ? "route" : "";
+                };
+                if (kind.isEmpty()) continue;
+                var position = new Vec3(tag.getDouble("x"), tag.getDouble("y"), tag.getDouble("z"));
+                if (sendBotPoint(source, dispatcher, "match_point " + id + " " + kind, position)
+                        && kind.equals("route")) configuredRoute = true;
+            }
+        }
+        if (configuredRoute) return;
         var destinations = spawns.stream().filter(point -> point.level == spawn.level
                 && (side == null || point.side == null || point.side != side)
                 && point.position.distanceToSqr(spawn.position) >= 16
@@ -542,13 +564,29 @@ final class Deathmatch {
                 .map(Spawn::position).distinct()
                 .sorted(java.util.Comparator.comparingDouble(spawn.position::distanceToSqr)).limit(4).toList();
         for (var point : destinations) {
-            String command = String.format(java.util.Locale.ROOT, "cs2ai match_route %d %.5f %.5f %.5f",
-                    id, point.x, point.y, point.z);
-            try {
-                dispatcher.execute(command, source);
-            } catch (com.mojang.brigadier.exceptions.CommandSyntaxException ignored) {
-                return;
+            sendBotPoint(source, dispatcher, "match_route " + id, point);
+        }
+    }
+
+    private static boolean hasBotRoute(ListTag points, Spawn spawn, String role) {
+        for (int i = 0; i < points.size(); i++) {
+            var tag = points.getCompound(i);
+            if (tag.getString("role").equals(role)
+                    && tag.getString("dimension").equals(spawn.level.dimension().location().toString())
+                    && spawn.position.distanceToSqr(tag.getDouble("x"), tag.getDouble("y"), tag.getDouble("z")) <= 160 * 160) {
+                return true;
             }
+        }
+        return false;
+    }
+
+    private static boolean sendBotPoint(CommandSourceStack source,
+            com.mojang.brigadier.CommandDispatcher<CommandSourceStack> dispatcher, String command, Vec3 point) {
+        try {
+            return dispatcher.execute(String.format(java.util.Locale.ROOT, "cs2ai %s %.5f %.5f %.5f",
+                    command, point.x, point.y, point.z), source) > 0;
+        } catch (com.mojang.brigadier.exceptions.CommandSyntaxException ignored) {
+            return false;
         }
     }
 
@@ -593,13 +631,29 @@ final class Deathmatch {
         recordDeath(victim, bot.entry, killer, source, null, now);
     }
 
+    private static int recordBotAttack(CommandSourceStack source, int entityId, String action, String grenade) {
+        var entity = source.getLevel().getEntity(entityId);
+        var match = game(source.getServer());
+        var bot = entity == null ? null : match.liveBots.get(entity.getUUID());
+        if (bot == null) return 0;
+        int now = source.getServer().getTickCount();
+        bot.entry.breakProtection(now);
+        match.botEvent(now, action, bot.entry.name, "", grenade);
+        return 1;
+    }
+
     private void botEvent(int now, String action, String bot, String player) {
+        botEvent(now, action, bot, player, "");
+    }
+
+    private void botEvent(int now, String action, String bot, String player, String grenade) {
         if (botEvents.size() >= 2048) return;
         var event = new CompoundTag();
         event.putInt("Tick", now - startedAt);
         event.putString("Action", action);
         event.putString("Bot", bot);
         event.putString("Other", player);
+        if (!grenade.isEmpty()) event.putString("Grenade", grenade);
         botEvents.add(event);
     }
 
@@ -1021,6 +1075,7 @@ final class Deathmatch {
         if (scoreMatch) {
             String mode = teams == null ? "deathmatch" : "team_deathmatch";
             var winners = winningPlayers();
+            Side teamWinner = teams == null ? null : teams.winner(ticketEnding);
             var ranks = rankPlayers();
             if (!botEvents.isEmpty()) saveBotAudit(server);
             int now = server.getTickCount();
@@ -1030,7 +1085,7 @@ final class Deathmatch {
                 entry.endLife(now);
                 entry.multikill();
                 int rank = ranks.getOrDefault(entry, 0);
-                var details = details(entry, now, rank, winners);
+                var details = details(entry, now, rank, winners, teamWinner);
                 MatchStats.recordResult(server, mode, id, entry.kills, entry.deaths, rank == 1, entry.weapons, details);
             });
             announceAwards(server, winners);
@@ -1100,7 +1155,7 @@ final class Deathmatch {
         }
     }
 
-    private CompoundTag details(Participant entry, int now, int rank, List<Participant> winners) {
+    private CompoundTag details(Participant entry, int now, int rank, List<Participant> winners, Side teamWinner) {
         var details = new CompoundTag();
         details.putString("Preset", preset);
         details.putBoolean("Standard", standardPreset);
@@ -1132,7 +1187,9 @@ final class Deathmatch {
         details.putBoolean("HasTickets", startingTickets > 0);
         details.putBoolean("LateJoin", entry.lateJoin);
         details.putString("FirstKill", firstKill);
-        details.putString("Outcome", winners.contains(entry) ? "win" : winners.isEmpty() ? "draw" : "loss");
+        boolean draw = teams == null ? winners.isEmpty() : teamWinner == null;
+        boolean win = teams == null ? winners.contains(entry) : !entry.withdrawn && entry.side == teamWinner;
+        details.putString("Outcome", draw ? "draw" : win ? "win" : "loss");
         details.putBoolean("NoSurvivors", teams == null && ticketEnding && winners.isEmpty());
         details.putString("Awards", String.join(" · ", awards(entry, winners)));
         if (teams != null) {
@@ -1140,7 +1197,7 @@ final class Deathmatch {
             details.putString("TeamScore", teams.scores());
             details.putInt("TeamDeaths", teams.deaths(entry.side));
             details.putInt("TeamTk", teams.teamKills(entry.side));
-            details.putInt("TeamRank", winners.isEmpty() || winners.contains(entry) ? 1 : 2);
+            details.putInt("TeamRank", draw || win ? 1 : 2);
             details.putInt("TkPenalty", startingTickets > 0 ? entry.teamKills * tkPenalty : 0);
         }
         return details;
