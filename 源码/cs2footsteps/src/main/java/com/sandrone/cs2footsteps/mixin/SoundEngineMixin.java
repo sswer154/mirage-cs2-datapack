@@ -26,8 +26,10 @@ abstract class SoundEngineMixin {
         else if (path.startsWith("flash.")) clip = "sounds/flash/" + path.substring(6).replace('.', '_') + ".ogg";
         else if (path.startsWith("smoke.")) clip = "sounds/smoke/" + path.substring(6).replace('.', '_') + ".ogg";
         else return;
-        var player = Minecraft.getInstance().player;
-        if (player == null) return;
+        var client = Minecraft.getInstance();
+        var camera = client.gameRenderer.getMainCamera();
+        var player = client.player;
+        if (player == null || !camera.isInitialized()) return;
         Vec3 pos = new Vec3(sound.getX(), sound.getY(), sound.getZ());
         Vec3 ear = player.getEyePosition();
         var level = player.level();
@@ -37,7 +39,8 @@ abstract class SoundEngineMixin {
         double distance = ear.distanceTo(pos);
         float attenuation = (float) Math.clamp(1.0 - distance / 80.0, 0.05, 1.0);
         float gain = (float) Math.min(1.0, sound.getVolume()) * attenuation;
-        Pipeline.get().play("cs2", clip, pos, gain, sound.getPitch(),
+        Pipeline.get().updateListener(camera);
+        Pipeline.get().play("cs2", clip, pos, sound.isRelative(), gain, sound.getPitch(),
                 wall ? 0.65 : 0.05, indoor, wall, indoor);
         ci.cancel();
     }

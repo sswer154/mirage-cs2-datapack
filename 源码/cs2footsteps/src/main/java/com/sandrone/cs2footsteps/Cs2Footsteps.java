@@ -1,6 +1,8 @@
 package com.sandrone.cs2footsteps;
 
 import com.mojang.logging.LogUtils;
+import com.sandrone.cs2footsteps.audio.Pipeline;
+import net.minecraft.client.Minecraft;
 import org.slf4j.Logger;
 
 import net.neoforged.fml.common.Mod;
@@ -22,6 +24,9 @@ public final class Cs2Footsteps {
     }
 
     private static void tick(ClientTickEvent.Post event) {
+        if (Pipeline.enabled() && Pipeline.get().available()) {
+            Pipeline.get().updateListener(Minecraft.getInstance().gameRenderer.getMainCamera());
+        }
         ClientFootsteps.tick();
     }
 }

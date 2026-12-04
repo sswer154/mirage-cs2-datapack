@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.Camera;
 import net.minecraft.client.sounds.JOrbisAudioStream;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
@@ -32,6 +33,7 @@ public final class Pipeline {
     private long context = 0L;
     private Thread thread;
     private volatile boolean ready;
+    private volatile Listener listener;
 
     private Pipeline() {}
 
@@ -49,11 +51,18 @@ public final class Pipeline {
         thread.start();
     }
 
-    public void play(String namespace, String clip, Vec3 position, float gain, float pitch, double occlusion,
-                     boolean indoor, boolean throughWall, boolean reverb) {
+    public void updateListener(Camera camera) {
+        if (!camera.isInitialized()) return;
+        var next = new Listener(camera.getPosition(), Vec3.directionFromRotation(camera.getXRot(), camera.getYRot()),
+                Vec3.directionFromRotation(camera.getXRot() - 90, camera.getYRot()));
+        if (!next.equals(listener)) listener = next;
+    }
+
+    public void play(String namespace, String clip, Vec3 position, boolean relative, float gain, float pitch,
+                     double occlusion, boolean indoor, boolean throughWall, boolean reverb) {
         if (!ready) return;
         int priority = namespace.equals("cs2") ? 2 : 0;
-        queue.add(new Task(namespace, clip, position, gain, pitch, occlusion, indoor, throughWall, reverb, priority));
+        queue.add(new Task(namespace, clip, position, relative, gain, pitch, occlusion, indoor, throughWall, reverb, priority));
     }
 
     private void run() {
@@ -66,7 +75,20 @@ public final class Pipeline {
             ALCCapabilities alcCaps = ALC.createCapabilities(device);
             AL.createCapabilities(alcCaps);
             ready = true;
+            Listener previous = null;
             while (!Thread.currentThread().isInterrupted()) {
+                Listener view = listener;
+                if (view != null && view != previous) {
+                    Vec3 pos = view.position();
+                    Vec3 forward = view.forward();
+                    Vec3 up = view.up();
+                    AL10.alListener3f(AL10.AL_POSITION, (float) pos.x, (float) pos.y, (float) pos.z);
+                    AL10.alListenerfv(AL10.AL_ORIENTATION, new float[] {
+                            (float) forward.x, (float) forward.y, (float) forward.z,
+                            (float) up.x, (float) up.y, (float) up.z
+                    });
+                    previous = view;
+                }
                 reclaim();
                 Task task = queue.poll();
                 if (task == null) { Thread.sleep(4); continue; }
@@ -103,12 +125,9 @@ public final class Pipeline {
         AL10.alSourcei(source, AL10.AL_BUFFER, buffer);
         AL10.alSourcef(source, AL10.AL_GAIN, t.gain);
         AL10.alSourcef(source, AL10.AL_PITCH, t.pitch);
-        var player = Minecraft.getInstance().player;
-        boolean near = player != null && player.position().distanceTo(t.position) < 2.5;
-        if (near) {
+        if (t.relative) {
             AL10.alSourcei(source, AL10.AL_SOURCE_RELATIVE, AL10.AL_TRUE);
             AL10.alSource3f(source, AL10.AL_POSITION, 0f, 0f, 0f);
-            AL10.alSourcef(source, AL10.AL_GAIN, t.gain * 1.25f);
         } else {
             AL10.alSource3f(source, AL10.AL_POSITION, (float) t.position.x, (float) t.position.y, (float) t.position.z);
         }
@@ -170,6 +189,8 @@ public final class Pipeline {
         return buffer;
     }
 
-    private record Task(String namespace, String clip, Vec3 position, float gain, float pitch, double occlusion,
+    private record Listener(Vec3 position, Vec3 forward, Vec3 up) {}
+
+    private record Task(String namespace, String clip, Vec3 position, boolean relative, float gain, float pitch, double occlusion,
                         boolean indoor, boolean throughWall, boolean reverb, int priority) {}
 }

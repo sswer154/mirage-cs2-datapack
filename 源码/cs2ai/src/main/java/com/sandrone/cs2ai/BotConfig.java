@@ -25,7 +25,19 @@ final class BotConfig {
                         case NORMAL -> "tacz:mp5a5";
                         case HARD, BOSS -> "tacz:m4a1";
                     }), config.defineInRange("armor", Math.min(2, profile.ordinal()), 0, 2),
-                    config.defineInRange("grenades", profile == BotProfile.EASY ? 0 : 1, 0, 1)));
+                    config.defineInRange("grenades", profile == BotProfile.EASY ? 0 : 1, 0, 1),
+                    config.defineInRange("coverUnderPressure", switch (profile) {
+                        case EASY -> .85; case NORMAL -> .35; case HARD -> .55; case BOSS -> .20;
+                    }, 0, 1),
+                    config.defineInRange("burstScale", switch (profile) {
+                        case EASY -> .75; case NORMAL -> 1.45; case HARD -> 1.0; case BOSS -> 1.20;
+                    }, .5, 2),
+                    config.defineInRange("flankOnTeamContact", switch (profile) {
+                        case EASY -> .05; case NORMAL -> .20; case HARD -> .80; case BOSS -> .10;
+                    }, 0, 1),
+                    config.defineInRange("holdPosition", switch (profile) {
+                        case EASY -> .15; case NORMAL -> .25; case HARD -> .15; case BOSS -> .85;
+                    }, 0, 1)));
             config.pop();
         }
         SPEC = config.build();
@@ -39,5 +51,7 @@ final class BotConfig {
                   ModConfigSpec.DoubleValue turn, ModConfigSpec.DoubleValue error,
                   ModConfigSpec.IntValue shotInterval, ModConfigSpec.IntValue recovery,
                   ModConfigSpec.ConfigValue<String> weapon, ModConfigSpec.IntValue armor,
-                  ModConfigSpec.IntValue grenades) {}
+                  ModConfigSpec.IntValue grenades, ModConfigSpec.DoubleValue coverUnderPressure,
+                  ModConfigSpec.DoubleValue burstScale, ModConfigSpec.DoubleValue flankOnTeamContact,
+                  ModConfigSpec.DoubleValue holdPosition) {}
 }

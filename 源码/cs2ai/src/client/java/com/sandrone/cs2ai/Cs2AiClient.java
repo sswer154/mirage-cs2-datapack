@@ -30,12 +30,14 @@ public final class Cs2AiClient {
         return bots.containsKey(id);
     }
     private BotRenderer renderer;
+    private String debugText = "";
     private final Map<UUID, Long> emitted = new HashMap<>();
 
     public Cs2AiClient(IEventBus bus) {
         bus.addListener((EntityRenderersEvent.AddLayers event) -> renderer = new BotRenderer(event.getContext()));
-        bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) ->
-                BotWire.register(event, (payload, context) -> context.enqueueWork(() -> {
+        bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) -> {
+            BotDebugWire.register(event, (payload, context) -> context.enqueueWork(() -> debugText = payload.text()));
+            BotWire.register(event, (payload, context) -> context.enqueueWork(() -> {
                     if (payload.action() == 0) {
                         bots.remove(payload.entity());
                         emitted.remove(payload.entity());
@@ -45,7 +47,11 @@ public final class Cs2AiClient {
                         var level = Minecraft.getInstance().level;
                         if (level != null) bots.put(payload.entity(), level.getGameTime() + 3);
                     }
-                })));
+            }));
+        });
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.CustomizeGuiOverlayEvent.DebugText event) -> {
+            if (!debugText.isEmpty()) event.getRight().addAll(debugText.lines().toList());
+        });
         NeoForge.EVENT_BUS.addListener(this::render);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent event) -> {
             if (event.getLevel().isClientSide() && event.getEntity() instanceof Vindicator entity) {
@@ -56,6 +62,7 @@ public final class Cs2AiClient {
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> {
             bots.clear();
             emitted.clear();
+            debugText = "";
         });
     }
 

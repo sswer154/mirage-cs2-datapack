@@ -3,6 +3,8 @@ package com.sandrone.cs2ai;
 import com.tacz.guns.api.entity.IGunOperator;
 import com.tacz.guns.api.entity.ShootResult;
 import com.tacz.guns.api.item.IGun;
+import com.tacz.guns.network.NetworkHandler;
+import com.tacz.guns.network.message.event.ServerMessageGunReload;
 import com.tacz.guns.resource.pojo.data.gun.Bolt;
 import net.minecraft.network.chat.Component;
 import net.minecraft.core.BlockPos;
@@ -22,23 +24,31 @@ final class TrainingBot extends Vindicator {
     final BotBrain brain;
     private final int magazineSize;
     private final Bolt bolt;
-    private final int reloadTicks;
+    private final int emptyReloadTicks;
+    private final int tacticalReloadTicks;
     private final ServerLevel serverLevel;
+    private final java.util.function.Consumer<TrainingBot> reportReload;
+    private final BotWork work;
     private int reloadReady;
     private ShootResult lastShot;
 
-    TrainingBot(ServerLevel level, BotProfile profile, ItemStack weapon, int magazineSize, Bolt bolt, int reloadTicks,
+    TrainingBot(ServerLevel level, BotProfile profile, ItemStack weapon, int magazineSize, Bolt bolt,
+                int emptyReloadTicks, int tacticalReloadTicks,
                 Vec3 pos, float yaw, double weaponSight,
-                java.util.function.BiConsumer<TrainingBot, Vec3> reportContact) {
+                java.util.function.BiConsumer<TrainingBot, Vec3> reportContact,
+                java.util.function.Consumer<TrainingBot> reportReload, BotWork work, BotDebug debug) {
         super(EntityType.VINDICATOR, level);
         ((GroundPathNavigation) getNavigation()).setCanOpenDoors(true);
         this.magazineSize = magazineSize;
         this.bolt = bolt;
-        this.reloadTicks = reloadTicks;
+        this.emptyReloadTicks = emptyReloadTicks;
+        this.tacticalReloadTicks = tacticalReloadTicks;
+        this.reportReload = reportReload;
+        this.work = work;
         this.serverLevel = level;
         moveTo(pos.x, pos.y, pos.z, yaw, 0);
         setYHeadRot(yaw);
-        brain = new BotBrain(this, profile, weaponSight, reportContact);
+        brain = new BotBrain(this, profile, weaponSight, reportContact, work, debug);
         setCustomName(Component.literal("训练 Bot · " + profile.name()));
         setCustomNameVisible(true);
         setAggressive(true);
@@ -72,14 +82,32 @@ final class TrainingBot extends Vindicator {
         IGun gun = IGun.getIGunOrNull(stack);
         if (gun == null) return false;
         if (roundsLeft(gun, stack) == 0) {
-            beginReload(now);
+            beginReload(now, gun, stack, true);
             return false;
         }
         IGunOperator operator = IGunOperator.fromLivingEntity(this);
         lastShot = operator.shoot(() -> pitch, () -> yaw);
         if (lastShot == ShootResult.NEED_BOLT) operator.bolt();
         if (lastShot != ShootResult.SUCCESS) return false;
+        work.shot();
         Cs2Ai.audit(serverLevel, getId(), "shot");
+        return true;
+    }
+
+    boolean lowAmmo() {
+        var stack = getMainHandItem();
+        var gun = IGun.getIGunOrNull(stack);
+        return gun != null && magazineSize > 1 && roundsLeft(gun, stack) <= Math.max(1, magazineSize / 4);
+    }
+
+    boolean reloadIfNeeded(int now, boolean safe) {
+        if (reloadReady != 0) return true;
+        var stack = getMainHandItem();
+        var gun = IGun.getIGunOrNull(stack);
+        if (gun == null) return false;
+        int rounds = roundsLeft(gun, stack);
+        if (rounds > 0 && (!safe || !lowAmmo())) return false;
+        beginReload(now, gun, stack, rounds == 0);
         return true;
     }
 
@@ -87,10 +115,14 @@ final class TrainingBot extends Vindicator {
         return Math.max(0, gun.getCurrentAmmoCount(stack)) + (bolt != Bolt.OPEN_BOLT && gun.hasBulletInBarrel(stack) ? 1 : 0);
     }
 
-    private void beginReload(int now) {
-        lastShot = ShootResult.NO_AMMO;
-        reloadReady = now + reloadTicks;
-        Cs2Ai.audit(serverLevel, getId(), "reload");
+    private void beginReload(int now, IGun gun, ItemStack stack, boolean empty) {
+        reloadReady = now + (empty ? emptyReloadTicks : tacticalReloadTicks);
+        swing(net.minecraft.world.InteractionHand.MAIN_HAND, true);
+        NetworkHandler.sendToTrackingEntity(new ServerMessageGunReload(getId(), stack), this);
+        var sound = empty ? com.tacz.guns.sound.SoundManager.RELOAD_EMPTY_SOUND
+                : com.tacz.guns.sound.SoundManager.RELOAD_TACTICAL_SOUND;
+        com.tacz.guns.sound.SoundManager.sendSoundToNearby(this, 16, gun.getGunId(stack), gun.getGunDisplayId(stack), sound, .8f, 1f);
+        reportReload.accept(this);
     }
 
     String weaponStatus() {

@@ -277,6 +277,10 @@ final class LobbyMapEditor {
             case "lobby_ct" -> "CT 大厅";
             case "player" -> "玩家出生点";
             case "enemy" -> "敌人生成点";
+            case "bot_patrol" -> "Bot 巡逻点";
+            case "bot_route" -> "Bot 主路线点";
+            case "bot_route_alt" -> "Bot 侧路线点";
+            case "bot_cover" -> "Bot 掩体点";
             default -> role;
         };
     }

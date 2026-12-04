@@ -158,7 +158,8 @@ public final class LobbyMaps {
     static List<String> roles(LobbyMenu.Mode mode) {
         return switch (mode) {
             case BOMB -> BOMB_ROLES;
-            case TEAM_DM, SOLO_DM -> List.of("spawn", "spawn_t", "spawn_ct", "lobby");
+            case TEAM_DM, SOLO_DM -> List.of("spawn", "spawn_t", "spawn_ct", "lobby",
+                    "bot_patrol", "bot_route", "bot_route_alt", "bot_cover");
             case PVE -> List.of("player", "enemy", "lobby");
         };
     }
@@ -190,8 +191,10 @@ public final class LobbyMaps {
 
         switch (LobbyMenu.Mode.byId(entry.mode)) {
             case BOMB -> activateBomb(server, key, entry);
-            case TEAM_DM, SOLO_DM -> storePoints(server, id("deathmatch_spawns"), key, entry.points,
-                    point -> point.role.startsWith("spawn"));
+            case TEAM_DM, SOLO_DM -> {
+                storePoints(server, id("deathmatch_spawns"), key, entry.points, point -> point.role.startsWith("spawn"));
+                storePoints(server, id("bot_map_points"), key, entry.points, point -> point.role.startsWith("bot_"));
+            }
             case PVE -> {
                 storePoints(server, id("challenge_points"), key + "/player", entry.points, point -> point.role.equals("player"));
                 storePoints(server, id("challenge_points"), key + "/enemy", entry.points, point -> point.role.equals("enemy"));
