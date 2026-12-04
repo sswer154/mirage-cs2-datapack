@@ -529,6 +529,7 @@ final class LobbyMenu {
         if ("remove".equals(action)) {
             java.util.UUID uuid;
             try { uuid = java.util.UUID.fromString(id); } catch (IllegalArgumentException error) { return 0; }
+            if (uuid == null) return 0;
             String name = LobbyBots.list(server).stream().filter(entry -> entry.id().equals(uuid))
                     .map(LobbyBots.Entry::name).findFirst().orElse("");
             LobbyBots.remove(server, uuid);
