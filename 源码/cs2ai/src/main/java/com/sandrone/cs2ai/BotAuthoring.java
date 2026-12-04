@@ -1,0 +1,564 @@
+package com.sandrone.cs2ai;
+
+import com.tacz.guns.api.TimelessAPI;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.registration.NetworkRegistry;
+
+final class BotAuthoring {
+    private static final String TOOL = "cs2_bot_editor_tool";
+    static final ResourceLocation STORAGE = ResourceLocation.fromNamespaceAndPath("cs2ai", "map_authoring");
+
+    record Setup(String name, BotProfile profile, int health, int armor, ResourceLocation weapon) {
+        static Setup defaults() {
+            return new Setup("默认 Bot", BotProfile.NORMAL, 20, 0, null);
+        }
+        static Setup read(CompoundTag data) {
+            return new Setup(data.getString("name"), BotProfile.values()[Math.clamp(data.getInt("difficulty"), 0, 3)],
+                    Math.clamp(data.getInt("health"), 1, 1024), Math.clamp(data.getInt("armor"), 0, 2),
+                    data.getString("weapon").isEmpty() ? null : ResourceLocation.tryParse(data.getString("weapon")));
+        }
+        CompoundTag write() {
+            var data = new CompoundTag();
+            data.putString("name", name);
+            data.putInt("difficulty", profile.ordinal());
+            data.putInt("health", health);
+            data.putInt("armor", armor);
+            if (weapon != null) data.putString("weapon", weapon.toString());
+            return data;
+        }
+    }
+
+    @FunctionalInterface
+    interface Spawner {
+        TrainingBot make(CommandSourceStack source, Vec3 position, Setup setup);
+    }
+
+    private static final class Session {
+        Setup setup = Setup.defaults();
+        TrainingBot preview;
+        UUID placement;
+        CompoundTag openedPlacement;
+        String map = "";
+        int token;
+        ListTag trialRoute = new ListTag();
+        int nextWaypoint;
+        int pathDeadline;
+        boolean running;
+    }
+
+    private static final int MAX_TRIAL_GROUP = 8;
+    private final Map<UUID, List<TrainingBot>> groupTrials = new HashMap<>();
+    private final Map<UUID, Session> sessions = new HashMap<>();
+    private final Spawner spawner;
+
+    BotAuthoring(Spawner spawner) {
+        this.spawner = spawner;
+    }
+
+    void register() {
+        var bus = NeoForge.EVENT_BUS;
+        bus.addListener(this::commands);
+        bus.addListener(this::block);
+        bus.addListener(this::air);
+        bus.addListener(this::entity);
+        bus.addListener(this::tick);
+        bus.addListener((PlayerEvent.PlayerLoggedOutEvent event) -> removeSession(event.getEntity().getUUID()));
+        bus.addListener((PlayerEvent.PlayerChangedDimensionEvent event) -> removeSession(event.getEntity().getUUID()));
+        bus.addListener((ServerStoppingEvent event) -> {
+            sessions.values().forEach(BotAuthoring::clear);
+            sessions.clear();
+            groupTrials.values().forEach(group -> group.forEach(TrainingBot::discard));
+            groupTrials.clear();
+        });
+    }
+
+    private void commands(RegisterCommandsEvent event) {
+        event.getDispatcher().register(Commands.literal("cs2bottools").requires(source -> source.hasPermission(2))
+                .executes(ctx -> {
+                    var player = ctx.getSource().getPlayerOrException();
+                    if (RegionEditor.snapshot(player) == null) return 0;
+                    for (var tool : toolStacks()) player.getInventory().placeItemBackInInventory(tool);
+                    return 1;
+                }));
+    }
+
+    static List<ItemStack> toolStacks() {
+        return List.of(
+                toolStack(1, new ItemStack(Items.CARVED_PUMPKIN), "召唤测试 Bot"),
+                toolStack(2, new ItemStack(Items.RECOVERY_COMPASS), "设置 Bot 生成点"),
+                toolStack(3, new ItemStack(Items.STICK), "设置 Bot 巡逻路径"));
+    }
+
+    private static ItemStack toolStack(int tool, ItemStack stack, String title) {
+        var tag = new CompoundTag();
+        tag.putInt(TOOL, tool);
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        stack.set(DataComponents.CUSTOM_NAME, Component.literal(title));
+        return stack;
+    }
+
+    private static int tool(ItemStack stack) {
+        var data = stack.get(DataComponents.CUSTOM_DATA);
+        return data == null ? 0 : data.copyTag().getInt(TOOL);
+    }
+
+    private void air(PlayerInteractEvent.RightClickItem event) {
+        if (!(event.getEntity() instanceof ServerPlayer player) || event.getHand() != InteractionHand.MAIN_HAND
+                || tool(event.getItemStack()) != 1 || !player.isShiftKeyDown() || !RegionEditor.canEdit(player)) return;
+        event.setCanceled(true);
+        open(player);
+    }
+
+    private void block(PlayerInteractEvent.RightClickBlock event) {
+        if (!(event.getEntity() instanceof ServerPlayer player) || event.getHand() != InteractionHand.MAIN_HAND) return;
+        int tool = tool(event.getItemStack());
+        if (tool == 0 || !RegionEditor.canEdit(player)) return;
+        event.setCancellationResult(InteractionResult.SUCCESS);
+        event.setCanceled(true);
+        if (tool == 1 && player.isShiftKeyDown()) {
+            open(player);
+            return;
+        }
+        var session = sessions.computeIfAbsent(player.getUUID(), key -> new Session());
+        var point = event.getPos().relative(event.getFace());
+        if (tool == 1) {
+            spawn(player, session, Vec3.atBottomCenterOf(point), player.getYRot());
+        } else if (session.placement == null || session.map.isBlank()) {
+            RegionEditor.say(player, "先选地图，再右键测试 Bot 绑定布置。");
+        } else {
+            addPoint(player, session, point, tool == 2 ? "spawns" : "path");
+        }
+    }
+
+    private void entity(PlayerInteractEvent.EntityInteract event) {
+        if (!(event.getEntity() instanceof ServerPlayer player) || event.getHand() != InteractionHand.MAIN_HAND
+                || !(event.getTarget() instanceof TrainingBot bot) || !bot.getTags().contains("cs2_editor_bot")) return;
+        event.setCancellationResult(InteractionResult.SUCCESS);
+        event.setCanceled(true);
+        if (RegionEditor.snapshot(player) == null) return;
+        var session = sessions.get(player.getUUID());
+        if (session == null || session.preview != bot) {
+            RegionEditor.say(player, "这是另一位编辑者的测试 Bot。");
+            return;
+        }
+        int tool = tool(event.getItemStack());
+        if (tool == 2 || tool == 3) {
+            if (session.map.isBlank()) {
+                RegionEditor.say(player, "先用召唤工具选择地图。");
+                return;
+            }
+            if (session.placement == null) session.placement = UUID.randomUUID();
+            RegionEditor.say(player, tool == 2 ? "已绑定，右键地面追加生成点。" : "已绑定，右键地面追加巡逻点。");
+        } else {
+            open(player);
+        }
+    }
+
+    private void open(ServerPlayer player) {
+        var data = RegionEditor.snapshot(player);
+        if (data == null) return;
+        if (player.connection == null || !NetworkRegistry.hasChannel(player.connection, BotEditorWire.Open.TYPE.id())) {
+            RegionEditor.say(player, "请安装支持 Bot 编辑器的 CS2 AI 客户端。");
+            return;
+        }
+        var session = sessions.computeIfAbsent(player.getUUID(), key -> new Session());
+        session.token = player.getRandom().nextInt(1, Integer.MAX_VALUE);
+        data.putInt("token", session.token);
+        data.putString("map", session.map);
+        data.put("setup", session.setup.write());
+        var presets = new ListTag();
+        var storage = player.server.getCommandStorage().get(STORAGE);
+        var names = storage.getCompound("presets");
+        names.getAllKeys().stream().sorted().forEach(name -> presets.add(names.getCompound(name).copy()));
+        data.put("presets", presets);
+        data.put("placements", recordsForMap(storage.getCompound("placements"), session.map));
+        data.put("groups", recordsForMap(storage.getCompound("groups"), session.map));
+        if (session.placement != null) {
+            data.putString("placement", session.placement.toString());
+            var placement = storage.getCompound("placements").getCompound(session.placement.toString());
+            session.openedPlacement = placement.copy();
+            data.putString("group", placement.getString("group"));
+            data.putInt("spawns", placement.getList("spawns", Tag.TAG_COMPOUND).size());
+            data.putInt("path", placement.getList("path", Tag.TAG_COMPOUND).size());
+        }
+        PacketDistributor.sendToPlayer(player, new BotEditorWire.Open(data));
+    }
+
+    void edit(ServerPlayer player, BotEditorWire.Edit request) {
+        var session = sessions.get(player.getUUID());
+        if (session == null || session.token != request.token()) return;
+        var snapshot = RegionEditor.snapshot(player);
+        if (snapshot == null) return;
+        session.token = 0;
+        if (!request.map().isEmpty() && snapshot.getList("maps", Tag.TAG_COMPOUND).stream().map(t -> (CompoundTag) t)
+                .noneMatch(row -> row.getString("key").equals(request.map()))) {
+            RegionEditor.say(player, "地图已失效，请重新选择。");
+            open(player);
+            return;
+        }
+        if (!session.map.equals(request.map())) {
+            session.map = request.map();
+            session.placement = null;
+            session.running = false;
+            if (session.preview != null) session.preview.getNavigation().stop();
+        }
+        switch (request.action()) {
+            case 0, 1, 5, 12 -> apply(player, session, request);
+            case 2 -> startTrial(player, session);
+            case 3 -> reset(player, session);
+            case 4 -> {
+                clear(session);
+                clearGroup(player.getUUID());
+            }
+            case 6 -> createGroup(player, session, request.name());
+            case 7 -> membership(player, session, request.name());
+            case 8 -> loadPlacement(player, session, request.name());
+            case 9 -> editRoute(player, session, request.name());
+            case 10 -> selectMap(player, session);
+            case 11 -> previewGroup(player, session, request.name());
+            case 13 -> {
+                if (session.preview != null && session.running) stopTrial(player, session, "已停止试跑。");
+                clearGroup(player.getUUID());
+            }
+            default -> { }
+        }
+        if (request.action() != 2 && request.action() != 11) open(player);
+    }
+
+    private void selectMap(ServerPlayer player, Session session) {
+        RegionEditor.say(player, session.map.isEmpty() ? "已退出地图布置。" : "已选择地图 " + session.map);
+    }
+
+    private static ListTag recordsForMap(CompoundTag source, String map) {
+        var records = new ListTag();
+        if (map.isEmpty()) return records;
+        source.getAllKeys().stream().sorted().filter(id -> map.equals(source.getCompound(id).getString("map")))
+                .forEach(id -> {
+                    var record = source.getCompound(id).copy();
+                    record.remove("spawns");
+                    record.remove("path");
+                    record.putString("id", id);
+                    records.add(record);
+                });
+        return records;
+    }
+
+    private static void createGroup(ServerPlayer player, Session session, String raw) {
+        String name = raw.strip();
+        if (session.map.isEmpty() || name.isEmpty() || name.codePoints().anyMatch(Character::isISOControl)) {
+            RegionEditor.say(player, "请先选择地图并填写小队名称。");
+            return;
+        }
+        var root = player.server.getCommandStorage().get(STORAGE).copy();
+        var groups = root.getCompound("groups");
+        if (groups.size() >= 128 || groups.getAllKeys().stream().map(groups::getCompound).anyMatch(
+                group -> session.map.equals(group.getString("map")) && name.equals(group.getString("name")))) {
+            RegionEditor.say(player, "小队名称重复或达到数量上限。");
+            return;
+        }
+        var group = new CompoundTag();
+        group.putString("map", session.map);
+        group.putString("name", name);
+        groups.put(UUID.randomUUID().toString(), group);
+        root.put("groups", groups);
+        player.server.getCommandStorage().set(STORAGE, root);
+        RegionEditor.say(player, "已创建小队 " + name + "。");
+    }
+
+    private static void membership(ServerPlayer player, Session session, String id) {
+        if (session.placement == null || session.map.isEmpty()) {
+            RegionEditor.say(player, "请先打开一份已保存的 Bot 布置。");
+            return;
+        }
+        var root = player.server.getCommandStorage().get(STORAGE).copy();
+        var group = root.getCompound("groups").getCompound(id);
+        if (!id.isEmpty() && !session.map.equals(group.getString("map"))) return;
+        var placements = root.getCompound("placements");
+        var placement = placements.getCompound(session.placement.toString());
+        if (!session.map.equals(placement.getString("map"))) return;
+        if (id.isEmpty()) placement.remove("group");
+        else placement.putString("group", id);
+        root.put("placements", placements);
+        player.server.getCommandStorage().set(STORAGE, root);
+        RegionEditor.say(player, id.isEmpty() ? "已移出小队，Bot 布置保留。" : "已加入小队 " + group.getString("name") + "。");
+    }
+
+    private static void loadPlacement(ServerPlayer player, Session session, String id) {
+        var placement = player.server.getCommandStorage().get(STORAGE).getCompound("placements").getCompound(id);
+        if (session.map.isEmpty() || !session.map.equals(placement.getString("map"))) return;
+        try {
+            var placementId = UUID.fromString(id);
+            clear(session);
+            session.placement = placementId;
+            session.setup = Setup.read(placement.getCompound("setup"));
+            RegionEditor.say(player, "已打开保存的布置，用重置生成从登记点召唤。");
+        } catch (IllegalArgumentException ignored) {}
+    }
+
+    private static void editRoute(ServerPlayer player, Session session, String action) {
+        if (session.placement == null || session.running) return;
+        var root = player.server.getCommandStorage().get(STORAGE).copy();
+        var placements = root.getCompound("placements");
+        var placement = placements.getCompound(session.placement.toString());
+        if (!session.map.equals(placement.getString("map"))) return;
+        var points = placement.getList("path", Tag.TAG_COMPOUND);
+        if (action.equals("undo") && !points.isEmpty()) points.removeLast();
+        else if (action.equals("reverse")) java.util.Collections.reverse(points);
+        else return;
+        placement.put("path", points);
+        root.put("placements", placements);
+        player.server.getCommandStorage().set(STORAGE, root);
+    }
+
+    private void apply(ServerPlayer player, Session session, BotEditorWire.Edit request) {
+        String name = request.name().strip();
+        String weapon = request.weapon().strip();
+        var id = weapon.isEmpty() ? null : ResourceLocation.tryParse(weapon);
+        if (name.isEmpty() || name.codePoints().anyMatch(Character::isISOControl) || request.difficulty() < 0
+                || request.difficulty() >= BotProfile.values().length || request.health() < 1 || request.health() > 1024
+                || request.armor() < 0 || request.armor() > 2 || (!weapon.isEmpty()
+                && (id == null || TimelessAPI.getCommonGunIndex(id).isEmpty()))) {
+            RegionEditor.say(player, "方案无效，请核对名称、血量、护甲和枪械 ID。");
+            return;
+        }
+        var setup = new Setup(name, BotProfile.values()[request.difficulty()], request.health(), request.armor(), id);
+        if (request.action() == 1) {
+            var root = player.server.getCommandStorage().get(STORAGE).copy();
+            var presets = root.getCompound("presets");
+            if (presets.contains(name) || presets.size() >= 128) {
+                RegionEditor.say(player, "方案名称已存在或达到数量上限。请使用新名称另存。");
+                return;
+            }
+            presets.put(name, setup.write());
+            root.put("presets", presets);
+            player.server.getCommandStorage().set(STORAGE, root);
+        }
+        if (request.action() == 12 && !savePlacementSetup(player, session, setup)) return;
+        if (request.action() == 5 && session.preview != null && session.preview.isAlive()
+                && !spawn(player, session, session.preview.position(), session.preview.getYRot(), setup)) return;
+        session.setup = setup;
+        RegionEditor.say(player, switch (request.action()) {
+            case 1 -> "方案已另存。";
+            case 12 -> "已保存 Bot 布置方案。";
+            default -> "方案已选用。";
+        });
+    }
+
+    private static boolean savePlacementSetup(ServerPlayer player, Session session, Setup setup) {
+        if (session.placement == null || session.openedPlacement == null) {
+            RegionEditor.say(player, "请先打开已保存的 Bot 布置。");
+            return false;
+        }
+        var storage = player.server.getCommandStorage();
+        var layout = storage.get(STORAGE).copy();
+        var placements = layout.getCompound("placements");
+        var placement = placements.getCompound(session.placement.toString());
+        if (!session.map.equals(placement.getString("map")) || !placement.equals(session.openedPlacement)) {
+            RegionEditor.say(player, "布置已发生变化，当前编辑未保存。请重新打开后再提交。");
+            return false;
+        }
+        placement.put("setup", setup.write());
+        storage.set(STORAGE, layout);
+        return true;
+    }
+
+    private boolean spawn(ServerPlayer player, Session session, Vec3 pos, float yaw) {
+        return spawn(player, session, pos, yaw, session.setup);
+    }
+
+    private boolean spawn(ServerPlayer player, Session session, Vec3 pos, float yaw, Setup setup) {
+        var source = player.createCommandSourceStack().withRotation(new net.minecraft.world.phys.Vec2(0, yaw));
+        var next = spawner.make(source, pos, setup);
+        if (next == null) return false;
+        clear(session);
+        session.preview = next;
+        return true;
+    }
+
+    private void addPoint(ServerPlayer player, Session session, BlockPos point, String kind) {
+        var level = player.serverLevel();
+        if (level.isOutsideBuildHeight(point) || !level.getWorldBorder().isWithinBounds(point)) return;
+        var root = player.server.getCommandStorage().get(STORAGE).copy();
+        var placements = root.getCompound("placements");
+        var key = session.placement.toString();
+        var placement = placements.getCompound(key);
+        if (placement.isEmpty() && placements.size() >= 512) {
+            RegionEditor.say(player, "地图 Bot 布置已达上限。");
+            return;
+        }
+        var points = placement.getList(kind, Tag.TAG_COMPOUND);
+        if (points.size() >= 64) {
+            RegionEditor.say(player, "点位已达上限。");
+            return;
+        }
+        var row = new CompoundTag();
+        row.putLong("pos", point.asLong());
+        row.putFloat("yaw", player.getYRot());
+        row.putString("dimension", level.dimension().location().toString());
+        if (points.stream().map(t -> (CompoundTag) t)
+                .anyMatch(existing -> existing.getLong("pos") == row.getLong("pos")
+                        && existing.getString("dimension").equals(row.getString("dimension")))) {
+            RegionEditor.say(player, "这个点位已经存在。");
+            return;
+        }
+        points.add(row);
+        placement.putString("map", session.map);
+        if (!placement.contains("setup")) placement.put("setup", session.setup.write());
+        placement.put(kind, points);
+        placements.put(key, placement);
+        root.put("placements", placements);
+        player.server.getCommandStorage().set(STORAGE, root);
+        RegionEditor.say(player, "已保存第 " + points.size() + " 个" + (kind.equals("spawns") ? "生成点。" : "巡逻点。"));
+    }
+
+    private static ListTag points(ServerPlayer player, Session session, String kind) {
+        if (session.placement == null) return new ListTag();
+        return player.server.getCommandStorage().get(STORAGE).getCompound("placements")
+                .getCompound(session.placement.toString()).getList(kind, Tag.TAG_COMPOUND);
+    }
+
+    private void startTrial(ServerPlayer player, Session session) {
+        var route = points(player, session, "path");
+        if (session.preview == null || !session.preview.isAlive() || route.isEmpty()) {
+            RegionEditor.say(player, "请先召唤测试 Bot 并添加巡逻点。");
+            open(player);
+            return;
+        }
+        session.trialRoute = route.copy();
+        session.preview.setNoAi(false);
+        session.nextWaypoint = 0;
+        session.pathDeadline = 0;
+        session.running = true;
+        RegionEditor.say(player, "已开始试跑巡逻路线。");
+    }
+
+    private void reset(ServerPlayer player, Session session) {
+        for (var value : points(player, session, "spawns")) {
+            var point = (CompoundTag) value;
+            if (!point.getString("dimension").equals(player.serverLevel().dimension().location().toString())) continue;
+            if (spawn(player, session, Vec3.atBottomCenterOf(BlockPos.of(point.getLong("pos"))), point.getFloat("yaw"))) return;
+        }
+        RegionEditor.say(player, "没有可用的已登记生成点。");
+    }
+
+    private void previewGroup(ServerPlayer player, Session session, String id) {
+        var storage = player.server.getCommandStorage().get(STORAGE);
+        var group = storage.getCompound("groups").getCompound(id);
+        if (session.map.isEmpty() || !session.map.equals(group.getString("map"))) return;
+        clearGroup(player.getUUID());
+        var placements = storage.getCompound("placements");
+        var members = placements.getAllKeys().stream().sorted().map(placements::getCompound)
+                .filter(p -> session.map.equals(p.getString("map")) && id.equals(p.getString("group"))).toList();
+        if (members.size() > MAX_TRIAL_GROUP) {
+            RegionEditor.say(player, "整组预览最多支持 " + MAX_TRIAL_GROUP + " 名 Bot。");
+            return;
+        }
+        var previews = new java.util.ArrayList<TrainingBot>();
+        int failed = 0;
+        for (var member : members) {
+            TrainingBot bot = null;
+            for (var raw : member.getList("spawns", Tag.TAG_COMPOUND)) {
+                var point = (CompoundTag) raw;
+                if (!point.getString("dimension").equals(player.serverLevel().dimension().location().toString())) continue;
+                var pos = Vec3.atBottomCenterOf(BlockPos.of(point.getLong("pos")));
+                if (previews.stream().anyMatch(existing -> existing.distanceToSqr(pos) < 1)) continue;
+                var source = player.createCommandSourceStack().withRotation(new net.minecraft.world.phys.Vec2(0, point.getFloat("yaw")));
+                bot = spawner.make(source, pos, Setup.read(member.getCompound("setup")));
+                if (bot != null) break;
+            }
+            if (bot != null) previews.add(bot);
+            else failed++;
+        }
+        if (!previews.isEmpty()) groupTrials.put(player.getUUID(), previews);
+        RegionEditor.say(player, "小队预览 · 已生成 " + previews.size() + " · 无可用生成点 " + failed);
+    }
+
+    private void clearGroup(UUID owner) {
+        var previous = groupTrials.remove(owner);
+        if (previous != null) previous.forEach(TrainingBot::discard);
+    }
+
+    private void tick(ServerTickEvent.Post event) {
+        groupTrials.entrySet().removeIf(entry -> {
+            var player = event.getServer().getPlayerList().getPlayer(entry.getKey());
+            if (player != null && RegionEditor.canEdit(player)) return false;
+            entry.getValue().forEach(TrainingBot::discard);
+            return true;
+        });
+        for (var entry : sessions.entrySet()) {
+            var session = entry.getValue();
+            if (session.preview == null) continue;
+            var player = event.getServer().getPlayerList().getPlayer(entry.getKey());
+            if (player == null || !session.preview.isAlive() || !RegionEditor.canEdit(player)) {
+                clear(session);
+                continue;
+            }
+            if (!session.running) continue;
+            int now = event.getServer().getTickCount();
+            if (session.pathDeadline != 0 && !session.preview.getNavigation().isDone() && now < session.pathDeadline) continue;
+            var route = session.trialRoute;
+            if (session.pathDeadline != 0 && (now >= session.pathDeadline
+                    || session.preview.distanceToSqr(Vec3.atBottomCenterOf(BlockPos.of(route.getCompound(session.nextWaypoint - 1)
+                            .getLong("pos")))) > 4)) {
+                stopTrial(player, session, "未能到达第 " + session.nextWaypoint + " 个巡逻点。");
+                continue;
+            }
+            if (session.nextWaypoint >= route.size()) {
+                stopTrial(player, session, "巡逻试跑已完成。");
+                continue;
+            }
+            var point = route.getCompound(session.nextWaypoint++);
+            var pos = BlockPos.of(point.getLong("pos"));
+            if (!point.getString("dimension").equals(player.serverLevel().dimension().location().toString())
+                    || !player.serverLevel().hasChunkAt(pos)
+                    || !session.preview.getNavigation().moveTo(pos.getX() + .5, pos.getY(), pos.getZ() + .5, 1)) {
+                stopTrial(player, session, "第 " + session.nextWaypoint + " 个巡逻点不可达。");
+            } else session.pathDeadline = now + 200;
+        }
+    }
+
+    private static void stopTrial(ServerPlayer player, Session session, String message) {
+        session.running = false;
+        session.preview.getNavigation().stop();
+        session.preview.setNoAi(true);
+        RegionEditor.say(player, message);
+    }
+
+    private void removeSession(UUID id) {
+        clearGroup(id);
+        var session = sessions.remove(id);
+        if (session != null) clear(session);
+    }
+
+    private static void clear(Session session) {
+        if (session.preview != null) session.preview.discard();
+        session.preview = null;
+        session.running = false;
+    }
+}

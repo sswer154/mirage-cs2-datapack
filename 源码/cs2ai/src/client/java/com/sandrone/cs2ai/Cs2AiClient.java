@@ -14,6 +14,8 @@ import net.minecraft.client.renderer.entity.HumanoidMobRenderer;
 import net.minecraft.client.resources.DefaultPlayerSkin;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.monster.Vindicator;
+import net.minecraft.world.item.CreativeModeTab;
+import net.minecraft.world.item.CreativeModeTabs;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
@@ -21,6 +23,7 @@ import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.RenderLivingEvent;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 
 @Mod(value = "cs2ai", dist = Dist.CLIENT)
 public final class Cs2AiClient {
@@ -31,11 +34,21 @@ public final class Cs2AiClient {
     }
     private BotRenderer renderer;
     private String debugText = "";
+    private final RegionWorldPreview mapPreview = new RegionWorldPreview();
     private final Map<UUID, Long> emitted = new HashMap<>();
 
     public Cs2AiClient(IEventBus bus) {
+        bus.addListener(Cs2AiClient::addEditorTools);
         bus.addListener((EntityRenderersEvent.AddLayers event) -> renderer = new BotRenderer(event.getContext()));
         bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) -> {
+            InteractionWire.register(event, (payload, context) -> context.enqueueWork(() ->
+                    Minecraft.getInstance().setScreen(new InteractionEditorScreen(payload.data()))), (payload, context) -> {});
+            BotEditorWire.register(event, (payload, context) -> context.enqueueWork(() ->
+                    Minecraft.getInstance().setScreen(new BotEditorScreen(payload.data()))), (payload, context) -> {});
+            RegionEditorWire.register(event, (payload, context) -> context.enqueueWork(() -> {
+                if (payload.data().contains("preview_dimension")) mapPreview.show(payload.data());
+                else Minecraft.getInstance().setScreen(new RegionEditorScreen(payload.data()));
+            }), (payload, context) -> {}, (payload, context) -> {});
             BotDebugWire.register(event, (payload, context) -> context.enqueueWork(() -> debugText = payload.text()));
             BotWire.register(event, (payload, context) -> context.enqueueWork(() -> {
                     if (payload.action() == 0) {
@@ -53,6 +66,7 @@ public final class Cs2AiClient {
             if (!debugText.isEmpty()) event.getRight().addAll(debugText.lines().toList());
         });
         NeoForge.EVENT_BUS.addListener(this::render);
+        NeoForge.EVENT_BUS.addListener(mapPreview::render);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent event) -> {
             if (event.getLevel().isClientSide() && event.getEntity() instanceof Vindicator entity) {
                 bots.remove(entity.getUUID());
@@ -63,7 +77,17 @@ public final class Cs2AiClient {
             bots.clear();
             emitted.clear();
             debugText = "";
+            mapPreview.clear();
         });
+    }
+
+    private static void addEditorTools(BuildCreativeModeTabContentsEvent event) {
+        if (!CreativeModeTabs.OP_BLOCKS.equals(event.getTabKey()) || !event.hasPermissions()) return;
+        var tabOnly = CreativeModeTab.TabVisibility.PARENT_TAB_ONLY;
+        for (var tool : BotAuthoring.toolStacks()) event.accept(tool, tabOnly);
+        event.accept(RegionEditor.toolStack(false), tabOnly);
+        event.accept(RegionEditor.toolStack(true), tabOnly);
+        event.accept(InteractionAuthoring.toolStack(), tabOnly);
     }
 
     private void render(RenderLivingEvent.Pre<?, ?> event) {

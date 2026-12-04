@@ -139,6 +139,13 @@ final class TrainingBot extends Vindicator {
                 getSoundSource(), sound.getVolume() * .15f, sound.getPitch(), getRandom().nextLong());
     }
 
+    void configureEditorPreview() {
+        ((GroundPathNavigation) getNavigation()).setCanOpenDoors(false);
+        goalSelector.removeAllGoals(goal -> true);
+        setNoAi(true);
+        setInvulnerable(true);
+    }
+
     @Override protected void registerGoals() { goalSelector.addGoal(0, new OpenDoorGoal(this, false)); }
     @Override public boolean shouldBeSaved() { return false; }
     @Override public boolean removeWhenFarAway(double distance) { return false; }

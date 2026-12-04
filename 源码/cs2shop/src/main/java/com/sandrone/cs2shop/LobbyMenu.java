@@ -42,7 +42,7 @@ final class LobbyMenu {
         BOMB("bomb", "爆破", Items.TNT, "攻防、安包与拆包", "function cs2:match/start", "standard", TRAINING),
         TEAM_DM("team_dm", "团队死斗", Items.PLAYER_HEAD, "双方争夺击杀分数", "cs2dm start_team", "standard", "infinite_he"),
         SOLO_DM("solo_dm", "个人死斗", Items.SKELETON_SKULL, "各自争夺击杀分数", "cs2dm start", "standard"),
-        PVE("pve", "合作 PvE", Items.ZOMBIE_HEAD, "合作挑战敌人波次", "cs2challenge start", "standard");
+        PVE("pve", "合作 PvE", Items.ZOMBIE_HEAD, "合作挑战敌人波次", "cs2challenge start", "standard", "expedition");
 
         final String id;
         final String name;
@@ -109,6 +109,7 @@ final class LobbyMenu {
 
     static String submodeName(String id) {
         return switch (id) {
+            case "expedition" -> "地图探索";
             case TRAINING -> "训练";
             case "infinite_he" -> "无限高爆手雷";
             default -> "标准";
