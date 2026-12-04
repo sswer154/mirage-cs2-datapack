@@ -45,6 +45,8 @@ public class Cs2Shop {
         NeoForge.EVENT_BUS.addListener(this::onCommands);
         NeoForge.EVENT_BUS.addListener(LobbyMenu::commands);
         NeoForge.EVENT_BUS.addListener(LobbyMaps::commands);
+        NeoForge.EVENT_BUS.addListener(MapStateReset::commands);
+        NeoForge.EVENT_BUS.addListener(MapStateReset::tick);
         NeoForge.EVENT_BUS.addListener(LobbyRename::chat);
         NeoForge.EVENT_BUS.addListener(LobbyMenu::protect);
         NeoForge.EVENT_BUS.addListener(LobbyRename::tick);

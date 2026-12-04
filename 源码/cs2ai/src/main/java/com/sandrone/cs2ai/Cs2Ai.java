@@ -76,8 +76,37 @@ public final class Cs2Ai {
 
     public Cs2Ai(IEventBus modBus, ModContainer container) {
         container.registerConfig(ModConfig.Type.COMMON, BotConfig.SPEC);
+        var authoring = new BotAuthoring((source, pos, setup) -> {
+            int id = spawn(source, pos, setup.profile(), -1, setup);
+            return source.getLevel().getEntity(id) instanceof TrainingBot bot ? bot : null;
+        });
+        authoring.register();
+        new ExpeditionRun((source, pos, setup) -> {
+            int id = spawn(source, pos, setup.profile(), -2, setup);
+            return id > 0 && source.getLevel().getEntity(id) instanceof TrainingBot bot ? bot : null;
+        }).register();
+        var interactions = new InteractionAuthoring();
+        interactions.register();
+        var regionEditor = new RegionEditor();
+        regionEditor.register();
         modBus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) -> {
             BotWire.register(event);
+            InteractionWire.register(event, (payload, context) -> {}, (payload, context) ->
+                    context.enqueueWork(() -> {
+                        if (context.player() instanceof ServerPlayer player) interactions.edit(player, payload);
+                    }));
+            BotEditorWire.register(event, (payload, context) -> {}, (payload, context) -> {
+                context.enqueueWork(() -> {
+                    if (context.player() instanceof ServerPlayer player) authoring.edit(player, payload);
+                });
+            });
+            RegionEditorWire.register(event, (payload, context) -> {}, (payload, context) -> {
+                context.enqueueWork(() -> {
+                    if (context.player() instanceof ServerPlayer player) regionEditor.save(player, payload);
+                });
+            }, (payload, context) -> context.enqueueWork(() -> {
+                if (context.player() instanceof ServerPlayer player) regionEditor.preview(player, payload.map());
+            }));
             BotDebugWire.register(event, (payload, context) -> {});
         });
         var bus = NeoForge.EVENT_BUS;
@@ -202,14 +231,18 @@ public final class Cs2Ai {
     }
 
     private int spawn(CommandSourceStack source, Vec3 pos, BotProfile profile, int matchSlot) {
+        return spawn(source, pos, profile, matchSlot, null);
+    }
+
+    private int spawn(CommandSourceStack source, Vec3 pos, BotProfile profile, int matchSlot, BotAuthoring.Setup preview) {
         if (profile == null) return fail(source, "难度可选 easy、normal、hard。");
-        if (matchSlot < 0 ? !trainingActive(source.getServer()) : !deathmatchActive(source.getServer())) {
+        if (preview == null && (matchSlot < 0 ? !trainingActive(source.getServer()) : !deathmatchActive(source.getServer()))) {
             return fail(source, "当前比赛无法召唤 Bot。");
         }
         if (source.getServer().getWorldData().getDifficulty() == net.minecraft.world.Difficulty.PEACEFUL) {
             return fail(source, "和平难度无法生成训练 Bot。");
         }
-        if (matchSlot < 0 && bots.size() >= MAX_BOTS || bots.size() >= 16) {
+        if (preview == null && (matchSlot < 0 && bots.size() >= MAX_BOTS || bots.size() >= 16)) {
             return fail(source, "Bot 已达上限。");
         }
         ServerLevel level = source.getLevel();
@@ -220,7 +253,7 @@ public final class Cs2Ai {
         }
 
         var tuning = BotConfig.tuning(profile);
-        var weapon = ResourceLocation.tryParse(tuning.weapon().get());
+        var weapon = preview != null && preview.weapon() != null ? preview.weapon() : ResourceLocation.tryParse(tuning.weapon().get());
         int category = matchSlot < 0 ? 0 : score(level.getServer(), ScoreHolder.forNameOnly("#state"), "cs2_dm_weapon");
         if (category > 0) weapon = ResourceLocation.parse(switch (category) {
             case 1 -> "tacz:m4a1";
@@ -256,7 +289,18 @@ public final class Cs2Ai {
         var bot = new TrainingBot(level, profile, stack, magazine, bolt, emptyReloadTicks, tacticalReloadTicks, pos,
                 source.getRotation().y, weaponSight, this::shareContact, this::botReload, work, debug);
         int armorRule = matchSlot < 0 ? 0 : score(level.getServer(), ScoreHolder.forNameOnly("#state"), "cs2_dm_armor");
-        int armor = armorRule == 0 ? tuning.armor().get() : armorRule - 1;
+        int armor = preview != null ? preview.armor() : armorRule == 0 ? tuning.armor().get() : armorRule - 1;
+        if (preview != null) {
+            var health = bot.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH);
+            if (health != null) health.setBaseValue(preview.health());
+            bot.setHealth(preview.health());
+            bot.setCustomName(Component.literal(preview.name()));
+            if (matchSlot == -2) bot.addTag(ExpeditionRun.BOT);
+            else {
+                bot.addTag("cs2_editor_bot");
+                bot.configureEditorPreview();
+            }
+        }
         if (armor > 0) {
             armor(bot, EquipmentSlot.HEAD, new ItemStack(Items.NETHERITE_HELMET));
             armor(bot, EquipmentSlot.CHEST, new ItemStack(Items.NETHERITE_CHESTPLATE));
@@ -268,11 +312,12 @@ public final class Cs2Ai {
         if (!level.noCollision(bot) || !level.addFreshEntity(bot)) {
             return fail(source, "该位置被占用或无法生成训练 Bot。");
         }
+        if (preview != null && matchSlot != -2) return bot.getId();
         bots.add(bot);
         bot.draw();
         bot.brain.recordSetup(level.getServer().getTickCount());
         source.sendSuccess(() -> Component.literal("已生成训练 Bot #" + bot.getId() + " · " + profile.name()), false);
-        return matchSlot < 0 ? 1 : bot.getId();
+        return matchSlot == -1 ? 1 : bot.getId();
     }
 
     static void audit(ServerLevel level, int bot, String action) {
@@ -327,7 +372,7 @@ public final class Cs2Ai {
         MinecraftServer server = event.getServer();
         debug.tick(server, bots);
         if (bots.isEmpty() && projectiles.isEmpty()) return;
-        if (!trainingActive(server) && !deathmatchActive(server)) {
+        if (!trainingActive(server) && !deathmatchActive(server) && !ExpeditionRun.inPhase(server)) {
             clear();
             return;
         }
@@ -479,7 +524,7 @@ public final class Cs2Ai {
             }
         }
         if (event.getEntity() instanceof TrainingBot bot) {
-            if ((!trainingActive(level.getServer()) && !deathmatchActive(level.getServer()))
+            if ((!trainingActive(level.getServer()) && !deathmatchActive(level.getServer()) && !ExpeditionRun.inPhase(level.getServer()))
                     || source.getEntity() instanceof ServerPlayer player && !validTarget(bot, player, level)) {
                 event.setCanceled(true);
             }
@@ -539,8 +584,12 @@ public final class Cs2Ai {
     }
 
     static boolean validTarget(TrainingBot bot, LivingEntity target, ServerLevel level) {
+        if (bot.getTags().contains(ExpeditionRun.BOT)) {
+            return ExpeditionRun.inPhase(level.getServer()) && target instanceof ServerPlayer player && player.level() == level
+                    && ExpeditionRun.participating(player);
+        }
         if (target instanceof ServerPlayer player) return validTarget(player, level) && !bot.isAlliedTo(player);
-        return target instanceof TrainingBot && target.isAlive() && target != bot && target.level() == level
+        return target instanceof TrainingBot && !target.getTags().contains("cs2_editor_bot") && target.isAlive() && target != bot && target.level() == level
                 && deathmatchActive(level.getServer()) && !bot.isAlliedTo(target);
     }
 

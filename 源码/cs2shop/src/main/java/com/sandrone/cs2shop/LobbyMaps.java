@@ -67,9 +67,16 @@ public final class LobbyMaps {
         }
     }
 
-    public record MapEntry(String name, String mode, String submode, List<Point> points) {
+    public record Region(String id, String name, String dimension, boolean boundary,
+                         int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {}
+
+    public record MapEntry(String name, String mode, String submode, List<Point> points, List<Region> regions) {
+        public MapEntry(String name, String mode, String submode, List<Point> points) {
+            this(name, mode, submode, points, List.of());
+        }
         public MapEntry {
             points = List.copyOf(points);
+            regions = regions == null ? List.of() : List.copyOf(regions);
         }
     }
 
@@ -106,6 +113,17 @@ public final class LobbyMaps {
         LobbyMenu.Mode mode = LobbyMenu.Mode.byId(map.mode);
         if (!key.matches("[a-z0-9_-]{1,32}") || map.name == null || map.name.isBlank() || map.name.length() > 48
                 || mode == null || !mode.submodes.contains(map.submode)) throw new IllegalArgumentException("无效地图 " + key);
+        var regionIds = new java.util.HashSet<String>();
+        var regionNames = new java.util.HashSet<String>();
+        if (map.regions.size() > 128) throw new IllegalArgumentException("区域数量超过上限 " + key);
+        for (Region region : map.regions) {
+            if (region.id == null || !regionIds.add(region.id) || region.name == null || region.name.isBlank()
+                    || region.name.length() > 48 || !regionNames.add(region.name) || region.dimension == null
+                    || ResourceLocation.tryParse(region.dimension) == null || region.minX > region.maxX
+                    || region.minY > region.maxY || region.minZ > region.maxZ) {
+                throw new IllegalArgumentException("无效或重复的地图区域 " + key);
+            }
+        }
         for (Point point : map.points) {
             if (!roles(mode).contains(point.role) || ResourceLocation.tryParse(point.dimension) == null
                     || !Double.isFinite(point.x) || !Double.isFinite(point.y) || !Double.isFinite(point.z)
@@ -173,7 +191,8 @@ public final class LobbyMaps {
             case BOMB -> !roles.containsAll(BOMB_ROLES.subList(0, 5)) ? "缺少出生点、包点或大厅"
                     : map.points.stream().map(Point::dimension).distinct().count() > 1 ? "爆破点位必须在同一维度" : "";
             case TEAM_DM, SOLO_DM -> roles.stream().anyMatch(role -> role.startsWith("spawn")) ? "" : "缺少死斗出生点";
-            case PVE -> roles.containsAll(List.of("player", "enemy")) ? "" : "缺少玩家点或敌人点";
+            case PVE -> !roles.contains("player") ? "缺少玩家出生点"
+                    : map.submode.equals("expedition") || roles.contains("enemy") ? "" : "缺少敌人出生点";
         };
     }
 
@@ -181,6 +200,7 @@ public final class LobbyMaps {
         var storage = server.getCommandStorage();
         var map = storage.get(MAP).copy();
         map.putString("active", key);
+        map.putString("submode", entry.submode());
         // Keep the named dimension available to consumers of the current map storage.
         var runtimePoints = new CompoundTag();
         for (Point point : entry.points) {
@@ -396,7 +416,7 @@ public final class LobbyMaps {
             if (point != null) points.add(point);
             else if (remove < points.size()) points.remove(remove);
             else throw new IllegalArgumentException("没有这个点位序号");
-            return new MapEntry(old.name, old.mode, old.submode, points);
+            return new MapEntry(old.name, old.mode, old.submode, points, old.regions);
         }) ? reply(source, "地图点位已更新", 1) : reply(source, "找不到地图", 0);
     }
 
@@ -406,7 +426,7 @@ public final class LobbyMaps {
         String name = raw.strip();
         if (name.isBlank() || name.length() > 48) return reply(source, "地图名称须为 1 至 48 字符", 0);
         return change(source, command -> update(command.getServer(), key,
-                old -> new MapEntry(name, old.mode, old.submode, old.points))
+                old -> new MapEntry(name, old.mode, old.submode, old.points, old.regions))
                 ? reply(command, "地图已更名为 " + name, 1) : reply(command, "找不到地图", 0));
     }
 
@@ -423,7 +443,7 @@ public final class LobbyMaps {
             }
             var points = new ArrayList<>(old.points);
             points.set(index, Point.of(expected.role, player));
-            return new MapEntry(old.name, old.mode, old.submode, points);
+            return new MapEntry(old.name, old.mode, old.submode, points, old.regions);
         }) ? reply(source, "地图点位已更新", 1) : reply(source, "找不到地图", 0));
     }
 
@@ -435,7 +455,7 @@ public final class LobbyMaps {
         int result = change(source, command -> update(server, key, old -> {
             var invalid = old.points.stream().map(Point::role).distinct().filter(role -> !roles(mode).contains(role)).toList();
             if (!invalid.isEmpty()) throw new IllegalArgumentException("目标模式不支持这些点位类型 · " + String.join("、", invalid));
-            return new MapEntry(old.name, mode.id, submode, old.points);
+            return new MapEntry(old.name, mode.id, submode, old.points, old.regions);
         }) ? reply(command, "地图模式已更新", 1) : reply(command, "找不到地图", 0));
         if (result != 0 && !LobbyMenu.mapMatches(all(server).get(key), LobbyMenu.mode(server), LobbyMenu.submode(server))) {
             clearSelection(server, source, key);
@@ -471,7 +491,7 @@ public final class LobbyMaps {
             }
             var points = new ArrayList<>(old.points);
             points.remove(index);
-            return new MapEntry(old.name, old.mode, old.submode, points);
+            return new MapEntry(old.name, old.mode, old.submode, points, old.regions);
         }) ? reply(command, "点位已删除", 1) : reply(command, "找不到地图", 0));
     }
 

@@ -80,6 +80,8 @@ final class ChallengeMode {
     private List<Spawn> playerPoints = List.of();
     private List<Spawn> enemyPoints = List.of();
     private UUID session;
+    private static final ResourceLocation EXPEDITION_STATUS = ResourceLocation.fromNamespaceAndPath("cs2ai", "expedition_status");
+    private boolean expedition;
     private int wave;
     private int nextWave;
     private int nextSpawn;
@@ -197,7 +199,9 @@ final class ChallengeMode {
         }
         var starts = readPoints(server, "player");
         var waves = readPoints(server, "enemy");
-        if (starts.isEmpty() || waves.isEmpty()) return error(source, "当前地图至少需要一个玩家点和一个刷怪点。");
+        var map = server.getCommandStorage().get(MAP);
+        boolean authored = map.getString("submode").equals("expedition");
+        if (starts.isEmpty() || !authored && waves.isEmpty()) return error(source, "当前地图缺少玩家点或刷怪点。");
         var arena = starts.getFirst().level();
         if (starts.stream().anyMatch(p -> p.level() != arena) || waves.stream().anyMatch(p -> p.level() != arena)) {
             return error(source, "当前地图的挑战点位需要在同一个维度。");
@@ -205,6 +209,18 @@ final class ChallengeMode {
         var ready = queue.stream().map(server.getPlayerList()::getPlayer)
                 .filter(player -> player != null && eligible(player) && LobbyModeGate.queued(player)).toList();
         if (ready.isEmpty()) return error(source, "没有在线玩家加入挑战队列。");
+        if (authored) {
+            var key = map.getString("active");
+            if (!key.matches("[a-z0-9_-]{1,32}")) return error(source, "没有有效的探索地图。");
+            try {
+                int readyToPlay = server.getCommands().getDispatcher().execute("cs2expedition prepare " + key,
+                        server.createCommandSourceStack().withSuppressedOutput());
+                if (readyToPlay != 1) return error(source, "探索地图缺少有效的小队触发或撤离区域。");
+            } catch (com.mojang.brigadier.exceptions.CommandSyntaxException missing) {
+                return error(source, "请安装支持探索的 CS2 AI 服务端模组。");
+            }
+        }
+        expedition = authored;
         playerPoints = starts;
         enemyPoints = waves;
         session = UUID.randomUUID();
@@ -213,12 +229,12 @@ final class ChallengeMode {
         wave = 0;
         spawned = 0;
         enemyCount = 0;
-        nextWave = server.getTickCount() + BREAK_TICKS;
+        nextWave = expedition ? -1 : server.getTickCount() + BREAK_TICKS;
         setScore(server, STATE, "cs2_state", PHASE);
         LobbyModeGate.consume(source);
-        setScore(server, SHOP, "cs2_pve", 1);
+        setScore(server, SHOP, "cs2_pve", expedition ? 0 : 1);
         for (var player : ready) enter(player);
-        announce(server, "挑战开始 · 15 秒后进入第 1 波 · /cs2challenge shop");
+        announce(server, expedition ? "探索开始 · 调查地图并找到撤离区。" : "挑战开始 · 15 秒后进入第 1 波 · /cs2challenge shop");
         return 1;
     }
 
@@ -296,6 +312,12 @@ final class ChallengeMode {
         var alive = online.stream().filter(player -> players.get(player.getUUID()).alive && player.isAlive()).toList();
         if (online.isEmpty() || alive.isEmpty() && nextWave < 0) {
             end(server, "挑战失败 · 全队阵亡或离场。", true);
+            return;
+        }
+        if (expedition) {
+            String result = server.getCommandStorage().get(EXPEDITION_STATUS).getString("result");
+            if ("success".equals(result)) end(server, "探索完成 · 全员成功撤离。", true);
+            else if ("failed".equals(result)) end(server, "探索中止 · 小队未能生成，请检查地图点位。", false);
             return;
         }
         if (nextWave >= 0) {
@@ -625,6 +647,7 @@ final class ChallengeMode {
         playerPoints = List.of();
         enemyPoints = List.of();
         session = null;
+        expedition = false;
         boss = null;
         bossStrike = null;
         chargeDirection = null;
