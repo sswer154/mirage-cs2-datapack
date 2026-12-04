@@ -349,7 +349,8 @@ final class Deathmatch {
         if (points.isEmpty()) return fail(source, "当前地图没有死斗出生点。");
         var ready = new ArrayList<>(server.getPlayerList().getPlayers().stream()
                 .filter(player -> queue.contains(player.getUUID()) && eligible(player) && LobbyModeGate.queued(player)).toList());
-        if (ready.isEmpty()) return fail(source, "没有在线玩家加入死斗队列。");
+        var lobbyBots = lobbyBots(server);
+        if (ready.isEmpty() && lobbyBots.isEmpty()) return fail(source, "没有在线玩家加入死斗队列。");
         var rules = server.getCommandStorage().get(RULES);
         boolean wantsInfiniteGrenades = team && MatchFairPlay.score(server, ScoreHolder.forNameOnly("infinite_dm"), "cs2_cfg") == 1;
         int botCount = wantsInfiniteGrenades ? 0 : option(rules, "bots", 0, 16);
@@ -392,7 +393,6 @@ final class Deathmatch {
         setScore(server, STATE, "cs2_state", PHASE);
         LobbyModeGate.consume(source);
         ready.forEach(player -> enter(player, false));
-        var lobbyBots = lobbyBots(server);
         int total = lobbyBots.isEmpty() ? botCount : lobbyBots.size();
         for (int index = 0; index < total; index++) {
             Side side;
