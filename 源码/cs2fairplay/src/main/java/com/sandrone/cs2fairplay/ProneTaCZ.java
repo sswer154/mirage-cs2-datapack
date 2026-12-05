@@ -1,5 +1,6 @@
 package com.sandrone.cs2fairplay;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.function.Supplier;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -30,27 +31,46 @@ public final class ProneTaCZ {
 
     public static void recoverUndrawnGun(ServerPlayer player) {
         var server = player.getServer();
-        if (server == null || !player.isAlive() || player.isSpectator()) return;
+        if (server == null || !player.isAlive() || player.isSpectator() || player.getCamera() != player
+                || !ModList.get().isLoaded("tacz") || ProneServer.blocksHands(player)) return;
         int phase = MatchFairPlay.state(server, "#state", "cs2_state");
-        if (phase != 0 && phase != 7) return;
+        boolean lobby = phase == 0 || phase == 7;
+        boolean activeBomb = MatchFairPlay.active(server) && MatchFairPlay.participant(player)
+                && MatchFairPlay.score(server, player, "cs2_alive") == 1;
+        boolean deathmatch = phase == 8 && MatchFairPlay.score(server, player, "cs2_dm") == 1;
+        if (!lobby && !activeBomb && !deathmatch) return;
         var heldItem = BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem());
         if (!GunDraw.GUN_ITEM.equals(heldItem)) return;
         var inventory = player.getInventory();
         int slot = inventory.selected;
         var draw = GunDraw.METHOD;
-        if (draw == null || !draw.getDeclaringClass().isInstance(player)) return;
+        if (draw == null || GunDraw.HOLDER == null || GunDraw.CURRENT_GUN == null
+                || !draw.getDeclaringClass().isInstance(player)) return;
         Supplier<ItemStack> held = () -> inventory.getItem(slot);
         try {
-            draw.invoke(player, held);
+            Object holder = GunDraw.HOLDER.invoke(player);
+            if (holder != null && GunDraw.CURRENT_GUN.get(holder) == null) draw.invoke(player, held);
         } catch (ReflectiveOperationException error) {
-            Cs2FairPlay.LOGGER.warn("Could not restore TaCZ held gun after NOT_DRAW", error);
+            Cs2FairPlay.LOGGER.warn("Could not restore TaCZ held gun binding", error);
         }
     }
 
     private static final class GunDraw {
         private static final Method METHOD = find(ServerOperator.CLASS, "draw", Supplier.class);
+        private static final Method HOLDER = find(ServerOperator.CLASS, "getDataHolder");
+        private static final Field CURRENT_GUN = currentGunField();
         private static final ResourceLocation GUN_ITEM =
                 ResourceLocation.fromNamespaceAndPath("tacz", "modern_kinetic_gun");
+
+        private static Field currentGunField() {
+            if (HOLDER == null) return null;
+            try {
+                return HOLDER.getReturnType().getField("currentGunItem");
+            } catch (ReflectiveOperationException | LinkageError error) {
+                Cs2FairPlay.LOGGER.warn("TaCZ prone integration: missing currentGunItem", error);
+                return null;
+            }
+        }
     }
 
     private static Method find(String owner, String method, Class<?>... parameters) {

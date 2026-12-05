@@ -798,6 +798,7 @@ final class Deathmatch {
         if (player.isAlive()) entry.weapons.recordStartingLoadout(player);
         setScore(player.getServer(), player, SHOP_SCORE, 0);
         run(player, "function cs2:deathmatch/close_shop");
+        ProneTaCZ.recoverUndrawnGun(player);
     }
 
     private static void restore(ServerPlayer player) {
