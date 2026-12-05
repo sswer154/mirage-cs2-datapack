@@ -285,10 +285,10 @@ public final class GrenadeManager {
             type = GrenadeType.fallback(typeId);
         }
         Vec3 look = player.getLookAngle();
-        double speed = type.speed() * (player.isShiftKeyDown() ? 0.45 : 1.0);
+        double speed = throwSpeed(type, player.isShiftKeyDown());
         Vec3 pos = player.getEyePosition().add(look.scale(0.4));
         Vec3 velocity = look.scale(speed).add(player.getDeltaMovement().scale(type.inheritVelocity()));
-        int fuse = Math.max(20, type.fuse() - heldTicks);
+        int fuse = throwFuse(type, heldTicks);
         var launch = new PracticeGrenadeReplay.Launch(level2, pos, velocity, fuse, type);
         if (!spawnGrenade(player, launch)) return false;
 
@@ -300,15 +300,27 @@ public final class GrenadeManager {
         return true;
     }
 
+    public static double throwSpeed(GrenadeType type, boolean lowThrow) {
+        return type.speed() * (lowThrow ? 0.45 : 1.0);
+    }
+
+    public static int throwFuse(GrenadeType type, int heldTicks) {
+        return Math.max(20, type.fuse() - heldTicks);
+    }
+
     public static boolean throwBotGrenade(LivingEntity bot, ResourceLocation grenadeId) {
+        return throwBotGrenade(bot, grenadeId, 0, bot.isShiftKeyDown());
+    }
+
+    public static boolean throwBotGrenade(LivingEntity bot, ResourceLocation grenadeId, int heldTicks, boolean lowThrow) {
         if (!(bot.level() instanceof ServerLevel level) || !bot.getTags().contains("cs2_training_bot")) return false;
         GrenadeLoader.ensureLoaded(level.getServer());
         var type = GrenadeLoader.get(grenadeId);
         if (type == null) return false;
         var look = bot.getLookAngle();
         var origin = bot.getEyePosition().add(look.scale(.4));
-        var velocity = look.scale(type.speed()).add(bot.getDeltaMovement().scale(type.inheritVelocity()));
-        return spawnGrenade(bot, new PracticeGrenadeReplay.Launch(level, origin, velocity, type.fuse(), type));
+        var velocity = look.scale(throwSpeed(type, lowThrow)).add(bot.getDeltaMovement().scale(type.inheritVelocity()));
+        return spawnGrenade(bot, new PracticeGrenadeReplay.Launch(level, origin, velocity, throwFuse(type, heldTicks), type));
     }
 
     static boolean spawnGrenade(LivingEntity player, PracticeGrenadeReplay.Launch launch) {

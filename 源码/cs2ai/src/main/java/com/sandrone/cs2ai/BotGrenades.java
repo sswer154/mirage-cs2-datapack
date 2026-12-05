@@ -16,16 +16,29 @@ final class BotGrenades {
 
     private BotGrenades() {}
 
-    static String throwAt(TrainingBot bot, Vec3 contact, boolean behindCover) {
-        var level = (ServerLevel) bot.level();
+    record Throw(String kind, boolean low) {}
+    record Aim(float yaw, float pitch) {
+        void apply(TrainingBot bot) {
+            bot.setYRot(yaw);
+            bot.setYHeadRot(yaw);
+            bot.setXRot(pitch);
+        }
+    }
+
+    static Throw choose(TrainingBot bot, Vec3 contact, boolean behindCover) {
         double distance = bot.distanceToSqr(contact);
         if (distance < 36 || distance > 36 * 36 || bot.getDeltaMovement().horizontalDistanceSqr() > .025) return null;
         if (distance > 24 * 24 && bot.getRandom().nextInt(4) != 0) return null;
         String kind = behindCover && distance >= 12 * 12 ? "smoke" : distance < 14 * 14 ? "he" : "flash";
+        return new Throw(kind, bot.isShiftKeyDown() || behindCover);
+    }
+
+    static Aim aim(TrainingBot bot, Vec3 contact, Throw grenade, int heldTicks) {
+        var level = (ServerLevel) bot.level();
+        String kind = grenade.kind();
         Vec3 target = kind.equals("smoke") ? bot.position().lerp(contact, .72) : contact;
-        ResourceLocation id = ResourceLocation.fromNamespaceAndPath("cs2", kind);
         GrenadeLoader.ensureLoaded(level.getServer());
-        GrenadeType type = GrenadeLoader.get(id);
+        GrenadeType type = GrenadeLoader.get(id(grenade));
         if (type == null) return null;
 
         Vec3 eye = bot.getEyePosition();
@@ -36,7 +49,7 @@ final class BotGrenades {
         Integer bestPitch = null;
         for (int pitch : PITCHES) {
             Vec3 direction = Vec3.directionFromRotation(pitch, yaw);
-            Vec3 impact = firstImpact(level, bot, eye, direction, type);
+            Vec3 impact = firstImpact(level, bot, eye, direction, type, heldTicks, grenade.low());
             if (impact == null || bot.distanceToSqr(impact) < (kind.equals("he") ? 36 : 16)) continue;
             double error = target.distanceToSqr(impact);
             if (error < best) {
@@ -48,17 +61,23 @@ final class BotGrenades {
                 net.minecraft.world.phys.AABB.ofSize(target, 10, 6, 10),
                 entity -> entity != bot && entity.isAlive() && bot.isAlliedTo(entity)).size() > 0) return null;
 
-        bot.setYRot(yaw);
-        bot.setYHeadRot(yaw);
-        bot.setXRot(bestPitch);
-        return GrenadeManager.throwBotGrenade(bot, id) ? kind : null;
+        return new Aim(yaw, bestPitch);
     }
 
-    private static Vec3 firstImpact(ServerLevel level, TrainingBot bot, Vec3 eye, Vec3 direction, GrenadeType type) {
+    static boolean release(TrainingBot bot, Throw grenade, int heldTicks) {
+        return GrenadeManager.throwBotGrenade(bot, id(grenade), heldTicks, grenade.low());
+    }
+
+    private static ResourceLocation id(Throw grenade) {
+        return ResourceLocation.fromNamespaceAndPath("cs2", grenade.kind());
+    }
+
+    private static Vec3 firstImpact(ServerLevel level, TrainingBot bot, Vec3 eye, Vec3 direction,
+                                    GrenadeType type, int heldTicks, boolean low) {
         Vec3 pos = eye.add(direction.scale(.4));
         if (!airClear(level, bot, eye, pos)) return null;
-        Vec3 vel = direction.scale(type.speed()).add(bot.getDeltaMovement().scale(type.inheritVelocity()));
-        for (int tick = 0; tick < Math.min(type.fuse(), 38); tick++) {
+        Vec3 vel = direction.scale(GrenadeManager.throwSpeed(type, low)).add(bot.getDeltaMovement().scale(type.inheritVelocity()));
+        for (int tick = 0; tick < Math.min(GrenadeManager.throwFuse(type, heldTicks), 38); tick++) {
             vel = vel.add(0, -type.gravity(), 0).scale(type.drag());
             Vec3 next = pos.add(vel);
             if (!level.hasChunkAt(BlockPos.containing(next))) return null;

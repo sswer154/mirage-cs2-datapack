@@ -1,0 +1,2 @@
+execute unless score #state cs2_state matches 4 run return run title @a[tag=cs2_feed_target,scores={cs2_hud=1}] actionbar [{"text":"爆破 · 训练 | 剩余 ","color":"gold"},{"score":{"name":"#timer_sec","objective":"cs2_counts"},"color":"yellow"},{"text":"s","color":"gray"}]
+title @a[tag=cs2_feed_target,scores={cs2_hud=1}] actionbar [{"text":"爆破 · 训练 | 炸弹 ","color":"gold"},{"score":{"name":"#bomb_sec","objective":"cs2_counts"},"color":"red"},{"text":"s","color":"gray"}]

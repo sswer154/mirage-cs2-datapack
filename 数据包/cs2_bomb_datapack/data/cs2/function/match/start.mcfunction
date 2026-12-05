@@ -58,8 +58,8 @@ function cs2:stats/reset
 function cs2:econ/start
 # 只按开赛前在大厅明确选择的子模式开启训练。
 execute if data storage cs2:lobby {mode:"bomb",submode:"training"} run scoreboard players set #solo cs2_counts 1
-cs2history begin
-cs2stats begin
+execute if score #solo cs2_counts matches 0 run cs2history begin
+execute if score #solo cs2_counts matches 0 run cs2stats begin
 scoreboard players set #round cs2_round 1
 scoreboard players operation #target cs2_score_t = reg_half cs2_cfg
 scoreboard players add #target cs2_score_t 1

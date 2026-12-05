@@ -25,8 +25,8 @@ execute as @a[scores={cs2_inmatch=1}] run function cs2:util/jump_unlock
 
 gamemode survival @a[team=cs2_t,scores={cs2_inmatch=1,cs2_alive=1}]
 gamemode survival @a[team=cs2_ct,scores={cs2_inmatch=1,cs2_alive=1}]
-cs2history round_start
-cs2stats round_start
+execute if score #solo cs2_counts matches 0 run cs2history round_start
+execute if score #solo cs2_counts matches 0 run cs2stats round_start
 
 # 清理离线玩家留在计分板上的上回合携带状态，再发本回合 C4。
 scoreboard players reset * cs2_carrier
@@ -38,6 +38,5 @@ title @a[scores={cs2_inmatch=1,cs2_hud=1}] subtitle {"text":"消灭敌人或安�
 playsound minecraft:entity.ender_dragon.growl master @a[scores={cs2_inmatch=1}]
 tellraw @a[scores={cs2_inmatch=1}] [{"text":"[战术菜单]","color":"aqua","clickEvent":{"action":"run_command","value":"/trigger cs2_panel set 1"},"hoverEvent":{"action":"show_text","value":{"text":"暂停 / 重开 / 结束投票"}}}]
 
-# 变成正式战局：回收测试商店并封锁
+# 标准模式不保留测试商店。
 execute if score #solo cs2_counts matches 0 run clear @a[scores={cs2_inmatch=1}] minecraft:emerald[minecraft:custom_data~{cs2_shop_item:1b}]
-execute if score #solo cs2_counts matches 1..2 if entity @a[team=cs2_t,scores={cs2_inmatch=1}] if entity @a[team=cs2_ct,scores={cs2_inmatch=1}] if function cs2:fairplay/check_formal run return run function cs2:practice/to_formal
