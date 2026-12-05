@@ -408,28 +408,29 @@ public final class ClientFootsteps {
         double distance = camera.isInitialized() ? camera.getPosition().distanceTo(origin) : 0;
         int range = FootstepWire.localDistance(kind);
         if (!ownStep && distance >= range) return;
+        double priority = ownStep ? 2 : finalGain * (1 - distance / range);
+        float vanillaGain = finalGain;
         if (!ownStep && camera.isInitialized()) {
-            finalGain *= occlusion(level, p, camera.getPosition(), origin);
-            finalGain *= (float) com.sandrone.cs2footsteps.audio.OcclusionModel.heightVolume(
-                    p.getY() - camera.getPosition().y);
+            vanillaGain *= occlusion(level, p, camera.getPosition(), origin);
+            vanillaGain *= (float)com.sandrone.cs2footsteps.audio.OcclusionModel.heightVolume(p.getY() - camera.getPosition().y);
         }
-        finalGain = Mth.clamp(finalGain, .06f, 1f);
-        if (camera.isInitialized() && com.sandrone.cs2footsteps.audio.Pipeline.enabled()
-                && com.sandrone.cs2footsteps.audio.Pipeline.get().available()) {
+        var original = new Voice(new FootstepSound(sound, Mth.clamp(vanillaGain, .06f, 1f), pitch,
+                p, level.getRandom().nextLong(), kind), p, priority, mc.player.tickCount);
+        var pipeline = com.sandrone.cs2footsteps.audio.Pipeline.get();
+        if (camera.isInitialized() && pipeline.available() && com.sandrone.cs2footsteps.audio.Pipeline.enabled()) {
+            var mix = com.sandrone.cs2footsteps.audio.Acoustics.mix(level, camera, origin);
             String clip = "sounds/step/" + (state.startsWith("prone_") ? "body_" + state
                     : mat.id + "_" + state) + "_" + variant + ".ogg";
-            boolean indoor = !level.canSeeSky(BlockPos.containing(origin));
-            double occl = 1.0 - Math.min(1.0, Math.max(0.0, finalGain / Math.max(0.01f, gain)));
-            boolean wall = occl > 0.05;
-            var pipeline = com.sandrone.cs2footsteps.audio.Pipeline.get();
+            double distanceRatio = Math.clamp(distance / range, 0, 1);
+            float heard = ownStep ? finalGain : (float)(finalGain * (1 - distanceRatio * distanceRatio)
+                    * com.sandrone.cs2footsteps.audio.OcclusionModel.heightVolume(p.getY() - camera.getPosition().y));
             pipeline.updateListener(camera);
-            pipeline.play("cs2footsteps", clip, origin, ownStep, distance < 2.5 ? finalGain * 1.25f : finalGain,
-                    pitch, occl, indoor, wall, indoor);
-            return;
+            if (pipeline.play(sound.getLocation(), net.minecraft.sounds.SoundSource.PLAYERS,
+                    ResourceLocation.fromNamespaceAndPath(Cs2Footsteps.MODID, clip), origin, ownStep,
+                    Mth.clamp(heard, 0, 1), pitch, mix.cutoff(), ownStep ? 1 : mix.direct(), mix.reflections(), 0,
+                    () -> { if (mc.level == level) pending.add(original); })) return;
         }
-        double priority = ownStep ? 2 : finalGain * (1 - distance / range);
-        pending.add(new Voice(new FootstepSound(sound, finalGain, pitch, p, level.getRandom().nextLong(), kind),
-                p, priority, mc.player.tickCount));
+        pending.add(original);
     }
 
     private static float movingGain(String state, double speed) {
