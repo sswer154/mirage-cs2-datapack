@@ -668,7 +668,10 @@ final class LobbyMenu {
         if (!inLobby && (phase == 9 || (phase == 8 && !mode.deathmatch()) || (phase < 8 && mode != Mode.BOMB))) {
             return LobbyMaps.reply(source, "当前对局不支持从该模式加入", 0);
         }
-        if (mode == Mode.BOMB && !inLobby && !canQueueBomb(player, side)) {
+        var counts = server.getScoreboard().getObjective("cs2_counts");
+        var solo = counts == null ? null : server.getScoreboard().getPlayerScoreInfo(ScoreHolder.forNameOnly("#solo"), counts);
+        boolean training = mode == Mode.BOMB && !inLobby && solo != null && solo.value() >= 1 && solo.value() <= 2;
+        if (mode == Mode.BOMB && !inLobby && !training && !canQueueBomb(player, side)) {
             return LobbyMaps.reply(source, "该阵营人数较多，请选择另一阵营", 0);
         }
         String team = teamName(player);
@@ -685,9 +688,10 @@ final class LobbyMenu {
         }
         if (mode == Mode.BOMB) {
             String suffix = side == 1 ? "t" : "ct";
-            String command = inLobby ? "function cs2:join/" + suffix : "function cs2:join/lobby_queue_" + suffix;
+            String command = inLobby || training ? "function cs2:join/" + suffix : "function cs2:join/lobby_queue_" + suffix;
             run(source.withPermission(2), command);
-            boolean joined = inLobby ? side(player) == side : score(player, "cs2_queued_team") == side;
+            boolean joined = inLobby || training ? side(player) == side : score(player, "cs2_queued_team") == side;
+            if (training) joined &= score(player, "cs2_inmatch") == 1;
             if (!joined) return restoreCasterOnFailedJoin(player, wasCaster);
             if (!inLobby) return page(player, "team", "");
         } else if (mode.deathmatch()) {

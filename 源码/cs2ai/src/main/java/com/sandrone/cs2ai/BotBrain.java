@@ -69,7 +69,12 @@ final class BotBrain {
     private int nextRouteStep;
     private int routeMisses;
     private int routeRetryAt;
+    private static final int GRENADE_WINDUP_TICKS = 12;
+    private record GrenadeWindup(BotGrenades.Throw grenade, BotGrenades.Aim aim, LivingEntity target,
+                                 Vec3 contact, int startTick) {}
+
     private int nextGrenadeAttempt;
+    private GrenadeWindup grenadeWindup;
     private int confirmAt;
     private int contactAt;
     private int pursuitUntil;
@@ -220,6 +225,7 @@ final class BotBrain {
     }
 
     void hit(int now, Vec3 direction) {
+        cancelGrenade(now);
         if (candidate == null) remember(direction, now);
         alertTeam(direction, now);
         recoveryEnds = now + tuning.recovery().get();
@@ -281,7 +287,9 @@ final class BotBrain {
         double power = (1 - distance / range) * Math.max(0.03, angle * angle);
         bot.addEffect(new MobEffectInstance(MobEffects.BLINDNESS,
                 Math.max(4, (int) Math.round(holdSeconds * 20 * power)), 0));
-        if (candidate != null) trace(level.getServer().getTickCount(), "lost", "flash", lastSeen);
+        int now = level.getServer().getTickCount();
+        cancelGrenade(now);
+        if (candidate != null) trace(now, "lost", "flash", lastSeen);
         candidate = null;
         awareness = 0;
         visualMemory.clear();
@@ -308,6 +316,7 @@ final class BotBrain {
 
     private void decide(int now) {
         bot.updateMagazine(now);
+        if (advanceGrenade(now)) return;
         if (bot.hasEffect(MobEffects.BLINDNESS)) visualMemory.clear();
         if (candidate == null && now >= nextSense) sense(now);
         if (candidate != null) {
@@ -605,13 +614,59 @@ final class BotBrain {
 
     private boolean tryGrenade(Vec3 contact, boolean behindCover, int now) {
         if (grenadeUsed || tuning.grenades().get() == 0 || now < nextGrenadeAttempt || now < hitPenaltyUntil) return false;
-        nextGrenadeAttempt = now + 35 + bot.getRandom().nextInt(20);
-        var kind = BotGrenades.throwAt(bot, contact, behindCover);
-        if (kind == null) return false;
-        grenadeUsed = true;
-        nextShot = now + tuning.recovery().get();
-        Cs2Ai.audit(level, bot.getId(), "grenade " + kind);
+        var grenade = BotGrenades.choose(bot, contact, behindCover);
+        var aim = grenade == null ? null : BotGrenades.aim(bot, contact, grenade, GRENADE_WINDUP_TICKS);
+        if (aim == null) {
+            nextGrenadeAttempt = now + 15;
+            return false;
+        }
+        grenadeWindup = new GrenadeWindup(grenade, aim, behindCover ? null : candidate, contact, now);
+        stop();
+        aim.apply(bot);
+        trace(now, "grenade_prepare", grenade.kind(), contact);
         return true;
+    }
+
+    private boolean advanceGrenade(int now) {
+        var windup = grenadeWindup;
+        if (windup == null) return false;
+        var target = windup.target();
+        if (target != null ? !Cs2Ai.validTarget(bot, target, level) || visiblePoint(target) == null
+                : lastSeen == null || now - contactAt > 65) {
+            cancelGrenade(now);
+            return false;
+        }
+        stop();
+        int heldTicks = now - windup.startTick();
+        if (heldTicks < GRENADE_WINDUP_TICKS) {
+            windup.aim().apply(bot);
+            return true;
+        }
+        Vec3 contact = target == null ? windup.contact() : target.position();
+        var aim = BotGrenades.aim(bot, contact, windup.grenade(), heldTicks);
+        if (aim == null) {
+            cancelGrenade(now);
+            return false;
+        }
+        aim.apply(bot);
+        if (!BotGrenades.release(bot, windup.grenade(), heldTicks)) {
+            cancelGrenade(now);
+            return false;
+        }
+        grenadeWindup = null;
+        grenadeUsed = true;
+        nextGrenadeAttempt = now + 35 + bot.getRandom().nextInt(20);
+        nextShot = now + tuning.recovery().get();
+        bot.swing(net.minecraft.world.InteractionHand.MAIN_HAND, true);
+        Cs2Ai.audit(level, bot.getId(), "grenade " + windup.grenade().kind());
+        return true;
+    }
+
+    private void cancelGrenade(int now) {
+        if (grenadeWindup == null) return;
+        trace(now, "grenade_cancel", grenadeWindup.grenade().kind(), grenadeWindup.contact());
+        grenadeWindup = null;
+        nextGrenadeAttempt = now + 15;
     }
 
     private Vec3 reposition(Vec3 enemy, double distance) {

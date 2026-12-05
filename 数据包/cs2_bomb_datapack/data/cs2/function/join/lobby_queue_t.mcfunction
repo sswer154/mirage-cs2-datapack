@@ -1,3 +1,4 @@
 execute unless score #state cs2_state matches 1..6 run return fail
+execute if score #state cs2_state matches 1..6 if score #solo cs2_counts matches 1..2 run return run function cs2:practice/join {side:1,suffix:"t",label:"T"}
 execute unless function cs2:fairplay/join_t run return fail
 return run function cs2:join/queue_request {side:1,label:"T"}

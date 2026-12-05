@@ -47,3 +47,4 @@ function cs2:shop/snapshot_carry
 
 # 单人测试局：额外发一个测试商店
 execute if score #state cs2_state matches 2 if score #solo cs2_counts matches 1..2 run function cs2:util/give_test_shop
+return 1

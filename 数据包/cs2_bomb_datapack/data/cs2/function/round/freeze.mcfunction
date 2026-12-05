@@ -19,7 +19,7 @@ execute store result bossbar cs2:round value run scoreboard players get #timer c
 bossbar set cs2:bomb visible false
 
 title @a[scores={cs2_inmatch=1}] times 10 40 10
-title @a[scores={cs2_inmatch=1,cs2_hud=1}] title [{"text":"第 ","color":"gold"},{"score":{"name":"#round","objective":"cs2_round"}},{"text":" 回合","color":"gold"}]
+execute if score #solo cs2_counts matches 0 run title @a[scores={cs2_inmatch=1,cs2_hud=1}] title [{"text":"第 ","color":"gold"},{"score":{"name":"#round","objective":"cs2_round"}},{"text":" 回合","color":"gold"}]
 title @a[scores={cs2_inmatch=1,cs2_hud=1}] subtitle {"text":"准备阶段 · 用商店钻石购买装备","color":"gray"}
 # 先核对副武器分数与背包：枪已经不在的，把分数清回 0 以便下面补发
 execute as @a[scores={cs2_inmatch=1}] run function cs2:shop/reconcile_secondary
@@ -32,7 +32,7 @@ execute as @a[team=cs2_t,scores={cs2_inmatch=1}] run function cs2:shop/ensure_de
 execute as @a[team=cs2_ct,scores={cs2_inmatch=1}] run function cs2:shop/ensure_default_ct
 execute as @a[scores={cs2_inmatch=1}] run function cs2:util/give_shop_item
 # 每小局开始显示一次本局 K/D
-execute as @a[scores={cs2_inmatch=1}] run function cs2:stats/round_start
+execute as @a[scores={cs2_inmatch=1}] run execute if score #solo cs2_counts matches 0 run function cs2:stats/round_start
 tellraw @a[scores={cs2_inmatch=1}] [{"text":"[战术菜单]","color":"aqua","clickEvent":{"action":"run_command","value":"/trigger cs2_panel set 1"},"hoverEvent":{"action":"show_text","value":{"text":"暂停 / 重开 / 结束投票"}}}]
 
 execute as @a[scores={cs2_inmatch=1}] run function cs2:util/speed

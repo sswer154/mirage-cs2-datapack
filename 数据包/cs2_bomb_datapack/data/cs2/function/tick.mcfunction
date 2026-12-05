@@ -78,4 +78,3 @@ function cs2:hud/tick
 
 # 测试商店按钮的条件检查始终通过；训练商店只会在训练局由 give_test_shop 发放
 scoreboard players set #testshop cs2_testshop 1
-execute if score #solo cs2_counts matches 1..2 if entity @a[team=cs2_t,scores={cs2_inmatch=1}] if entity @a[team=cs2_ct,scores={cs2_inmatch=1}] if function cs2:fairplay/check_formal run return run function cs2:practice/to_formal

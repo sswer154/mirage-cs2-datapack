@@ -1,5 +1,7 @@
 execute unless score #state cs2_state matches 5 run return 0
 
+execute if score #solo cs2_counts matches 1..2 run return run function cs2:round/start
+
 # 先判断是否达到目标分
 execute if score #t cs2_score_t >= #target cs2_score_t run function cs2:match/end
 execute if score #state cs2_state matches 7 run return 0
