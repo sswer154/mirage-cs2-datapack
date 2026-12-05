@@ -545,15 +545,17 @@ public final class MatchFairPlay {
         }
     }
 
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void respawn(PlayerEvent.PlayerRespawnEvent event) {
         if (event.isEndConquered() || !(event.getEntity() instanceof ServerPlayer player)) return;
         var server = player.getServer();
-        if (!active(server) || !participant(player)) return;
-        if (score(server, player, "cs2_alive") == 0
-                || score(server, player, "cs2_deaths") > score(server, player, "cs2_prev_deaths")) {
+        if (active(server) && participant(player)
+                && (score(server, player, "cs2_alive") == 0
+                    || score(server, player, "cs2_deaths") > score(server, player, "cs2_prev_deaths"))) {
             player.setGameMode(GameType.SPECTATOR);
+            return;
         }
+        ProneTaCZ.recoverUndrawnGun(player);
     }
 
     @SubscribeEvent
