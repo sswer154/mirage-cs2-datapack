@@ -102,6 +102,16 @@ final class LobbyMapEditor {
                             "mapedit teleport " + view.argument() + " " + index + " " + fingerprint));
                     entries.add(LobbyMenu.icon(27, Items.ENDER_PEARL, "新增点位",
                             "page edit_add " + view.argument(), "保存当前位置与朝向"));
+                    String pointArg = view.argument() + " " + index + " " + fingerprint;
+                    entries.add(LobbyMenu.icon(20, Items.SLIME_BALL, "球形范围", "mapedit shape " + pointArg + " sphere"));
+                    entries.add(LobbyMenu.icon(21, Items.BRICKS, "长方体范围", "mapedit shape " + pointArg + " box"));
+                    entries.add(LobbyMenu.icon(22, Items.HONEYCOMB, "圆柱范围", "mapedit shape " + pointArg + " cylinder"));
+                    entries.add(LobbyMenu.icon(23, Items.SPYGLASS, "现场预览", "mapedit preview " + pointArg));
+                    entries.add(LobbyMenu.icon(24, Items.WRITABLE_BOOK, "精确尺寸", "", "/cs2pointrange " + view.key + " " + (index + 1)
+                            + " <sphere|box|cylinder> <X> <Y> <Z>", "X/Y/Z 为半径、半高或半边长",
+                            "坐标和朝向：move <X> <Y> <Z> <yaw> <pitch>"));
+                    entries.add(LobbyMenu.icon(25, Items.BLAZE_ROD, "领取描边工具", "mapedit polygon " + pointArg,
+                            "沿地面依次选择顶点，蹲下右键闭合"));
                     if (LobbyMaps.canDelete(player)) {
                         entries.add(LobbyMenu.icon(33, Items.BARRIER, "删除点位",
                                 "mapedit delete " + view.argument() + " " + index + " " + fingerprint));
@@ -142,7 +152,8 @@ final class LobbyMapEditor {
         return LobbyMenu.icon(slot, Items.COMPASS, (index + 1) + " · " + roleName(point.role()), action,
                 "维度 · " + point.dimension(),
                 String.format(Locale.ROOT, "坐标 · %.2f  %.2f  %.2f", point.x(), point.y(), point.z()),
-                String.format(Locale.ROOT, "朝向 · %.1f / %.1f", point.yaw(), point.pitch()));
+                String.format(Locale.ROOT, "朝向 · %.1f / %.1f", point.yaw(), point.pitch()),
+                MapPointRanges.describe(point));
     }
 
     private static void backToPoints(List<ShopDefinition.ShopEntry> entries, View view) {
@@ -223,6 +234,19 @@ final class LobbyMapEditor {
                     return changed == 0 ? 0 : LobbyMenu.show(player, "edit_maps", Integer.toString(view.mapsPage));
                 }
                 changed = LobbyMaps.removePoint(player, view.key, pending.index, pending.map.points().get(pending.index));
+            }
+            case "shape", "preview", "polygon" -> {
+                if (parts.length != (action.equals("shape") ? 4 : 3)) return 0;
+                int index = number(parts[1], -1);
+                var point = findPoint(map, index, integer(parts[2]));
+                if (point == null) return LobbyMaps.reply(player.createCommandSourceStack(), "点位已变更，请返回列表刷新", 0);
+                if (action.equals("polygon")) return MapPolygonTool.give(player, view.key, index, point);
+                if (action.equals("preview")) {
+                    player.closeContainer();
+                    return MapPointRanges.preview(player, point);
+                }
+                if (!java.util.Set.of("sphere", "box", "cylinder").contains(parts[3])) return 0;
+                changed = MapPointRanges.set(player, view.key, index, point, new LobbyMaps.PointRange(parts[3], 7, 7, 7));
             }
             case "replace" -> {
                 if (parts.length != 3) return 0;

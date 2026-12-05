@@ -476,7 +476,8 @@ final class HistoryPage {
     }
 
     private static ShopDefinition.ShopEntry selector(int slot, String id, String label, boolean selected, ItemStack icon, int page) {
-        var display = selected ? new ItemStack(Items.LIME_STAINED_GLASS_PANE) : icon;
+        var display = icon.copy();
+        if (selected) display.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
         display.set(DataComponents.CUSTOM_NAME, Component.literal(label + (selected ? "（当前）" : ""))
                 .withStyle(selected ? ChatFormatting.GREEN : ChatFormatting.WHITE));
         return new ShopDefinition.ShopEntry(slot, display, List.of("cs2history mode " + id + " " + page), List.of(), 0, "");

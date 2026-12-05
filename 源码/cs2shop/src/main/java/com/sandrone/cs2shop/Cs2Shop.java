@@ -42,6 +42,9 @@ public class Cs2Shop {
     public Cs2Shop(IEventBus modBus, ModContainer container) {
         container.registerConfig(ModConfig.Type.COMMON, SPEC);
         NeoForge.EVENT_BUS.addListener(this::onReload);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.OnDatapackSyncEvent event) -> {
+            if (event.getPlayer() == null) LobbyMaps.invalidate(event.getPlayerList().getServer());
+        });
         NeoForge.EVENT_BUS.addListener(this::onCommands);
         NeoForge.EVENT_BUS.addListener(LobbyMenu::commands);
         NeoForge.EVENT_BUS.addListener(LobbyMaps::commands);
@@ -60,6 +63,8 @@ public class Cs2Shop {
         });
         NeoForge.EVENT_BUS.addListener(MatchHistory::register);
         NeoForge.EVENT_BUS.addListener(this::onRightClick);
+        NeoForge.EVENT_BUS.addListener(MapPolygonTool::click);
+        NeoForge.EVENT_BUS.addListener(MapPolygonTool::air);
         NeoForge.EVENT_BUS.addListener(this::onLobbyBlockClick);
         NeoForge.EVENT_BUS.addListener(this::onContainerClose);
         NeoForge.EVENT_BUS.addListener(MatchLoot::onToss);
@@ -89,6 +94,7 @@ public class Cs2Shop {
     }
 
     private void onCommands(RegisterCommandsEvent event) {
+        MapPointRanges.register(event);
         ShopCommand.register(event.getDispatcher(), event.getBuildContext());
     }
 
