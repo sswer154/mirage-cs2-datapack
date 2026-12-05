@@ -9,6 +9,8 @@ execute unless score @s cs2_alive matches 1 run return 0
 execute unless items entity @s weapon.mainhand minecraft:nautilus_shell[minecraft:custom_data~{cs2_bomb:1b}] run return 0
 execute unless score @s cs2_carrier matches 1 run return 0
 
+execute if score #shape_site cs2_site matches 1 run return run function cs2:bomb/plant_a
+execute if score #shape_site cs2_site matches 2 run return run function cs2:bomb/plant_b
 execute at @s if entity @e[type=marker,tag=cs2_site_a,distance=..7] run return run function cs2:bomb/plant_a
 execute at @s if entity @e[type=marker,tag=cs2_site_b,distance=..7] run return run function cs2:bomb/plant_b
 function cs2:bomb/return

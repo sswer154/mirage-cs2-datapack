@@ -43,7 +43,56 @@ public final class LobbyMaps {
 
     private LobbyMaps() {}
 
-    public record Point(String role, String dimension, double x, double y, double z, float yaw, float pitch) {
+    public record Vertex(double x, double z) {}
+
+    public record PointRange(String shape, double x, double y, double z, double offsetY, List<Vertex> vertices) {
+        public PointRange(String shape, double x, double y, double z) {
+            this(shape, x, y, z, 0, List.of());
+        }
+        public PointRange {
+            vertices = vertices == null ? List.of() : List.copyOf(vertices);
+            if (!java.util.Set.of("sphere", "box", "cylinder", "polygon").contains(shape)
+                    || !validExtent(x) || !validExtent(y) || !validExtent(z)
+                    || shape.equals("sphere") && (x != y || x != z)
+                    || shape.equals("cylinder") && x != z
+                    || !Double.isFinite(offsetY) || Math.abs(offsetY) > 64
+                    || shape.equals("polygon") && !MapPolygonTool.valid(vertices)
+                    || !shape.equals("polygon") && (!vertices.isEmpty() || offsetY != 0)) throw new IllegalArgumentException("无效点位范围");
+        }
+
+        private static boolean validExtent(double extent) {
+            return Double.isFinite(extent) && extent >= 0.25 && extent <= 64;
+        }
+
+        CompoundTag tag() {
+            var tag = new CompoundTag();
+            tag.putString("shape", shape);
+            tag.putDouble("x", x);
+            tag.putDouble("y", y);
+            tag.putDouble("z", z);
+            if (!vertices.isEmpty()) {
+                tag.putDouble("offset_y", offsetY);
+                var list = new ListTag();
+                for (var vertex : vertices) {
+                    var row = new CompoundTag();
+                    row.putDouble("x", vertex.x());
+                    row.putDouble("z", vertex.z());
+                    list.add(row);
+                }
+                tag.put("vertices", list);
+            }
+            return tag;
+        }
+    }
+
+    public record Point(String role, String dimension, double x, double y, double z, float yaw, float pitch, PointRange range) {
+        public Point(String role, String dimension, double x, double y, double z, float yaw, float pitch) {
+            this(role, dimension, x, y, z, yaw, pitch, null);
+        }
+
+        Point withRange(PointRange range) {
+            return new Point(role, dimension, x, y, z, yaw, pitch, range);
+        }
         static Point of(String role, net.minecraft.world.entity.Entity entity) {
             return new Point(role, entity.level().dimension().location().toString(),
                     entity.getX(), entity.getY(), entity.getZ(), entity.getYRot(), entity.getXRot());
@@ -63,6 +112,7 @@ public final class LobbyMaps {
             tag.putDouble("z", z);
             tag.putFloat("yaw", yaw);
             tag.putFloat("pitch", pitch);
+            if (range != null) tag.put("range", range.tag());
             return tag;
         }
     }
@@ -99,14 +149,41 @@ public final class LobbyMaps {
         });
     }
 
-    private static Map<String, MapEntry> read(MinecraftServer server) throws IOException {
-        if (!Files.exists(path(server))) return Map.of();
-        try (var reader = Files.newBufferedReader(path(server))) {
-            Map<String, MapEntry> loaded = JSON.fromJson(reader, new TypeToken<LinkedHashMap<String, MapEntry>>() {}.getType());
-            if (loaded == null) throw new IllegalArgumentException("maps.json needs a JSON object");
-            loaded.forEach(LobbyMaps::validate);
-            return Map.copyOf(loaded);
+    private static LinkedHashMap<String, MapEntry> packaged(MinecraftServer server) {
+        var maps = new LinkedHashMap<String, MapEntry>();
+        for (var resource : server.getResourceManager().listResources("cs2_maps",
+                id -> id.getNamespace().equals("cs2") && id.getPath().matches("cs2_maps/[a-z0-9_-]{1,32}\\.json")).entrySet()) {
+            String key = resource.getKey().getPath().substring("cs2_maps/".length()).replaceFirst("\\.json$", "");
+            try (var reader = resource.getValue().openAsReader()) {
+                var map = JSON.fromJson(reader, MapEntry.class);
+                validate(key, map);
+                maps.put(key, map);
+            } catch (IOException | RuntimeException error) {
+                Cs2Shop.LOGGER.warn("Skipping invalid packaged CS2 map {}", key, error);
+            }
         }
+        return maps;
+    }
+
+    private static Map<String, MapEntry> read(MinecraftServer server) throws IOException {
+        var maps = packaged(server);
+        if (Files.exists(path(server))) {
+            try (var reader = Files.newBufferedReader(path(server))) {
+                Map<String, MapEntry> local = JSON.fromJson(reader, new TypeToken<LinkedHashMap<String, MapEntry>>() {}.getType());
+                if (local == null) throw new IllegalArgumentException("maps.json needs a JSON object");
+                local.forEach(LobbyMaps::validate);
+                maps.putAll(local);
+            }
+        }
+        return Map.copyOf(maps);
+    }
+
+    static void invalidate(MinecraftServer server) {
+        CACHE.remove(server);
+    }
+
+    static String mapJson(MapEntry map) {
+        return JSON.toJson(map);
     }
 
     private static void validate(String key, MapEntry map) {
@@ -140,7 +217,9 @@ public final class LobbyMaps {
         Files.createDirectories(target.getParent());
         Path temp = Files.createTempFile(target.getParent(), "maps-", ".tmp");
         try {
-            Files.writeString(temp, JSON.toJson(maps));
+            var local = new LinkedHashMap<>(maps);
+            packaged(server).forEach((key, original) -> local.remove(key, original));
+            Files.writeString(temp, JSON.toJson(local));
             try {
                 Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } catch (java.nio.file.AtomicMoveNotSupportedException ignored) {
@@ -207,6 +286,7 @@ public final class LobbyMaps {
             if (!runtimePoints.contains(point.role)) runtimePoints.put(point.role, point.tag());
         }
         map.put("lobby_points", runtimePoints);
+        map.putString("lobby_points_map", key);
         storage.set(MAP, map);
 
         switch (LobbyMenu.Mode.byId(entry.mode)) {
@@ -442,7 +522,7 @@ public final class LobbyMaps {
                 throw new IllegalArgumentException("点位已变更，请刷新列表");
             }
             var points = new ArrayList<>(old.points);
-            points.set(index, Point.of(expected.role, player));
+            points.set(index, Point.of(expected.role, player).withRange(expected.range));
             return new MapEntry(old.name, old.mode, old.submode, points, old.regions);
         }) ? reply(source, "地图点位已更新", 1) : reply(source, "找不到地图", 0));
     }
@@ -468,6 +548,9 @@ public final class LobbyMaps {
     }
 
     static int removeMap(ServerPlayer player, String key, MapEntry expected) {
+        if (packaged(player.server).containsKey(key)) {
+            return reply(player.createCommandSourceStack(), "该地图来自地图包，请停用对应数据包后再删除。", 0);
+        }
         var source = player.createCommandSourceStack();
         if (!canDelete(player)) return reply(source, "仅限白名单管理员在大厅删除地图", 0);
         var server = player.server;

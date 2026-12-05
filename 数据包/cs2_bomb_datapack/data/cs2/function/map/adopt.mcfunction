@@ -41,4 +41,5 @@ $function cs2:map/adopt_point {map:"$(map)",point:"lobby_ct",tag:"lobby_ct"}
 function cs2:map/forceload_all
 $function cs2:map/forceload_target {map:"$(map)"}
 $data modify storage cs2:map active set value "$(map)"
+data remove storage cs2:map lobby_points_map
 $tellraw @s {"text":"已把当前配置收编为地图 $(map)。","color":"green"}

@@ -43,6 +43,7 @@ abstract class KeyMappingMixin {
     private boolean cs2fairplay$shouldBlock() {
         if (!FairPlayClient.locksMatchInput()) return false;
         var binding = (KeyMapping) (Object) this;
+        if (TaCZKeyBindings.hasInteractPriority(binding)) return true;
         var options = Minecraft.getInstance().options;
         if (options != null && binding == options.keySwapOffhand) {
             var player = Minecraft.getInstance().player;
@@ -65,6 +66,19 @@ abstract class KeyMappingMixin {
     private void cs2fairplay$discardClick(CallbackInfoReturnable<Boolean> callback) {
         if (cs2fairplay$shouldBlock()) {
             clickCount = 0;
+            callback.setReturnValue(false);
+        }
+    }
+    @Inject(method = "matches", at = @At("RETURN"), cancellable = true)
+    private void cs2fairplay$reserveGunInteraction(int key, int scan, CallbackInfoReturnable<Boolean> callback) {
+        if (callback.getReturnValueZ() && TaCZKeyBindings.hasInteractPriority((KeyMapping) (Object) this)) {
+            callback.setReturnValue(false);
+        }
+    }
+
+    @Inject(method = "matchesMouse", at = @At("RETURN"), cancellable = true)
+    private void cs2fairplay$reserveGunInteractionMouse(int button, CallbackInfoReturnable<Boolean> callback) {
+        if (callback.getReturnValueZ() && TaCZKeyBindings.hasInteractPriority((KeyMapping) (Object) this)) {
             callback.setReturnValue(false);
         }
     }

@@ -201,7 +201,7 @@ final class LobbyMenu {
                 entries.add(icon(4, mode.icon, "当前模式 · " + mode.name, "page submodes", "子模式 · " + submodeName(submode(server))));
                 int slot = 19;
                 for (Mode choice : Mode.values()) {
-                    entries.add(icon(slot, mode == choice ? Items.LIME_STAINED_GLASS_PANE : choice.icon, choice.name,
+                    entries.add(modeIcon(slot, choice.icon, mode == choice, choice.name,
                             "mode " + choice.id, choice.description, "子模式 · " + choice.submodes.stream()
                                     .map(LobbyMenu::submodeName).reduce((a, b) -> a + " / " + b).orElse("标准")));
                     slot += 2;
@@ -213,7 +213,7 @@ final class LobbyMenu {
                 int slot = 20;
                 for (String choice : mode.submodes) {
                     Item choiceIcon = TRAINING.equals(choice) ? Items.TARGET : mode.icon;
-                    entries.add(icon(slot, submode(server).equals(choice) ? Items.LIME_STAINED_GLASS_PANE : choiceIcon,
+                    entries.add(modeIcon(slot, choiceIcon, submode(server).equals(choice),
                             submodeName(choice), "submode " + choice,
                             TRAINING.equals(choice) ? "可单边开局，提供训练商店和训练工具" : ""));
                     slot += 4;
@@ -424,6 +424,16 @@ final class LobbyMenu {
 
     static ShopDefinition.ShopEntry icon(int slot, Item item, String name, String action, String... lore) {
         return entry(slot, new ItemStack(item), name, action, lore);
+    }
+
+    private static ShopDefinition.ShopEntry modeIcon(int slot, Item item, boolean selected, String name, String action, String... lore) {
+        var stack = new ItemStack(item);
+        var result = entry(slot, stack, name, action, lore);
+        if (selected) {
+            stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+            stack.set(DataComponents.CUSTOM_NAME, Component.literal(name).withStyle(ChatFormatting.GREEN));
+        }
+        return result;
     }
 
     private static ShopDefinition.ShopEntry head(int slot, ServerPlayer player, String name, String action, String... lore) {

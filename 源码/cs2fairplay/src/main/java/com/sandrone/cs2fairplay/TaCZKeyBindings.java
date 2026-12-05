@@ -8,7 +8,20 @@ public final class TaCZKeyBindings {
     static final KeyMapping FIRE = find("ShootKey", "SHOOT_KEY");
     private static final KeyMapping AIM = find("AimKey", "AIM_KEY");
 
+    private static final KeyMapping INTERACT = find("InteractKey", "INTERACT_KEY");
+    private static final net.minecraft.resources.ResourceLocation GUN =
+            net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("tacz", "modern_kinetic_gun");
+
     private TaCZKeyBindings() {}
+
+    public static boolean hasInteractPriority(KeyMapping other) {
+        var client = net.minecraft.client.Minecraft.getInstance();
+        return INTERACT != null && other != INTERACT && !INTERACT.isUnbound()
+                && FairPlayClient.locksMatchInput() && client.player != null && !client.player.isSpectator()
+                && client.screen == null && client.getOverlay() == null
+                && GUN.equals(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(client.player.getMainHandItem().getItem()))
+                && INTERACT.getKey().equals(other.getKey()) && INTERACT.isConflictContextAndModifierActive();
+    }
 
     public static boolean isAimOrFire(KeyMapping binding) {
         return binding != null && (binding == AIM || binding == FIRE);

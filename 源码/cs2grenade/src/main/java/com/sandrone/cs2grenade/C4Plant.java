@@ -108,9 +108,20 @@ public final class C4Plant {
             }
             CHANNELS.remove(player.getUUID());
             ((net.minecraft.server.level.ServerBossEvent) ch.bar).removePlayer(player);
-            player.getServer().getCommands().performPrefixedCommand(
-                    player.getServer().createCommandSourceStack().withSuppressedOutput(),
-                    "execute as " + player.getScoreboardName() + " run function cs2:bomb/plant_check");
+            var server = player.getServer();
+            var scoreboard = server.getScoreboard();
+            var objective = scoreboard.getObjective("cs2_site");
+            var holder = net.minecraft.world.scores.ScoreHolder.forNameOnly("#shape_site");
+            int site = configuredSite(player);
+            if (site != 0 && objective == null) return;
+            if (objective != null) scoreboard.getOrCreatePlayerScore(holder, objective).set(site);
+            try {
+                if (site >= 0) server.getCommands().performPrefixedCommand(
+                        server.createCommandSourceStack().withSuppressedOutput().withEntity(player),
+                        "function cs2:bomb/plant_check");
+            } finally {
+                if (objective != null) scoreboard.resetSinglePlayerScore(holder, objective);
+            }
             Cs2Grenade.debug("安放读条完成");
         }
     }
@@ -138,7 +149,29 @@ public final class C4Plant {
                 && score(player, "cs2_alive") == 1 && nearBombSite(player, BOMB_SITE_RADIUS);
     }
 
+    private static final class ShopRanges {
+        static final java.lang.reflect.Method LOOKUP = lookup();
+
+        private static java.lang.reflect.Method lookup() {
+            try {
+                return Class.forName("com.sandrone.cs2shop.MapPointRanges").getMethod("bombSite", ServerPlayer.class);
+            } catch (ClassNotFoundException | NoSuchMethodException | LinkageError missing) {
+                return null;
+            }
+        }
+    }
+
+    private static int configuredSite(ServerPlayer player) {
+        if (ShopRanges.LOOKUP == null) return 0;
+        try {
+            return (int) ShopRanges.LOOKUP.invoke(null, player);
+        } catch (ReflectiveOperationException | LinkageError error) {
+            return -1;
+        }
+    }
     private static boolean nearBombSite(ServerPlayer player, double range) {
+        int site = configuredSite(player);
+        if (site != 0) return site > 0;
         ServerLevel level = (ServerLevel) player.level();
         AABB box = player.getBoundingBox().inflate(range);
         return !level.getEntitiesOfClass(Marker.class, box, marker ->
