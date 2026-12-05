@@ -1,47 +1,132 @@
 package com.sandrone.cs2footsteps.mixin;
 
+import com.sandrone.cs2footsteps.audio.Acoustics;
+import com.sandrone.cs2footsteps.audio.ExplosionLayers;
 import com.sandrone.cs2footsteps.audio.Pipeline;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.SoundInstance;
-import net.minecraft.world.level.ClipContext;
-import net.minecraft.world.phys.HitResult;
+import net.minecraft.client.sounds.SoundManager;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** 把 CS2 投掷物与闪光的原版播放重定向到自建管线，失败时走原版。 */
 @Mixin(net.minecraft.client.sounds.SoundEngine.class)
 abstract class SoundEngineMixin {
+    @Unique private boolean cs2footsteps$fallback;
+    @Unique private int cs2footsteps$generation;
+    @Unique private final java.util.Map<ResourceLocation, Integer> cs2footsteps$stopped = new java.util.HashMap<>();
+
     @Inject(method = "play", at = @At("HEAD"), cancellable = true)
     private void cs2footsteps$pipeline(SoundInstance sound, CallbackInfo ci) {
-        if (!Pipeline.enabled() || !Pipeline.get().available()) return;
+        var pipeline = Pipeline.get();
+        if (cs2footsteps$fallback || !Pipeline.enabled() || !pipeline.available()) return;
         var id = sound.getLocation();
         if (!id.getNamespace().equals("cs2")) return;
-        String path = id.getPath();
-        String clip;
-        if (path.startsWith("grenade.")) clip = "sounds/grenade/" + path.substring(8).replace('.', '_') + ".ogg";
-        else if (path.startsWith("c4.")) clip = "sounds/c4/" + path.substring(3).replace('.', '_') + ".ogg";
-        else if (path.startsWith("flash.")) clip = "sounds/flash/" + path.substring(6).replace('.', '_') + ".ogg";
-        else if (path.startsWith("smoke.")) clip = "sounds/smoke/" + path.substring(6).replace('.', '_') + ".ogg";
-        else return;
+        String name = id.getPath();
+        if (!name.startsWith("grenade.") && !name.startsWith("flash.") && !name.startsWith("smoke.")
+                && !name.startsWith("c4.")) return;
         var client = Minecraft.getInstance();
         var camera = client.gameRenderer.getMainCamera();
-        var player = client.player;
-        if (player == null || !camera.isInitialized()) return;
-        Vec3 pos = new Vec3(sound.getX(), sound.getY(), sound.getZ());
-        Vec3 ear = player.getEyePosition();
-        var level = player.level();
-        boolean wall = level.clip(new ClipContext(ear, pos, ClipContext.Block.COLLIDER,
-                ClipContext.Fluid.NONE, player)).getType() != HitResult.Type.MISS;
-        boolean indoor = !level.canSeeSky(net.minecraft.core.BlockPos.containing(pos));
-        double distance = ear.distanceTo(pos);
-        float attenuation = (float) Math.clamp(1.0 - distance / 80.0, 0.05, 1.0);
-        float gain = (float) Math.min(1.0, sound.getVolume()) * attenuation;
-        Pipeline.get().updateListener(camera);
-        Pipeline.get().play("cs2", clip, pos, sound.isRelative(), gain, sound.getPitch(),
-                wall ? 0.65 : 0.05, indoor, wall, indoor);
-        ci.cancel();
+        if (client.level == null || !camera.isInitialized() || !sound.canPlaySound() || sound.isLooping()) return;
+        var manager = client.getSoundManager();
+        if (sound.resolve(manager) == null || sound.getSound() == SoundManager.EMPTY_SOUND
+                || sound.getSound() == SoundManager.INTENTIONALLY_EMPTY_SOUND) return;
+        var pos = new Vec3(sound.getX(), sound.getY(), sound.getZ());
+        double distance = sound.isRelative() ? 0 : camera.getPosition().distanceTo(pos);
+        var mix = sound.isRelative() ? new Acoustics.Mix(1, 20000, 0) : Acoustics.mix(client.level, camera, pos);
+        ResourceLocation fallbackClip = sound.getSound().getPath();
+        String profile = ExplosionLayers.profile(name, false);
+        if (profile != null && profile.startsWith("grenade.dry_he") && !ExplosionLayers.controls(name)
+                && Acoustics.nearHardSurface(client.level, pos)) profile = ExplosionLayers.profile(name, true);
+        var plan = profile == null ? null : ExplosionLayers.choose(profile, distance, ExplosionLayers.seed(fallbackClip, pos),
+                path -> client.getResourceManager().getResource(path).isPresent());
+        if (profile != null && plan == null || ExplosionLayers.controls(name) && profile == null) return;
+        var clip = plan == null ? fallbackClip : plan.base();
+        double attenuation = 1;
+        double filter = 20000;
+        boolean dryExplosion = plan != null && profile.startsWith("grenade.dry_");
+        if (dryExplosion) {
+            double range = ExplosionLayers.usesLegacyGain(name) ? 80 : sound.getSound().getAttenuationDistance();
+            double ratio = Math.clamp(distance / range, 0, 1);
+            if (!ExplosionLayers.usesLegacyGain(name)) attenuation = 1 - ratio * ratio;
+            // Shift the spectrum continuously across near, middle and far; use the same transient.
+            double middle = smooth(distance / (range * .5));
+            double far = smooth((distance - range * .33) / (range * .67));
+            filter = 20000 - 11500 * middle - 5000 * far;
+        }
+        if (name.startsWith("smoke.hiss_slot_")) {
+            double t = Math.clamp(distance / 12.8, 0, 1);
+            attenuation = 1 - t * t;
+        }
+        pipeline.updateListener(camera);
+        float gain = (float)(sound.getVolume() * attenuation);
+        var scope = client.level;
+        int generation = cs2footsteps$generation;
+        int stopCount = cs2footsteps$stopped.getOrDefault(id, 0);
+        Runnable fallback = () -> {
+            if (client.level != scope || generation != cs2footsteps$generation
+                    || stopCount != cs2footsteps$stopped.getOrDefault(id, 0)) return;
+            cs2footsteps$fallback = true;
+            try {
+                manager.play(sound);
+            } finally {
+                cs2footsteps$fallback = false;
+            }
+        };
+        if (pipeline.playLayers(id, sound.getSource(), clip, plan == null ? java.util.List.of() : plan.additions(),
+                pos, sound.isRelative(), gain, sound.getPitch(),
+                Math.min(filter, mix.cutoff()), plan != null && ExplosionLayers.usesLegacyGain(name) ? 1 : mix.direct(),
+                mix.reflections(), 2, fallback)) ci.cancel();
+    }
+
+    @Unique
+    private static double smooth(double value) {
+        double t = Math.clamp(value, 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+
+    @Inject(method = "stop(Lnet/minecraft/resources/ResourceLocation;Lnet/minecraft/sounds/SoundSource;)V", at = @At("HEAD"))
+    private void cs2footsteps$stop(ResourceLocation id, SoundSource category, CallbackInfo ci) {
+        if (id == null) cs2footsteps$generation++;
+        else if (id.getNamespace().equals("cs2")) {
+            if (cs2footsteps$stopped.size() >= 128) {
+                cs2footsteps$generation++;
+                cs2footsteps$stopped.clear();
+            }
+            cs2footsteps$stopped.merge(id, 1, Integer::sum);
+        }
+        Pipeline.get().stop(id, category);
+    }
+
+    @Inject(method = "stopAll", at = @At("HEAD"))
+    private void cs2footsteps$stopAll(CallbackInfo ci) {
+        cs2footsteps$generation++;
+        cs2footsteps$stopped.clear();
+        Pipeline.get().stop(null, null);
+    }
+
+    @Inject(method = "reload", at = @At("HEAD"))
+    private void cs2footsteps$reload(CallbackInfo ci) {
+        Pipeline.get().reload();
+    }
+
+    @Inject(method = "updateCategoryVolume", at = @At("RETURN"))
+    private void cs2footsteps$volume(SoundSource category, float volume, CallbackInfo ci) {
+        Pipeline.get().updateVolumes();
+    }
+
+    @Inject(method = "pause", at = @At("HEAD"))
+    private void cs2footsteps$pause(CallbackInfo ci) {
+        Pipeline.get().pause(true);
+    }
+
+    @Inject(method = "resume", at = @At("HEAD"))
+    private void cs2footsteps$resume(CallbackInfo ci) {
+        Pipeline.get().pause(false);
     }
 }

@@ -138,12 +138,13 @@ public final class GrenadeManager {
     private static final Map<UUID, String> LAST_HELD;
     private static final Set<UUID> PERSIST_DISPLAYS;
     private static final List<SmokeZone> SMOKE_ZONES;
-    private static final String SMOKE_HISS_SOUND = "smoke.hiss";
+    private static final int SMOKE_HISS_SLOTS = 32;
     private static final float SMOKE_HISS_VOLUME = 0.8f;
     private static final double SMOKE_HISS_RANGE = 16.0 * SMOKE_HISS_VOLUME;
     // hiss.ogg 长 8 秒，按实际时间续播，避免同一颗烟的两段音效重叠。
     private static final long SMOKE_HISS_DURATION_MS = 8_000;
-    private static final Map<UUID, Map<SmokeZone, Long>> SMOKE_HISS_LISTENERS = new HashMap<>();
+    private record SmokeVoice(int slot, long nextPlay) {}
+    private static final Map<UUID, Map<SmokeZone, SmokeVoice>> SMOKE_HISS_LISTENERS = new HashMap<>();
     private static int smokeVolumeId;
     private static final List<FireZone> FIRE_ZONES;
     private static final Map<UUID, Integer> BURN_STEPS;
@@ -751,9 +752,12 @@ public final class GrenadeManager {
 
     /** 只给单个玩家播自定义音效。 */
     static void playCs2For(ServerPlayer p, ServerLevel level, Vec3 pos, String id, float volume, float pitch) {
-        ResourceLocation loc = ResourceLocation.fromNamespaceAndPath("cs2", id);
-        SoundEvent sound = SoundEvent.createVariableRangeEvent(loc);
-        GrenadeManager.sendSoundPacket(p, sound, pos, volume, pitch, level.getRandom().nextLong());
+        playCs2For(p, pos, id, volume, pitch, level.getRandom().nextLong());
+    }
+
+    static void playCs2For(ServerPlayer p, Vec3 pos, String id, float volume, float pitch, long seed) {
+        var loc = ResourceLocation.fromNamespaceAndPath("cs2", id);
+        sendSoundPacket(p, SoundEvent.createVariableRangeEvent(loc), pos, volume, pitch, seed);
     }
 
     private static void stopSound(ServerLevel level, Vec3 pos, String id) {
@@ -1646,52 +1650,62 @@ public final class GrenadeManager {
 
     private static boolean canHearSmoke(ServerPlayer player, SmokeZone zone) {
         return !zone.fadedOut && player.level() == zone.level
-                && player.distanceToSqr(zone.pos) <= SMOKE_HISS_RANGE * SMOKE_HISS_RANGE;
+                && GrenadeAudio.listener(player).getEyePosition().distanceToSqr(zone.pos) <= SMOKE_HISS_RANGE * SMOKE_HISS_RANGE;
+    }
+
+    private static String hiss(int slot) {
+        return "smoke.hiss_slot_" + slot;
     }
 
     private static void tickSmokeHiss(boolean paused, long now) {
-        if (serverRef == null || (SMOKE_ZONES.isEmpty() && SMOKE_HISS_LISTENERS.isEmpty())) {
-            return;
-        }
+        if (serverRef == null || SMOKE_ZONES.isEmpty() && SMOKE_HISS_LISTENERS.isEmpty()) return;
         if (paused) {
             stopAllSmokeHiss(serverRef);
             return;
         }
         for (ServerPlayer player : serverRef.getPlayerList().getPlayers()) {
             UUID id = player.getUUID();
-            Map<SmokeZone, Long> sounds = SMOKE_HISS_LISTENERS.get(id);
-            if (sounds != null) {
-                sounds.values().removeIf(end -> now >= end);
+            Map<SmokeZone, SmokeVoice> sounds = SMOKE_HISS_LISTENERS.computeIfAbsent(id, key -> new HashMap<>());
+            var voices = sounds.entrySet().iterator();
+            while (voices.hasNext()) {
+                var voice = voices.next();
+                if (!SMOKE_ZONES.contains(voice.getKey()) || !canHearSmoke(player, voice.getKey())) {
+                    stopSoundFor(player, hiss(voice.getValue().slot()));
+                    voices.remove();
+                }
             }
             for (SmokeZone zone : SMOKE_ZONES) {
-                if (!canHearSmoke(player, zone)) {
-                    continue;
-                }
-                if (sounds == null) {
-                    sounds = new HashMap<>();
-                    SMOKE_HISS_LISTENERS.put(id, sounds);
-                }
-                if (sounds.putIfAbsent(zone, now + SMOKE_HISS_DURATION_MS) == null) {
-                    playCs2For(player, zone.level, zone.pos, SMOKE_HISS_SOUND, SMOKE_HISS_VOLUME, 1.0f);
-                }
+                if (!canHearSmoke(player, zone)) continue;
+                var voice = sounds.get(zone);
+                if (voice != null && now < voice.nextPlay()) continue;
+                int slot = voice == null ? freeSmokeSlot(sounds.values()) : voice.slot();
+                if (slot < 0) continue;
+                if (voice != null) stopSoundFor(player, hiss(slot));
+                sounds.put(zone, new SmokeVoice(slot, now + SMOKE_HISS_DURATION_MS));
+                playCs2For(player, zone.level, zone.pos, hiss(slot), SMOKE_HISS_VOLUME, 1f);
             }
-            // 淡出的烟不再续播，让这一段自然播完，避免停掉其他烟的同名音效。
-            if (sounds != null && sounds.isEmpty()) {
-                SMOKE_HISS_LISTENERS.remove(id);
-            }
+            if (sounds.isEmpty()) SMOKE_HISS_LISTENERS.remove(id);
         }
     }
 
+    private static int freeSmokeSlot(java.util.Collection<SmokeVoice> sounds) {
+        int used = 0;
+        for (var sound : sounds) used |= 1 << sound.slot();
+        int slot = Integer.numberOfTrailingZeros(~used);
+        return slot < SMOKE_HISS_SLOTS ? slot : -1;
+    }
+
     static void clearSmokeListener(ServerPlayer player) {
-        SMOKE_HISS_LISTENERS.remove(player.getUUID());
+        var sounds = SMOKE_HISS_LISTENERS.remove(player.getUUID());
+        if (sounds != null && player.connection != null) {
+            for (var voice : sounds.values()) stopSoundFor(player, hiss(voice.slot()));
+        }
     }
 
     private static void stopAllSmokeHiss(MinecraftServer server) {
-        for (UUID id : SMOKE_HISS_LISTENERS.keySet()) {
-            ServerPlayer player = server.getPlayerList().getPlayer(id);
-            if (player != null) {
-                stopSoundFor(player, SMOKE_HISS_SOUND);
-            }
+        for (UUID id : List.copyOf(SMOKE_HISS_LISTENERS.keySet())) {
+            var player = server.getPlayerList().getPlayer(id);
+            if (player != null) clearSmokeListener(player);
         }
         SMOKE_HISS_LISTENERS.clear();
     }

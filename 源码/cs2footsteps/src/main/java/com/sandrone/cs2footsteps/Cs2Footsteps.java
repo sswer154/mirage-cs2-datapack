@@ -18,6 +18,11 @@ public final class Cs2Footsteps {
     public Cs2Footsteps() {
         if (FMLEnvironment.dist.isClient()) {
             NeoForge.EVENT_BUS.addListener(Cs2Footsteps::tick);
+            NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) -> {
+                Pipeline.get().stop(null, null);
+                com.sandrone.cs2footsteps.audio.Acoustics.clear();
+            });
+            NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.GameShuttingDownEvent event) -> Pipeline.get().shutdown());
             NeoForge.EVENT_BUS.addListener(BotFootsteps::suppressVanillaStep);
             com.sandrone.cs2footsteps.audio.Pipeline.get().start();
         }

@@ -11,33 +11,50 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 final class GrenadeAudio {
-    private static final String[] DISTANCE_LAYERS = {"close", "far", "distant", "far3"};
+    private static final double EXPLOSION_RANGE = 80;
+    private static final boolean DRY_EXPLOSIONS = Boolean.getBoolean("cs2grenade.dryExplosions");
+    private static final String[] LEGACY_LAYERS = {"close", "far", "distant", "far3"};
 
     private GrenadeAudio() {}
 
     static void flash(ServerLevel level, Vec3 origin, double range, Map<UUID, Double> flashed) {
+        long seed = DRY_EXPLOSIONS ? level.getRandom().nextLong() : 0;
+        String dryEvent = DRY_EXPLOSIONS && indoors(level, origin) ? "flash.dry_burst_indoor" : "flash.dry_burst";
         for (var player : level.players()) {
             var listener = listener(player);
             var ear = listener.getEyePosition();
             double distance = ear.distanceTo(origin);
             if (distance >= range) continue;
             float sensitivity = (float) (1 - .65 * Math.min(1, flashed.getOrDefault(player.getUUID(), 0.0)));
-            String sound = indoors(level, origin) ? "flash.burst_indoor" : "flash.burst";
+            double fraction = distance / range;
             float pitch = (float) (1.08 - .12 * distance / range);
-            play(level, player, listener, ear, origin, range, distance, sensitivity, pitch, sound);
+            if (DRY_EXPLOSIONS) {
+                GrenadeManager.playCs2For(player, origin, dryEvent, (float)(sensitivity * (1 - fraction * fraction)), pitch, seed);
+            } else {
+                String event = indoors(level, origin) ? "flash.burst_indoor" : "flash.burst";
+                play(level, player, listener, ear, origin, range, distance, sensitivity, pitch, event);
+            }
         }
     }
 
     static void explosion(ServerLevel level, Vec3 origin, boolean impact) {
-        boolean room = indoors(level, origin);
+        boolean indoors = indoors(level, origin);
+        long seed = DRY_EXPLOSIONS ? level.getRandom().nextLong() : 0;
+        boolean stone = DRY_EXPLOSIONS && !impact && nearHardSurface(level, origin);
+        String dryEvent = (impact ? "grenade.dry_impact" : "grenade.dry_he")
+                + (indoors ? "_indoor" : "") + (stone ? "_stone" : "");
         for (var player : level.players()) {
-            var listener = listener(player);
-            var ear = listener.getEyePosition();
+            var target = listener(player);
+            var ear = target.getEyePosition();
             double distance = ear.distanceTo(origin);
-            if (distance >= 80) continue;
-            String prefix = impact ? "grenade.impact_explosion_" : "grenade.explosion_";
-            String event = prefix + (room ? "indoor" : DISTANCE_LAYERS[(int) (distance / 20)]);
-            play(level, player, listener, ear, origin, 80, distance, 1f, 1f, event);
+            if (distance >= EXPLOSION_RANGE) continue;
+            if (DRY_EXPLOSIONS) {
+                GrenadeManager.playCs2For(player, origin, dryEvent, 1f, 1f, seed);
+            } else {
+                String prefix = impact ? "grenade.impact_explosion_" : "grenade.explosion_";
+                String event = prefix + (indoors ? "indoor" : LEGACY_LAYERS[(int)(distance / 20)]);
+                play(level, player, target, ear, origin, EXPLOSION_RANGE, distance, 1f, 1f, event);
+            }
         }
     }
 
@@ -51,7 +68,7 @@ final class GrenadeAudio {
         }
     }
 
-    private static Entity listener(ServerPlayer player) {
+    static Entity listener(ServerPlayer player) {
         var target = player.getCamera();
         return target != null && target.level() == player.level() ? target : player;
     }
@@ -70,6 +87,20 @@ final class GrenadeAudio {
         var at = BlockPos.containing(origin.add(0, .4, 0));
         return roof(level, at) && (roof(level, at.east(2)) || roof(level, at.south(2)))
                 && (roof(level, at.west(2)) || roof(level, at.north(2)));
+    }
+
+    private static boolean nearHardSurface(ServerLevel level, Vec3 origin) {
+        var center = BlockPos.containing(origin);
+        for (var pos : BlockPos.betweenClosed(center.offset(-1, -1, -1), center.offset(1, 1, 1))) {
+            if (!level.hasChunkAt(pos) || Vec3.atCenterOf(pos).distanceToSqr(origin) > 2.25) continue;
+            var block = level.getBlockState(pos);
+            if (!block.isSolidRender(level, pos)) continue;
+            var sound = block.getSoundType();
+            if (sound == net.minecraft.world.level.block.SoundType.STONE
+                    || sound == net.minecraft.world.level.block.SoundType.DEEPSLATE
+                    || sound == net.minecraft.world.level.block.SoundType.TUFF) return true;
+        }
+        return false;
     }
 
     private static boolean roof(ServerLevel level, BlockPos at) {
