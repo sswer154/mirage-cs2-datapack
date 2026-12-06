@@ -19,10 +19,18 @@ abstract class TaCZProneClientShootMixin {
 
     @Inject(method = "shoot()Lcom/tacz/guns/api/entity/ShootResult;", at = @At("HEAD"), cancellable = true)
     private void cs2fairplay$blockShot(CallbackInfoReturnable<Object> ci) {
+        com.sandrone.cs2fairplay.Cs2FairPlay.LOGGER.info("[clientshoot] call held={} proneBlock={}",
+                net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()),
+                ProneClient.blocksHands(player));
         if (ProneClient.blocksHands(player)) {
             var result = ProneTaCZ.rejectedShot();
             if (result != null) ci.setReturnValue(result);
         }
+    }
+
+    @Inject(method = "shoot()Lcom/tacz/guns/api/entity/ShootResult;", at = @At("RETURN"), require = 0)
+    private void cs2fairplay$logShotResult(CallbackInfoReturnable<Object> ci) {
+        com.sandrone.cs2fairplay.Cs2FairPlay.LOGGER.info("[clientshoot] result={}", ci.getReturnValue());
     }
 
     @Inject(method = "chargeShoot(Z)Z", at = @At("HEAD"), cancellable = true)
