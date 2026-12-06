@@ -634,6 +634,11 @@ public final class FairPlayClient {
     private static long redrawAt;
     private static int redrawLeft;
     private static long redrawStarted;
+    private static long respawnGraceUntil;
+
+    public static boolean recentRespawn() {
+        return net.minecraft.Util.getMillis() < respawnGraceUntil;
+    }
 
     @SubscribeEvent
     public static void respawn(ClientPlayerNetworkEvent.Clone event) {
@@ -647,6 +652,7 @@ public final class FairPlayClient {
 
     private static void scheduleClientRedraw() {
         if (!net.neoforged.fml.ModList.get().isLoaded("tacz")) return;
+        respawnGraceUntil = net.minecraft.Util.getMillis() + 5000;
         redrawAt = net.minecraft.Util.getMillis() + 1000;
         redrawStarted = redrawAt;
         redrawLeft = 1;
