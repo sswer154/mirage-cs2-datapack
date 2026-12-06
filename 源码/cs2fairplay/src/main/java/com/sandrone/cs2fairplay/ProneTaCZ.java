@@ -64,6 +64,11 @@ public final class ProneTaCZ {
         }
     }
 
+    /** 主手当前是否持有 TaCZ 枪械。 */
+    public static boolean holdingGun(ServerPlayer player) {
+        return GunDraw.GUN_ITEM.equals(BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()));
+    }
+
     /** 主手绑定是否已经恢复；用于复活重试的提前退出。 */
     public static boolean bound(ServerPlayer player) {
         if (player.getServer() == null || !player.isAlive() || !ModList.get().isLoaded("tacz")) return false;
