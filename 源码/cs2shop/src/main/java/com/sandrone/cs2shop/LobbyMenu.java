@@ -983,7 +983,9 @@ final class LobbyMenu {
     }
 
     static int run(CommandSourceStack source, String command) {
-        source.getServer().getCommands().performPrefixedCommand(source, command);
+        var actual = command.startsWith("function ") || command.contains(" function ")
+                ? source.withSuppressedOutput() : source;
+        source.getServer().getCommands().performPrefixedCommand(actual, command);
         return 1;
     }
 
