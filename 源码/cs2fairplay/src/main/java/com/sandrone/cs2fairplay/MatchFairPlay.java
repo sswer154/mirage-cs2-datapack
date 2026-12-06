@@ -310,7 +310,7 @@ public final class MatchFairPlay {
 
     private static void scheduleRebind(ServerPlayer player) {
         if (player.getServer() == null) return;
-        REBINDS.put(player.getUUID(), new int[]{player.getServer().getTickCount() + 2, 3});
+        REBINDS.put(player.getUUID(), new int[]{player.getServer().getTickCount() + 1, 60});
     }
 
     private static void processRebinds(ServerTickEvent.Post event) {
@@ -324,7 +324,7 @@ public final class MatchFairPlay {
             if (now < state[0]) continue;
             ProneTaCZ.forceRebind(player);
             ProneTaCZ.recoverUndrawnGun(player);
-            state[0] = now + 20;
+            state[0] = now + 1;
             if (--state[1] <= 0) it.remove();
         }
     }
@@ -582,6 +582,7 @@ public final class MatchFairPlay {
             return;
         }
         ProneTaCZ.recoverUndrawnGun(player);
+        ProneTaCZ.forceRebind(player);
         scheduleRebind(player);
     }
 
