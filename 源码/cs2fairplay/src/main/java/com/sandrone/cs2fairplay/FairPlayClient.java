@@ -238,6 +238,22 @@ public final class FairPlayClient {
 
     @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
+        if (redrawLeft > 0) {
+            var player = Minecraft.getInstance().player;
+            long now = net.minecraft.Util.getMillis();
+            if (player != null && now >= redrawAt) {
+                var held = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem());
+                if (held.toString().equals("tacz:modern_kinetic_gun")) {
+                    clientDraw(player);
+                    redrawLeft--;
+                    redrawAt = now + 1000;
+                } else if (now - redrawStarted > 10000) {
+                    redrawLeft = 0;
+                } else {
+                    redrawAt = now + 250;
+                }
+            }
+        }
         var mc = Minecraft.getInstance();
         if (castHighlight && (watchingTeam || mc.player == null || !isCasterClient(mc.player))) {
             castHighlight = false;
@@ -600,10 +616,28 @@ public final class FairPlayClient {
                 ? player : null;
     }
 
+    private static long redrawAt;
+    private static int redrawLeft;
+    private static long redrawStarted;
+
     @SubscribeEvent
     public static void respawn(ClientPlayerNetworkEvent.Clone event) {
-        var player = event.getPlayer();
-        if (player == null || !net.neoforged.fml.ModList.get().isLoaded("tacz")) return;
+        scheduleClientRedraw();
+    }
+
+    @SubscribeEvent
+    public static void login(ClientPlayerNetworkEvent.LoggingIn event) {
+        scheduleClientRedraw();
+    }
+
+    private static void scheduleClientRedraw() {
+        if (!net.neoforged.fml.ModList.get().isLoaded("tacz")) return;
+        redrawAt = net.minecraft.Util.getMillis() + 500;
+        redrawStarted = redrawAt;
+        redrawLeft = 4;
+    }
+
+    private static boolean clientDraw(net.minecraft.client.player.LocalPlayer player) {
         try {
             var type = Class.forName("com.tacz.guns.api.client.gameplay.IClientPlayerGunOperator");
             var operator = type.getMethod("fromLocalPlayer", net.minecraft.client.player.LocalPlayer.class)
@@ -611,8 +645,14 @@ public final class FairPlayClient {
             type.getMethod("resetDraw").invoke(operator);
             type.getMethod("draw", net.minecraft.world.item.ItemStack.class)
                     .invoke(operator, player.getMainHandItem());
+            Cs2FairPlay.LOGGER.info("[clientredraw] player={} item={} ready={}",
+                    player.getScoreboardName(),
+                    net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()),
+                    type.getMethod("isReadyToDraw").invoke(operator));
+            return true;
         } catch (Throwable error) {
             Cs2FairPlay.LOGGER.warn("Could not redraw TaCZ gun on client respawn", error);
+            return false;
         }
     }
 
