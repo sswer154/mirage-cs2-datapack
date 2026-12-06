@@ -41,6 +41,12 @@ abstract class TaCZProneServerShootMixin {
         }
         String name = returned instanceof Enum<?> e ? e.name() : (returned == null ? "unknown" : returned.toString());
         InputAuditServer.onShootValidation(player, "SUCCESS".equals(name), name);
-        if ("NOT_DRAW".equals(name)) ProneTaCZ.recoverUndrawnGun(player);
+        if ("NOT_DRAW".equals(name)) {
+            com.sandrone.cs2fairplay.Cs2FairPlay.LOGGER.info("[shoot] NOT_DRAW player={} mainhand={} bound={}",
+                    player.getScoreboardName(),
+                    net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()),
+                    ProneTaCZ.bound(player));
+            ProneTaCZ.recoverUndrawnGun(player);
+        }
     }
 }

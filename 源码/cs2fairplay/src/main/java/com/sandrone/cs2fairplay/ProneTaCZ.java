@@ -32,12 +32,25 @@ public final class ProneTaCZ {
     /** 重登/复活后无条件重绑一次主手，避免 TaCZ 数据持有者残留导致 NOT_DRAW。 */
     public static void forceRebind(ServerPlayer player) {
         if (player.getServer() == null || !player.isAlive() || player.isSpectator()
-                || player.getCamera() != player || !ModList.get().isLoaded("tacz")) return;
-        if (!GunDraw.GUN_ITEM.equals(BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()))) return;
+                || player.getCamera() != player || !ModList.get().isLoaded("tacz")) {
+            Cs2FairPlay.LOGGER.info("[rebind] skip player={} alive={} spectator={} cameraSelf={} tacz={}",
+                    player.getScoreboardName(), player.isAlive(), player.isSpectator(),
+                    player.getCamera() == player, ModList.get().isLoaded("tacz"));
+            return;
+        }
+        var heldKey = BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem());
+        if (!GunDraw.GUN_ITEM.equals(heldKey)) {
+            Cs2FairPlay.LOGGER.info("[rebind] skip player={} mainhand={}", player.getScoreboardName(), heldKey);
+            return;
+        }
         var inventory = player.getInventory();
         int slot = inventory.selected;
         var draw = GunDraw.METHOD;
-        if (draw == null || !draw.getDeclaringClass().isInstance(player)) return;
+        if (draw == null || !draw.getDeclaringClass().isInstance(player)) {
+            Cs2FairPlay.LOGGER.info("[rebind] unavailable player={} draw={} holder={} field={}",
+                    player.getScoreboardName(), draw, GunDraw.HOLDER, GunDraw.CURRENT_GUN);
+            return;
+        }
         Supplier<ItemStack> held = () -> inventory.getItem(slot);
         try {
             Object holder = GunDraw.HOLDER == null ? null : GunDraw.HOLDER.invoke(player);

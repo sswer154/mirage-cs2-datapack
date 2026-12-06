@@ -10,6 +10,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundSetCameraPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ServerboundTeleportToEntityPacket;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -326,7 +327,12 @@ public final class MatchFairPlay {
             if (ProneTaCZ.bound(player)) { it.remove(); continue; }
             ProneTaCZ.recoverUndrawnGun(player);
             state[0] = now + 1;
-            if (--state[1] <= 0) it.remove();
+            if (--state[1] <= 0) {
+                Cs2FairPlay.LOGGER.info("[rebind] exhausted player={} bound={} mainhand={}",
+                        player.getScoreboardName(), ProneTaCZ.bound(player),
+                        BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()));
+                it.remove();
+            }
         }
     }
 
