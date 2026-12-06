@@ -157,8 +157,9 @@ public final class Cs2Ai {
         bus.addListener((PlayerEvent.StopTracking event) -> {
             if (!(event.getEntity() instanceof ServerPlayer viewer) || !(event.getTarget() instanceof TrainingBot bot)) return;
             var viewers = botViewers.get(bot.getUUID());
-            if (viewers != null && viewers.remove(viewer)
-                    && viewer.connection != null && NetworkRegistry.hasChannel(viewer.connection, BotWire.TYPE.id())) {
+            if (viewers == null || !viewers.remove(viewer)) return;
+            if (viewers.isEmpty()) botViewers.remove(bot.getUUID());
+            if (viewer.connection != null && NetworkRegistry.hasChannel(viewer.connection, BotWire.TYPE.id())) {
                 PacketDistributor.sendToPlayer(viewer, new BotWire(bot.getUUID(), 0));
             }
         });
@@ -421,6 +422,10 @@ public final class Cs2Ai {
             armor(bot, EquipmentSlot.LEGS, new ItemStack(Items.NETHERITE_LEGGINGS));
             armor(bot, EquipmentSlot.FEET, new ItemStack(Items.NETHERITE_BOOTS));
         }
+        if (profile == BotProfile.BOSS && preview == null && armorRule == 0 && armor == 2 && numbers.isEmpty()) {
+            var toughness = bot.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR_TOUGHNESS);
+            if (toughness != null) toughness.setBaseValue(4);
+        }
         if (!level.noCollision(bot) || !level.addFreshEntity(bot)) {
             return fail(source, "该位置被占用或无法生成训练 Bot。");
         }
@@ -498,13 +503,14 @@ public final class Cs2Ai {
         debug.tick(server, bots);
         if (bots.isEmpty() && projectiles.isEmpty()) return;
         bots.removeIf(bot -> {
-            if (bot.isAlive() && switch (bot.mode) {
+            // Remove dead bots from AI immediately. Vanilla owns their death animation and removal.
+            if (!bot.isAlive()) return true;
+            if (switch (bot.mode) {
                 case TRAINING -> trainingActive(server);
                 case DEATHMATCH -> deathmatchActive(server);
                 case EXPEDITION -> ExpeditionRun.inPhase(server);
             }) return false;
             bot.discard();
-            botViewers.remove(bot.getUUID());
             return true;
         });
         projectiles.removeIf(projectile -> {

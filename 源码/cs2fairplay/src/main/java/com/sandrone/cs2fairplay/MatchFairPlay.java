@@ -325,8 +325,11 @@ public final class MatchFairPlay {
             if (now < state[0]) continue;
             boolean holdingGun = ProneTaCZ.holdingGun(player);
             if (holdingGun) {
-                ProneTaCZ.forceRebind(player);
-                ProneTaCZ.recoverUndrawnGun(player);
+                if (!ProneTaCZ.bound(player)) ProneTaCZ.forceRebind(player);
+                if (ProneTaCZ.bound(player)) {
+                    it.remove();
+                    continue;
+                }
                 state[1]++;
                 state[0] = now + 10;
                 if (state[1] >= 3) {
@@ -602,9 +605,8 @@ public final class MatchFairPlay {
             player.setGameMode(GameType.SPECTATOR);
             return;
         }
-        ProneTaCZ.recoverUndrawnGun(player);
-        ProneTaCZ.forceRebind(player);
-        scheduleRebind(player);
+        if (ProneTaCZ.holdingGun(player)) ProneTaCZ.forceRebind(player);
+        if (!ProneTaCZ.bound(player)) scheduleRebind(player);
     }
 
     @SubscribeEvent
