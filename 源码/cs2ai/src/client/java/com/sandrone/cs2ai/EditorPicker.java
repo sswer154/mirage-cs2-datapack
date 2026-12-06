@@ -8,9 +8,12 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
+import net.minecraft.world.item.ItemStack;
 
 final class EditorPicker extends Screen {
-    record Choice(String key, String name) {}
+    record Choice(String key, String name, ItemStack item) {
+        Choice(String key, String name) { this(key, name, ItemStack.EMPTY); }
+    }
     record Anchor(int left, int top, int right, int bottom) {}
     private final Screen parent;
     private final List<Choice> source;
@@ -72,12 +75,20 @@ final class EditorPicker extends Screen {
         g.fill(0,0,width,height,0x58070D12);
         g.fill(left,top,left+boxWidth,top+53+rows*18,0xFF15232F);
         g.drawString(font,title,left+8,top+8,0xFFFFFFFF);
+        ItemStack hovered = ItemStack.EMPTY;
         for (int row=0;row<rows && row+offset<filtered.size();row++) {
             int index=row+offset, y0=listTop()+row*18;
             var choice=filtered.get(index);
             boolean marked=choice.key.equals(current);
             g.fill(left+8,y0,trackX()-3,y0+17,index==cursor ? 0xFF395C76 : marked ? 0xFF2A4740 : 0xFF223342);
-            g.drawString(font,font.plainSubstrByWidth((marked ? "✓ " : "")+choice.name,boxWidth-28),left+12,y0+4,0xFFFFFFFF);
+            int textLeft = left + 12;
+            if (!choice.item.isEmpty()) {
+                g.renderItem(choice.item, left + 9, y0);
+                textLeft += 18;
+                if (x >= left + 8 && x < trackX() && y >= y0 && y < y0 + 17) hovered = choice.item;
+            }
+            g.drawString(font, font.plainSubstrByWidth((marked ? "✓ " : "") + choice.name, trackX() - textLeft - 4),
+                    textLeft, y0 + 4, 0xFFFFFFFF);
         }
         if (filtered.isEmpty()) g.drawString(font,"没有匹配项",left+12,listTop()+4,0xFFCCD9E0);
         if (maxOffset()>0) {
@@ -86,6 +97,7 @@ final class EditorPicker extends Screen {
             g.fill(trackX(),bar,trackX()+4,bar+10,0xFF93C4E4);
         }
         super.render(g,x,y,delta);
+        if (!hovered.isEmpty()) g.renderTooltip(font, hovered, x, y);
     }
 
     private void choose(int index) {

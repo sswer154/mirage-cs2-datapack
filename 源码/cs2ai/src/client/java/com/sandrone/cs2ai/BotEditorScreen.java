@@ -30,6 +30,7 @@ final class BotEditorScreen extends Screen {
     private String name, health, armor, weapon, map, difficultyId, equipment;
     private String equipmentTarget = "", message = "";
     private String equipmentName = "";
+    private String reopenLoadout;
     private int difficulty, panelWidth, left, top;
     private boolean dirty, waiting;
     private boolean importSlim;
@@ -118,7 +119,7 @@ final class BotEditorScreen extends Screen {
         var sets=setup.getCompound("loadouts");
         field(left+7,y,col*2+5,"新装备名称",equipmentName,48,v->equipmentName=v);
         button(left+17+2*col,y,col,"新建装备",null,()->editLoadout(equipmentName));
-        button(left+7,y+24,col*2+5,"装备 · "+(equipmentTarget.isEmpty()?"请选择":equipmentTarget),sets.isEmpty()?"没有已捕获的枪械":null,
+        button(left+7,y+24,col*2+5,"装备 · "+(equipmentTarget.isEmpty()?"请选择":equipmentTarget),sets.isEmpty()?"没有已保存的装备":null,
                 ()->pick("装备预设",choices(sets),equipmentTarget,c->{equipmentTarget=c.key(); rebuildWidgets();}));
         button(left+17+2*col,y+24,col,"固定使用",equipmentTarget.isEmpty()?"先选择装备":null,()->perform(18,equipmentTarget,new CompoundTag(),false));
         button(left+7,y+48,col,"复制预设",equipmentTarget.isEmpty()?"先选择装备":null,()->equipmentEdit(20));
@@ -126,7 +127,7 @@ final class BotEditorScreen extends Screen {
         button(left+17+2*col,y+48,col,"删除预设",equipmentTarget.isEmpty()?"先选择装备":null,()->perform(17,equipmentTarget,new CompoundTag(),true));
         button(left+7,y+72,col,"随机装备",sets.isEmpty()?"没有可用装备":null,()->perform(18,"",new CompoundTag(),false));
         button(left+12+col,y+72,col,"应用到 Bot",null,()->apply(5));
-        button(left+17+2*col,y+72,col,"编辑槽位",equipmentTarget.isEmpty()?"先选择装备":null,()->editLoadout(equipmentTarget));
+        button(left+17+2*col,y+72,col,"编辑武器与背包",equipmentTarget.isEmpty()?"先选择装备":null,()->editLoadout(equipmentTarget));
 
         int skinY = y+96;
         if (skinY + 20 < height - 39) {
@@ -137,33 +138,37 @@ final class BotEditorScreen extends Screen {
         }
     }
 
-    private void editLoadout(String name) {
-        if(name.isBlank()){message="请先填写装备预设名称";return;}
-        var kit=BotLoadout.slots(setup.getCompound("loadouts").getCompound(name));
-        var slotKeys=new ArrayList<String>();
-        slotKeys.add(BotLoadout.PRIMARY);
-        slotKeys.add(BotLoadout.SECONDARY);
-        slotKeys.addAll(BotLoadout.UTILITIES);
-        var items=new ArrayList<EditorPicker.Choice>();
-        for (int i=0; i<slotKeys.size(); i++) {
-            String slot=slotKeys.get(i);
-            var item=BotLoadout.read(minecraft.level.registryAccess(),kit,slot);
-            String category=i==0?"主武器":i==1?"副武器":"道具 "+(i-1);
-            String summary=item.isEmpty()?(kit.contains(slot)?"物品缺失":"未配置")
-                    :item.getHoverName().getString()+" ×"+item.getCount();
-            items.add(new EditorPicker.Choice(slot,category+" · "+summary));
+    private void editLoadout(String label) {
+        String kit = label.strip();
+        if (kit.isBlank()) {
+            message = "请先填写装备预设名称";
+            return;
         }
-        pick("装备槽位 · "+name,items,"",selected->{
-            boolean hasItem=kit.contains(selected.key());
-            var actions=new ArrayList<EditorPicker.Choice>();
-            actions.add(new EditorPicker.Choice("capture",hasItem?"用手持物品替换":"使用当前主手物品"));
-            if(hasItem) actions.add(new EditorPicker.Choice("clear","清空该槽位"));
-            pick(selected.name(),actions,"",action->{
-                var options=new CompoundTag();
-                options.putString("slot",selected.key());
-                perform(action.key().equals("capture")?29:30,name,options,hasItem);
-            });
-        });
+        equipmentTarget = kit;
+        minecraft.setScreen(new BotLoadoutScreen(this, kit, setup.getCompound("loadouts").getCompound(kit),
+                data.getInt("backpack_size"), setup.contains("backpack_capacity"), message));
+    }
+
+    void submitLoadout(int action, String kit, CompoundTag options) {
+        if (waiting) return;
+        reopenLoadout = kit;
+        minecraft.setScreen(this);
+        send(action, kit, options);
+    }
+
+    void resumeLoadout(BotEditorScreen previous) {
+        if (previous.reopenLoadout == null) return;
+        if (previous.dirty) {
+            name = previous.name;
+            health = previous.health;
+            armor = previous.armor;
+            weapon = previous.weapon;
+            difficulty = previous.difficulty;
+            difficultyId = previous.difficultyId;
+            dirty = true;
+        }
+        equipmentName = previous.equipmentName;
+        editLoadout(previous.reopenLoadout);
     }
 
     private void skinPicker() {

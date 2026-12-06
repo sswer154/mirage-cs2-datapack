@@ -329,10 +329,11 @@ public final class Cs2Ai {
             else if (equipment.contains(BotLoadout.SECONDARY)) {
                 source.sendFailure(Component.literal("副武器或其配件已缺失，跳过该槽位。"));
             }
-            var utilities = BotLoadout.utilities(level.getServer(), equipment);
-            long utilitySlots = BotLoadout.UTILITIES.stream().filter(equipment::contains).count();
-            if (utilities.size() < utilitySlots) source.sendFailure(Component.literal("部分道具已缺失或已耗尽，跳过对应槽位。"));
-            bot.utilities(utilities);
+            int capacity = preview.effectiveCapacity();
+            var backpack = BotLoadout.backpack(level.registryAccess(), equipment, capacity);
+            long occupied = BotLoadout.BACKPACK.subList(0, capacity).stream().filter(equipment::contains).count();
+            if (backpack.size() < occupied) source.sendFailure(Component.literal("部分背包物品已缺失，跳过对应槽位。"));
+            bot.utilities(backpack);
         }
         int armorRule = matchSlot < 0 ? 0 : score(level.getServer(), ScoreHolder.forNameOnly("#state"), "cs2_dm_armor");
         int armor = armorRule == 0 ? tuning.armor().get() : armorRule - 1;

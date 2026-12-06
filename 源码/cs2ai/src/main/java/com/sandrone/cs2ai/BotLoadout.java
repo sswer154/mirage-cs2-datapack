@@ -1,19 +1,39 @@
 package com.sandrone.cs2ai;
 
-import com.sandrone.cs2grenade.GrenadeLoader;
-import com.sandrone.cs2grenade.GrenadeManager;
-import com.sandrone.cs2grenade.SurgeryKit;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.item.ItemStack;
 
 final class BotLoadout {
     static final String PRIMARY = "primary";
     static final String SECONDARY = "secondary";
-    static final List<String> UTILITIES = List.of("utility1", "utility2", "utility3", "utility4", "utility5", "utility6");
+    static final int MAX_BACKPACK = 36;
+    static final List<String> BACKPACK = java.util.stream.IntStream.rangeClosed(1, MAX_BACKPACK)
+            .mapToObj(index -> "utility" + index).toList();
+
+    static int defaultCapacity(int role) {
+        return switch (role) {
+            case 1, 2 -> 6;
+            case 3 -> 12;
+            default -> 4;
+        };
+    }
+
+    static int occupiedCapacity(CompoundTag loadouts) {
+        for (int index = BACKPACK.size() - 1; index >= 0; index--) {
+            String slot = BACKPACK.get(index);
+            if (loadouts.getAllKeys().stream().map(loadouts::getCompound).anyMatch(kit -> kit.contains(slot))) {
+                return index + 1;
+            }
+        }
+        return 0;
+    }
+
+    static int fingerprint(HolderLookup.Provider registry, ItemStack stack) {
+        return stack.save(registry).hashCode();
+    }
 
     private BotLoadout() {}
 
@@ -24,8 +44,13 @@ final class BotLoadout {
         return slots;
     }
 
-    static boolean validSlot(String key) {
-        return PRIMARY.equals(key) || SECONDARY.equals(key) || UTILITIES.contains(key);
+    static boolean gunSlot(String key) {
+        return PRIMARY.equals(key) || SECONDARY.equals(key);
+    }
+
+    static boolean validSlot(String key, int capacity) {
+        int index = BACKPACK.indexOf(key);
+        return gunSlot(key) || index >= 0 && index < capacity;
     }
 
     static ItemStack read(HolderLookup.Provider registry, CompoundTag slots, String key) {
@@ -33,21 +58,12 @@ final class BotLoadout {
         return ItemStack.parse(registry, slots.getCompound(key)).orElse(ItemStack.EMPTY);
     }
 
-    static boolean validUtility(MinecraftServer server, ItemStack stack) {
-        if (stack.isEmpty()) return false;
-        if (SurgeryKit.profileOf(stack) != null) return SurgeryKit.remainingUses(stack) > 0;
-        var id = GrenadeManager.utilityGrenadeId(stack);
-        if (id == null) return false;
-        GrenadeLoader.ensureLoaded(server);
-        return GrenadeLoader.get(id) != null;
-    }
-
-    static List<ItemStack> utilities(MinecraftServer server, CompoundTag slots) {
-        var utilities = new ArrayList<ItemStack>();
-        for (String key : UTILITIES) {
-            var item = read(server.registryAccess(), slots, key);
-            if (validUtility(server, item)) utilities.add(item);
+    static List<ItemStack> backpack(HolderLookup.Provider registry, CompoundTag slots, int capacity) {
+        var items = new ArrayList<ItemStack>();
+        for (String key : BACKPACK.subList(0, capacity)) {
+            var item = read(registry, slots, key);
+            if (!item.isEmpty()) items.add(item);
         }
-        return utilities;
+        return items;
     }
 }
