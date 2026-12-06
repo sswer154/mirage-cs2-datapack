@@ -19,6 +19,18 @@ abstract class TaCZProneClientShootMixin {
 
     @Inject(method = "shoot()Lcom/tacz/guns/api/entity/ShootResult;", at = @At("HEAD"), cancellable = true)
     private void cs2fairplay$blockShot(CallbackInfoReturnable<Object> ci) {
+        if (com.sandrone.cs2fairplay.FairPlayClient.recentRespawn()) {
+            try {
+                var mod = Class.forName("com.tacz.guns.entity.sync.ModSyncedEntityData");
+                Object key = mod.getField("MELEE_COOL_DOWN_KEY").get(null);
+                var dataType = Class.forName("com.tacz.guns.entity.sync.core.SyncedEntityData");
+                Object data = dataType.getMethod("instance").invoke(null);
+                dataType.getMethod("set", net.minecraft.world.entity.Entity.class,
+                                Class.forName("com.tacz.guns.entity.sync.core.SyncedDataKey"), Object.class)
+                        .invoke(data, player, key, 0L);
+            } catch (Throwable ignored) {
+            }
+        }
         com.sandrone.cs2fairplay.Cs2FairPlay.LOGGER.info("[clientshoot] call held={} proneBlock={}",
                 net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()),
                 ProneClient.blocksHands(player));
