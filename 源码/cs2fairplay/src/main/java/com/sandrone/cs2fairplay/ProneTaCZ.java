@@ -30,22 +30,23 @@ public final class ProneTaCZ {
     }
 
     /** 重登/复活后无条件重绑一次主手，避免 TaCZ 数据持有者残留导致 NOT_DRAW。 */
-    private static void clearSyncedMelee(ServerPlayer player) {
+    private static void clearSyncedCooldowns(ServerPlayer player) {
         try {
             var mod = Class.forName("com.tacz.guns.entity.sync.ModSyncedEntityData");
-            Object key = mod.getField("MELEE_COOL_DOWN_KEY").get(null);
             var dataType = Class.forName("com.tacz.guns.entity.sync.core.SyncedEntityData");
             Object data = dataType.getMethod("instance").invoke(null);
-            dataType.getMethod("set", net.minecraft.world.entity.Entity.class,
-                            Class.forName("com.tacz.guns.entity.sync.core.SyncedDataKey"), Object.class)
-                    .invoke(data, player, key, 0L);
+            var set = dataType.getMethod("set", net.minecraft.world.entity.Entity.class,
+                    Class.forName("com.tacz.guns.entity.sync.core.SyncedDataKey"), Object.class);
+            for (String name : new String[]{"SHOOT_COOL_DOWN_KEY", "DRAW_COOL_DOWN_KEY", "MELEE_COOL_DOWN_KEY"}) {
+                set.invoke(data, player, mod.getField(name).get(null), 0L);
+            }
         } catch (Throwable error) {
-            Cs2FairPlay.LOGGER.warn("Could not clear synced melee cooldown", error);
+            Cs2FairPlay.LOGGER.warn("Could not clear synced gun cooldowns", error);
         }
     }
 
     public static void forceRebind(ServerPlayer player) {
-        clearSyncedMelee(player);
+        clearSyncedCooldowns(player);
         if (player.getServer() == null || !player.isAlive() || player.isSpectator()
                 || player.getCamera() != player || !ModList.get().isLoaded("tacz")) {
             Cs2FairPlay.LOGGER.info("[rebind] skip player={} alive={} spectator={} cameraSelf={} tacz={}",

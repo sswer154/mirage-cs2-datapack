@@ -22,27 +22,20 @@ abstract class TaCZProneClientShootMixin {
         if (com.sandrone.cs2fairplay.FairPlayClient.recentRespawn()) {
             try {
                 var mod = Class.forName("com.tacz.guns.entity.sync.ModSyncedEntityData");
-                Object key = mod.getField("MELEE_COOL_DOWN_KEY").get(null);
                 var dataType = Class.forName("com.tacz.guns.entity.sync.core.SyncedEntityData");
                 Object data = dataType.getMethod("instance").invoke(null);
-                dataType.getMethod("set", net.minecraft.world.entity.Entity.class,
-                                Class.forName("com.tacz.guns.entity.sync.core.SyncedDataKey"), Object.class)
-                        .invoke(data, player, key, 0L);
+                var set = dataType.getMethod("set", net.minecraft.world.entity.Entity.class,
+                        Class.forName("com.tacz.guns.entity.sync.core.SyncedDataKey"), Object.class);
+                for (String key : new String[]{"SHOOT_COOL_DOWN_KEY", "DRAW_COOL_DOWN_KEY", "MELEE_COOL_DOWN_KEY"}) {
+                    set.invoke(data, player, mod.getField(key).get(null), 0L);
+                }
             } catch (Throwable ignored) {
             }
         }
-        com.sandrone.cs2fairplay.Cs2FairPlay.LOGGER.info("[clientshoot] call held={} proneBlock={}",
-                net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()),
-                ProneClient.blocksHands(player));
         if (ProneClient.blocksHands(player)) {
             var result = ProneTaCZ.rejectedShot();
             if (result != null) ci.setReturnValue(result);
         }
-    }
-
-    @Inject(method = "shoot()Lcom/tacz/guns/api/entity/ShootResult;", at = @At("RETURN"), require = 0)
-    private void cs2fairplay$logShotResult(CallbackInfoReturnable<Object> ci) {
-        com.sandrone.cs2fairplay.Cs2FairPlay.LOGGER.info("[clientshoot] result={}", ci.getReturnValue());
     }
 
     @Inject(method = "chargeShoot(Z)Z", at = @At("HEAD"), cancellable = true)
