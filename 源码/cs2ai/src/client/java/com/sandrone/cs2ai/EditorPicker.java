@@ -70,8 +70,7 @@ final class EditorPicker extends Screen {
     }
 
     @Override public void render(GuiGraphics g, int x, int y, float delta) {
-        parent.render(g, -1, -1, delta);
-        g.fill(0,0,width,height,0xD8070D12);
+        g.fill(0,0,width,height,0xF00A1016);
         g.fill(left,top,left+boxWidth,top+53+rows*18,0xFF15232F);
         g.drawString(font,title,left+8,top+8,0xFFFFFFFF);
         ItemStack hovered = ItemStack.EMPTY;

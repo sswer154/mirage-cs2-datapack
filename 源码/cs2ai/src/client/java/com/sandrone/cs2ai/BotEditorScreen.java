@@ -152,6 +152,11 @@ final class BotEditorScreen extends Screen {
         String selected=equipment.isEmpty()?loads.getAllKeys().stream().sorted().findFirst().orElse(""):equipment;
         var slots=BotLoadout.slots(loads.getCompound(selected));
         var item=BotLoadout.read(minecraft.level.registryAccess(),slots,BotLoadout.PRIMARY);
+        if (weapon.isBlank()) {
+            model.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
+            updateArmorPreview();
+            return;
+        }
         if(item.isEmpty()) {
             var id=weapon.isBlank()?null:net.minecraft.resources.ResourceLocation.tryParse(weapon);
             if(id!=null && com.tacz.guns.api.TimelessAPI.getClientGunIndex(id).isPresent()) {
@@ -159,6 +164,10 @@ final class BotEditorScreen extends Screen {
             }
         }
         model.setItemSlot(EquipmentSlot.MAINHAND,item);
+        updateArmorPreview();
+    }
+
+    private void updateArmorPreview() {
         int armorValue=0;
         try { armorValue=Integer.parseInt(armor); } catch(NumberFormatException ignored) {}
         model.setItemSlot(EquipmentSlot.HEAD, armorValue>0?new ItemStack(net.minecraft.world.item.Items.NETHERITE_HELMET):ItemStack.EMPTY);
@@ -252,7 +261,6 @@ final class BotEditorScreen extends Screen {
     }
 
     @Override public void removed() {
-        if(model!=null) Cs2AiClient.forgetPreview(model.getUUID());
         super.removed();
     }
 
