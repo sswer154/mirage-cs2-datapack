@@ -84,16 +84,34 @@ final class BotLoadoutScreen extends FittedEditorScreen {
         var inventory = minecraft.player.getInventory();
         var registry = minecraft.level.registryAccess();
         var options = new ArrayList<EditorPicker.Choice>();
-        for (int index = 0; index < inventory.items.size(); index++) {
-            var stack = inventory.getItem(index);
-            if (stack.isEmpty()) continue;
-            if (BotLoadout.gunSlot(key)) {
-                var gun = IGun.getIGunOrNull(stack);
-                if (gun == null || TimelessAPI.getClientGunIndex(gun.getGunId(stack)).isEmpty()) continue;
+        boolean gunSlot = BotLoadout.gunSlot(key);
+        if (gunSlot) {
+            for (var entry : TimelessAPI.getAllClientGunIndex()) {
+                var stack = com.tacz.guns.api.item.builder.GunItemBuilder.create()
+                        .setId(entry.getKey()).build(registry);
+                if (stack.isEmpty()) continue;
+                options.add(new EditorPicker.Choice("gun:" + entry.getKey(),
+                        stack.getHoverName().getString(), stack));
             }
-            String place = index < 9 ? "快捷栏 " + (index + 1) : "背包 " + (index - 8);
-            options.add(new EditorPicker.Choice(Integer.toString(index),
-                    stack.getHoverName().getString() + " ×" + stack.getCount() + " · " + place, stack.copy()));
+            options.sort(java.util.Comparator.comparing(EditorPicker.Choice::name));
+        } else {
+            var seen = new java.util.HashSet<String>();
+            for (int index = 0; index < inventory.items.size(); index++) {
+                var stack = inventory.getItem(index);
+                if (stack.isEmpty()) continue;
+                String place = index < 9 ? "快捷栏 " + (index + 1) : "背包 " + (index - 8);
+                options.add(new EditorPicker.Choice("inv:" + index,
+                        stack.getHoverName().getString() + " ×" + stack.getCount() + " · " + place, stack.copy()));
+                seen.add(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+            }
+            for (var item : net.minecraft.core.registries.BuiltInRegistries.ITEM) {
+                if (item == net.minecraft.world.item.Items.AIR) continue;
+                String id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item).toString();
+                if (!seen.add(id)) continue;
+                var stack = new ItemStack(item);
+                options.add(new EditorPicker.Choice("item:" + id, stack.getHoverName().getString(), stack));
+            }
+            options.sort(java.util.Comparator.comparing(EditorPicker.Choice::name));
         }
         if (slots.contains(key)) options.add(new EditorPicker.Choice("", "清空此格"));
         minecraft.setScreen(new EditorPicker(this, label, options, "", choice -> {
@@ -103,9 +121,21 @@ final class BotLoadoutScreen extends FittedEditorScreen {
                 parent.submitLoadout(30, kit, request);
                 return;
             }
-            request.putInt("inventory_slot", Integer.parseInt(choice.key()));
-            request.putInt("fingerprint", BotLoadout.fingerprint(registry, choice.item()));
-            parent.submitLoadout(29, kit, request);
+            if (choice.key().startsWith("inv:")) {
+                request.putInt("inventory_slot", Integer.parseInt(choice.key().substring(4)));
+                request.putInt("fingerprint", BotLoadout.fingerprint(registry, choice.item()));
+                parent.submitLoadout(29, kit, request);
+                return;
+            }
+            if (choice.key().startsWith("gun:")) {
+                request.putString("item", "tacz:modern_kinetic_gun");
+                request.putString("gun", choice.key().substring(4));
+                request.putInt("count", 1);
+            } else {
+                request.putString("item", choice.key().substring(5));
+                request.putInt("count", 1);
+            }
+            parent.submitLoadout(32, kit, request);
         }, anchor(tile)));
     }
 

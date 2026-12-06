@@ -84,7 +84,7 @@ final class BotEditorScreen extends Screen {
         field(left+7,y,2*col+4,"方案名称",name,48,v->{name=v;changed();});
         field(left+7,y+24,col,"生命值",health,4,v->{health=v;changed();});
         field(left+12+col,y+24,col,"护甲 0–30",armor,2,v->{armor=v;changed();});
-        field(left+7,y+48,2*col+4,"TaCZ 枪械 ID",weapon,96,v->{weapon=v;changed();});
+        gunButton(left+7,y+48,2*col+4,"武器",weapon);
         button(left+7,y+72,col,"难度 · "+difficultyName(),null,this::pickDifficulty);
         button(left+12+col,y+72,col,"编辑难度",null,()->editDifficulty(false));
         if (y+116<height-39) {
@@ -94,6 +94,49 @@ final class BotEditorScreen extends Screen {
         if(model==null && minecraft.level!=null) model=EntityType.VINDICATOR.create(minecraft.level);
         updatePreview();
         if (model != null) Cs2AiClient.preview(model, data.getByteArray("skin_png"), data.getBoolean("skin_slim"));
+    }
+
+    private void pickWeapon() {
+        if (minecraft.level == null) return;
+        var registry = minecraft.level.registryAccess();
+        var options = new java.util.ArrayList<EditorPicker.Choice>();
+        for (var entry : com.tacz.guns.api.TimelessAPI.getAllClientGunIndex()) {
+            var stack = com.tacz.guns.api.item.builder.GunItemBuilder.create()
+                    .setId(entry.getKey()).build(registry);
+            if (stack.isEmpty()) continue;
+            options.add(new EditorPicker.Choice(entry.getKey().toString(), stack.getHoverName().getString(), stack));
+        }
+        options.sort(java.util.Comparator.comparing(EditorPicker.Choice::name));
+        EditorPicker.Choice empty = new EditorPicker.Choice("", "不使用枪械");
+        options.addFirst(empty);
+        minecraft.setScreen(new EditorPicker(this, "选择武器", options, weapon,
+                choice -> { weapon = choice.key(); changed(); rebuildWidgets(); }));
+    }
+
+    private void gunButton(int x, int y, int w, String label, String gun) {
+        ItemStack stack = ItemStack.EMPTY;
+        if (minecraft.level != null && gun != null && !gun.isBlank()) {
+            var id = net.minecraft.resources.ResourceLocation.tryParse(gun);
+            if (id != null && com.tacz.guns.api.TimelessAPI.getClientGunIndex(id).isPresent()) {
+                stack = com.tacz.guns.api.item.builder.GunItemBuilder.create().setId(id).build(minecraft.level.registryAccess());
+            }
+        }
+        String name = stack.isEmpty() ? (gun == null || gun.isBlank() ? "未选择" : gun) : stack.getHoverName().getString();
+        var button = addRenderableWidget(new ItemButton(x, y, w, 20, label + " · " + name, stack, b -> pickWeapon()));
+        button.setTooltip(net.minecraft.client.gui.components.Tooltip.create(
+                Component.literal("当前武器 · " + name + "，点击选择")));
+    }
+
+    private static final class ItemButton extends Button {
+        private final ItemStack item;
+        private ItemButton(int x, int y, int w, int h, String label, ItemStack item, OnPress press) {
+            super(x, y, w, h, Component.literal(label), press, DEFAULT_NARRATION);
+            this.item = item;
+        }
+        @Override protected void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
+            super.renderWidget(graphics, mouseX, mouseY, delta);
+            if (!item.isEmpty()) graphics.renderItem(item, getX() + 3, getY() + 2);
+        }
     }
 
     private void updatePreview() {
