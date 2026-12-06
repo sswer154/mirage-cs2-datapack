@@ -1124,7 +1124,7 @@ public final class GrenadeManager {
         } else {
             FIRE_ZONES.add(zone);
         }
-        GrenadeAudio.burst(level, pos, GrenadeAudioConfig.get("fire", g.type.id()), .8f, 1.1f, "grenade.explosion_fire_close");
+        GrenadeAudio.burst(level, pos, GrenadeAudioConfig.get("fire", g.type.id()), .8f, 1.1f, "minecraft:block.glass.break");
         if (g.display != null && !g.display.isRemoved()) {
             g.display.discard();
         }

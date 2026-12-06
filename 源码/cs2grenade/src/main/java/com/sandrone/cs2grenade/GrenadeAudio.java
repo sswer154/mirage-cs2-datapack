@@ -69,9 +69,19 @@ final class GrenadeAudio {
                       float gain, float pitch, String event) {
         if (!profile.enabled()) return;
         long seed = level.getRandom().nextLong();
+        boolean vanilla = event.startsWith("minecraft:");
         for (var player : level.players()) {
             var ear = listener(player).getEyePosition();
-            play(level, player, ear, origin, profile, ear.distanceTo(origin), gain, pitch, event, seed, false);
+            double distance = ear.distanceTo(origin);
+            if (vanilla) {
+                float volume = volume(level, listener(player), ear, origin, profile.attenuation(distance) * gain);
+                if (volume <= 0) continue;
+                level.playSound(null, origin.x, origin.y, origin.z,
+                        net.minecraft.sounds.SoundEvent.createVariableRangeEvent(ResourceLocation.parse(event)),
+                        net.minecraft.sounds.SoundSource.BLOCKS, volume, pitch);
+                continue;
+            }
+            play(level, player, ear, origin, profile, distance, gain, pitch, event, seed, false);
         }
     }
 
