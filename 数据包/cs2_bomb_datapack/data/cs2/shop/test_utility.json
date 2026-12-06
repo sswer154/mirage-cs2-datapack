@@ -518,6 +518,26 @@
       "commands": []
     },
     {
+      "slot": 30,
+      "display": {
+        "id": "minecraft:blaze_rod",
+        "count": 1
+      },
+      "name": "电击枪",
+      "lore": [
+        "价格 $200",
+        "射程 4 格 · 30 秒充能",
+        "30 点无视护甲伤害",
+        "测试 · 免费"
+      ],
+      "commands": [
+        "function cs2:util/give_taser"
+      ],
+      "conditions": [
+        "if score #testshop cs2_testshop matches 1"
+      ]
+    },
+    {
       "slot": 53,
       "display": {
         "id": "minecraft:arrow",
