@@ -19,6 +19,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(net.minecraft.client.sounds.SoundEngine.class)
 abstract class SoundEngineMixin {
     @Unique private boolean cs2footsteps$fallback;
+    @Unique private static final java.util.Map<String, Long> cs2footsteps$recent = new java.util.HashMap<>();
     @Unique private int cs2footsteps$generation;
     @Unique private final java.util.Map<ResourceLocation, Integer> cs2footsteps$stopped = new java.util.HashMap<>();
 
@@ -35,6 +36,16 @@ abstract class SoundEngineMixin {
         var camera = client.gameRenderer.getMainCamera();
         if (client.level == null || !camera.isInitialized() || !sound.canPlaySound() || sound.isLooping()) return;
         var manager = client.getSoundManager();
+        if (name.startsWith("grenade.explosion") || name.startsWith("grenade.impact_explosion")) {
+            String key = name + '@' + Math.round(sound.getX() * 2) + ',' + Math.round(sound.getY() * 2) + ',' + Math.round(sound.getZ() * 2);
+            long now = net.minecraft.Util.getMillis();
+            synchronized (cs2footsteps$recent) {
+                Long last = cs2footsteps$recent.get(key);
+                if (last != null && now - last < 300) { ci.cancel(); return; }
+                cs2footsteps$recent.put(key, now);
+                if (cs2footsteps$recent.size() > 128) cs2footsteps$recent.entrySet().removeIf(e -> now - e.getValue() > 1000);
+            }
+        }
         var config = sound instanceof ConfiguredGrenadeSound configured ? configured : null;
         var pos = new Vec3(sound.getX(), sound.getY(), sound.getZ());
         double distance = sound.isRelative() ? 0 : camera.getPosition().distanceTo(pos);
