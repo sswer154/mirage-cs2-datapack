@@ -45,6 +45,8 @@ record GrenadeSoundPayload(String event, Vec3 position, float volume, float pitc
                 context.enqueueWork(packet::play));
     }
 
+    private static final java.util.Map<String, Long> RECENT = new java.util.HashMap<>();
+
     private void play() {
         var client = net.minecraft.client.Minecraft.getInstance();
         if (client.level == null || !event.matches("(grenade|flash|smoke)\\.[a-z0-9_]+")
@@ -56,6 +58,14 @@ record GrenadeSoundPayload(String event, Vec3 position, float volume, float pitc
                 || !Float.isFinite(nearTransition) || nearTransition < 0 || nearTransition > 2 * near
                 || !Float.isFinite(farTransition) || farTransition < 0 || farTransition > 2 * (range - far)
                 || (nearTransition + farTransition) * .5f > far - near) return;
+        String key = event + '@' + Math.round(position.x * 2) + ',' + Math.round(position.y * 2) + ',' + Math.round(position.z * 2);
+        long now = net.minecraft.Util.getMillis();
+        synchronized (RECENT) {
+            Long last = RECENT.get(key);
+            if (last != null && now - last < 250) return;
+            RECENT.put(key, now);
+            if (RECENT.size() > 128) RECENT.entrySet().removeIf(e -> now - e.getValue() > 1000);
+        }
         client.getSoundManager().play(new com.sandrone.cs2footsteps.audio.ConfiguredGrenadeSound(
                 ResourceLocation.fromNamespaceAndPath("cs2", event), position, volume, pitch, seed, range, near, far, nearTransition, farTransition, stone));
     }
