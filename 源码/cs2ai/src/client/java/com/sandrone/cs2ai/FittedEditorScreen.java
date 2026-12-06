@@ -29,6 +29,10 @@ abstract class FittedEditorScreen extends Screen {
     private double mouseX(double value) { return (value - offsetX) / scale; }
     private double mouseY(double value) { return (value - offsetY) / scale; }
 
+    @Override public void renderBackground(GuiGraphics graphics,int x,int y,float tick) {
+        // 编辑器自绘暗色背景，跳过原版模糊以免文字发虚。
+    }
+
     @Override public final void render(GuiGraphics graphics,int x,int y,float tick) {
         graphics.fill(0,0,width,height,0xB0091118);
         var pose = graphics.pose();

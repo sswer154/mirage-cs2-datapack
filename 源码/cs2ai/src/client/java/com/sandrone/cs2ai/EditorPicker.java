@@ -70,6 +70,10 @@ final class EditorPicker extends Screen {
     private int maxOffset() { return Math.max(0, filtered.size() - rows); }
     private int trackX() { return left + boxWidth - 12; }
 
+    @Override public void renderBackground(GuiGraphics g, int x, int y, float delta) {
+        // 不用原版菜单模糊，否则会把已经画好的列表文字盖一层。
+    }
+
     @Override public void render(GuiGraphics g, int x, int y, float delta) {
         parent.render(g, -1, -1, delta);
         g.fill(0,0,width,height,0x58070D12);
