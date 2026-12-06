@@ -232,6 +232,11 @@ public class ShopMenu extends AbstractContainerMenu {
         ItemStack stack = entry.display().copy();
         stack.set(net.minecraft.core.component.DataComponents.ATTRIBUTE_MODIFIERS,
                 new net.minecraft.world.item.component.ItemAttributeModifiers(java.util.List.of(), false));
+        // 选中项的附魔光效在部分物品（例如头颅）上会随 copy 丢失，这里显式再写一次。
+        var glint = entry.display().get(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE);
+        if (glint != null && glint) {
+            stack.set(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+        }
         return stack;
     }
 
