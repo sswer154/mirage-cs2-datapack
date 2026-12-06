@@ -211,11 +211,12 @@ final class HistoryPage {
     }
 
     private static ItemStack icon(Mode option, ServerPlayer viewer) {
+        // 与大厅模式选择共用同一套图标；战绩数据卡片另行使用其它物品，避免重复。
         return switch (option) {
-            case BOMB -> new ItemStack(Items.TNT);
-            case TEAM_DEATHMATCH -> new ItemStack(Items.PLAYER_HEAD);
-            case DEATHMATCH -> new ItemStack(Items.SKELETON_SKULL);
-            case CHALLENGE -> new ItemStack(Items.ZOMBIE_HEAD);
+            case BOMB -> new ItemStack(LobbyMenu.Mode.BOMB.icon);
+            case TEAM_DEATHMATCH -> new ItemStack(LobbyMenu.Mode.TEAM_DM.icon);
+            case DEATHMATCH -> new ItemStack(LobbyMenu.Mode.SOLO_DM.icon);
+            case CHALLENGE -> new ItemStack(LobbyMenu.Mode.PVE.icon);
         };
     }
 

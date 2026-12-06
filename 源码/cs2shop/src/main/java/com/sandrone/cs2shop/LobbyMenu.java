@@ -40,9 +40,9 @@ final class LobbyMenu {
 
     enum Mode {
         BOMB("bomb", "爆破", Items.TNT, "攻防、安包与拆包", "function cs2:match/start", "standard", TRAINING),
-        TEAM_DM("team_dm", "团队死斗", Items.PLAYER_HEAD, "双方争夺击杀分数", "cs2dm start_team", "standard", "infinite_he"),
-        SOLO_DM("solo_dm", "个人死斗", Items.SKELETON_SKULL, "各自争夺击杀分数", "cs2dm start", "standard"),
-        PVE("pve", "合作 PvE", Items.ZOMBIE_HEAD, "合作挑战敌人波次", "cs2challenge start", "standard", "expedition");
+        TEAM_DM("team_dm", "团队死斗", Items.SHIELD, "双方争夺击杀分数", "cs2dm start_team", "standard", "infinite_he"),
+        SOLO_DM("solo_dm", "个人死斗", Items.NETHERITE_SWORD, "各自争夺击杀分数", "cs2dm start", "standard"),
+        PVE("pve", "合作 PvE", Items.ZOMBIE_SPAWN_EGG, "合作挑战敌人波次", "cs2challenge start", "standard", "expedition");
 
         final String id;
         final String name;
