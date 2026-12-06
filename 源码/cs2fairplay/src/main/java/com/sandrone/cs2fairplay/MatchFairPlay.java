@@ -311,7 +311,7 @@ public final class MatchFairPlay {
 
     private static void scheduleRebind(ServerPlayer player) {
         if (player.getServer() == null) return;
-        REBINDS.put(player.getUUID(), new int[]{player.getServer().getTickCount() + 1, 60});
+        REBINDS.put(player.getUUID(), new int[]{player.getServer().getTickCount() + 10, 3});
     }
 
     private static void processRebinds(ServerTickEvent.Post event) {
@@ -324,14 +324,16 @@ public final class MatchFairPlay {
             int[] state = entry.getValue();
             if (now < state[0]) continue;
             ProneTaCZ.forceRebind(player);
-            if (ProneTaCZ.bound(player)) { it.remove(); continue; }
             ProneTaCZ.recoverUndrawnGun(player);
-            state[0] = now + 1;
-            if (--state[1] <= 0) {
-                Cs2FairPlay.LOGGER.info("[rebind] exhausted player={} bound={} mainhand={}",
+            state[1]--;
+            if (state[1] <= 0) {
+                Cs2FairPlay.LOGGER.info("[rebind] finished player={} bound={} mainhand={}",
                         player.getScoreboardName(), ProneTaCZ.bound(player),
                         BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()));
                 it.remove();
+            } else {
+                // 立即复活时首个 draw 包可能落在客户端重生界面里被丢弃，隔 10/20 tick 再补两次。
+                state[0] = now + (state[1] == 2 ? 10 : 20);
             }
         }
     }
