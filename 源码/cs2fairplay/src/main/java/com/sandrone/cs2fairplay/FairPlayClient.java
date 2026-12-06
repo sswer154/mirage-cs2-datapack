@@ -666,6 +666,16 @@ public final class FairPlayClient {
             type.getMethod("resetDraw").invoke(operator);
             type.getMethod("draw", net.minecraft.world.item.ItemStack.class)
                     .invoke(operator, player.getMainHandItem());
+            try {
+                var drawField = player.getClass().getDeclaredField("tac$draw");
+                drawField.setAccessible(true);
+                Object draw = drawField.get(player);
+                draw.getClass().getField("readyToDraw").setBoolean(draw, true);
+            } catch (Throwable ignored) {
+            }
+            data.getClass().getField("clientStateLock").setBoolean(data, false);
+            data.getClass().getField("lockTimestamp").setLong(data, 0L);
+            data.getClass().getField("lockedCondition").set(data, null);
             Object lock = data.getClass().getField("clientStateLock").get(data);
             Object bolting = data.getClass().getField("isBolting").get(data);
             Cs2FairPlay.LOGGER.info("[clientredraw] player={} item={} ready={} lock={} bolting={}",
