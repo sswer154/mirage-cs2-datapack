@@ -662,10 +662,9 @@ public final class FairPlayClient {
                     .invoke(null, player);
             var data = type.getMethod("getDataHolder").invoke(operator);
             long base = data.getClass().getField("clientBaseTimestamp").getLong(data);
-            if (base <= 0L) {
-                data.getClass().getField("clientBaseTimestamp").setLong(data, System.currentTimeMillis());
-            }
-            // 不能调用 reset()：它会把 clientBaseTimestamp 重置为 -1，服务端会丢弃复活/重进后的第一发。
+            data.getClass().getMethod("reset").invoke(data);
+            // reset() 会清掉状态，但也会把时间戳写成 -1；保存原值，缺失时用本地时间兜底。
+            data.getClass().getField("clientBaseTimestamp").setLong(data, base > 0L ? base : System.currentTimeMillis());
             // 复活后旧的状态锁不会被 tickStateLock 解开，手动清掉。
             data.getClass().getField("clientStateLock").setBoolean(data, false);
             data.getClass().getField("lockTimestamp").setLong(data, 0L);
