@@ -2,7 +2,7 @@
   "profiles": {
     "he": { "range": 200 },
     "impact": { "range": 80 },
-    "flash": { "range": 50 },
+    "flash": { "range": 80 },
     "fire": { "range": 12.8 },
     "bounce_light": { "range": 12 },
     "bounce_heavy": { "range": 24 },

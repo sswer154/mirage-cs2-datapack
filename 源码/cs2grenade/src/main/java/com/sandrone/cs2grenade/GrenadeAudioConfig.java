@@ -20,7 +20,7 @@ final class GrenadeAudioConfig {
     private static final String FILE = "cs2grenade-audio.json";
     private static final Map<String, Profile> BUILTIN = Map.ofEntries(
             Map.entry("he", grenadeBands(200, 1000)), Map.entry("impact", grenadeBands(80, 600)),
-            Map.entry("flash", grenadeBands(50, 300)),
+            Map.entry("flash", grenadeBands(80, 300)),
             Map.entry("fire", new Profile(12.8f)), Map.entry("bounce_light", new Profile(12)), Map.entry("bounce_heavy", new Profile(24)),
             Map.entry("smoke_hiss", new Profile(12.8f)), Map.entry("smoke_end", new Profile(12.8f)), Map.entry("flash_ring", new Profile(1)),
             Map.entry("draw", new Profile(9.6f)), Map.entry("pin", new Profile(11.2f)), Map.entry("fuse", new Profile(8.8f)));

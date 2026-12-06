@@ -66,6 +66,7 @@ abstract class SoundEngineMixin {
         var clip = plan == null ? fallbackClip : plan.base();
         boolean configuredExplosion = config != null
                 && (name.startsWith("grenade.explosion") || name.startsWith("grenade.impact_explosion"));
+        boolean configuredContinuous = config != null && name.startsWith("smoke.hiss_slot_");
         double attenuation = 1;
         double filter = 20000;
         if (configuredExplosion) filter = 20000;
@@ -102,7 +103,8 @@ abstract class SoundEngineMixin {
                 plan == null ? java.util.List.of() : plan.additions(),
                 pos, sound.isRelative(), gain, sound.getPitch(),
                 Math.min(filter, configuredExplosion ? 20000 : mix.cutoff()), configuredExplosion ? 1 : (config != null || plan != null && ExplosionLayers.usesLegacyGain(name) ? 1 : mix.direct()),
-                mix.reflections(), 2, fallback, configuredExplosion ? config.range : 0)) ci.cancel();
+                mix.reflections(), 2, fallback,
+                configuredExplosion || configuredContinuous ? config.range : 0)) ci.cancel();
     }
 
     @Unique
