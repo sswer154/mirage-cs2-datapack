@@ -53,12 +53,11 @@ abstract class SoundEngineMixin {
         if (plan == null && (!resolved || (config == null && profile != null) || ExplosionLayers.controls(name))) return;
         var mix = sound.isRelative() ? new Acoustics.Mix(1, 20000, 0) : Acoustics.mix(client.level, camera, pos);
         var clip = plan == null ? fallbackClip : plan.base();
+        boolean configuredExplosion = config != null
+                && (name.startsWith("grenade.explosion") || name.startsWith("grenade.impact_explosion"));
         double attenuation = 1;
-        if (config != null && (name.startsWith("grenade.explosion") || name.startsWith("grenade.impact_explosion"))) {
-            double ratio = Math.clamp(distance / config.range, 0, 1);
-            attenuation = 1 - ratio * ratio;
-        }
         double filter = 20000;
+        if (configuredExplosion) filter = 20000;
         boolean dryExplosion = plan != null && profile.startsWith("grenade.dry_");
         if (dryExplosion) {
             double range = config != null ? config.range : ExplosionLayers.usesLegacyGain(name) ? 80 : sound.getSound().getAttenuationDistance();
@@ -91,8 +90,8 @@ abstract class SoundEngineMixin {
         if (pipeline.playLayers(id, sound.getSource(), clip, plan == null ? 1 : plan.baseGain(),
                 plan == null ? java.util.List.of() : plan.additions(),
                 pos, sound.isRelative(), gain, sound.getPitch(),
-                Math.min(filter, mix.cutoff()), config != null || plan != null && ExplosionLayers.usesLegacyGain(name) ? 1 : mix.direct(),
-                mix.reflections(), 2, fallback)) ci.cancel();
+                Math.min(filter, configuredExplosion ? 20000 : mix.cutoff()), configuredExplosion ? 1 : (config != null || plan != null && ExplosionLayers.usesLegacyGain(name) ? 1 : mix.direct()),
+                mix.reflections(), 2, fallback, configuredExplosion ? config.range : 0)) ci.cancel();
     }
 
     @Unique
