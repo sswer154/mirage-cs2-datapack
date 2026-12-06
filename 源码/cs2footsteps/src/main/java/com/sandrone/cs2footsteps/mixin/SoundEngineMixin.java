@@ -50,7 +50,7 @@ abstract class SoundEngineMixin {
                 ? ExplosionLayers.choose(profile, distance, ExplosionLayers.seed(fallbackClip, pos), path -> resources.getResource(path).isPresent())
                 : ExplosionLayers.choose(profile, distance, config.seed, path -> resources.getResource(path).isPresent(),
                         config.range, config.near, config.far, config.nearTransition, config.farTransition);
-        if (plan == null && (!resolved || profile != null || ExplosionLayers.controls(name))) return;
+        if (plan == null && (!resolved || (config == null && profile != null) || ExplosionLayers.controls(name))) return;
         var mix = sound.isRelative() ? new Acoustics.Mix(1, 20000, 0) : Acoustics.mix(client.level, camera, pos);
         var clip = plan == null ? fallbackClip : plan.base();
         double attenuation = 1;

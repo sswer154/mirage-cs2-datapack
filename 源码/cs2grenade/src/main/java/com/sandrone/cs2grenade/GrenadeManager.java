@@ -813,6 +813,11 @@ public final class GrenadeManager {
         playCs2For(p, pos, id, volume, pitch, level.getRandom().nextLong());
     }
 
+    static void playCs2ForRange(ServerPlayer p, Vec3 pos, String id, float volume, float pitch, long seed, float range) {
+        var loc = ResourceLocation.fromNamespaceAndPath("cs2", id);
+        sendSoundPacket(p, SoundEvent.createFixedRangeEvent(loc, range), pos, volume, pitch, seed);
+    }
+
     static void playCs2For(ServerPlayer p, Vec3 pos, String id, float volume, float pitch, long seed) {
         var loc = ResourceLocation.fromNamespaceAndPath("cs2", id);
         sendSoundPacket(p, SoundEvent.createVariableRangeEvent(loc), pos, volume, pitch, seed);

@@ -46,7 +46,7 @@ final class GrenadeAudio {
             String event = prefix + (indoor ? "indoor" : LEGACY_LAYERS[band]);
             if (GrenadeSoundPayload.send(player, event, origin, volume, 1f, seed, profile, stone)) continue;
             if (!indoor && blendLegacy(player, origin, profile, distance, volume, prefix, seed)) continue;
-            GrenadeManager.playCs2For(player, origin, event, volume, 1f, seed);
+            GrenadeManager.playCs2ForRange(player, origin, event, volume, 1f, seed, profile.range());
         }
     }
 
