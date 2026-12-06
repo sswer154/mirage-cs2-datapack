@@ -330,6 +330,7 @@ public final class MatchFairPlay {
                 state[1]++;
                 state[0] = now + 10;
                 if (state[1] >= 3) {
+                    ProneTaCZ.nudgeHeldSlot(player);
                     Cs2FairPlay.LOGGER.info("[rebind] finished player={} bound={} mainhand={}",
                             player.getScoreboardName(), ProneTaCZ.bound(player),
                             BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()));
