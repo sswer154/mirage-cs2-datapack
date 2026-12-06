@@ -64,6 +64,23 @@ public final class ProneTaCZ {
         }
     }
 
+    /** 切换一次手持槽再切回，强制客户端 TaCZ 重新执行 draw。 */
+    public static void nudgeHeldSlot(ServerPlayer player) {
+        if (player.getServer() == null || !player.isAlive() || !holdingGun(player)) return;
+        var inventory = player.getInventory();
+        int slot = inventory.selected;
+        int other = (slot + 1) % 9;
+        inventory.selected = other;
+        player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetCarriedItemPacket(other));
+        Cs2FairPlay.LOGGER.info("[rebind] nudge player={} {}->{}", player.getScoreboardName(), slot, other);
+        player.getServer().execute(() -> {
+            if (!player.isAlive()) return;
+            inventory.selected = slot;
+            player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetCarriedItemPacket(slot));
+            player.getServer().execute(() -> forceRebind(player));
+        });
+    }
+
     /** 主手当前是否持有 TaCZ 枪械。 */
     public static boolean holdingGun(ServerPlayer player) {
         return GunDraw.GUN_ITEM.equals(BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()));
