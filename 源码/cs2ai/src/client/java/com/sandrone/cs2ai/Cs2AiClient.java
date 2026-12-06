@@ -32,7 +32,7 @@ public final class Cs2AiClient {
     public static boolean isTrackedBot(UUID id) {
         return bots.containsKey(id);
     }
-    private record Skin(ResourceLocation texture, boolean slim) {}
+    private record Skin(ResourceLocation texture, boolean slim, int hash) {}
     private static final Map<UUID, Skin> skins = new HashMap<>();
     private BotRenderer renderer;
     private BotRenderer slimRenderer;
@@ -53,6 +53,9 @@ public final class Cs2AiClient {
     }
 
     private static void setSkin(UUID id, byte[] data, boolean slim) {
+        int hash = java.util.Arrays.hashCode(data);
+        Skin existing = skins.get(id);
+        if (existing != null && existing.slim() == slim && existing.hash() == hash) return;
         forgetSkin(id);
         if (!BotSkins.valid(data)) return;
         try {
@@ -71,7 +74,7 @@ public final class Cs2AiClient {
             var texture = ResourceLocation.fromNamespaceAndPath("cs2ai","bot_skins/" + id);
             Minecraft.getInstance().getTextureManager().register(texture,
                     new net.minecraft.client.renderer.texture.DynamicTexture(image));
-            skins.put(id,new Skin(texture,slim));
+            skins.put(id,new Skin(texture,slim,hash));
         } catch (java.io.IOException | RuntimeException invalid) {
             com.mojang.logging.LogUtils.getLogger().debug("Bot skin is not usable: {}", id, invalid);
         }
