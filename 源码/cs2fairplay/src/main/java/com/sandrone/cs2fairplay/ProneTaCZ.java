@@ -51,6 +51,19 @@ public final class ProneTaCZ {
         }
     }
 
+    /** 主手绑定是否已经恢复；用于复活重试的提前退出。 */
+    public static boolean bound(ServerPlayer player) {
+        if (player.getServer() == null || !player.isAlive() || !ModList.get().isLoaded("tacz")) return false;
+        if (!GunDraw.GUN_ITEM.equals(BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()))) return false;
+        if (GunDraw.HOLDER == null || GunDraw.CURRENT_GUN == null) return false;
+        try {
+            Object holder = GunDraw.HOLDER.invoke(player);
+            return holder != null && GunDraw.CURRENT_GUN.get(holder) != null;
+        } catch (ReflectiveOperationException error) {
+            return false;
+        }
+    }
+
     public static void recoverUndrawnGun(ServerPlayer player) {
         var server = player.getServer();
         if (server == null || !player.isAlive() || player.isSpectator() || player.getCamera() != player

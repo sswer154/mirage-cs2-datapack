@@ -323,6 +323,7 @@ public final class MatchFairPlay {
             int[] state = entry.getValue();
             if (now < state[0]) continue;
             ProneTaCZ.forceRebind(player);
+            if (ProneTaCZ.bound(player)) { it.remove(); continue; }
             ProneTaCZ.recoverUndrawnGun(player);
             state[0] = now + 1;
             if (--state[1] <= 0) it.remove();
