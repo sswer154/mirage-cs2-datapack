@@ -942,9 +942,16 @@ final class LobbyMenu {
     }
 
     private static int checkSides(CommandSourceStack source, List<ServerPlayer> players) {
-        long t = players.stream().filter(player -> side(player) == 1).count() + botCount(source.getServer(), 1);
-        long ct = players.stream().filter(player -> side(player) == 2).count() + botCount(source.getServer(), 2);
-        int bots = LobbyRules.botCount(source.getServer());
+        var server = source.getServer();
+        boolean teamDeathmatch = mode(server) == Mode.TEAM_DM;
+        boolean usesBots = !teamDeathmatch || !submode(server).equals("infinite_he");
+        long t = players.stream().filter(player -> side(player) == 1).count() + (usesBots ? botCount(server, 1) : 0);
+        long ct = players.stream().filter(player -> side(player) == 2).count() + (usesBots ? botCount(server, 2) : 0);
+        int bots = usesBots ? LobbyRules.botCount(server) : 0;
+        if (teamDeathmatch) {
+            return (t == 0 || ct == 0) && bots < (t == 0 && ct == 0 ? 2 : 1)
+                    ? LobbyMaps.reply(source, "双方至少各需一名参战者", 0) : 1;
+        }
         if ((t == 0 || ct == 0) && bots == 0) return LobbyMaps.reply(source, "双方至少各需一名参战者", 0);
         if (Math.abs(t - ct) > bots + 1) return LobbyMaps.reply(source, "双方人数不平衡 · T " + t + " / CT " + ct, 0);
         return 1;

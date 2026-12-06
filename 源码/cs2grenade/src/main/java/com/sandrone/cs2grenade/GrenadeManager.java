@@ -463,7 +463,7 @@ public final class GrenadeManager {
 
     public static FlashView currentFlash(ServerPlayer player) {
         var mask = PENDING_MASKS.get(player.getUUID());
-        if (mask == null || mask.immediate() || !player.isAlive() || player.isSpectator() || !inMatch(player)
+        if (mask == null || mask.immediate() || !canReceiveFlash(player)
                 || player.connection == null
                 || !(usesFairPlayFlash(player)
                 || net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(player.connection, MEDIA_MASK_CHANNEL))) {
@@ -483,7 +483,7 @@ public final class GrenadeManager {
             // An offline player cannot receive the clear command. Keep it until they return.
             if (player == null || player.connection == null) continue;
             var mask = entry.getValue();
-            boolean clearNow = mask.immediate() || player.isSpectator() || !player.isAlive() || !inMatch(player);
+            boolean clearNow = mask.immediate() || !canReceiveFlash(player);
             if (clearNow) {
                 setFlashMask(player, mask.color(), 0, 0);
                 pending.remove();
@@ -501,6 +501,17 @@ public final class GrenadeManager {
         var source = player.createCommandSourceStack().withPermission(4).withSuppressedOutput();
         player.getServer().getCommands().performPrefixedCommand(source,
                 "media mask " + color + " " + alpha + " " + transition + " @s");
+    }
+
+    private static boolean canReceiveFlash(ServerPlayer player) {
+        if (!player.isAlive() || player.isSpectator()) return false;
+        var board = player.getScoreboard();
+        var phase = board.getObjective("cs2_state");
+        var state = phase == null ? null : board.getPlayerScoreInfo(ScoreHolder.forNameOnly("#state"), phase);
+        if (state == null || state.value() != 8) return inMatch(player);
+        var deathmatch = board.getObjective("cs2_dm");
+        var membership = deathmatch == null ? null : board.getPlayerScoreInfo(player, deathmatch);
+        return membership != null && membership.value() == 1;
     }
 
     private static boolean usesFairPlayFlash(ServerPlayer player) {
@@ -527,7 +538,8 @@ public final class GrenadeManager {
         });
     }
 
-    public record BotThreat(UUID id, Vec3 position, int ticks, boolean flash) {}
+    public record BotThreat(UUID id, Vec3 position, int ticks, boolean flash,
+                            Vec3 projectile, double radius, boolean audible) {}
 
     public static BotThreat nearbyBotThreat(ServerLevel level, Vec3 observer) {
         BotThreat closest = null;
@@ -536,15 +548,42 @@ public final class GrenadeManager {
             if (grenade.level != level || grenade.display.isRemoved() || grenade.fuse <= 0) continue;
             boolean flash = "flash".equals(grenade.type.effect());
             if (!flash && !"he".equals(grenade.type.effect()) && !"fire".equals(grenade.type.effect()) && !"impact".equals(grenade.type.effect())) continue;
-            Vec3 position = grenade.display.position();
-            double distance = position.distanceToSqr(observer);
-            double radius = flash ? 9 : 7;
+            var projectile = grenade.display.position();
+            var point = botImpactPoint(grenade);
+            double distance = point.distanceToSqr(observer);
+            double radius = flash ? Math.clamp(grenade.type.radius(), 6, 14)
+                    : Math.clamp(grenade.type.radius() + 1.5, 4, 12);
             if (distance <= radius * radius && distance < closestDistance) {
                 closestDistance = distance;
-                closest = new BotThreat(grenade.display.getUUID(), position, grenade.fuse, flash);
+                boolean audible = level.getServer().getTickCount() - grenade.lastSoundTick <= 12
+                        && projectile.distanceToSqr(observer) <= 64;
+                closest = new BotThreat(grenade.display.getUUID(), point, grenade.fuse, flash, projectile, radius, audible);
             }
         }
         return closest;
+    }
+
+    private static Vec3 botImpactPoint(Grenade grenade) {
+        int now = grenade.level.getServer().getTickCount();
+        if (grenade.botImpactTick == now) return grenade.botImpact;
+        var position = grenade.display.position();
+        var velocity = grenade.vel;
+        for (int ticks = 0; ticks < Math.min(grenade.fuse, 16); ticks++) {
+            if (velocity.lengthSqr() < .0025) break;
+            var next = position.add(velocity);
+            if (!grenade.level.hasChunkAt(BlockPos.containing(next))) break;
+            var collision = grenade.level.clip(new ClipContext(position, next, ClipContext.Block.COLLIDER,
+                    ClipContext.Fluid.NONE, grenade.thrower));
+            if (collision.getType() != HitResult.Type.MISS) {
+                position = collision.getLocation();
+                break;
+            }
+            position = next;
+            velocity = velocity.add(0, -grenade.type.gravity(), 0).scale(grenade.type.drag());
+        }
+        grenade.botImpactTick = now;
+        grenade.botImpact = position;
+        return position;
     }
 
     private static String utilOf(ItemStack stack) {
@@ -844,6 +883,8 @@ public final class GrenadeManager {
         if (normalSpeed < .10 || tick - grenade.lastSoundTick < 10) return;
         grenade.lastSoundTick = tick;
         boolean heavy = normalSpeed >= .32;
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(
+                new GrenadeImpactEvent(grenade.level, grenade.thrower, pos, heavy));
         String group = switch (grenade.type.effect()) {
             case "flash" -> heavy ? "impact_flash" : "collide_flash";
             case "smoke", "fire" -> heavy ? "impact_smoke" : "collide_smoke";
@@ -1840,7 +1881,7 @@ public final class GrenadeManager {
         java.util.Map<java.util.UUID, Double> flashPower = new java.util.HashMap<>();
         for (ServerPlayer pp : level.players()) {
             double dd = pp.position().distanceTo(pos);
-            if (pp.isSpectator() || !GrenadeManager.inMatch(pp) || dd > range) {
+            if (!canReceiveFlash(pp) || dd > range) {
                 continue;
             }
             BlockHitResult h0 = level.clip(new ClipContext(pp.getEyePosition(), pos,
@@ -2014,6 +2055,8 @@ public final class GrenadeManager {
         int fuse;
         int bounces;
         int lastSoundTick = -100;
+        int botImpactTick = -1;
+        Vec3 botImpact;
         int nextFuzeTick = 0;
         int smokeRest;
         /** 弹体存活的 tick 数，用于尾迹等周期性效果，不再借用 fuse。 */

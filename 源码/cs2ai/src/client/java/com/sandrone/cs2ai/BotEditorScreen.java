@@ -261,6 +261,7 @@ final class BotEditorScreen extends Screen {
     }
 
     @Override public void removed() {
+        if (model != null) Cs2AiClient.forgetPreview(model.getUUID());
         super.removed();
     }
 
@@ -292,6 +293,8 @@ final class BotEditorScreen extends Screen {
         button(left+7,y+24,col*2+5,"预览小队",data.getString("group").isEmpty()?"当前没有小队":null,()->perform(11,data.getString("group"),new CompoundTag(),false));
         button(left+17+2*col,y+24,col,"停止",null,()->perform(13,"",new CompoundTag(),false));
         button(left+7,y+48,col,"应用到 Bot",null,()->apply(5));
+        button(left+17+2*col,y+48,col,"复跑上次场景",data.getBoolean("can_replay")?null:"请先试跑一次",
+                ()->perform(33,"",new CompoundTag(),false));
         button(left+12+col,y+48,col,"还原数值",dirty?null:"没有未保存的数值",()->{
             name=setup.getString("name"); health=Integer.toString(setup.getInt("health")); armor=Integer.toString(setup.getInt("armor_points"));
             weapon=setup.getString("weapon"); difficultyId=setup.getString("difficulty_id"); difficulty=setup.getInt("difficulty");
@@ -406,7 +409,8 @@ final class BotEditorScreen extends Screen {
     }
     @Override public boolean mouseDragged(double x,double y,int b,double dx,double dy) {
         if(page==Page.ROLE && b==0 && x>left+panelWidth*2/3 && y>top+42 && y<height-40) {
-            rotation=Math.clamp(rotation+(float)dx*.045f,-180f,180f); return true;
+            rotation = net.minecraft.util.Mth.wrapDegrees(rotation + (float) dx * 1.5f);
+            return true;
         }
         return super.mouseDragged(x,y,b,dx,dy);
     }
@@ -425,9 +429,21 @@ final class BotEditorScreen extends Screen {
         if(page==Page.ROLE && model!=null) {
             int x0=left+panelWidth*2/3+3, x1=left+panelWidth-8, y0=top+46, y1=height-42;
             g.fill(x0,y0,x1,y1,0xFF0D1821);
-            if(model!=null){ model.setYRot(rotation); model.yHeadRot=rotation; model.yBodyRot=rotation; }
-            if(y1>y0+20) InventoryScreen.renderEntityInInventoryFollowsAngle(g,x0,y0,x1,y1,
-                    Math.max(12,(int)(Math.min(41,(y1-y0)/3)*zoom)),.07f,rotation,0,model);
+            if (y1 > y0 + 20) {
+                float scale = Math.max(12, Math.min(41, (y1 - y0) / 3) * zoom);
+                model.setYRot(180);
+                model.yRotO = model.yBodyRot = model.yBodyRotO = model.yHeadRot = model.yHeadRotO = 180;
+                var orientation = new org.joml.Quaternionf().rotateZ((float) Math.PI)
+                        .rotateY((float) Math.toRadians(rotation));
+                g.enableScissor(x0, y0, x1, y1);
+                try {
+                    InventoryScreen.renderEntityInInventory(g, (x0 + x1) / 2f, (y0 + y1) / 2f, scale,
+                            new org.joml.Vector3f(0, model.getBbHeight() / 2 + .07f, 0),
+                            orientation, null, model);
+                } finally {
+                    g.disableScissor();
+                }
+            }
         }
         String status=message.isEmpty()?(waiting?"正在保存或加载…":mapName()+" · "+difficultyName()
                 +" · 生成点 "+data.getInt("spawns")+" / 巡逻 "+data.getInt("path")+(dirty?" · 未保存":"")):message;

@@ -54,12 +54,16 @@ final class BotAuthoring {
             int capacity = backpackCapacity < 0 ? BotLoadout.defaultCapacity(profile.ordinal()) : backpackCapacity;
             return Math.max(capacity, BotLoadout.occupiedCapacity(loadouts));
         }
+        static final int DEFAULT_HEALTH = 20;
+
         static Setup defaults() {
-            return new Setup("默认 Bot", BotProfile.NORMAL, 20, 0, null);
+            return new Setup("默认 Bot", BotProfile.NORMAL, DEFAULT_HEALTH, 0, null);
         }
         static Setup read(CompoundTag data) {
             return new Setup(data.getString("name"), BotProfile.values()[Math.clamp(data.getInt("difficulty"), 0, 3)],
-                    Math.clamp(data.getInt("health"), 1, 1024), data.contains("armor_points")
+                    data.contains("health", Tag.TAG_ANY_NUMERIC)
+                            ? Math.clamp(data.getInt("health"), 1, 1024) : DEFAULT_HEALTH,
+                    data.contains("armor_points")
                             ? Math.clamp(data.getInt("armor_points"), 0, 30) : legacyArmor(data.getInt("armor")),
                     data.getString("weapon").isEmpty() ? null : ResourceLocation.tryParse(data.getString("weapon")),
                     data.getString("difficulty_id"), data.getCompound("loadouts").copy(), data.getString("equipment"), data.getString("skin"), data.contains("backpack_capacity", Tag.TAG_INT)
@@ -93,6 +97,8 @@ final class BotAuthoring {
     private static final class Session {
         Setup setup = Setup.defaults();
         TrainingBot preview;
+        Setup spawnedSetup;
+        TrialReplay replay;
         UUID placement;
         CompoundTag openedPlacement;
         boolean pointsPage;
@@ -105,15 +111,21 @@ final class BotAuthoring {
         boolean running;
     }
 
+    private record TrialReplay(String dimension, Vec3 start, float yaw, Setup setup, ListTag route, long seed) {}
+    private record GroupReplay(String dimension, List<CompoundTag> members, long seed) {}
+
     private record PointEdit(UUID placement, String kind, int index, boolean insert, CompoundTag baseline) {}
 
     private static final int MAX_TRIAL_GROUP = 8;
     private final Map<UUID, List<Session>> groupTrials = new HashMap<>();
+    private final Map<UUID, GroupReplay> groupReplays = new HashMap<>();
     private final Map<UUID, Session> sessions = new HashMap<>();
     private final Spawner spawner;
+    private final java.util.function.Consumer<TrainingBot> skinChanged;
 
-    BotAuthoring(Spawner spawner) {
+    BotAuthoring(Spawner spawner, java.util.function.Consumer<TrainingBot> skinChanged) {
         this.spawner = spawner;
+        this.skinChanged = skinChanged;
     }
 
     void register() {
@@ -130,6 +142,7 @@ final class BotAuthoring {
             sessions.clear();
             groupTrials.values().forEach(group -> group.forEach(BotAuthoring::clear));
             groupTrials.clear();
+            groupReplays.clear();
         });
     }
 
@@ -236,6 +249,7 @@ final class BotAuthoring {
         data.putString("feedback", RegionEditor.feedback(player));
         data.put("setup", session.setup.write());
         data.putInt("backpack_size", session.setup.effectiveCapacity());
+        data.putBoolean("can_replay", session.replay != null || groupReplays.containsKey(player.getUUID()));
         var difficulties = player.server.getCommandStorage().get(STORAGE).getCompound("difficulties");
         data.put("difficulties", difficulties.copy());
         data.putString("lobby_difficulty", player.server.getCommandStorage().get(STORAGE).getString("lobby_difficulty"));
@@ -310,6 +324,7 @@ final class BotAuthoring {
             case 15 -> editPoint(player, session, request.name());
             case 17, 18, 19, 20, 29, 30, 32 -> equipment(player, session, request);
             case 31 -> changeBackpackCapacity(player, session, request.options());
+            case 33 -> replayTrial(player, session);
             case 21, 22, 23, 24 -> difficulty(player, request);
             case 26, 27, 28 -> appearance(player, session, request);
             case 25 -> {
@@ -318,7 +333,7 @@ final class BotAuthoring {
             }
             default -> { }
         }
-        if (request.action() != 2 && request.action() != 11 && !(request.action() == 15 && session.pointEdit != null)) open(player);
+        if (request.action() != 15 || session.pointEdit == null) open(player);
     }
 
     private void selectMap(ServerPlayer player, Session session) {
@@ -503,7 +518,7 @@ final class BotAuthoring {
         });
     }
 
-    private static void appearance(ServerPlayer player, Session session, BotEditorWire.Edit request) {
+    private void appearance(ServerPlayer player, Session session, BotEditorWire.Edit request) {
         var storage = player.server.getCommandStorage();
         var root = storage.get(STORAGE).copy();
         var skins = root.getCompound("skins");
@@ -534,6 +549,13 @@ final class BotAuthoring {
         }
         root.put("skins", skins);
         storage.set(STORAGE, root);
+        var preview = session.preview;
+        if (preview != null && preview.isAlive() && !session.running) {
+            var skin = skins.getCompound(session.setup.skin());
+            preview.skinPng = BotSkins.read(player.server, skin);
+            preview.slimSkin = skin.getBoolean("slim");
+            skinChanged.accept(preview);
+        }
         RegionEditor.say(player, "皮肤设置已更新。");
     }
 
@@ -768,6 +790,7 @@ final class BotAuthoring {
         if (next == null) return false;
         clear(session);
         session.preview = next;
+        session.spawnedSetup = Setup.read(setup.write());
         return true;
     }
 
@@ -833,15 +856,43 @@ final class BotAuthoring {
         var route = points(player, session, "path");
         if (session.preview == null || !session.preview.isAlive() || route.isEmpty()) {
             RegionEditor.say(player, "请先召唤测试 Bot 并添加巡逻点。");
-            open(player);
             return;
         }
-        session.trialRoute = route.copy();
+        groupReplays.remove(player.getUUID());
+        clearGroup(player.getUUID());
+        session.replay = new TrialReplay(player.serverLevel().dimension().location().toString(),
+                session.preview.position(), session.preview.getYRot(),
+                Setup.read(session.spawnedSetup.write()), route.copy(), player.getRandom().nextLong());
+        runTrial(player, session, session.replay);
+        RegionEditor.say(player, "已开始试跑巡逻路线。");
+    }
+
+    private static void runTrial(ServerPlayer player, Session session, TrialReplay replay) {
+        session.trialRoute = replay.route().copy();
+        session.preview.brain.setTrialSeed(replay.seed(), player.server.getTickCount());
+        session.preview.getNavigation().stop();
         session.preview.setNoAi(false);
         session.nextWaypoint = 0;
         session.pathDeadline = 0;
         session.running = true;
-        RegionEditor.say(player, "已开始试跑巡逻路线。");
+    }
+
+    private void replayTrial(ServerPlayer player, Session session) {
+        var dimension = player.serverLevel().dimension().location().toString();
+        var group = groupReplays.get(player.getUUID());
+        if (group != null && dimension.equals(group.dimension())) {
+            RegionEditor.say(player, spawnGroupPreview(player, group.members(), group.seed()));
+            return;
+        }
+        var trial = session.replay;
+        if (trial == null || !dimension.equals(trial.dimension())
+                || !player.serverLevel().hasChunkAt(BlockPos.containing(trial.start()))) {
+            RegionEditor.say(player, "当前维度没有可复跑的试跑场景，或原起点区块未加载。");
+            return;
+        }
+        if (!spawn(player, session, trial.start(), trial.yaw(), trial.setup())) return;
+        runTrial(player, session, trial);
+        RegionEditor.say(player, "已从原起点按原方案、路线及种子复跑。");
     }
 
     private void reset(ServerPlayer player, Session session) {
@@ -864,17 +915,26 @@ final class BotAuthoring {
         if (map.isEmpty() || groupIds.isEmpty() || groupIds.stream().anyMatch(id -> !map.equals(groups.getCompound(id).getString("map")))) {
             return "请在当前地图选择要试跑的小队。";
         }
-        clearGroup(player.getUUID());
         var placements = storage.getCompound("placements");
         var members = placements.getAllKeys().stream().sorted().map(placements::getCompound)
                 .filter(p -> map.equals(p.getString("map")) && groupIds.contains(p.getString("group"))).toList();
         if (members.isEmpty()) return "所选小队没有布置成员。";
         if (members.size() > MAX_TRIAL_GROUP) return "一次试跑最多支持 " + MAX_TRIAL_GROUP + " 名 Bot。";
+        var replay = new GroupReplay(player.serverLevel().dimension().location().toString(),
+                members.stream().map(CompoundTag::copy).toList(), player.getRandom().nextLong());
+        groupReplays.put(player.getUUID(), replay);
+        return spawnGroupPreview(player, replay.members(), replay.seed());
+    }
+
+    private String spawnGroupPreview(ServerPlayer player, List<CompoundTag> members, long seed) {
+        clearGroup(player.getUUID());
         var previews = new java.util.ArrayList<Session>();
         var skipped = new java.util.LinkedHashMap<String, Integer>();
         var level = player.serverLevel();
         String dimension = level.dimension().location().toString();
+        var random = net.minecraft.util.RandomSource.create(seed);
         for (var member : members) {
+            long memberSeed = random.nextLong();
             TrainingBot bot = null;
             for (var raw : member.getList("spawns", Tag.TAG_COMPOUND)) {
                 var point = (CompoundTag) raw;
@@ -901,6 +961,7 @@ final class BotAuthoring {
             if (bot != null) {
                 var trial = new Session();
                 trial.preview = bot;
+                bot.brain.setTrialSeed(memberSeed, player.server.getTickCount());
                 trial.trialRoute = member.getList("path", Tag.TAG_COMPOUND).copy();
                 trial.running = !trial.trialRoute.isEmpty();
                 if (trial.running) bot.setNoAi(false);
@@ -922,8 +983,8 @@ final class BotAuthoring {
     private void tick(ServerTickEvent.Post event) {
         groupTrials.entrySet().removeIf(entry -> {
             var player = event.getServer().getPlayerList().getPlayer(entry.getKey());
-            if (player != null && RegionEditor.canEdit(player)) {
-                for (var trial : entry.getValue()) advanceTrial(player, trial);
+            if (player != null) {
+                for (var trial : entry.getValue()) tickPreview(player, trial);
                 return false;
             }
             entry.getValue().forEach(BotAuthoring::clear);
@@ -933,12 +994,20 @@ final class BotAuthoring {
             var session = entry.getValue();
             if (session.preview == null) continue;
             var player = event.getServer().getPlayerList().getPlayer(entry.getKey());
-            if (player == null || !session.preview.isAlive() || !RegionEditor.canEdit(player)) {
-                clear(session);
-                continue;
-            }
-            advanceTrial(player, session);
+            if (player == null) clear(session);
+            else tickPreview(player, session);
         }
+    }
+
+    private static void tickPreview(ServerPlayer player, Session session) {
+        if (session.preview == null) return;
+        if (!session.preview.isAlive()) {
+            clear(session);
+            return;
+        }
+        session.preview.keepEditorChunk();
+        if (RegionEditor.canEdit(player)) advanceTrial(player, session);
+        else if (session.running) stopTrial(player, session, "已暂停编辑器试跑，测试 Bot 保留。");
     }
 
     private static void advanceTrial(ServerPlayer player, Session session) {
@@ -974,6 +1043,7 @@ final class BotAuthoring {
 
     private void removeSession(UUID id) {
         clearGroup(id);
+        groupReplays.remove(id);
         var session = sessions.remove(id);
         if (session != null) clear(session);
     }

@@ -25,7 +25,13 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 
 final class TrainingBot extends Vindicator {
+    private static final net.minecraft.server.level.TicketType<java.util.UUID> EDITOR_TICKET =
+            net.minecraft.server.level.TicketType.create("cs2ai_editor", java.util.UUID::compareTo);
+    private net.minecraft.world.level.ChunkPos editorChunk;
+    enum Mode { TRAINING, DEATHMATCH, EXPEDITION }
+
     final BotBrain brain;
+    Mode mode = Mode.TRAINING;
     String expeditionGroup = "";
     byte[] skinPng = new byte[0];
     boolean slimSkin;
@@ -36,7 +42,10 @@ final class TrainingBot extends Vindicator {
     private final ServerLevel serverLevel;
     private final java.util.function.Consumer<TrainingBot> reportReload;
     private int reloadReady;
+    private int backpackCapacity;
+    private final java.util.Map<net.minecraft.resources.ResourceLocation, Integer> expeditionAmmo = new java.util.HashMap<>();
     private ShootResult lastShot;
+    int lastServerShotTick = -1;
     private ItemStack spareGun = ItemStack.EMPTY;
     private java.util.List<ItemStack> utilities = java.util.List.of();
     private boolean configuredUtilities;
@@ -54,8 +63,93 @@ final class TrainingBot extends Vindicator {
     }
 
     void utilities(java.util.List<ItemStack> items) {
+        utilities(items, Math.max(items.size(), 4));
+    }
+
+    void utilities(java.util.List<ItemStack> items, int capacity) {
         utilities = new java.util.ArrayList<>(items);
+        backpackCapacity = capacity;
         configuredUtilities = true;
+    }
+
+    private net.minecraft.resources.ResourceLocation ammoId(ItemStack weapon) {
+        var gun = IGun.getIGunOrNull(weapon);
+        if (gun == null) return null;
+        var index = com.tacz.guns.api.TimelessAPI.getCommonGunIndex(gun.getGunId(weapon));
+        return index.map(data -> data.getGunData().getAmmoId()).orElse(null);
+    }
+
+    private int reserve(ItemStack weapon) {
+        if (mode != Mode.EXPEDITION) return Integer.MAX_VALUE;
+        var ammo = ammoId(weapon);
+        if (ammo == null) return 0;
+        return expeditionAmmo.computeIfAbsent(ammo, ignored -> magazineSize * 2);
+    }
+
+    java.util.function.Supplier<java.util.List<net.minecraft.core.BlockPos>> supplyContainers = java.util.List::of;
+
+    boolean wantsSupply(net.minecraft.world.entity.item.ItemEntity entity) {
+        if (mode != Mode.EXPEDITION || !entity.isAlive() || entity.hasPickUpDelay()
+                || entity.getTarget() != null) return false;
+        return wantsSupply(entity.getItem());
+    }
+
+    boolean wantsSupply(ItemStack item) {
+        if (mode != Mode.EXPEDITION || item.isEmpty()) return false;
+        var ammo = com.tacz.guns.api.item.IAmmo.getIAmmoOrNull(item);
+        if (ammo != null) return ammo.getAmmoId(item).equals(ammoId(getMainHandItem()))
+                && reserve(getMainHandItem()) < magazineSize;
+        if (item.getItem() instanceof net.minecraft.world.item.ArmorItem armor) {
+            var current = getItemBySlot(armor.getEquipmentSlot());
+            return current.isEmpty() || current.getItem() instanceof net.minecraft.world.item.ArmorItem old
+                    && armor.getDefense() > old.getDefense();
+        }
+        var medical = com.sandrone.cs2grenade.SurgeryKit.profileOf(item);
+        return (medical != null && com.sandrone.cs2grenade.SurgeryKit.remainingUses(item) > 0 || canUseBackpackItem(item))
+                && utilities.stream().noneMatch(stack -> !stack.isEmpty() && ItemStack.isSameItemSameComponents(stack, item))
+                && (utilities.size() < backpackCapacity || utilities.stream().anyMatch(ItemStack::isEmpty));
+    }
+
+    boolean takeSupply(net.minecraft.world.entity.item.ItemEntity entity) {
+        if (!wantsSupply(entity) || distanceToSqr(entity) > 2.25) return false;
+        var item = entity.getItem();
+        takeSupply(item);
+        if (item.isEmpty()) entity.discard();
+        else entity.setItem(item);
+        return true;
+    }
+
+    boolean takeSupply(ItemStack item) {
+        if (!wantsSupply(item)) return false;
+        var ammo = com.tacz.guns.api.item.IAmmo.getIAmmoOrNull(item);
+        if (ammo != null) {
+            int count = Math.min(item.getCount(), magazineSize * 2 - reserve(getMainHandItem()));
+            expeditionAmmo.merge(ammo.getAmmoId(item), count, Integer::sum);
+            item.shrink(count);
+        } else if (item.getItem() instanceof net.minecraft.world.item.ArmorItem armor) {
+            setItemSlot(armor.getEquipmentSlot(), item.split(1));
+            setDropChance(armor.getEquipmentSlot(), 0);
+        } else {
+            int slot = utilities.indexOf(ItemStack.EMPTY);
+            if (slot < 0) {
+                for (int i = 0; i < utilities.size(); i++) {
+                    if (utilities.get(i).isEmpty()) { slot = i; break; }
+                }
+            }
+            if (slot >= 0) utilities.set(slot, item.split(1));
+            else utilities.add(item.split(1));
+        }
+        return true;
+    }
+
+    @Override protected void hurtArmor(DamageSource source, float damage) {
+        if (mode != Mode.EXPEDITION) return;
+        for (var slot : java.util.List.of(EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET)) {
+            var item = getItemBySlot(slot);
+            if (item.getItem() instanceof net.minecraft.world.item.ArmorItem) {
+                item.hurtAndBreak(Math.max(1, (int) (damage / 4)), this, slot);
+            }
+        }
     }
 
     boolean configuredUtilities() { return configuredUtilities; }
@@ -197,7 +291,9 @@ final class TrainingBot extends Vindicator {
                 java.util.function.BiConsumer<TrainingBot, Vec3> reportContact,
                 java.util.function.Consumer<TrainingBot> reportReload, BotWork work, BotDebug debug) {
         super(EntityType.VINDICATOR, level);
-        ((GroundPathNavigation) getNavigation()).setCanOpenDoors(true);
+        var navigation = (GroundPathNavigation) getNavigation();
+        navigation.setCanOpenDoors(true);
+        navigation.setCanFloat(true);
         this.magazineSize = magazineSize;
         this.bolt = bolt;
         this.emptyReloadTicks = emptyReloadTicks;
@@ -227,8 +323,12 @@ final class TrainingBot extends Vindicator {
         ItemStack gun = getMainHandItem();
         IGun weapon = IGun.getIGunOrNull(gun);
         if (weapon != null) {
-            boolean chambered = bolt != Bolt.OPEN_BOLT;
-            weapon.setCurrentAmmoCount(gun, Math.max(0, magazineSize - (chambered ? 1 : 0)));
+            int existing = roundsLeft(weapon, gun);
+            int added = Math.min(Math.max(0, magazineSize - existing), reserve(gun));
+            if (mode == Mode.EXPEDITION && added > 0) expeditionAmmo.merge(ammoId(gun), -added, Integer::sum);
+            int rounds = existing + added;
+            boolean chambered = rounds > 0 && bolt != Bolt.OPEN_BOLT;
+            weapon.setCurrentAmmoCount(gun, rounds - (chambered ? 1 : 0));
             weapon.setBulletInBarrel(gun, chambered);
         }
         reloadReady = 0;
@@ -239,16 +339,39 @@ final class TrainingBot extends Vindicator {
         ItemStack stack = getMainHandItem();
         IGun gun = IGun.getIGunOrNull(stack);
         if (gun == null) return false;
+        IGunOperator operator = IGunOperator.fromLivingEntity(this);
+        var bound = operator.getDataHolder().currentGunItem;
+        if (bound == null || bound.get() != stack) operator.draw(this::getMainHandItem);
         if (roundsLeft(gun, stack) == 0) {
-            if (!switchToLoadedSpare()) beginReload(now, gun, stack, true);
+            switchToLoadedSpare();
+            lastShot = ShootResult.NO_AMMO;
             return false;
         }
-        IGunOperator operator = IGunOperator.fromLivingEntity(this);
         lastShot = operator.shoot(() -> pitch, () -> yaw);
         if (lastShot == ShootResult.NEED_BOLT) operator.bolt();
-        else if (lastShot == ShootResult.NO_AMMO) beginReload(now, gun, stack, true);
+        else if (lastShot == ShootResult.IS_SPRINTING) setSprinting(false);
         else if (lastShot == ShootResult.NOT_DRAW) operator.draw(this::getMainHandItem);
         return lastShot == ShootResult.SUCCESS;
+    }
+
+    boolean automaticWeapon() {
+        var stack = getMainHandItem();
+        var gun = IGun.getIGunOrNull(stack);
+        return gun != null && gun.getFireMode(stack) == com.tacz.guns.api.item.gun.FireMode.AUTO;
+    }
+
+    boolean coolingDown() {
+        return lastShot == ShootResult.COOL_DOWN;
+    }
+
+    boolean emptyMagazine() {
+        var stack = getMainHandItem();
+        var gun = IGun.getIGunOrNull(stack);
+        return gun != null && roundsLeft(gun, stack) == 0;
+    }
+
+    boolean isReloading() {
+        return reloadReady != 0;
     }
 
     boolean lowAmmo() {
@@ -263,8 +386,10 @@ final class TrainingBot extends Vindicator {
         var gun = IGun.getIGunOrNull(stack);
         if (gun == null) return false;
         int rounds = roundsLeft(gun, stack);
-        if (rounds > 0 && (!safe || !lowAmmo())) return false;
-        if (rounds != 0 || !switchToLoadedSpare()) beginReload(now, gun, stack, rounds == 0);
+        if (rounds == 0 && switchToLoadedSpare()) return true;
+        if (!safe || rounds > 0 && !lowAmmo()) return false;
+        if (reserve(stack) == 0) return false;
+        beginReload(now, gun, stack, rounds == 0);
         return true;
     }
 
@@ -283,7 +408,12 @@ final class TrainingBot extends Vindicator {
     }
 
     String weaponStatus() {
-        return reloadReady != 0 ? "补弹中" : lastShot == null ? "未开火" : lastShot.name();
+        if (reloadReady != 0) return "补弹中";
+        var stack = getMainHandItem();
+        var gun = IGun.getIGunOrNull(stack);
+        if (gun == null) return "无可用枪械";
+        return (lastShot == null ? "未开火" : lastShot.name()) + " · " + roundsLeft(gun, stack) + " 发"
+                + (mode == Mode.EXPEDITION ? " / 备弹 " + reserve(stack) : "");
     }
 
     @Override public boolean isAlliedTo(net.minecraft.world.entity.Entity other) {
@@ -298,6 +428,25 @@ final class TrainingBot extends Vindicator {
         // The vanilla packet carries the source entity so the client can replace just this bot's step.
         serverLevel.playSeededSound(null, this, Holder.direct(sound.getStepSound()),
                 getSoundSource(), sound.getVolume() * .15f, sound.getPitch(), getRandom().nextLong());
+    }
+
+    void keepEditorChunk() {
+        var current = chunkPosition();
+        if (current.equals(editorChunk)) return;
+        serverLevel.getChunkSource().addRegionTicket(EDITOR_TICKET, current, 2, getUUID(), true);
+        releaseEditorChunk();
+        editorChunk = current;
+    }
+
+    private void releaseEditorChunk() {
+        if (editorChunk == null) return;
+        serverLevel.getChunkSource().removeRegionTicket(EDITOR_TICKET, editorChunk, 2, getUUID(), true);
+        editorChunk = null;
+    }
+
+    @Override public void remove(RemovalReason reason) {
+        releaseEditorChunk();
+        super.remove(reason);
     }
 
     void configureEditorPreview() {

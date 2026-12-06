@@ -22,7 +22,10 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 final class BotBrain {
-    private enum State { IDLE, PATROL, ROUTE, INVESTIGATE, AIM, ENGAGE, SEARCH, COVER, EVADE }
+    enum SquadOrder { HOLD, RETREAT, RESUME }
+    enum SquadRole { ASSAULT, SUPPORT, LEADER, SNIPER }
+
+    private enum State { IDLE, PATROL, ROUTE, INVESTIGATE, AIM, ENGAGE, SEARCH, COVER, EVADE, RESUPPLY }
 
     private final TrainingBot bot;
     private final ServerLevel level;
@@ -48,6 +51,8 @@ final class BotBrain {
     private State state = State.IDLE;
     private LivingEntity candidate;
     private Vec3 lastSeen;
+    private Vec3 observedVelocity = Vec3.ZERO;
+    private final List<Vec3> visitedSearchPoints = new ArrayList<>();
     private Vec3 searchPoint;
     private int nextSearchPoint;
     private boolean reachedLastSeen;
@@ -89,6 +94,14 @@ final class BotBrain {
     private com.sandrone.cs2grenade.GrenadeManager.BotThreat grenadeThreat;
     private Vec3 escape;
     private int nextCombatStep;
+    private int nextSupplyScan;
+    private BlockPos supplyContainer;
+    private Vec3 supplyApproach;
+    private net.minecraft.world.entity.item.ItemEntity supply;
+    private net.minecraft.util.RandomSource trialRandom;
+    private Long trialSeed;
+    private String lastHoldReason = "";
+    private int nextHoldTrace;
     private net.minecraft.nbt.CompoundTag customDifficulty = new net.minecraft.nbt.CompoundTag();
 
     void customDifficulty(net.minecraft.nbt.CompoundTag values) {
@@ -100,6 +113,8 @@ final class BotBrain {
     }
     private int nextPath;
     private int nextShot;
+    private int lastHostileShot;
+    private int nextInactiveLog;
     private int recoveryEnds;
     private int patrolIndex;
     private int patrolDirection = 1;
@@ -108,6 +123,18 @@ final class BotBrain {
     private double awareness;
     private int pressureUntil;
     private int allyContactUntil;
+    private Vec3 pendingAllyContact;
+    private int allyContactAt;
+    private boolean advanceOnReport;
+    private SquadRole squadRole = SquadRole.ASSAULT;
+    private SquadOrder squadOrder = SquadOrder.RESUME;
+    private Vec3 orderDestination;
+    private int supportUntil;
+    private int nextTeamAdvance;
+    private int retreatReady;
+    private Vec3 peek;
+    private int peekRetry;
+    private int patrolObserveUntil;
     private int lastVisualTick = -20;
     private int reloadCoverAt;
     private int holdUntil;
@@ -134,6 +161,17 @@ final class BotBrain {
         this.weaponSight = weaponSight;
         this.work = work;
         this.debug = debug;
+    }
+
+    void setTrialSeed(long seed, int now) {
+        trialSeed = seed;
+        trialRandom = net.minecraft.util.RandomSource.create(seed);
+        bot.getRandom().setSeed(seed);
+        trace(now, "trial_seed", Long.toString(seed), bot.position());
+    }
+
+    private net.minecraft.util.RandomSource random() {
+        return trialRandom != null ? trialRandom : bot.getRandom();
     }
 
     void setPatrolReturns(boolean value) {
@@ -204,13 +242,14 @@ final class BotBrain {
         boolean quiet = kind == Cs2Ai.NoiseKind.DOOR || kind == Cs2Ai.NoiseKind.RELOAD;
         Vec3 eye = bot.getEyePosition();
         double distance = eye.distanceTo(origin);
-        if (distance >= range || !knownChunks(eye, origin)) return;
+        if (distance >= range || !knownChunks(eye, origin) || !work.acoustic()) return;
         boolean blocked = !blocksClear(eye, origin);
         double effectiveRange = blocked ? range * (quiet ? .45 : .65) : range;
         if (Math.abs(origin.y - eye.y) > 3) effectiveRange *= quiet ? .55 : .75;
         if (distance >= effectiveRange) return;
         double confidence = 1 - distance / effectiveRange;
         if (gunshot) {
+            lastHostileShot = now;
             soundAlert = alertAt(now);
             if (lastGunshot != null && lastGunshot.distanceToSqr(origin) > 100) soundAlert *= .35;
             soundAlert = Math.min(1, soundAlert + confidence * (blocked ? .44 : .62) * (range < 30 ? .66 : 1));
@@ -227,8 +266,13 @@ final class BotBrain {
         double priority = quiet ? confidence * .65 : confidence + (gunshot ? .25 : 0);
         if (now < expiresSound && priority + .12 < soundConfidence) return;
         double error = .8 + distance * (blocked ? .16 : .09);
-        double angle = bot.getRandom().nextDouble() * Math.TAU;
-        double height = kind == Cs2Ai.NoiseKind.DOOR ? -.5 : gunshot || kind == Cs2Ai.NoiseKind.RELOAD ? -1.6 : -.8;
+        double angle = random().nextDouble() * Math.TAU;
+        double height = switch (kind) {
+            case GRENADE_IMPACT, EXPLOSION -> 0;
+            case DOOR -> -.5;
+            case SHOT, RELOAD -> -1.6;
+            case STEP -> -.8;
+        };
         soundPoint = origin.add(Math.cos(angle) * error, height, Math.sin(angle) * error);
         expiresSound = now + (gunshot ? 80 : 45);
         soundConfidence = priority;
@@ -259,7 +303,7 @@ final class BotBrain {
         // 塔科夫 BotGlobalAimingSettings: 受击后 0.77 秒内不能精确瞄准，
         // 偏移角 4 到 18 度，恐慌持续 6 秒
         hitPenaltyUntil = now + 15;
-        hitOffset = 4.0f + bot.getRandom().nextFloat() * 14.0f;
+        hitOffset = 4.0f + random().nextFloat() * 14.0f;
         panicUntil = now + 120;
         shotsInBurst = 0;
         burstSize = 0;
@@ -275,8 +319,38 @@ final class BotBrain {
         return range * range;
     }
 
+    void setSquadRole(SquadRole role) {
+        squadRole = role;
+    }
+
+    SquadRole squadRole() {
+        return squadRole;
+    }
+
     void receiveContact(Vec3 point, int now) {
-        allyContactUntil = now + 45;
+        receiveContact(point, now, true);
+    }
+
+    void receiveContact(Vec3 point, int now, boolean advance) {
+        if (pendingAllyContact == null) allyContactAt = now + 8;
+        pendingAllyContact = point;
+        advanceOnReport = advance;
+    }
+
+    void setSquadOrder(SquadOrder order, int now) {
+        squadOrder = order;
+        orderDestination = null;
+        nextPath = now;
+        trace(now, "squad_order", order.name(), bot.position());
+    }
+
+    private void applyAllyContact(int now) {
+        if (pendingAllyContact == null || now < allyContactAt) return;
+        var point = pendingAllyContact;
+        pendingAllyContact = null;
+        if (now - allyContactAt > 45) return;
+        if (advanceOnReport && squadRole == SquadRole.ASSAULT) allyContactUntil = now + 45;
+        else supportUntil = now + 24;
         if (candidate == null && lastSeen == null) {
             remember(point, now);
             trace(now, "contact", "teammate", point);
@@ -285,11 +359,23 @@ final class BotBrain {
 
     private void alertTeam(Vec3 point, int now) {
         if (now - nextReport < 0) return;
-        nextReport = now + 40;
+        nextReport = now + (squadRole == SquadRole.LEADER ? 24 : 40);
+        if (bot.getTeam() != null || !bot.expeditionGroup.isEmpty()) supportUntil = now + 24;
         reportContact.accept(bot, point);
     }
 
     private void remember(Vec3 point, int now) {
+        observedVelocity = Vec3.ZERO;
+        rememberContact(point, now);
+    }
+
+    private void rememberVisual(LivingEntity target, int now) {
+        Vec3 movement = target.getKnownMovement();
+        observedVelocity = new Vec3(movement.x, 0, movement.z);
+        rememberContact(target.position(), now);
+    }
+
+    private void rememberContact(Vec3 point, int now) {
         var offset = point.subtract(anchor);
         lastSeen = expeditionBounds != null ? inArea(point) ? point : anchor
                 : !route.isEmpty() || inArea(point) ? point : anchor.add(offset.normalize().scale(47));
@@ -300,6 +386,7 @@ final class BotBrain {
         pursuitStep = null;
         searchPoint = null;
         reachedLastSeen = false;
+        visitedSearchPoints.clear();
         nextSearchPoint = now;
     }
 
@@ -319,6 +406,12 @@ final class BotBrain {
         visualMemory.clear();
     }
 
+    void reportInactiveChunk(int now) {
+        if (now < nextInactiveLog || !debug.recording()) return;
+        nextInactiveLog = now + 100;
+        trace(now, "inactive_chunk", "outside_entity_tick_range", bot.position());
+    }
+
     void tick(int now) {
         State previous = state;
         decide(now);
@@ -333,6 +426,7 @@ final class BotBrain {
                 case PATROL -> "map_patrol";
                 case ROUTE -> "route_waypoint";
                 case IDLE -> "no_contact";
+                case RESUPPLY -> "needed_item";
             };
             trace(now, state.name().toLowerCase(Locale.ROOT), reason,
                     state == State.INVESTIGATE ? soundPoint : state == State.COVER ? retreat : lastSeen);
@@ -340,10 +434,21 @@ final class BotBrain {
     }
 
     private void decide(int now) {
+        applyAllyContact(now);
         bot.updateMagazine(now);
         if (evadeGrenade(now)) {
             bot.cancelMedical(now);
             bot.cancelBackpackUse();
+            return;
+        }
+        if (squadOrder == SquadOrder.RETREAT) {
+            bot.cancelMedical(now);
+            bot.cancelBackpackUse();
+            state = State.COVER;
+            if (orderDestination == null) orderDestination = lastSeen == null ? anchor : selectCover(lastSeen);
+            if (orderDestination == null) orderDestination = anchor;
+            moveAndWatch(orderDestination, now);
+            if (lastSeen != null) turnToward(lastSeen.add(0, 1.2, 0));
             return;
         }
         if (advanceGrenade(now)) {
@@ -368,7 +473,7 @@ final class BotBrain {
                     ? visiblePoint(candidate) : null;
             if (point != null) {
                 lastVisualTick = now;
-                remember(candidate.position(), now);
+                rememberVisual(candidate, now);
                 if (now >= nextSense) {
                     awareness = Math.min(1, awareness + visibility(candidate));
                     nextSense = now + 5;
@@ -385,6 +490,9 @@ final class BotBrain {
                 }
                 return;
             }
+            if (state == State.COVER && lastSeen != null && Cs2Ai.validTarget(bot, candidate, level)
+                    && !bot.hasEffect(MobEffects.BLINDNESS) && bot.distanceToSqr(candidate) <= sightRangeSquared()
+                    && holdOrPeek(now)) return;
             trace(now, "lost", bot.hasEffect(MobEffects.BLINDNESS) ? "blindness"
                     : !Cs2Ai.validTarget(bot, candidate, level) ? "invalid_target"
                     : bot.distanceToSqr(candidate) > sightRangeSquared() ? "out_of_range" : "occluded", lastSeen);
@@ -393,17 +501,29 @@ final class BotBrain {
             } else if (Cs2Ai.validTarget(bot, candidate, level) && awareness > 0) {
                 visualMemory.put(candidate.getUUID(), new VisualMemory(awareness, now, confirmAt));
             }
-            if (lastSeen != null && !configuredRoute && bot.getRandom().nextDouble() < tuning.holdPosition().get()) {
+            if (lastSeen != null && !configuredRoute && random().nextDouble() < tuning.holdPosition().get()) {
                 holdUntil = now + 35;
             }
             candidate = null;
+            peek = null;
+            bot.setShiftKeyDown(false);
             nextSense = now;
             awareness = 0;
             shotsInBurst = 0;
             burstSize = 0;
         }
 
-        bot.reloadIfNeeded(now, now - lastVisualTick >= 10 && now >= pressureUntil);
+        if (bot.reloadIfNeeded(now, now - lastVisualTick >= 10 && now >= pressureUntil) && bot.isReloading()) {
+            stop();
+            return;
+        }
+        if (squadOrder == SquadOrder.HOLD) {
+            state = State.COVER;
+            stop();
+            if (lastSeen != null) turnToward(lastSeen.add(0, 1.2, 0));
+            return;
+        }
+        if (lastSeen == null && safeToUseItem && seekSupply(now)) return;
         if (lastSeen != null && (reachedLastSeen ? now >= searchUntil : now >= pursuitUntil)) {
             trace(now, "abandoned", reachedLastSeen ? "search_timeout" : "pursuit_timeout", lastSeen);
             lastSeen = null;
@@ -424,7 +544,16 @@ final class BotBrain {
             }
         } else if (!patrol.isEmpty() && (!configuredRoute || reachedRoute || now < routeRetryAt)) {
             state = State.PATROL;
-            if (bot.distanceToSqr(patrol.get(patrolIndex)) < 1.8) {
+            var waypoint = patrol.get(patrolIndex);
+            if (bot.distanceToSqr(waypoint) < 1.8) {
+                if (patrolObserveUntil == 0) patrolObserveUntil = now + 20;
+                if (now < patrolObserveUntil) {
+                    stop();
+                    bot.setYRot(bot.getYRot() + 3);
+                    bot.setYHeadRot(bot.getYRot());
+                    return;
+                }
+                patrolObserveUntil = 0;
                 advancePatrol();
             }
             moveAndWatch(patrol.get(patrolIndex), now);
@@ -435,17 +564,100 @@ final class BotBrain {
             state = State.IDLE;
             if (now >= nextWander) {
                 wander = reachableNearby(anchor, 3, 8);
-                nextWander = now + (wander == null ? 20 : 120 + bot.getRandom().nextInt(100));
+                nextWander = now + (wander == null ? 20 : 120 + random().nextInt(100));
             }
             if (wander != null) moveAndWatch(wander, now);
         }
+    }
+
+    private boolean seekSupply(int now) {
+        if (bot.mode != TrainingBot.Mode.EXPEDITION) return false;
+        if (supply == null || !bot.wantsSupply(supply) || !inArea(supply.position())) {
+            supply = null;
+            if (now < nextSupplyScan) return seekContainerSupply(now);
+            nextSupplyScan = now + 30;
+            supply = level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, bot.getBoundingBox().inflate(8),
+                            item -> inArea(item.position()) && bot.wantsSupply(item))
+                    .stream().sorted(Comparator.comparingDouble(bot::distanceToSqr))
+                    .limit(4).filter(item -> walkable(item.position())).findFirst().orElse(null);
+        }
+        if (supply == null) return seekContainerSupply(now);
+        state = State.RESUPPLY;
+        if (bot.takeSupply(supply)) {
+            trace(now, "resupply", "item_collected", supply.position());
+            supply = null;
+            stop();
+        } else moveAndWatch(supply.position(), now);
+        return true;
+    }
+
+    private boolean seekContainerSupply(int now) {
+        if (supplyContainer == null && now + 30 == nextSupplyScan) {
+            for (var pos : bot.supplyContainers.get().stream()
+                    .filter(pos -> inArea(Vec3.atCenterOf(pos)) && bot.distanceToSqr(Vec3.atCenterOf(pos)) <= 64)
+                    .sorted(Comparator.comparingDouble(pos -> bot.distanceToSqr(Vec3.atCenterOf(pos)))).toList()) {
+                var container = usableSupplyContainer(pos);
+                if (container == null || findSupplySlot(container) < 0) continue;
+                for (var direction : Direction.Plane.HORIZONTAL) {
+                    var approach = Vec3.atBottomCenterOf(pos.relative(direction));
+                    boolean nearby = bot.distanceToSqr(Vec3.atCenterOf(pos)) <= 4
+                            && blocksClear(bot.getEyePosition(), approach.add(0, 1, 0));
+                    if (nearby || walkable(approach)) {
+                        supplyContainer = pos;
+                        supplyApproach = approach;
+                        break;
+                    }
+                }
+                if (supplyContainer != null) break;
+            }
+        }
+        if (supplyContainer == null) return false;
+        var container = usableSupplyContainer(supplyContainer);
+        int slot = container == null ? -1 : findSupplySlot(container);
+        if (slot < 0 || !bot.supplyContainers.get().contains(supplyContainer)) {
+            supplyContainer = null;
+            supplyApproach = null;
+            return false;
+        }
+        state = State.RESUPPLY;
+        if (bot.distanceToSqr(Vec3.atCenterOf(supplyContainer)) > 4
+                || !blocksClear(bot.getEyePosition(), supplyApproach.add(0, 1, 0))) {
+            moveAndWatch(supplyApproach, now);
+            return true;
+        }
+        var item = container.getItem(slot).copy();
+        if (bot.takeSupply(item)) {
+            container.setItem(slot, item.isEmpty() ? net.minecraft.world.item.ItemStack.EMPTY : item);
+            container.setChanged();
+            trace(now, "resupply", "container_collected", Vec3.atCenterOf(supplyContainer));
+        }
+        supplyContainer = null;
+        supplyApproach = null;
+        stop();
+        return true;
+    }
+
+    private net.minecraft.world.Container usableSupplyContainer(BlockPos pos) {
+        if (!level.hasChunkAt(pos) || !(level.getBlockEntity(pos)
+                instanceof net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity container)) return null;
+        if (!(container instanceof net.minecraft.world.level.block.entity.ChestBlockEntity
+                || container instanceof net.minecraft.world.level.block.entity.BarrelBlockEntity)
+                || container.getLootTable() != null || container.saveWithoutMetadata(level.registryAccess()).contains("Lock")) return null;
+        return container;
+    }
+
+    private int findSupplySlot(net.minecraft.world.Container container) {
+        for (int i = 0; i < container.getContainerSize(); i++) {
+            if (bot.wantsSupply(container.getItem(i))) return i;
+        }
+        return -1;
     }
 
     private boolean followsSound(int now) {
         return switch (soundKind) {
             case SHOT -> alertAt(now) >= .32;
             case DOOR, RELOAD -> quietAlert - (now - quietTick) * .01 >= .62;
-            case STEP, EXPLOSION -> true;
+            case STEP, EXPLOSION, GRENADE_IMPACT -> true;
         };
     }
 
@@ -502,15 +714,40 @@ final class BotBrain {
             }
         }
         if (now >= nextSearchPoint && (searchPoint == null || bot.distanceToSqr(searchPoint) < 1.8)) {
-            searchPoint = reachableNearby(lastSeen, 2, 5);
+            if (searchPoint != null) visitedSearchPoints.add(searchPoint);
+            searchPoint = nextSearchLocation();
             nextSearchPoint = now + 18;
         }
         if (searchPoint != null) moveAndWatch(searchPoint, now);
         else {
             stop();
-            bot.setYRot(bot.getYRot() + 10f);
-            bot.setYHeadRot(bot.getYRot());
+            turnToward(projectedContact().add(0, 1.3, 0));
         }
+    }
+
+    private Vec3 projectedContact() {
+        Vec3 delta = observedVelocity.scale(12);
+        return lastSeen.add(delta.lengthSqr() > 36 ? delta.normalize().scale(6) : delta);
+    }
+
+    private Vec3 nextSearchLocation() {
+        Vec3 projected = projectedContact();
+        var points = new ArrayList<Vec3>();
+        points.addAll(cover);
+        points.addAll(route);
+        if (soundPoint != null) points.add(soundPoint);
+        points.add(projected);
+        for (Direction direction : Direction.Plane.HORIZONTAL) {
+            points.add(projected.add(direction.getStepX() * 3, 0, direction.getStepZ() * 3));
+        }
+        return points.stream()
+                .filter(point -> lastSeen.distanceToSqr(point) <= 100 && bot.distanceToSqr(point) > 2.5)
+                .filter(point -> visitedSearchPoints.stream().noneMatch(visited -> visited.distanceToSqr(point) < 2))
+                .sorted(Comparator.comparingDouble(point ->
+                        point.distanceToSqr(projected) + bot.distanceToSqr(point) * .25))
+                .limit(6)
+                .filter(this::walkable)
+                .findFirst().orElse(null);
     }
 
     private void pursueLastSeen(int now) {
@@ -525,8 +762,8 @@ final class BotBrain {
 
     private Vec3 reachableNearby(Vec3 centre, double min, double max) {
         for (int attempt = 0; attempt < 6; attempt++) {
-            double angle = bot.getRandom().nextDouble() * Math.TAU;
-            double radius = Mth.lerp(bot.getRandom().nextDouble(), min, max);
+            double angle = random().nextDouble() * Math.TAU;
+            double radius = Mth.lerp(random().nextDouble(), min, max);
             var point = centre.add(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
             if (walkable(point)) return point;
         }
@@ -549,11 +786,11 @@ final class BotBrain {
         if (bot.hasEffect(MobEffects.BLINDNESS)) return;
         visualMemory.values().removeIf(memory -> now - memory.lostAt() >= VISUAL_MEMORY_TICKS);
         double limit = sightRangeSquared();
-        var nearby = java.util.stream.Stream.concat(level.players().stream(),
-                        level.getEntitiesOfClass(TrainingBot.class, bot.getBoundingBox().inflate(sightRange())).stream())
-                .filter(player -> bot.distanceToSqr(player) < limit
-                        && Cs2Ai.validTarget(bot, player, level) && insideCone(player))
-                .sorted(Comparator.<LivingEntity>comparingDouble(bot::distanceToSqr).thenComparingInt(LivingEntity::getId))
+        var nearby = nearbyTargets()
+                .filter(target -> bot.distanceToSqr(target) <= limit && Cs2Ai.validTarget(bot, target, level))
+                .filter(target -> bot.distanceToSqr(target) <= 4 || insideCone(target) || awareOf(target, now))
+                .sorted(Comparator.<LivingEntity>comparingDouble(target -> threatScore(target, now))
+                        .thenComparingInt(LivingEntity::getId))
                 .toList();
         int size = nearby.size();
         if (size == 0) {
@@ -582,16 +819,25 @@ final class BotBrain {
         }
     }
 
+    private java.util.stream.Stream<? extends LivingEntity> nearbyTargets() {
+        return java.util.stream.Stream.concat(level.players().stream(),
+                level.getEntitiesOfClass(TrainingBot.class, bot.getBoundingBox().inflate(sightRange())).stream());
+    }
+
+    private boolean awareOf(LivingEntity target, int now) {
+        return target == recentAttacker && now < attackerUntil || visualMemory.containsKey(target.getUUID());
+    }
+
     private void retarget(int now) {
         nextRetarget = now + 16;
         double oldScore = threatScore(candidate, now);
-        var players = level.players().stream()
+        var alternatives = nearbyTargets()
                 .filter(target -> target != candidate && bot.distanceToSqr(target) < sightRangeSquared()
-                        && Cs2Ai.validTarget(bot, target, level) && (target == recentAttacker || insideCone(target)))
+                        && Cs2Ai.validTarget(bot, target, level) && (insideCone(target) || awareOf(target, now)))
                 .filter(target -> threatScore(target, now) + 3 < oldScore)
                 .sorted(Comparator.comparingDouble(target -> threatScore(target, now)))
                 .limit(ACQUISITION_CANDIDATES).toList();
-        for (var target : players) {
+        for (var target : alternatives) {
             if (!work.acquire()) return;
             if (visiblePoint(target) == null) continue;
             candidate = target;
@@ -608,48 +854,117 @@ final class BotBrain {
 
     private double threatScore(LivingEntity target, int now) {
         double injury = 1 - target.getHealth() / Math.max(1, target.getMaxHealth());
-        return bot.distanceTo(target) - injury * 4 - (target == recentAttacker && now < attackerUntil ? 12 : 0);
+        boolean armed = com.tacz.guns.api.item.IGun.getIGunOrNull(target.getMainHandItem()) != null;
+        Vec3 towardBot = bot.getEyePosition().subtract(target.getEyePosition()).normalize();
+        double aimThreat = armed ? Math.max(0, (target.getLookAngle().dot(towardBot) - .8) * 25) : 0;
+        double pressure = target == recentAttacker && now < attackerUntil ? (now < pressureUntil ? 12 : 7) : 0;
+        return bot.distanceTo(target) - injury * 4 - aimThreat - pressure - (armed ? 2 : 0);
     }
 
     private boolean evadeGrenade(int now) {
         if (now >= nextGrenadeCheck) {
-            nextGrenadeCheck = now + 4;
+            nextGrenadeCheck = now + 2 + Math.floorMod(bot.getId(), 2);
             var threat = GrenadeManager.nearbyBotThreat(level, bot.position());
-            if (threat == null || !canSee(bot.getEyePosition(), threat.position())) {
+            boolean same = threat != null && grenadeThreat != null && grenadeThreat.id().equals(threat.id());
+            if (threat == null || !same && !threat.audible()
+                    && !canSee(bot.getEyePosition(), threat.projectile())) {
                 grenadeThreat = null;
                 escape = null;
             } else {
-                if (grenadeThreat == null || !grenadeThreat.id().equals(threat.id())) {
+                boolean reachedInsideBlast = escape != null && bot.distanceToSqr(escape) < 1.35
+                        && bot.distanceToSqr(threat.position()) <= threat.radius() * threat.radius();
+                if (!same || escape == null || reachedInsideBlast
+                        || grenadeThreat.position().distanceToSqr(threat.position()) > 4) {
                     cancelGrenade(now);
-                    escape = selectCover(threat.position());
-                    if (escape == null && !threat.flash() && threat.ticks() >= 9) {
-                        Vec3 away = bot.position().subtract(threat.position()).multiply(1, 0, 1).normalize();
-                        Vec3 side = new Vec3(-away.z, 0, away.x);
-                        for (var offset : List.of(away.scale(5), side.scale(3), side.scale(-3))) {
-                            Vec3 point = bot.position().add(offset);
-                            if (walkable(point)) {
-                                escape = point;
-                                break;
-                            }
-                        }
-                    }
+                    escape = grenadeEscape(threat);
+                    if (!same) trace(now, "grenade_evade", escape == null ? "brace" : "move", threat.position());
                 }
                 grenadeThreat = threat;
             }
         }
-        if (grenadeThreat == null) return false;
-        state = State.EVADE;
-        if (escape != null) moveAndWatch(escape, now);
-        else {
-            stop();
-            if (grenadeThreat.flash()) turnToward(bot.getEyePosition().scale(2).subtract(grenadeThreat.position()));
+        if (grenadeThreat == null) {
+            if (state == State.EVADE) bot.setShiftKeyDown(false);
+            return false;
         }
+        state = State.EVADE;
+        boolean moving = escape != null && bot.distanceToSqr(escape) > 1.35;
+        bot.setShiftKeyDown(!moving);
+        if (moving) moveAndWatch(escape, now);
+        else stop();
+        if (grenadeThreat.flash()) turnToward(bot.getEyePosition().scale(2).subtract(grenadeThreat.position()));
         return true;
+    }
+
+    private Vec3 grenadeEscape(GrenadeManager.BotThreat threat) {
+        if (threat.ticks() < 5) return null;
+        Vec3 origin = bot.position();
+        Vec3 away = origin.subtract(threat.position()).multiply(1, 0, 1).normalize();
+        if (away.lengthSqr() < .01) away = bot.getLookAngle().multiply(-1, 0, -1).normalize();
+        Vec3 side = new Vec3(-away.z, 0, away.x);
+        double step = Math.clamp(threat.ticks() * .20, 1.5, 6);
+        for (var direction : List.of(away, away.add(side).normalize(), away.subtract(side).normalize())) {
+            Vec3 point = origin.add(direction.scale(step));
+            if (point.distanceToSqr(threat.position()) > origin.distanceToSqr(threat.position())
+                    && walkable(point)) return point;
+        }
+        return selectCover(threat.position());
     }
 
     private void engage(Vec3 point, int now) {
         double distance = bot.distanceTo(candidate);
+        if (distance < 1.5 && now >= nextCombatStep && squadOrder != SquadOrder.HOLD) {
+            nextCombatStep = now + 16;
+            Vec3 away = bot.position().subtract(candidate.position()).multiply(1, 0, 1).normalize();
+            if (away.lengthSqr() < .01) away = bot.getLookAngle().multiply(-1, 0, -1).normalize();
+            Vec3 spacing = bot.position().add(away.scale(2.5));
+            if (walkable(spacing)) {
+                moveAndWatch(spacing, now);
+                trace(now, "maneuver", "close_contact_spacing", spacing);
+            }
+        }
         boolean reloading = bot.reloadIfNeeded(now, false);
+        if (!reloading && bot.emptyMagazine() && candidate instanceof TrainingBot enemy
+                && enemy.emptyMagazine() && !enemy.isReloading()
+                && now - lastHostileShot >= 24 && now >= pressureUntil && now >= hitPenaltyUntil) {
+            reloading = bot.reloadIfNeeded(now, true);
+        }
+        if (!reloading && bot.emptyMagazine()) {
+            if (now >= reloadCoverAt) {
+                reloadCoverAt = now + 16;
+                retreat = selectCover(point);
+                if (retreat == null && squadOrder != SquadOrder.HOLD) retreat = reposition(point, distance);
+                peek = null;
+            }
+            state = State.COVER;
+            if (retreat == null) stop();
+            else moveAndWatch(retreat, now);
+            turnToward(point);
+            holdFire(now, "seeking_reload_cover", point);
+            return;
+        }
+        if (bot.getHealth() < bot.getMaxHealth() * .35f && now >= retreatReady) {
+            retreatReady = now + 90;
+            Vec3 coverPoint = selectCover(point);
+            if (coverPoint != null) {
+                retreat = coverPoint;
+                peek = null;
+                plannedCombatMove = true;
+                recoveryEnds = Math.max(recoveryEnds, now + 35);
+                trace(now, "retreat", "low_health", retreat);
+            }
+        }
+        if (!reloading && now < allyContactUntil && now >= supportUntil && now >= nextTeamAdvance
+                && now >= recoveryEnds && squadOrder != SquadOrder.HOLD) {
+            nextTeamAdvance = now + 45;
+            var step = reposition(point, distance);
+            if (step != null) {
+                retreat = step;
+                peek = null;
+                plannedCombatMove = true;
+                recoveryEnds = now + 12;
+                trace(now, "maneuver", "ally_covering", step);
+            }
+        }
         if ((reloading || bot.lowAmmo()) && now >= reloadCoverAt) {
             reloadCoverAt = now + 30;
             Vec3 reloadCover = selectCover(point);
@@ -662,14 +977,15 @@ final class BotBrain {
         if (now < recoveryEnds) {
             state = State.COVER;
             if (!plannedCombatMove) {
-                if (now < allyContactUntil && bot.getRandom().nextDouble() < tuning.flankOnTeamContact().get()) {
+                if (now < allyContactUntil && now >= supportUntil
+                        && random().nextDouble() < tuning.flankOnTeamContact().get()) {
                     retreat = reposition(point, distance);
-                } else if (now < pressureUntil && bot.getRandom().nextDouble() < setting(BotDifficulty.COVER, tuning.coverUnderPressure().get())) {
+                } else if (now < pressureUntil && random().nextDouble() < setting(BotDifficulty.COVER, tuning.coverUnderPressure().get())) {
                     retreat = selectCover(point);
                 }
                 plannedCombatMove = true;
             }
-            if (retreat == null && now >= nextCombatStep) {
+            if (retreat == null && now >= nextCombatStep && now >= supportUntil && squadOrder != SquadOrder.HOLD) {
                 nextCombatStep = now + 20;
                 retreat = combatStep(point, distance);
             }
@@ -678,11 +994,14 @@ final class BotBrain {
             return;
         }
         retreat = null;
+        peek = null;
+        bot.setShiftKeyDown(false);
         plannedCombatMove = false;
         state = State.ENGAGE;
         boolean moving = bot.getDeltaMovement().horizontalDistanceSqr() > 0.012;
         if (reloading || now < hitPenaltyUntil || now < nextShot) {
-            if (now >= nextCombatStep && bot.getNavigation().isDone()) {
+            if (shotsInBurst == 0 && !reloading && now >= nextCombatStep && now >= supportUntil
+                    && squadOrder != SquadOrder.HOLD && bot.getNavigation().isDone()) {
                 nextCombatStep = now + 18;
                 Vec3 step = combatStep(point, distance);
                 if (step != null) moveAndWatch(step, now);
@@ -701,34 +1020,113 @@ final class BotBrain {
                 * (candidate.getDeltaMovement().horizontalDistanceSqr() > .025 ? 1.22f : 1.0f)
                 * (now < pressureUntil ? 1.65f : 1.0f)
                 * (now < panicUntil ? 1.35f : 1.0f)
+                * (bot.getHealth() < bot.getMaxHealth() * .35f ? 1.25f : 1.0f)
                 * (float) Mth.clamp(distance / 22, 0.6, 1.9)
                 + (now < panicUntil ? hitOffset : 0.0f);
-        boolean close = distance < 12;
-        int interval = close ? Math.max(2, (int) setting(BotDifficulty.INTERVAL, tuning.shotInterval().get()) / 3)
-                : distance < 24 ? Math.max(3, (int) setting(BotDifficulty.INTERVAL, tuning.shotInterval().get()) / 2) : (int) setting(BotDifficulty.INTERVAL, tuning.shotInterval().get());
-        if (!bot.shootAt(bot.getXRot() + scatter(error), bot.getYRot() + scatter(error), now)) {
-            nextShot = now + 2;
+        boolean automaticBurst = bot.automaticWeapon() && distance < 24;
+        int interval = Math.max(3, (int) setting(BotDifficulty.INTERVAL, tuning.shotInterval().get())
+                / (distance < 24 ? 2 : 1));
+        float pitch = bot.getXRot() + scatter(error);
+        float yaw = bot.getYRot() + scatter(error);
+        if (allyInFiringLine(pitch, yaw, distance + 1)) {
+            holdFire(now, "ally_in_line", aim);
+            nextShot = now + 4;
+            return;
+        }
+        if (!bot.shootAt(pitch, yaw, now)) {
+            holdFire(now, bot.weaponStatus(), aim);
+            nextShot = now + (automaticBurst && bot.coolingDown() ? 1 : 2);
+            return;
+        }
+        lastHoldReason = "";
+        if (!automaticBurst) {
+            shotsInBurst = 0;
+            burstSize = 0;
+            nextShot = now + interval + random().nextInt(3);
             return;
         }
         if (burstSize == 0) {
             trace(now, "burst", aimHead ? "visible_head" : "visible_body", aim);
             int confidenceBonus = awareness >= .85 && error <= 2.5f ? 1 : 0;
-            burstSize = close ? 5 + profile.ordinal() + confidenceBonus + bot.getRandom().nextInt(3)
-                    : distance < 24 ? 3 + confidenceBonus + bot.getRandom().nextInt(3) : 2 + bot.getRandom().nextInt(2);
-            burstSize = Math.max(1, (int) Math.round(burstSize * setting(BotDifficulty.BURST, tuning.burstScale().get())));
+            int base = (distance < 12 ? 5 + profile.ordinal() : 3) + confidenceBonus + random().nextInt(3);
+            double control = Mth.clamp(1.3 - error * .055, .55, 1);
+            burstSize = Math.max(2, (int) Math.round(base * control
+                    * setting(BotDifficulty.BURST, tuning.burstScale().get())));
         }
-        nextShot = now + interval + bot.getRandom().nextInt(3);
+        // TaCZ owns the weapon's minimum interval. Poll each server tick during a burst.
+        nextShot = now + 1;
         if (++shotsInBurst >= burstSize) {
             shotsInBurst = 0;
             burstSize = 0;
             recoveryEnds = now + Math.clamp(tuning.recovery().get(), 10, 24);
-            nextShot = recoveryEnds + bot.getRandom().nextInt(5);
+            nextShot = recoveryEnds + random().nextInt(5);
         }
+    }
+
+    private boolean holdOrPeek(int now) {
+        if (retreat == null) return false;
+        if (bot.distanceToSqr(retreat) <= 2.5
+                && !blocksClear(lastSeen.add(0, 1.2, 0), bot.getEyePosition())) {
+            boolean waitingForSafety = bot.emptyMagazine()
+                    && (now - lastVisualTick < 4 || now < hitPenaltyUntil);
+            if (waitingForSafety || bot.reloadIfNeeded(now, true) && bot.isReloading()) {
+                stop();
+                return true;
+            }
+        }
+        if (now < recoveryEnds) {
+            if (bot.distanceToSqr(retreat) > 1.35) moveAndWatch(retreat, now);
+            else {
+                stop();
+                bot.setShiftKeyDown(true);
+                turnToward(lastSeen.add(0, 1.2, 0));
+            }
+            return true;
+        }
+        if (peek == null && now < peekRetry) return false;
+        if (peek == null) {
+            peekRetry = now + 25;
+            Vec3 enemy = lastSeen.add(0, 1.2, 0);
+            Vec3 direction = enemy.subtract(retreat).multiply(1, 0, 1).normalize();
+            Vec3 offset = new Vec3(-direction.z, 0, direction.x).scale(1.8);
+            for (var position : List.of(retreat.add(offset), retreat.subtract(offset))) {
+                Vec3 eye = position.add(0, bot.getEyeHeight(), 0);
+                if (canSee(eye, enemy) && blocksClear(eye, enemy) && walkable(position)) {
+                    peek = position;
+                    trace(now, "peek", "cover_edge", peek);
+                    break;
+                }
+            }
+        }
+        bot.setShiftKeyDown(false);
+        if (peek == null || bot.distanceToSqr(peek) < 1.35 || now >= peekRetry) {
+            peek = null;
+            return false;
+        }
+        moveAndWatch(peek, now);
+        turnToward(lastSeen.add(0, 1.2, 0));
+        return true;
+    }
+
+    private void holdFire(int now, String reason, Vec3 aim) {
+        if (!debug.recording() || reason.equals(lastHoldReason) && now < nextHoldTrace) return;
+        trace(now, "hold_fire", reason, aim);
+        lastHoldReason = reason;
+        nextHoldTrace = now + 40;
+    }
+
+    private boolean allyInFiringLine(float pitch, float yaw, double distance) {
+        if (bot.getTeam() == null) return false;
+        Vec3 origin = bot.getEyePosition();
+        Vec3 end = origin.add(Vec3.directionFromRotation(pitch, yaw).scale(distance));
+        var area = new net.minecraft.world.phys.AABB(origin, end).inflate(.3);
+        return !level.getEntitiesOfClass(LivingEntity.class, area, ally -> ally != bot && ally.isAlive()
+                && bot.isAlliedTo(ally) && ally.getBoundingBox().inflate(.12).clip(origin, end).isPresent()).isEmpty();
     }
 
     private boolean tryGrenade(Vec3 contact, boolean behindCover, int now) {
         if (grenadeUsed && !bot.configuredUtilities() || setting(BotDifficulty.GRENADE, tuning.grenades().get()) <= 0 || now < nextGrenadeAttempt || now < hitPenaltyUntil) return false;
-        if (setting(BotDifficulty.GRENADE, tuning.grenades().get()) < bot.getRandom().nextDouble()) {
+        if (setting(BotDifficulty.GRENADE, tuning.grenades().get()) < random().nextDouble()) {
             nextGrenadeAttempt = now + 20;
             return false;
         }
@@ -773,7 +1171,7 @@ final class BotBrain {
         }
         grenadeWindup = null;
         grenadeUsed = true;
-        nextGrenadeAttempt = now + 35 + bot.getRandom().nextInt(20);
+        nextGrenadeAttempt = now + 35 + random().nextInt(20);
         nextShot = now + tuning.recovery().get();
         bot.swing(net.minecraft.world.InteractionHand.MAIN_HAND, true);
         Cs2Ai.audit(level, bot.getId(), "grenade " + windup.grenade().kind());
@@ -788,6 +1186,14 @@ final class BotBrain {
     }
 
     private Vec3 combatStep(Vec3 enemy, double distance) {
+        if (squadRole == SquadRole.SNIPER) {
+            if (distance >= 18) return null;
+            var cover = selectCover(enemy);
+            if (cover != null) return cover;
+            Vec3 away = bot.position().subtract(enemy).multiply(1, 0, 1).normalize().scale(4);
+            Vec3 fallback = bot.position().add(away);
+            return walkable(fallback) ? fallback : null;
+        }
         if (distance > 18) {
             Vec3 point = bot.position().lerp(enemy, Math.min(.4, 4 / distance));
             point = new Vec3(point.x, bot.getY(), point.z);
@@ -799,7 +1205,7 @@ final class BotBrain {
     private Vec3 reposition(Vec3 enemy, double distance) {
         if (distance < 14) {
             Vec3 toward = enemy.subtract(bot.position());
-            Vec3 side = new Vec3(-toward.z, 0, toward.x).normalize().scale(bot.getRandom().nextBoolean() ? 2.5 : -2.5);
+            Vec3 side = new Vec3(-toward.z, 0, toward.x).normalize().scale(random().nextBoolean() ? 2.5 : -2.5);
             for (var offset : List.of(side, side.scale(-1), new Vec3(-toward.x, 0, -toward.z).normalize().scale(2))) {
                 var point = bot.position().add(offset);
                 if (walkable(point)) return point;
@@ -836,7 +1242,7 @@ final class BotBrain {
     }
 
     private float scatter(float range) {
-        return (bot.getRandom().nextFloat() + bot.getRandom().nextFloat() - 1) * range;
+        return (random().nextFloat() + random().nextFloat() - 1) * range;
     }
 
     private double visibility(LivingEntity player) {
@@ -846,7 +1252,8 @@ final class BotBrain {
         double angle = Math.max(0.18, bot.getLookAngle().dot(offset.normalize()));
         int light = level.getMaxLocalRawBrightness(player.blockPosition());
         double lightFactor = 0.42 + 0.58 * light / 15;
-        double posture = player.isCrouching() ? .62 : player.isSprinting() ? 1.14 : 1.0;
+        double posture = player.isVisuallyCrawling() ? .46
+                : player.isCrouching() ? .62 : player.isSprinting() ? 1.14 : 1.0;
         double vegetation = level.getBlockState(player.blockPosition()).is(BlockTags.LEAVES)
                 || level.getBlockState(BlockPos.containing(player.getEyePosition())).is(BlockTags.LEAVES) ? .45 : 1;
         double weather = level.isThundering() ? .70 : level.isRaining() ? .85 : 1.0;
@@ -912,7 +1319,7 @@ final class BotBrain {
         if (pathProgress == null || bot.distanceToSqr(pathProgress) > .16) {
             pathProgress = bot.position();
             progressAt = now;
-        } else if (now - progressAt >= 45) {
+        } else if (now - progressAt >= 40) {
             stop();
             progressAt = now;
             if (state == State.PATROL) advancePatrol();
@@ -922,10 +1329,20 @@ final class BotBrain {
             }
             else if (state == State.SEARCH) {
                 pursuitStep = null;
+                if (searchPoint != null) visitedSearchPoints.add(searchPoint);
                 searchPoint = null;
                 nextSearchPoint = now + 5;
             }
             else if (state == State.INVESTIGATE) soundPoint = null;
+            else if (state == State.RESUPPLY) {
+                supply = null;
+                supplyContainer = null;
+                supplyApproach = null;
+            }
+            else if (state == State.COVER) {
+                retreat = null;
+                plannedCombatMove = false;
+            }
             nextPath = now + 5;
             return;
         }
@@ -933,12 +1350,36 @@ final class BotBrain {
                 && (destination == null || destination.distanceToSqr(point) > 1 || bot.getNavigation().isDone())
                 && work.path()) {
             long started = work.measure();
-            bot.getNavigation().moveTo(point.x, point.y, point.z, setting(BotDifficulty.SPEED, .95));
+            boolean found = bot.getNavigation().moveTo(point.x, point.y, point.z, state == State.EVADE
+                    ? 1.25 : setting(BotDifficulty.SPEED, .95));
             work.path(started);
+            var path = bot.getNavigation().getPath();
+            if (!found || path != null && !path.canReach()) tryJumpGap(point);
             destination = point;
             nextPath = now + 14;
         }
         turnToward(point.add(0, 1.1, 0));
+    }
+
+    private void tryJumpGap(Vec3 target) {
+        if (!bot.onGround() || bot.isInWater() || bot.distanceToSqr(target) > 36
+                || Math.abs(target.y - bot.getY()) > .25) return;
+        Vec3 origin = bot.position();
+        Vec3 toward = target.subtract(origin).multiply(1, 0, 1).normalize();
+        var ahead = Direction.getNearest(toward.x, 0, toward.z);
+        Vec3 step = new Vec3(ahead.getStepX(), 0, ahead.getStepZ());
+        if (toward.dot(step) < .9) return;
+        var start = BlockPos.containing(origin);
+        var gap = start.relative(ahead);
+        var landing = start.relative(ahead, 2);
+        if (!level.hasChunkAt(landing) || !inArea(Vec3.atBottomCenterOf(landing))
+                || !level.getBlockState(gap.below()).isAir()
+                || !level.getBlockState(landing.below()).isFaceSturdy(level, landing.below(), Direction.UP)) return;
+        var box = bot.getBoundingBox();
+        if (!level.noCollision(bot, box.move(step.add(0, 1, 0)))
+                || !level.noCollision(bot, box.move(step.scale(2)))) return;
+        bot.setDeltaMovement(step.scale(.30).add(0, .42, 0));
+        bot.hasImpulse = true;
     }
 
     private void stop() {
@@ -967,7 +1408,9 @@ final class BotBrain {
         return String.format(Locale.ROOT, "%s · %s/%s · 视野 %.0fm/%.0f° 朝向 %.0f°/%.0f° · 警戒 %.0f%% / 确认 %.0f%% · %s · 上次 %s",
                 bot.getName().getString(), profile, state, sightRange(), (double) profile.fov, bot.getYRot(), bot.getXRot(),
                 100 * Math.max(alertAt(now), Math.max(0, quietAlert - (now - quietTick) * .01)), 100 * awareness,
-                candidate == null ? "无目标" : candidate.getName().getString(), format(lastSeen));
+                candidate == null ? "无目标" : candidate.getName().getString(), format(lastSeen))
+                + " · " + squadRole + " · " + bot.weaponStatus() + " · 掩体 " + format(retreat)
+                + " · 声源 " + (soundPoint == null ? "-" : soundKind + " " + format(soundPoint));
     }
 
     void recordSetup(int now) {
@@ -975,6 +1418,7 @@ final class BotBrain {
         var stack = bot.getMainHandItem();
         var gun = com.tacz.guns.api.item.IGun.getIGunOrNull(stack);
         trace(now, "bot_setup", gun == null ? "" : gun.getGunId(stack).toString(), anchor);
+        if (trialSeed != null) trace(now, "trial_seed", trialSeed.toString(), bot.position());
     }
 
     private static String format(Vec3 point) {

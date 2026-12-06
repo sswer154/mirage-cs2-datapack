@@ -265,7 +265,8 @@ public class ShopMenu extends AbstractContainerMenu {
                         }
                     }
                     if (DeathmatchShop.isPage(def.id()) && !DeathmatchShop.challengePage(def.id())
-                            && entry.commands().stream().anyMatch(command -> command.startsWith("function cs2:deathmatch/shop/"))) {
+                            && entry.commands().stream().anyMatch(command -> command.startsWith("function cs2:deathmatch/shop/")
+                                    || command.startsWith("function cs2:shop/items/"))) {
                         if (!ShopActions.beginDeathmatchPurchase(sp, entry.commands())) return;
                     }
                     if (button == 1 && slotId == 32 && LobbyMenu.isPage(def.id())
