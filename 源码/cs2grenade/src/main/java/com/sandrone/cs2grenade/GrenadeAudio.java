@@ -114,10 +114,24 @@ final class GrenadeAudio {
 
     private static float volume(ServerLevel level, Entity listener, Vec3 ear, Vec3 origin, float dry) {
         if (dry <= 0) return 0;
-        var hit = level.clip(new ClipContext(ear, origin.add(0, .08, 0), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, listener));
-        if (hit.getType() == HitResult.Type.BLOCK && hit.getLocation().distanceToSqr(origin) > .12
-                && level.getBlockState(hit.getBlockPos()).isSolidRender(level, hit.getBlockPos())) return dry * .65f;
-        return dry;
+        var direction = origin.subtract(ear);
+        if (direction.lengthSqr() < 1e-6) return dry;
+        var unit = direction.normalize();
+        var right = unit.cross(new Vec3(0, 1, 0));
+        if (right.lengthSqr() < 1e-6) right = unit.cross(new Vec3(1, 0, 0));
+        right = right.normalize();
+        var up = right.cross(unit).normalize();
+        int blocked = 0;
+        for (int i = 0; i < 5; i++) {
+            double side = switch (i) { case 1 -> .35; case 2 -> -.35; default -> 0; };
+            double rise = switch (i) { case 3 -> .35; case 4 -> -.35; default -> 0; };
+            var end = origin.add(right.scale(side)).add(up.scale(rise)).add(0, .08, 0);
+            var hit = level.clip(new ClipContext(ear, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, listener));
+            if (hit.getType() == HitResult.Type.BLOCK && hit.getLocation().distanceToSqr(end) > .12
+                    && level.getBlockState(hit.getBlockPos()).isSolidRender(level, hit.getBlockPos())) blocked++;
+        }
+        // 只有部分射线被挡时只做轻微衰减，避免露头也被当成完全遮挡。
+        return dry * (1f - .3f * blocked / 5f);
     }
 
     private static boolean indoors(ServerLevel level, Vec3 origin) {
