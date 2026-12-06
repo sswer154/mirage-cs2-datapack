@@ -645,6 +645,51 @@ final class BotAuthoring {
                 }
                 sets.put(name, slots);
             }
+            case 32 -> {
+                String slot = request.options().getString("slot");
+                if (!validLabel(name) || !BotLoadout.validSlot(slot, session.setup.effectiveCapacity())
+                        || !sets.contains(name) && sets.size() >= 16) {
+                    RegionEditor.say(player, "装备预设名称或槽位无效，或已达数量上限。");
+                    return;
+                }
+                boolean gunSlot = BotLoadout.gunSlot(slot);
+                ItemStack stack;
+                if (gunSlot) {
+                    var gunId = ResourceLocation.tryParse(request.options().getString("gun"));
+                    if (gunId == null || TimelessAPI.getCommonGunIndex(gunId).isEmpty()) {
+                        RegionEditor.say(player, "武器格需要选择有效的 TaCZ 枪械。");
+                        return;
+                    }
+                    stack = com.tacz.guns.api.item.builder.GunItemBuilder.create()
+                            .setId(gunId).build(player.registryAccess());
+                } else {
+                    var itemId = ResourceLocation.tryParse(request.options().getString("item"));
+                    var item = itemId == null ? null
+                            : net.minecraft.core.registries.BuiltInRegistries.ITEM.get(itemId);
+                    if (item == null || item == Items.AIR) {
+                        RegionEditor.say(player, "物品不存在。");
+                        return;
+                    }
+                    stack = new ItemStack(item, Math.clamp(request.options().getInt("count"), 1, 64));
+                    if (!validEquipment(player.registryAccess(), stack) && BotLoadout.gunSlot(slot)) {
+                        RegionEditor.say(player, "武器格需要选择有效的 TaCZ 枪械。");
+                        return;
+                    }
+                }
+                var saved = (CompoundTag) stack.copyWithCount(gunSlot ? 1 : Math.min(stack.getCount(), stack.getMaxStackSize()))
+                        .save(player.registryAccess());
+                if (saved.toString().length() > 8192) {
+                    RegionEditor.say(player, "物品数据过大。");
+                    return;
+                }
+                var slots = BotLoadout.slots(sets.getCompound(name));
+                slots.put(slot, saved);
+                if (slots.toString().length() > Math.max(16384, session.setup.effectiveCapacity() * 2048)) {
+                    RegionEditor.say(player, "该装备方案的数据过大。");
+                    return;
+                }
+                sets.put(name, slots);
+            }
             case 30 -> {
                 String slot = request.options().getString("slot");
                 if (!sets.contains(name) || !BotLoadout.validSlot(slot, session.setup.effectiveCapacity())) return;
