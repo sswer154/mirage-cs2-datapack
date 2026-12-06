@@ -661,7 +661,7 @@ public final class FairPlayClient {
             var operator = type.getMethod("fromLocalPlayer", net.minecraft.client.player.LocalPlayer.class)
                     .invoke(null, player);
             var data = type.getMethod("getDataHolder").invoke(operator);
-            data.getClass().getMethod("reset").invoke(data);
+            // 不能调用 reset()：它会把 clientBaseTimestamp 重置为 -1，服务端会丢弃复活/重进后的第一发。
             // 复活后旧的状态锁不会被 tickStateLock 解开，手动清掉。
             data.getClass().getField("clientStateLock").setBoolean(data, false);
             data.getClass().getField("lockTimestamp").setLong(data, 0L);
