@@ -74,12 +74,21 @@ public final class Cs2Ai {
     private final Map<UUID, Set<ServerPlayer>> botViewers = new HashMap<>();
     private final Set<UUID> fallback = new HashSet<>();
 
+    private void broadcastSkin(TrainingBot bot) {
+        var payload = new BotSkinWire(bot.getUUID(), bot.skinPng, bot.slimSkin);
+        for (var viewer : botViewers.getOrDefault(bot.getUUID(), Set.of())) {
+            if (viewer.connection != null && NetworkRegistry.hasChannel(viewer.connection, BotSkinWire.TYPE.id())) {
+                PacketDistributor.sendToPlayer(viewer, payload);
+            }
+        }
+    }
+
     public Cs2Ai(IEventBus modBus, ModContainer container) {
         container.registerConfig(ModConfig.Type.COMMON, BotConfig.SPEC);
         var authoring = new BotAuthoring((source, pos, setup) -> {
             int id = spawn(source, pos, setup.profile(), -1, setup);
             return source.getLevel().getEntity(id) instanceof TrainingBot bot ? bot : null;
-        });
+        }, this::broadcastSkin);
         authoring.register();
         new ExpeditionRun((source, pos, setup) -> {
             int id = spawn(source, pos, setup.profile(), -2, setup);
@@ -131,6 +140,8 @@ public final class Cs2Ai {
         bus.addListener(EventPriority.LOWEST, this::reload);
         bus.addListener(EventPriority.LOWEST, this::door);
         bus.addListener(this::explosion);
+        bus.addListener((com.sandrone.cs2grenade.GrenadeImpactEvent event) ->
+                queueNoise(event.level, event.position, event.heavy ? 16 : 9, event.thrower, NoiseKind.GRENADE_IMPACT));
         bus.addListener((PlayerEvent.StartTracking event) -> {
             if (!(event.getEntity() instanceof ServerPlayer viewer) || !(event.getTarget() instanceof TrainingBot bot)) return;
             if (viewer.connection != null && NetworkRegistry.hasChannel(viewer.connection, BotWire.TYPE.id())) {
@@ -202,6 +213,28 @@ public final class Cs2Ai {
                                             return bot.brain.addMapPoint(StringArgumentType.getString(ctx, "kind"),
                                                     Vec3Argument.getVec3(ctx, "pos")) ? 1 : 0;
                                         })))))
+                .then(Commands.literal("trial_seed")
+                        .then(Commands.argument("bot", IntegerArgumentType.integer(1))
+                                .then(Commands.argument("seed", com.mojang.brigadier.arguments.LongArgumentType.longArg())
+                                        .executes(ctx -> {
+                                            var source = ctx.getSource();
+                                            var entity = source.getLevel().getEntity(IntegerArgumentType.getInteger(ctx, "bot"));
+                                            if (!(entity instanceof TrainingBot bot)
+                                                    || !(bot.getTags().contains("cs2_editor_bot") || trainingActive(source.getServer()))) {
+                                                return fail(source, "固定种子只适用于编辑器试跑或爆破训练 Bot。");
+                                            }
+                                            long seed = com.mojang.brigadier.arguments.LongArgumentType.getLong(ctx, "seed");
+                                            bot.brain.setTrialSeed(seed, source.getServer().getTickCount());
+                                            source.sendSuccess(() -> Component.literal("Bot #" + bot.getId() + " 决策种子 " + seed), false);
+                                            return 1;
+                                        }))))
+                .then(Commands.literal("squad").then(Commands.argument("bot", IntegerArgumentType.integer(1))
+                        .then(Commands.literal("hold").executes(ctx -> squadOrder(ctx.getSource(),
+                                IntegerArgumentType.getInteger(ctx, "bot"), BotBrain.SquadOrder.HOLD)))
+                        .then(Commands.literal("retreat").executes(ctx -> squadOrder(ctx.getSource(),
+                                IntegerArgumentType.getInteger(ctx, "bot"), BotBrain.SquadOrder.RETREAT)))
+                        .then(Commands.literal("resume").executes(ctx -> squadOrder(ctx.getSource(),
+                                IntegerArgumentType.getInteger(ctx, "bot"), BotBrain.SquadOrder.RESUME)))))
                 .then(Commands.literal("status").executes(ctx -> status(ctx.getSource())))
                 .then(Commands.literal("overlay")
                         .then(Commands.literal("on").executes(ctx -> debug.overlay(ctx.getSource().getPlayerOrException(), true)))
@@ -229,6 +262,24 @@ public final class Cs2Ai {
                     ctx.getSource().sendSuccess(() -> Component.literal("训练 Bot 和弹丸已清除。"), false);
                     return 1;
                 })));
+    }
+
+    private int squadOrder(CommandSourceStack source, int id, BotBrain.SquadOrder order) {
+        if (!(source.getLevel().getEntity(id) instanceof TrainingBot leader) || leader.expeditionGroup.isEmpty()
+                || !ExpeditionRun.inPhase(source.getServer())) {
+            return fail(source, "请选择当前 PvE 遭遇组里的 Bot。");
+        }
+        int now = source.getServer().getTickCount();
+        int count = 0;
+        for (var bot : bots) {
+            if (bot.isAlive() && bot.level() == leader.level() && leader.expeditionGroup.equals(bot.expeditionGroup)) {
+                bot.brain.setSquadOrder(order, now);
+                count++;
+            }
+        }
+        int affected = count;
+        source.sendSuccess(() -> Component.literal("已向遭遇组下达指令 " + order + " · " + affected + " 名 Bot"), false);
+        return count;
     }
 
     private static BotProfile parseProfile(String value) {
@@ -333,7 +384,7 @@ public final class Cs2Ai {
             var backpack = BotLoadout.backpack(level.registryAccess(), equipment, capacity);
             long occupied = BotLoadout.BACKPACK.subList(0, capacity).stream().filter(equipment::contains).count();
             if (backpack.size() < occupied) source.sendFailure(Component.literal("部分背包物品已缺失，跳过对应槽位。"));
-            bot.utilities(backpack);
+            bot.utilities(backpack, capacity);
         }
         int armorRule = matchSlot < 0 ? 0 : score(level.getServer(), ScoreHolder.forNameOnly("#state"), "cs2_dm_armor");
         int armor = armorRule == 0 ? tuning.armor().get() : armorRule - 1;
@@ -341,13 +392,17 @@ public final class Cs2Ai {
         String difficultyId = preview == null ? matchSlot >= 0 ? difficultyData.getString("lobby_difficulty") : "" : preview.difficultyId();
         var numbers = difficultyData.getCompound("difficulties").getCompound(difficultyId);
         bot.brain.customDifficulty(numbers);
+        if (preview != null || matchSlot >= 0) {
+            double health = preview != null ? preview.health()
+                    : BotDifficulty.HEALTH.get(numbers, BotAuthoring.Setup.DEFAULT_HEALTH);
+            var maxHealth = bot.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH);
+            if (maxHealth != null) maxHealth.setBaseValue(health);
+            bot.setHealth(bot.getMaxHealth());
+        }
         if (preview != null) {
             var skin = difficultyData.getCompound("skins").getCompound(preview.skin());
             bot.skinPng = BotSkins.read(level.getServer(), skin);
             bot.slimSkin = skin.getBoolean("slim");
-            var health = bot.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH);
-            if (health != null) health.setBaseValue(preview.health());
-            bot.setHealth(preview.health());
             bot.setCustomName(Component.literal(preview.name()));
             if (matchSlot == -2) bot.addTag(ExpeditionRun.BOT);
             else {
@@ -358,9 +413,6 @@ public final class Cs2Ai {
         if (preview != null || !numbers.isEmpty()) {
             var armorAttribute = bot.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR);
             if (armorAttribute != null) armorAttribute.setBaseValue(preview == null ? BotDifficulty.ARMOR.get(numbers, BotAuthoring.Setup.legacyArmor(armor)) : preview.armor());
-            var maxHealth = bot.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH);
-            if (maxHealth != null && preview == null) maxHealth.setBaseValue(BotDifficulty.HEALTH.get(numbers, bot.getMaxHealth()));
-            bot.setHealth(bot.getMaxHealth());
         } else if (armor > 0) {
             armor(bot, EquipmentSlot.HEAD, new ItemStack(Items.NETHERITE_HELMET));
             armor(bot, EquipmentSlot.CHEST, new ItemStack(Items.NETHERITE_CHESTPLATE));
@@ -372,7 +424,12 @@ public final class Cs2Ai {
         if (!level.noCollision(bot) || !level.addFreshEntity(bot)) {
             return fail(source, "该位置被占用或无法生成训练 Bot。");
         }
-        if (preview != null && matchSlot != -2) return bot.getId();
+        if (preview != null && matchSlot != -2) {
+            bot.keepEditorChunk();
+            return bot.getId();
+        }
+        bot.mode = matchSlot >= 0 ? TrainingBot.Mode.DEATHMATCH
+                : matchSlot == -2 ? TrainingBot.Mode.EXPEDITION : TrainingBot.Mode.TRAINING;
         bots.add(bot);
         bot.draw();
         bot.brain.recordSetup(level.getServer().getTickCount());
@@ -416,9 +473,17 @@ public final class Cs2Ai {
     }
 
     private int status(CommandSourceStack source) {
-        if (bots.isEmpty()) source.sendSuccess(() -> Component.literal("当前没有训练 Bot。"), false);
+        if (bots.isEmpty()) {
+            source.sendSuccess(() -> Component.literal("当前没有训练 Bot。"), false);
+            return 0;
+        }
+        int now = source.getServer().getTickCount();
+        source.sendSuccess(() -> Component.literal("活跃 Bot 弹体 " + projectiles.size() + "/" + MAX_PROJECTILES), false);
         for (TrainingBot bot : bots) {
-            source.sendSuccess(() -> Component.literal("#" + bot.getId() + " " + bot.brain.status()), false);
+            boolean ticking = bot.level() instanceof ServerLevel level && level.isPositionEntityTicking(bot.blockPosition());
+            String shot = bot.lastServerShotTick < 0 ? "暂无" : (now - bot.lastServerShotTick) + " tick 前";
+            source.sendSuccess(() -> Component.literal("#" + bot.getId() + " " + bot.brain.status()
+                    + " · 区块 " + (ticking ? "活动" : "未 tick") + " · 服务端上次开火 " + shot), false);
         }
         return bots.size();
     }
@@ -432,26 +497,23 @@ public final class Cs2Ai {
         MinecraftServer server = event.getServer();
         debug.tick(server, bots);
         if (bots.isEmpty() && projectiles.isEmpty()) return;
-        if (!trainingActive(server) && !deathmatchActive(server) && !ExpeditionRun.inPhase(server)) {
-            for (var projectile : projectiles) projectile.discard();
-            projectiles.clear();
-            bots.removeIf(bot -> {
-                if (bot.isAlive() && bot.getTags().contains("cs2_editor_bot")) return false;
-                bot.discard();
-                botViewers.remove(bot.getUUID());
-                return true;
-            });
-            noises.clear();
-            previousSteps.clear();
-            return;
-        }
         bots.removeIf(bot -> {
-            if (bot.isAlive()) return false;
+            if (bot.isAlive() && switch (bot.mode) {
+                case TRAINING -> trainingActive(server);
+                case DEATHMATCH -> deathmatchActive(server);
+                case EXPEDITION -> ExpeditionRun.inPhase(server);
+            }) return false;
+            bot.discard();
             botViewers.remove(bot.getUUID());
             return true;
         });
-        projectiles.removeIf(projectile -> projectile.isRemoved()
-                || projectile.level() instanceof ServerLevel level && level.getEntity(projectile.getId()) != projectile);
+        projectiles.removeIf(projectile -> {
+            if (projectile.isRemoved() || !(projectile.level() instanceof ServerLevel level)
+                    || level.getEntity(projectile.getId()) != projectile) return true;
+            if (projectile.getOwner() instanceof TrainingBot bot && !bot.isRemoved()) return false;
+            projectile.discard();
+            return true;
+        });
         if (bots.isEmpty()) {
             noises.clear();
             previousSteps.clear();
@@ -473,7 +535,7 @@ public final class Cs2Ai {
             TrainingBot bot = bots.get((first + i) % bots.size());
             if (bot.level() instanceof ServerLevel level && level.isPositionEntityTicking(bot.blockPosition())) {
                 bot.brain.tick(now);
-            }
+            } else bot.brain.reportInactiveChunk(now);
         }
         work.finishTick(startedWork);
     }
@@ -515,6 +577,7 @@ public final class Cs2Ai {
             queueNoise(level, shooter.getEyePosition(), range, shooter, NoiseKind.SHOT);
         }
         if (shooter instanceof TrainingBot bot) {
+            bot.lastServerShotTick = level.getServer().getTickCount();
             work.shot();
             audit(level, bot.getId(), "shot");
             for (var viewer : botViewers.getOrDefault(bot.getUUID(), Set.of())) {
@@ -555,7 +618,8 @@ public final class Cs2Ai {
         if (bots.isEmpty()) return;
         int ready = level.getServer().getTickCount() + 3;
         if (kind != NoiseKind.EXPLOSION && noises.stream().anyMatch(noise -> noise.kind() == kind && noise.level() == level
-                && noise.readyTick() == ready && (kind == NoiseKind.DOOR ? noise.origin().equals(origin) : noise.source() == source))) return;
+                && noise.readyTick() == ready && ((kind == NoiseKind.DOOR || kind == NoiseKind.GRENADE_IMPACT)
+                        ? noise.origin().equals(origin) : noise.source() == source))) return;
         if (noises.size() >= 64) {
             if (kind != NoiseKind.SHOT) return;
             int other = 0;
@@ -621,11 +685,18 @@ public final class Cs2Ai {
         var team = sender.getTeam();
         if (!(sender.level() instanceof ServerLevel level)) return;
         if (!sender.expeditionGroup.isEmpty()) {
-            bots.stream().filter(ally -> ally != sender && ally.isAlive() && ally.level() == level
-                    && ally.expeditionGroup.equals(sender.expeditionGroup) && ally.brain.withinExpeditionBounds(position)
-                    && ally.distanceToSqr(sender) <= ally.brain.sightRangeSquared())
-                    .min(java.util.Comparator.comparingDouble(ally -> ally.distanceToSqr(position)))
-                    .ifPresent(ally -> ally.brain.receiveContact(position, level.getServer().getTickCount()));
+            var group = bots.stream().filter(ally -> ally != sender && ally.isAlive() && ally.level() == level
+                            && ally.expeditionGroup.equals(sender.expeditionGroup) && ally.brain.withinExpeditionBounds(position)
+                            && ally.distanceToSqr(sender) <= ally.brain.sightRangeSquared())
+                    .sorted(java.util.Comparator.comparingDouble((TrainingBot ally) -> ally.distanceToSqr(position))
+                            .thenComparingInt(TrainingBot::getId)).toList();
+            int now = level.getServer().getTickCount();
+            boolean assigned = false;
+            for (var ally : group) {
+                boolean advances = !assigned && ally.brain.squadRole() == BotBrain.SquadRole.ASSAULT;
+                ally.brain.receiveContact(position, now, advances);
+                assigned |= advances;
+            }
             return;
         }
         if (team == null) return;
@@ -697,7 +768,7 @@ public final class Cs2Ai {
         return score == null ? 0 : score.value();
     }
 
-    enum NoiseKind { SHOT, STEP, EXPLOSION, DOOR, RELOAD }
+    enum NoiseKind { SHOT, STEP, EXPLOSION, DOOR, RELOAD, GRENADE_IMPACT }
 
     private record Noise(ServerLevel level, Vec3 origin, double range, LivingEntity source, NoiseKind kind, int readyTick) {}
 }

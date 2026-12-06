@@ -372,22 +372,31 @@ final class Deathmatch {
         var lobbyBots = lobbyBots(server);
         if (ready.isEmpty() && lobbyBots.isEmpty()) return fail(source, "没有在线玩家加入死斗队列。");
         var rules = server.getCommandStorage().get(RULES);
+        int killTarget = explicitKills ? kills : option(rules, "kills", kills, 300);
+        int minutes = option(rules, "minutes", 0, 60);
+        int tickets = option(rules, "tickets", 0, 300);
+        if (killTarget == 0 && minutes == 0 && tickets == 0) {
+            return fail(source, "请启用至少一种死斗结算条件。");
+        }
         boolean wantsInfiniteGrenades = team && MatchFairPlay.score(server, ScoreHolder.forNameOnly("infinite_dm"), "cs2_cfg") == 1;
         int botCount = wantsInfiniteGrenades ? 0 : option(rules, "bots", 0, 16);
         int totalBots = wantsInfiniteGrenades ? 0 : lobbyBots.isEmpty() ? botCount : lobbyBots.size();
         if (totalBots > 0 && server.getCommands().getDispatcher().findNode(List.of("cs2ai", "match_spawn")) == null) {
             return fail(source, "启用 Bot 需要安装支持死斗的 CS2 AI 模组。");
         }
-        if (team && ready.size() + totalBots < 2) return fail(source, "团队死斗至少需要两名参战者。");
-        if (team) Collections.shuffle(ready);
+        if (team && !hasBothTeams(server, ready, lobbyBots, totalBots)) {
+            return fail(source, "团队死斗双方至少各需一名参战者。");
+        }
+        if (team) {
+            Collections.shuffle(ready);
+            assignUnselectedTeams(server, ready, totalBots > 0 ? lobbyBots : List.of());
+        }
         queue.clear();
         spawns = points;
-        limit = explicitKills ? kills : option(rules, "kills", kills, 300);
-        int minutes = option(rules, "minutes", 0, 60);
+        limit = killTarget;
         timed = minutes > 0;
         deadline = server.getTickCount() + minutes * 60 * 20;
-        startingTickets = option(rules, "tickets", 0, 300);
-        if (limit == 0 && !timed && startingTickets == 0) limit = kills;
+        startingTickets = tickets;
         respawnTicks = option(rules, "respawn", 3, 15) * 20;
         protectionTicks = option(rules, "protection", 5, 15) * 20;
         headshotBonus = option(rules, "headshot", 1, 3);
@@ -453,7 +462,56 @@ final class Deathmatch {
             server.getCommandStorage().set(LOBBY_BOTS, roster);
         }
         updateBotChunks();
+        if (team) {
+            long t = participants.values().stream().filter(entry -> entry.side == Side.T).count()
+                    + bots.stream().filter(bot -> bot.entry.side == Side.T).count();
+            long ct = initialPlayers - t;
+            var message = Component.literal("团队死斗开赛 · T " + t + " / CT " + ct
+                    + (t == ct ? "" : " · 不平衡开局"));
+            server.getPlayerList().broadcastSystemMessage(message, false);
+        }
         return 1;
+    }
+
+    private static boolean hasBothTeams(MinecraftServer server, List<ServerPlayer> players,
+                                        List<LobbyBot> roster, int totalBots) {
+        int t = 0;
+        int ct = 0;
+        int auto = roster.isEmpty() ? totalBots : 0;
+        for (var player : players) {
+            int side = MatchFairPlay.score(server, player, "cs2_lobby_side");
+            if (side == 1) t++;
+            else if (side == 2) ct++;
+            else auto++;
+        }
+        if (totalBots > 0) {
+            for (var bot : roster) {
+                if (bot.side == 1) t++;
+                else ct++;
+            }
+        }
+        return auto >= (t == 0 ? 1 : 0) + (ct == 0 ? 1 : 0);
+    }
+
+    private static void assignUnselectedTeams(MinecraftServer server, List<ServerPlayer> players, List<LobbyBot> roster) {
+        long t = roster.stream().filter(bot -> bot.side == 1).count();
+        long ct = roster.size() - t;
+        for (var player : players) {
+            int side = MatchFairPlay.score(server, player, "cs2_lobby_side");
+            if (side == 1) t++;
+            else if (side == 2) ct++;
+        }
+        for (var player : players) {
+            int side = MatchFairPlay.score(server, player, "cs2_lobby_side");
+            if (side == 1 || side == 2) continue;
+            if (t <= ct) {
+                setScore(server, player, "cs2_lobby_side", 1);
+                t++;
+            } else {
+                setScore(server, player, "cs2_lobby_side", 2);
+                ct++;
+            }
+        }
     }
 
     private record LobbyBot(UUID id, String name, int side) {}

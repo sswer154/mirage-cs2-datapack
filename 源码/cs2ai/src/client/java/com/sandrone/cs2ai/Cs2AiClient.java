@@ -11,7 +11,6 @@ import net.minecraft.client.model.geom.ModelLayers;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.HumanoidMobRenderer;
-import net.minecraft.client.resources.DefaultPlayerSkin;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.monster.Vindicator;
 import net.minecraft.world.item.CreativeModeTab;
@@ -32,7 +31,7 @@ public final class Cs2AiClient {
     public static boolean isTrackedBot(UUID id) {
         return bots.containsKey(id);
     }
-    private record Skin(ResourceLocation texture, boolean slim, int hash) {}
+    private record Skin(ResourceLocation texture, boolean slim, byte[] png) {}
     private static final Map<UUID, Skin> skins = new HashMap<>();
     private BotRenderer renderer;
     private BotRenderer slimRenderer;
@@ -53,9 +52,8 @@ public final class Cs2AiClient {
     }
 
     private static void setSkin(UUID id, byte[] data, boolean slim) {
-        int hash = java.util.Arrays.hashCode(data);
         Skin existing = skins.get(id);
-        if (existing != null && existing.slim() == slim && existing.hash() == hash) return;
+        if (existing != null && existing.slim() == slim && java.util.Arrays.equals(existing.png(), data)) return;
         forgetSkin(id);
         if (!BotSkins.valid(data)) return;
         try {
@@ -74,7 +72,7 @@ public final class Cs2AiClient {
             var texture = ResourceLocation.fromNamespaceAndPath("cs2ai","bot_skins/" + id);
             Minecraft.getInstance().getTextureManager().register(texture,
                     new net.minecraft.client.renderer.texture.DynamicTexture(image));
-            skins.put(id,new Skin(texture,slim,hash));
+            skins.put(id,new Skin(texture, slim, data.clone()));
         } catch (java.io.IOException | RuntimeException invalid) {
             com.mojang.logging.LogUtils.getLogger().debug("Bot skin is not usable: {}", id, invalid);
         }
@@ -178,9 +176,6 @@ public final class Cs2AiClient {
         if (level == null) return;
         event.setCanceled(true);
         if (level.getGameTime() < flashUntil && !flashUntil.equals(emitted.put(bot.getUUID(), flashUntil))) {
-            var muzzle = bot.getEyePosition(event.getPartialTick()).add(bot.getLookAngle().scale(.85)).add(0, -.24, 0);
-            level.addParticle(net.minecraft.core.particles.ParticleTypes.FLAME,
-                    muzzle.x, muzzle.y, muzzle.z, 0, .01, 0);
             bot.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
         }
         Skin skin = skins.get(bot.getUUID());
@@ -217,7 +212,7 @@ public final class Cs2AiClient {
                 if (team.getName().startsWith("cs2dm_ct_")) return CT_SKIN;
                 if (team.getName().startsWith("cs2dm_t_")) return T_SKIN;
             }
-            return DefaultPlayerSkin.get(bot.getUUID()).texture();
+            return T_SKIN;
         }
     }
 }

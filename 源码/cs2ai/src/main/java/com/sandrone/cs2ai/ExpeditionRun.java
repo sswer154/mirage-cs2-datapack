@@ -403,6 +403,18 @@ final class ExpeditionRun {
             var bot = spawner.make(source, center, BotAuthoring.Setup.read(member.getCompound("setup")));
             if (bot == null) continue;
             bot.expeditionGroup = encounter.id;
+            bot.supplyContainers = () -> triggers.stream()
+                    .filter(trigger -> trigger.used && trigger.action.equals("unlock_container")
+                            && trigger.point != null && dimension.toString().equals(trigger.dimension))
+                    .map(trigger -> trigger.point).distinct().toList();
+            int index = encounter.members.indexOf(member);
+            var role = switch (Math.floorMod(index, 4)) {
+                case 0 -> BotBrain.SquadRole.LEADER;
+                case 1 -> BotBrain.SquadRole.ASSAULT;
+                case 2 -> BotBrain.SquadRole.SUPPORT;
+                default -> BotBrain.SquadRole.SNIPER;
+            };
+            bot.brain.setSquadRole(role);
             bot.brain.setPatrolReturns(member.getBoolean("patrol_return"));
             if (encounter.chaseArea != null) bot.brain.setExpeditionBounds(encounter.chaseArea.bounds);
             for (var raw : member.getList("path", Tag.TAG_COMPOUND)) {

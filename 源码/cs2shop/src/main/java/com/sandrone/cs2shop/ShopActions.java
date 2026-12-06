@@ -17,17 +17,14 @@ public final class ShopActions {
     private static final String OBJ = "cs2shop_cond";
     private static final String HOLDER = "#cs2shop";
 
-    private record PurchaseWindow(int tick, java.util.Set<List<String>> commands) {}
-    private static final java.util.Map<ServerPlayer, PurchaseWindow> DEATHMATCH_PURCHASES = new java.util.WeakHashMap<>();
+    private static final java.util.Map<ServerPlayer, java.util.Map<List<String>, Integer>>
+            DEATHMATCH_PURCHASES = new java.util.WeakHashMap<>();
 
     static boolean beginDeathmatchPurchase(ServerPlayer player, List<String> commands) {
         int tick = player.server.getTickCount();
-        var window = DEATHMATCH_PURCHASES.get(player);
-        if (window == null || tick - window.tick() > 1) {
-            window = new PurchaseWindow(tick, new java.util.HashSet<>());
-            DEATHMATCH_PURCHASES.put(player, window);
-        }
-        return window.commands().add(List.copyOf(commands));
+        var recent = DEATHMATCH_PURCHASES.computeIfAbsent(player, ignored -> new java.util.HashMap<>());
+        recent.values().removeIf(lastTick -> tick - lastTick > 1);
+        return recent.putIfAbsent(List.copyOf(commands), tick) == null;
     }
 
     private ShopActions() {
