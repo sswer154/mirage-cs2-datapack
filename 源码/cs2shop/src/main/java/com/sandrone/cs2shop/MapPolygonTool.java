@@ -34,7 +34,7 @@ final class MapPolygonTool {
         player.closeContainer();
         player.getInventory().placeItemBackInInventory(stack);
         return LobbyMaps.reply(player.createCommandSourceStack(),
-                "沿边界依次右键地面。蹲下右键地面闭合并保存，蹲下右键空气撤销上一点。", 1);
+                "右键添加或删除已选顶点。蹲下右键闭合，蹲下滚轮切换包点。", 1);
     }
 
     static void click(PlayerInteractEvent.RightClickBlock event) {
@@ -58,10 +58,12 @@ final class MapPolygonTool {
             say(player, "最多 32 个顶点，每个顶点须靠近原包点。");
             return;
         }
-        if (draft.nodes.stream().anyMatch(p -> p.x == vertex.x && p.z == vertex.z)) {
-            say(player, "这个平面顶点已经选过。蹲下右键地面即可闭合。");
+        if (draft.nodes.removeIf(p -> p.x == vertex.x && p.z == vertex.z)) {
+            outline(player, draft.nodes, false);
+            say(player, "已移除命中的草稿顶点，剩余 " + draft.nodes.size() + " 点。");
             return;
         }
+        if (draft.nodes.isEmpty() && removeSavedVertex(player, draft, vertex)) return;
         draft.nodes.add(vertex);
         outline(player, draft.nodes, false);
         say(player, "已选 " + draft.nodes.size() + " 个顶点。");
@@ -76,6 +78,56 @@ final class MapPolygonTool {
         if (!draft.nodes.isEmpty()) draft.nodes.removeLast();
         outline(player, draft.nodes, false);
         say(player, "已撤销，剩余 " + draft.nodes.size() + " 点。");
+    }
+
+    static boolean cycle(ServerPlayer player, int direction) {
+        var draft = current(player, player.getMainHandItem());
+        if (draft == null) return false;
+        var map = LobbyMaps.all(player.server).get(draft.key);
+        if (map == null) return false;
+        var indexes = java.util.stream.IntStream.range(0, map.points().size())
+                .filter(i -> map.points().get(i).role().matches("site_[ab]")).boxed().toList();
+        if (indexes.isEmpty()) return false;
+        int index = indexes.get(Math.floorMod(indexes.indexOf(draft.index) + direction, indexes.size()));
+        var point = map.points().get(index);
+        DRAFTS.put(player, new Draft(draft.key, index, point, draft.token, new ArrayList<>()));
+        say(player, "已选择 " + point.role() + " · 点位 " + (index + 1));
+        return true;
+    }
+
+    static void heldPreview(ServerPlayer player) {
+        var draft = current(player, player.getMainHandItem());
+        if (draft == null) return;
+        var map = LobbyMaps.all(player.server).get(draft.key);
+        if (map == null) return;
+        var scoped = LobbyMaps.forMode(map, LobbyMenu.Mode.BOMB, LobbyMenu.submode(player.server));
+        scoped.points().stream().filter(point -> point.role().matches("site_[ab]")
+                && point.level(player.server) == player.serverLevel()
+                && player.distanceToSqr(point.x(), point.y(), point.z()) < 96 * 96)
+                .limit(8).forEach(point -> MapPointRanges.preview(player, point, false));
+        if (draft.point.level(player.server) == player.serverLevel()) outline(player, draft.nodes, false);
+    }
+
+    private static boolean removeSavedVertex(ServerPlayer player, Draft draft, Vec3 hit) {
+        var range = draft.point.range();
+        if (range == null || !range.shape().equals("polygon")) return false;
+        var vertices = new ArrayList<>(range.vertices());
+        if (!vertices.removeIf(v -> Math.abs(draft.point.x() + v.x() - hit.x) < .24
+                && Math.abs(draft.point.z() + v.z() - hit.z) < .24)) return false;
+        if (!LobbyMaps.canDelete(player)) {
+            say(player, "仅白名单管理员可删除已保存顶点。");
+            return true;
+        }
+        if (!valid(vertices)) {
+            say(player, "删除后无法形成有效包点，请重新描边。");
+            return true;
+        }
+        var next = new LobbyMaps.PointRange("polygon", range.x(), range.y(), range.z(), range.offsetY(), vertices);
+        if (MapPointRanges.set(player, draft.key, draft.index, draft.point, next) == 1) {
+            DRAFTS.put(player, new Draft(draft.key, draft.index, draft.point.withRange(next), draft.token, new ArrayList<>()));
+            say(player, "已删除命中的保存顶点。");
+        }
+        return true;
     }
 
     private static Draft current(ServerPlayer player, ItemStack stack) {
@@ -100,7 +152,7 @@ final class MapPolygonTool {
         var range = new LobbyMaps.PointRange("polygon", x, (maxY - minY) / 2, z,
                 (minY + maxY) / 2 - draft.point.y(), vertices);
         if (MapPointRanges.set(player, draft.key, draft.index, draft.point, range) != 1) return;
-        DRAFTS.remove(player);
+        DRAFTS.put(player, new Draft(draft.key, draft.index, draft.point.withRange(range), draft.token, new ArrayList<>()));
         MapPointRanges.preview(player, draft.point.withRange(range));
     }
 

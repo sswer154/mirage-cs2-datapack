@@ -75,6 +75,11 @@ final class LobbyMenu {
 
     private record Seat(int side, boolean ready) {}
 
+    private record Selection(Mode mode, String submode, String map) {}
+    private record PendingSelection(Selection before, Selection choice) {}
+    private static final net.minecraft.resources.ResourceLocation AI_AUTHORING = net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("cs2ai", "map_authoring");
+    private static final Map<ServerPlayer, PendingSelection> SELECTIONS = new java.util.WeakHashMap<>();
+
     private LobbyMenu() {}
 
     static int state(MinecraftServer server) {
@@ -117,8 +122,7 @@ final class LobbyMenu {
     }
 
     static boolean mapMatches(LobbyMaps.MapEntry map, Mode mode, String selected) {
-        return map.mode().equals(mode.id) && (map.submode().equals(selected)
-                || mode == Mode.BOMB && selected.equals(TRAINING) && map.submode().equals("standard"));
+        return LobbyMaps.supports(map, mode, selected);
     }
 
     private static Map<UUID, Seat> seats(MinecraftServer server) {
@@ -184,21 +188,25 @@ final class LobbyMenu {
     }
 
     private static int page(ServerPlayer viewer, String name, String argument) {
+        LobbyPickerAccess.forget(viewer);
+        boolean selecting = name.equals("modes") || name.equals("submodes") || name.equals("maps");
+        if (!selecting) commitSelection(viewer);
         if (!name.equals("edit_delete")) LobbyMapEditor.forgetDelete(viewer);
         var server = viewer.server;
         if (!List.of("rules", "presets", "structure", "timing", "economy", "equipment", "combat").contains(name)) {
             LobbyRules.flushPendingReset(server);
         }
-        var mode = mode(server);
+        var selection = selecting ? displayedSelection(viewer) : currentSelection(server);
+        var mode = selection.mode();
         var maps = LobbyMaps.all(server);
-        String mapKey = configuration(server).getString("map");
+        String mapKey = selection.map();
         var currentMap = maps.get(mapKey);
         List<ShopDefinition.ShopEntry> entries = new ArrayList<>();
         String title = "大厅";
         switch (name) {
             case "modes" -> {
                 title = "选择模式";
-                entries.add(icon(4, mode.icon, "当前模式 · " + mode.name, "page submodes", "子模式 · " + submodeName(submode(server))));
+                entries.add(icon(4, mode.icon, "当前模式 · " + mode.name, "page submodes", "子模式 · " + submodeName(selection.submode())));
                 int slot = 19;
                 for (Mode choice : Mode.values()) {
                     entries.add(modeIcon(slot, choice.icon, mode == choice, choice.name,
@@ -209,11 +217,11 @@ final class LobbyMenu {
             }
             case "submodes" -> {
                 title = "选择子模式";
-                entries.add(icon(4, mode.icon, "当前模式 · " + mode.name, "", "子模式 · " + submodeName(submode(server))));
+                entries.add(icon(4, mode.icon, "当前模式 · " + mode.name, "", "子模式 · " + submodeName(selection.submode())));
                 int slot = 20;
                 for (String choice : mode.submodes) {
                     Item choiceIcon = TRAINING.equals(choice) ? Items.TARGET : mode.icon;
-                    entries.add(modeIcon(slot, choiceIcon, submode(server).equals(choice),
+                    entries.add(modeIcon(slot, choiceIcon, selection.submode().equals(choice),
                             submodeName(choice), "submode " + choice,
                             TRAINING.equals(choice) ? "可单边开局，提供训练商店和训练工具" : ""));
                     slot += 4;
@@ -224,21 +232,22 @@ final class LobbyMenu {
                 if (editing && !LobbyMapEditor.canEdit(viewer)) return LobbyMapEditor.denied(viewer);
                 title = editing ? "选择要编辑的地图" : "选择地图";
                 entries.add(icon(4, Items.MAP, "当前地图 · " + (currentMap == null ? "未选择" : currentMap.name()), "",
-                        mode.name + " · " + submodeName(submode(server))));
-                String selected = submode(server);
-                var filtered = maps.entrySet().stream().filter(entry -> mapMatches(entry.getValue(), mode, selected))
+                        mode.name + " · " + submodeName(selection.submode())));
+                String selected = selection.submode();
+                var filtered = maps.entrySet().stream().filter(entry -> editing || mapMatches(entry.getValue(), mode, selected))
                         .sorted(Map.Entry.comparingByKey()).toList();
                 int page = pageIndex(argument, filtered.size(), 28);
                 int start = page * 28;
                 for (int i = start; i < Math.min(start + 28, filtered.size()); ++i) {
                     var entry = filtered.get(i);
                     var map = entry.getValue();
-                    String issue = LobbyMaps.issue(server, map);
+                    String issue = LobbyMaps.issue(server, editing ? map : LobbyMaps.forMode(map, mode, selected));
                     boolean chosen = mapKey.equals(entry.getKey());
                     var item = icon(innerSlot(i - start), Items.MAP,
                             map.name(), editing ? "page edit_map " + entry.getKey() + ":" + page + ":0"
-                                    : "map " + entry.getKey(), mode.name + " · " + submodeName(map.submode()),
-                            "点位 · " + map.points().size(), issue.isEmpty() ? "可用" : issue);
+                                    : "map " + entry.getKey() + " " + page, mode.name + " · " + submodeName(map.submode()),
+                            "点位 · " + map.points().size(), LobbyMaps.boundary(map) == null ? "待选择范围" : "已登记范围",
+                            issue.isEmpty() ? "可用" : issue);
                     if (chosen) item.display().set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
                     entries.add(item);
                 }
@@ -253,7 +262,7 @@ final class LobbyMenu {
                     entries.add(icon(50, Items.WRITABLE_BOOK, "编辑地图", "page edit_maps " + page));
                 }
             }
-            case "edit_map", "edit_point", "edit_add", "edit_map_mode", "edit_map_submode", "edit_delete" -> {
+            case "edit_map", "edit_point", "edit_add", "edit_map_mode", "edit_map_submode", "edit_delete", "edit_scope", "edit_range_copy" -> {
                 if (!LobbyMapEditor.canEdit(viewer)) return LobbyMapEditor.denied(viewer);
                 title = LobbyMapEditor.render(viewer, name, argument, entries);
             }
@@ -279,6 +288,20 @@ final class LobbyMenu {
                         LobbyBots.difficultyName(LobbyBots.globalDifficulty(server))));
                 arrows(entries, "team", page, pages * 16, 16);
             }
+            case "bot_custom" -> {
+                var authoring = server.getCommandStorage().get(AI_AUTHORING);
+                var profiles = authoring.getCompound("difficulties").getAllKeys().stream().sorted().toList();
+                int index = pageIndex(argument, profiles.size(), 28);
+                int first = index * 28;
+                for (int i = first; i < Math.min(first + 28, profiles.size()); i++) {
+                    String key = profiles.get(i);
+                    String id = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(key.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    entries.add(modeIcon(innerSlot(i-first), Items.WRITABLE_BOOK, key.equals(authoring.getString("lobby_difficulty")),
+                            key, "bot global_custom " + id, "下次生成时生效"));
+                }
+                arrows(entries, "bot_custom", index, profiles.size(), 28);
+                entries.add(icon(49, Items.ARROW, "返回全局难度", "page bot_global"));
+            }
             case "bot_global", "bot_detail" -> {
                 boolean global = name.equals("bot_global");
                 var bot = LobbyBots.list(server).stream().filter(entry -> entry.id().toString().equals(argument))
@@ -291,6 +314,11 @@ final class LobbyMenu {
                     entries.add(icon(18 + value * 2, value == selected ? Items.LIME_WOOL : Items.GRAY_WOOL,
                             choice, global ? "bot global " + value : "bot difficulty " + argument + " " + value,
                             value == selected ? "当前选项" : "点击选择", "下次生成时生效"));
+                }
+                if (global && !server.getCommandStorage().get(AI_AUTHORING).getCompound("difficulties").isEmpty()) {
+                    var current = server.getCommandStorage().get(AI_AUTHORING).getString("lobby_difficulty");
+                    entries.add(icon(31, Items.WRITABLE_BOOK, "自定义难度", "page bot_custom",
+                            current.isEmpty() ? "使用内置难度" : current));
                 }
                 if (!global) {
                     entries.add(icon(31, Items.COMPARATOR, "跟随全局", "bot difficulty " + argument + " 0",
@@ -305,10 +333,10 @@ final class LobbyMenu {
             }
             default -> {
                 entries.add(head(10, viewer, "我的战绩", "history", sideName(viewer), rosterStatus(viewer)));
-                entries.add(icon(12, mode.icon, mode.name, "page modes", submodeName(submode(server)),
+                entries.add(icon(12, mode.icon, mode.name, "page modes", submodeName(selection.submode()),
                         "已加入 · " + (participants(server).size() + LobbyBots.list(server).size()) + " 人"));
                 entries.add(icon(14, Items.MAP, currentMap == null ? "选择地图" : currentMap.name(), "page maps",
-                        mode.name + " · " + submodeName(submode(server)), idle(server) ? "等待开赛" : "比赛进行中"));
+                        mode.name + " · " + submodeName(selection.submode()), idle(server) ? "等待开赛" : "比赛进行中"));
                 entries.add(icon(16, Items.PLAYER_HEAD, "队伍", "page team", sideName(viewer)));
                 entries.add(icon(30, Items.BOOK, "规则", "page rules", LobbyRules.name(server)));
                 int side = side(viewer);
@@ -326,6 +354,9 @@ final class LobbyMenu {
         if (!name.equals("home") && !name.startsWith("edit_")) entries.add(icon(49, Items.ARROW, "返回", "page "
                 + (List.of("presets", "structure", "timing", "economy", "combat", "equipment").contains(name) ? "rules"
                         : name.equals("submodes") ? "modes" : name.startsWith("bot_") ? "team" : "home")));
+        if ((selecting || name.equals("bot_custom")) && idle(server) && LobbyPickerAccess.supported(viewer)) {
+            entries.add(icon(48, Items.SPYGLASS, "搜索选项", "picker " + name));
+        }
         // 统一标题为「大厅」，翻页时复用同一容器，避免重开界面把鼠标拉回中心。
         var def = new ShopDefinition(PAGE, "大厅", ROWS, -1, entries);
         if (viewer.containerMenu instanceof ShopMenu menu && menu.displays(PAGE)) {
@@ -426,7 +457,7 @@ final class LobbyMenu {
         return entry(slot, new ItemStack(item), name, action, lore);
     }
 
-    private static ShopDefinition.ShopEntry modeIcon(int slot, Item item, boolean selected, String name, String action, String... lore) {
+    static ShopDefinition.ShopEntry modeIcon(int slot, Item item, boolean selected, String name, String action, String... lore) {
         var stack = new ItemStack(item);
         var result = entry(slot, stack, name, action, lore);
         if (selected) {
@@ -518,7 +549,7 @@ final class LobbyMenu {
                 .then(LobbyRules.command()));
     }
 
-    private static int click(ServerPlayer player, String raw) {
+    static int click(ServerPlayer player, String raw) {
         String[] args = raw.split(" ", 3);
         String arg = args.length > 1 ? args[1] : "";
         String more = args.length > 2 ? args[2] : "";
@@ -526,6 +557,7 @@ final class LobbyMenu {
         var source = player.createCommandSourceStack();
         return switch (args[0]) {
             case "page" -> page(player, arg, more);
+            case "picker" -> openPicker(player, arg);
             case "history" -> arg.isEmpty() ? run(source, "cs2history")
                     : participants(server).stream().anyMatch(p -> p.getScoreboardName().equals(arg))
                             ? run(source.withPermission(2), "cs2history player " + arg) : 0;
@@ -539,12 +571,53 @@ final class LobbyMenu {
             case "team" -> chooseTeam(player, rawPage(arg));
             case "start" -> player.hasPermissions(2) || "cs2_cast".equals(teamName(player))
                     ? start(source) : LobbyMaps.reply(source, "只有管理员或解说能开赛", 0);
-            case "mode", "submode", "map" -> select(player, args[0], arg);
+            case "mode", "submode", "map" -> select(player, args[0], arg, more);
             case "bot" -> bot(player, arg, more);
             case "mapedit" -> LobbyMapEditor.click(player, arg, more);
             case "rule" -> LobbyRules.click(player, arg, more);
             default -> 0;
         };
+    }
+
+    private static int openPicker(ServerPlayer player, String page) {
+        var server = player.server;
+        if (!idle(server)) return LobbyMaps.reply(player.createCommandSourceStack(), "比赛已开始，无法更换选择", 0);
+        var selection = displayedSelection(player);
+        var options = new ArrayList<LobbyPickerAccess.Option>();
+        String title;
+        switch (page) {
+            case "modes" -> {
+                title = "选择模式";
+                for (var mode : Mode.values()) options.add(new LobbyPickerAccess.Option(mode.name, "mode " + mode.id, selection.mode() == mode));
+            }
+            case "submodes" -> {
+                title = "选择子模式";
+                for (String mode : selection.mode().submodes)
+                    options.add(new LobbyPickerAccess.Option(submodeName(mode), "submode " + mode, selection.submode().equals(mode)));
+            }
+            case "maps" -> {
+                title = "选择地图";
+                var entries = LobbyMaps.all(server).entrySet().stream()
+                        .filter(entry -> mapMatches(entry.getValue(), selection.mode(), selection.submode()))
+                        .sorted(Map.Entry.comparingByKey()).toList();
+                for (int i = 0; i < entries.size(); i++) {
+                    var entry = entries.get(i);
+                    options.add(new LobbyPickerAccess.Option(entry.getValue().name(),
+                            "map " + entry.getKey() + " " + i / 28, selection.map().equals(entry.getKey())));
+                }
+            }
+            case "bot_custom" -> {
+                title = "选择 Bot 自定义难度";
+                var authoring = server.getCommandStorage().get(AI_AUTHORING);
+                for (String name : authoring.getCompound("difficulties").getAllKeys().stream().sorted().toList()) {
+                    String key = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(name.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    options.add(new LobbyPickerAccess.Option(name, "bot global_custom " + key, authoring.getString("lobby_difficulty").equals(name)));
+                }
+            }
+            default -> { return 0; }
+        }
+        if (options.isEmpty()) return LobbyMaps.reply(player.createCommandSourceStack(), "没有可搜索的选项", 0);
+        return LobbyPickerAccess.open(player, title, options);
     }
 
     private static int bot(ServerPlayer player, String action, String id) {
@@ -563,10 +636,26 @@ final class LobbyMenu {
             }
             return page(player, "team", "");
         }
+        if ("global_custom".equals(action)) {
+            if (!idle(server)) return LobbyMaps.reply(source, "比赛已开始，无法更换全局难度", 0);
+            try {
+                String key = new String(java.util.Base64.getUrlDecoder().decode(id), java.nio.charset.StandardCharsets.UTF_8);
+                var authoring = server.getCommandStorage().get(AI_AUTHORING).copy();
+                if (!authoring.getCompound("difficulties").contains(key)) return 0;
+                authoring.putString("lobby_difficulty", key);
+                server.getCommandStorage().set(AI_AUTHORING, authoring);
+                return page(player, "bot_custom", "");
+            } catch (IllegalArgumentException malformed) { return 0; }
+        }
         if ("global".equals(action)) {
             int value = rawPage(id);
             if (value < 1 || value > 4 || LobbyBots.list(server).isEmpty()) return 0;
             LobbyBots.setGlobalDifficulty(server, value);
+            var authoring = server.getCommandStorage().get(AI_AUTHORING).copy();
+            if (authoring.contains("lobby_difficulty")) {
+                authoring.remove("lobby_difficulty");
+                server.getCommandStorage().set(AI_AUTHORING, authoring);
+            }
             return page(player, "bot_global", "");
         }
         if ("difficulty".equals(action)) {
@@ -589,56 +678,92 @@ final class LobbyMenu {
         return 0;
     }
 
-    private static int select(ServerPlayer player, String action, String arg) {
+    private static Selection currentSelection(MinecraftServer server) {
+        return new Selection(mode(server), submode(server), configuration(server).getString("map"));
+    }
+
+    private static Selection displayedSelection(ServerPlayer player) {
+        var pending = SELECTIONS.get(player);
+        return pending == null ? currentSelection(player.server) : pending.choice();
+    }
+
+    private static int select(ServerPlayer player, String action, String arg, String pageIndex) {
         var server = player.server;
         var source = player.createCommandSourceStack();
-        if (!idle(server)) {
-            String selection = switch (action) {
-                case "map" -> "地图";
-                case "submode" -> "子模式";
-                default -> "模式";
-            };
-            return LobbyMaps.reply(source, "比赛已开始，无法更换" + selection, 0);
+        if (!idle(server)) return LobbyMaps.reply(source, "比赛已开始，无法更换选择", 0);
+        var before = currentSelection(server);
+        var pending = SELECTIONS.get(player);
+        if (pending != null && !pending.before().equals(before)) {
+            SELECTIONS.remove(player);
+            return LobbyMaps.reply(source, "大厅选择已被其他玩家更新，请重新选择", 0);
+        }
+        var choice = pending == null ? before : pending.choice();
+        var maps = LobbyMaps.all(server);
+        String page;
+        switch (action) {
+            case "mode" -> {
+                Mode next = Mode.byId(arg);
+                if (next == null) return 0;
+                if (next != choice.mode()) choice = next == before.mode() ? before : new Selection(next, "standard", "");
+                page = "modes";
+            }
+            case "submode" -> {
+                if (!choice.mode().submodes.contains(arg)) return 0;
+                String key = choice.map().isEmpty() && before.mode() == choice.mode() ? before.map() : choice.map();
+                var map = maps.get(key);
+                choice = new Selection(choice.mode(), arg, map != null && mapMatches(map, choice.mode(), arg) ? key : "");
+                page = "submodes";
+            }
+            default -> {
+                var map = maps.get(arg);
+                if (map == null || !mapMatches(map, choice.mode(), choice.submode())) return 0;
+                choice = new Selection(choice.mode(), choice.submode(), arg);
+                page = "maps";
+            }
+        }
+        if (choice.equals(before)) SELECTIONS.remove(player);
+        else SELECTIONS.put(player, new PendingSelection(before, choice));
+        return page(player, page, pageIndex);
+    }
+
+    static void discardSelection(ServerPlayer player) {
+        SELECTIONS.remove(player);
+    }
+
+    static void commitSelection(ServerPlayer player) {
+        var pending = SELECTIONS.remove(player);
+        if (pending == null) return;
+        var server = player.server;
+        var source = player.createCommandSourceStack();
+        if (!idle(server) || !pending.before().equals(currentSelection(server))) {
+            LobbyMaps.reply(source, "大厅状态已变化，本次选择未应用", 0);
+            return;
+        }
+        var before = pending.before();
+        var choice = pending.choice();
+        var map = LobbyMaps.all(server).get(choice.map());
+        if (!choice.map().isEmpty() && (map == null || !mapMatches(map, choice.mode(), choice.submode()))) {
+            LobbyMaps.reply(source, "所选地图已变更，本次选择未应用", 0);
+            return;
         }
         var config = configuration(server).copy();
-        var mode = mode(server);
-        if (action.equals("mode")) {
-            Mode next = Mode.byId(arg);
-            if (next == null) return 0;
-            if (next != mode) {
-                for (var online : server.getPlayerList().getPlayers()) {
-                    if (side(online) > 0 || "cs2_t".equals(teamName(online)) || "cs2_ct".equals(teamName(online))) {
-                        run(online.createCommandSourceStack().withPermission(2), "function cs2:join/leave");
-                    }
+        config.putString("mode", choice.mode().id);
+        config.putString("submode", choice.submode());
+        if (choice.map().isEmpty()) config.remove("map");
+        else config.putString("map", choice.map());
+        if (choice.mode() != before.mode()) {
+            for (var online : server.getPlayerList().getPlayers()) {
+                if (side(online) > 0 || "cs2_t".equals(teamName(online)) || "cs2_ct".equals(teamName(online))) {
+                    run(online.createCommandSourceStack().withPermission(2), "function cs2:join/leave");
                 }
-                config.putString("mode", arg);
-                config.putString("submode", "standard");
-                config.remove("map");
-                seats(server).clear();
-                server.getPlayerList().broadcastSystemMessage(
-                        Component.literal("模式已切换，所有人的阵营与准备状态已重置。").withStyle(ChatFormatting.YELLOW), false);
             }
-            save(server, config);
-            return page(player, "modes", "");
+            seats(server).clear();
+            server.getPlayerList().broadcastSystemMessage(
+                    Component.literal("模式已切换，所有人的阵营与准备状态已重置。").withStyle(ChatFormatting.YELLOW), false);
+        } else {
+            resetReady(server, choice.submode().equals(before.submode()) ? "地图已更换" : "子模式已切换");
         }
-        if (action.equals("submode")) {
-            if (!mode.submodes.contains(arg)) return 0;
-            if (!arg.equals(submode(server))) {
-                config.putString("mode", mode.id);
-                config.putString("submode", arg);
-                var currentMap = LobbyMaps.all(server).get(config.getString("map"));
-                if (currentMap == null || !mapMatches(currentMap, mode, arg)) config.remove("map");
-                resetReady(server, "子模式已切换");
-            }
-            save(server, config);
-            return page(player, "submodes", "");
-        }
-        var map = LobbyMaps.all(server).get(arg);
-        if (map == null || !mapMatches(map, mode, submode(server))) return 0;
-        if (!arg.equals(config.getString("map"))) resetReady(server, "地图已更换");
-        config.putString("map", arg);
         save(server, config);
-        return open(player);
     }
 
     static void resetReady(MinecraftServer server) {
@@ -752,17 +877,18 @@ final class LobbyMenu {
         if (checkSeats(source) == 0) return 0;
         String key = config.getString("map");
         var entry = LobbyMaps.all(source.getServer()).get(key);
-        String issue = LobbyMaps.issue(source.getServer(), entry);
+        var scoped = LobbyMaps.forMode(entry, wanted, submode(source.getServer()));
+        String issue = LobbyMaps.issue(source.getServer(), scoped);
         if (!issue.isEmpty()) return LobbyMaps.reply(source, issue, 0);
         if (!mapMatches(entry, wanted, submode(source.getServer()))) {
             return LobbyMaps.reply(source, "地图与当前模式不匹配", 0);
         }
         if (wanted == Mode.BOMB) {
-            LobbyMaps.activate(source.getServer(), key, entry);
+            LobbyMaps.activate(source.getServer(), key, scoped);
             LobbyRules.apply(source.getServer(), true);
         } else if (wanted == Mode.TEAM_DM || wanted == Mode.SOLO_DM) {
             var server = source.getServer();
-            LobbyMaps.activate(server, key, entry);
+            LobbyMaps.activate(server, key, scoped);
             var cfg = server.getScoreboard().getObjective("cs2_cfg");
             if (cfg != null) server.getScoreboard().getOrCreatePlayerScore(ScoreHolder.forNameOnly("infinite_dm"), cfg)
                     .set(wanted == Mode.TEAM_DM && submode(server).equals("infinite_he") ? 1 : 0);
@@ -825,12 +951,13 @@ final class LobbyMenu {
         var mode = mode(server);
         String key = configuration(server).getString("map");
         var map = LobbyMaps.all(server).get(key);
-        String issue = LobbyMaps.issue(server, map);
+        var scoped = LobbyMaps.forMode(map, mode, submode(server));
+        String issue = LobbyMaps.issue(server, scoped);
         if (!issue.isEmpty()) return LobbyMaps.reply(source, issue, 0);
         if (!mapMatches(map, mode, submode(server))) {
             return LobbyMaps.reply(source, "地图与当前模式不匹配", 0);
         }
-        if (mode != Mode.BOMB) LobbyMaps.activate(server, key, map);
+        if (mode != Mode.BOMB) LobbyMaps.activate(server, key, scoped);
         var board = server.getScoreboard();
         var cfg = board.getObjective("cs2_cfg");
         if (cfg != null) board.getOrCreatePlayerScore(ScoreHolder.forNameOnly("infinite_dm"), cfg)

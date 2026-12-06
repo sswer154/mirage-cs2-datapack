@@ -87,6 +87,39 @@ final class LobbyMapEditor {
                 backToPoints(entries, view);
                 return "新增点位";
             }
+            case "edit_range_copy" -> {
+                var ranges = LobbyMaps.all(player.server).entrySet().stream()
+                        .filter(entry -> !entry.getKey().equals(view.key()) && LobbyMaps.boundary(entry.getValue()) != null)
+                        .sorted(java.util.Map.Entry.comparingByKey()).toList();
+                int pageIndex = parts.length == 2 ? Math.clamp(number(parts[1], 0), 0, Math.max(0, (ranges.size() - 1) / 28)) : 0;
+                for (int i = pageIndex * 28; i < Math.min(ranges.size(), (pageIndex + 1) * 28); i++) {
+                    var row = ranges.get(i);
+                    int offset = i % 28;
+                    entries.add(LobbyMenu.icon(10 + offset % 7 + 9 * (offset / 7), Items.MAP,
+                            row.getValue().name(), "mapedit copyrange " + view.argument() + " " + row.getKey()));
+                }
+                if (pageIndex > 0) arrow(entries, 45, "上一页", "edit_range_copy", view.argument() + " " + (pageIndex - 1));
+                if ((pageIndex + 1) * 28 < ranges.size()) arrow(entries, 53, "下一页", "edit_range_copy", view.argument() + " " + (pageIndex + 1));
+                backToPoints(entries, view);
+                return "复用已有地图范围";
+            }
+            case "edit_scope" -> {
+                int index = parts.length == 3 ? number(parts[1], -1) : -1;
+                Integer fingerprint = parts.length == 3 ? integer(parts[2]) : null;
+                var point = findPoint(map, index, fingerprint);
+                if (point != null) {
+                    int slot = 19;
+                    for (var mode : LobbyMenu.Mode.values()) for (String submode : mode.submodes) {
+                        String scope = mode.id + "/" + submode;
+                        if (!LobbyMaps.scopeAllowed(point, scope)) continue;
+                        entries.add(LobbyMenu.modeIcon(slot++, mode.icon, LobbyMaps.scopes(map, point).contains(scope),
+                                mode.name + " · " + LobbyMenu.submodeName(submode), "mapedit scope " + view.argument()
+                                        + " " + index + " " + fingerprint + " " + scope));
+                    }
+                    arrow(entries, 49, "返回点位", "edit_point", view.argument() + " " + index + " " + fingerprint);
+                } else backToPoints(entries, view);
+                return "点位用途";
+            }
             case "edit_point" -> {
                 int index = parts.length == 3 ? number(parts[1], -1) : -1;
                 Integer fingerprint = parts.length == 3 ? integer(parts[2]) : null;
@@ -112,6 +145,7 @@ final class LobbyMapEditor {
                             "坐标和朝向：move <X> <Y> <Z> <yaw> <pitch>"));
                     entries.add(LobbyMenu.icon(25, Items.BLAZE_ROD, "领取描边工具", "mapedit polygon " + pointArg,
                             "沿地面依次选择顶点，蹲下右键闭合"));
+                    entries.add(LobbyMenu.icon(32, Items.COMPARATOR, "选择点位用途", "page edit_scope " + pointArg));
                     if (LobbyMaps.canDelete(player)) {
                         entries.add(LobbyMenu.icon(33, Items.BARRIER, "删除点位",
                                 "mapedit delete " + view.argument() + " " + index + " " + fingerprint));
@@ -124,7 +158,10 @@ final class LobbyMapEditor {
                 int lastPage = Math.max(0, (map.points().size() - 1) / PAGE_SIZE);
                 int indexPage = Math.min(view.pointsPage, lastPage);
                 View current = view.withPointsPage(indexPage);
-                entries.add(LobbyMenu.icon(4, Items.MAP, map.name(), "", "地图 ID · " + view.key));
+                entries.add(LobbyMenu.icon(4, Items.MAP, map.name(), "", "地图 ID · " + view.key,
+                        LobbyMaps.boundary(map) == null ? "待选择范围" : "已登记范围"));
+                entries.add(LobbyMenu.icon(3, Items.GOLDEN_HOE, "两点选范围", "mapedit boundary " + current.argument()));
+                entries.add(LobbyMenu.icon(5, Items.FILLED_MAP, "复用范围", "page edit_range_copy " + current.argument()));
                 for (int i = indexPage * PAGE_SIZE; i < Math.min((indexPage + 1) * PAGE_SIZE, map.points().size()); i++) {
                     var point = map.points().get(i);
                     int offset = i % PAGE_SIZE;
@@ -187,6 +224,25 @@ final class LobbyMapEditor {
         if (map == null) return LobbyMaps.reply(player.createCommandSourceStack(), "找不到地图", 0);
         int changed;
         switch (action) {
+            case "boundary" -> {
+                return MapBoundaryTool.give(player, view.key());
+            }
+            case "copyrange" -> {
+                if (parts.length != 2) return 0;
+                var from = LobbyMaps.all(player.server).get(parts[1]);
+                var range = from == null ? null : LobbyMaps.boundary(from);
+                if (range == null) return 0;
+                String target = MapBoundaryTool.save(player, view.key(), range);
+                return target == null ? 0 : LobbyMenu.show(player, "edit_map", target + ":" + view.mapsPage() + ":0");
+            }
+            case "scope" -> {
+                if (parts.length != 4) return 0;
+                int index = number(parts[1], -1);
+                var point = findPoint(map, index, integer(parts[2]));
+                if (point == null || LobbyMaps.toggleScope(player, view.key(), index, point, parts[3]) == 0) return 0;
+                var updated = LobbyMaps.all(player.server).get(view.key()).points().get(index);
+                return LobbyMenu.show(player, "edit_scope", view.argument() + " " + index + " " + updated.hashCode());
+            }
             case "rename" -> {
                 return LobbyRename.openMap(player, view.key, map.name(), view.argument());
             }

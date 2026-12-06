@@ -1,0 +1,63 @@
+package com.sandrone.cs2shop;
+
+import java.lang.ref.WeakReference;
+import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.server.level.ServerPlayer;
+
+public final class LobbyPickerAccess {
+    record Option(String name, String action, boolean selected) {}
+    private record Session(int token, WeakReference<ShopMenu> menu, List<Option> options) {}
+    private static final Map<ServerPlayer, Session> SESSIONS = new WeakHashMap<>();
+
+    private LobbyPickerAccess() {}
+
+    static boolean supported(ServerPlayer player) {
+        try {
+            return (boolean) Class.forName("com.sandrone.cs2ai.LobbyPickerWire")
+                    .getMethod("supported", ServerPlayer.class).invoke(null, player);
+        } catch (ReflectiveOperationException | LinkageError unavailable) {
+            return false;
+        }
+    }
+
+    static void forget(ServerPlayer player) {
+        SESSIONS.remove(player);
+    }
+
+    static int open(ServerPlayer player, String title, List<Option> options) {
+        if (!(player.containerMenu instanceof ShopMenu menu) || options.isEmpty() || !supported(player)) return 0;
+        int token = player.getRandom().nextInt(1, Integer.MAX_VALUE);
+        var data = new CompoundTag();
+        data.putInt("token", token);
+        data.putInt("container", menu.containerId);
+        data.putString("title", title);
+        var rows = new ListTag();
+        for (int index = 0; index < options.size(); index++) {
+            var option = options.get(index);
+            rows.add(StringTag.valueOf(option.name()));
+            if (option.selected()) data.putString("current", Integer.toString(index));
+        }
+        data.put("choices", rows);
+        try {
+            Class.forName("com.sandrone.cs2ai.LobbyPickerWire").getMethod("open", ServerPlayer.class, CompoundTag.class)
+                    .invoke(null, player, data);
+            SESSIONS.put(player, new Session(token, new WeakReference<>(menu), List.copyOf(options)));
+            return 1;
+        } catch (ReflectiveOperationException | LinkageError unavailable) {
+            return 0;
+        }
+    }
+
+    public static void select(ServerPlayer player, int token, int index) {
+        var session = SESSIONS.get(player);
+        if (session == null || session.token() != token || session.menu().get() != player.containerMenu
+                || index < 0 || index >= session.options().size()) return;
+        forget(player);
+        LobbyMenu.click(player, session.options().get(index).action());
+    }
+}

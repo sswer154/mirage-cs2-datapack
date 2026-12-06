@@ -48,6 +48,7 @@ public class Cs2Grenade {
     }
 
     public Cs2Grenade(IEventBus modBus, ModContainer container) {
+        modBus.addListener(GrenadeSoundPayload::register);
         container.registerConfig(ModConfig.Type.COMMON, SPEC);
         NeoForge.EVENT_BUS.addListener(this::onRightClick);
         NeoForge.EVENT_BUS.addListener(this::onRightClickBlock);
@@ -62,6 +63,7 @@ public class Cs2Grenade {
         NeoForge.EVENT_BUS.addListener(this::onChunkLoad);
         NeoForge.EVENT_BUS.addListener(this::onServerStarted);
         NeoForge.EVENT_BUS.addListener(PracticeGrenadeReplay::register);
+        NeoForge.EVENT_BUS.addListener(GrenadeAudioConfig::register);
         LOGGER.info("[cs2] CS2 投掷物已加载（服务端专用）");
     }
 
@@ -81,6 +83,7 @@ public class Cs2Grenade {
     }
 
     private void onServerStarted(net.neoforged.neoforge.event.server.ServerStartedEvent event) {
+        GrenadeAudioConfig.load();
         roundWasLive = false;
         practiceWasActive = false;
         PracticeGrenadeReplay.clearRecords();

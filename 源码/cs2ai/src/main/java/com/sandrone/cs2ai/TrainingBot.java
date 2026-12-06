@@ -23,14 +23,112 @@ import net.minecraft.world.phys.Vec3;
 final class TrainingBot extends Vindicator {
     final BotBrain brain;
     String expeditionGroup = "";
-    private final int magazineSize;
-    private final Bolt bolt;
-    private final int emptyReloadTicks;
-    private final int tacticalReloadTicks;
+    byte[] skinPng = new byte[0];
+    boolean slimSkin;
+    private int magazineSize;
+    private Bolt bolt;
+    private int emptyReloadTicks;
+    private int tacticalReloadTicks;
     private final ServerLevel serverLevel;
     private final java.util.function.Consumer<TrainingBot> reportReload;
     private int reloadReady;
     private ShootResult lastShot;
+    private ItemStack spareGun = ItemStack.EMPTY;
+    private java.util.List<ItemStack> utilities = java.util.List.of();
+    private boolean configuredUtilities;
+    private MedicalUse treatment;
+    private int medicalReady;
+
+    private record MedicalUse(ItemStack stack, com.sandrone.cs2grenade.SurgeryKit.Profile profile,
+                              int startAt, int finishAt) {}
+
+    void secondary(ItemStack stack) {
+        spareGun = stack;
+    }
+
+    void utilities(java.util.List<ItemStack> items) {
+        utilities = java.util.List.copyOf(items);
+        configuredUtilities = true;
+    }
+
+    boolean configuredUtilities() { return configuredUtilities; }
+
+    ItemStack grenade(String preferred) {
+        ItemStack fallback = ItemStack.EMPTY;
+        for (ItemStack item : utilities) {
+            var id = com.sandrone.cs2grenade.GrenadeManager.utilityGrenadeId(item);
+            if (item.isEmpty() || id == null) continue;
+            if (id.getPath().equals(preferred)) return item;
+            if (fallback.isEmpty()) fallback = item;
+        }
+        return fallback;
+    }
+
+    boolean tryMedical(int now, boolean safe) {
+        var active = treatment;
+        if (!safe) {
+            cancelMedical(now);
+            return false;
+        }
+        if (active == null) {
+            if (now < medicalReady || getHealth() >= getMaxHealth() * .72f) return false;
+            for (var stack : utilities) {
+                var profile = com.sandrone.cs2grenade.SurgeryKit.profileOf(stack);
+                if (profile != null && com.sandrone.cs2grenade.SurgeryKit.remainingUses(stack) > 0) {
+                    treatment = new MedicalUse(stack, profile, now + com.sandrone.cs2grenade.SurgeryKit.CANCEL_TICKS, 0);
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (active.finishAt() == 0 && now >= active.startAt()) {
+            if (com.sandrone.cs2grenade.SurgeryKit.consumeCharge(active.stack(), active.profile()) < 0) {
+                cancelMedical(now);
+                return false;
+            }
+            treatment = new MedicalUse(active.stack(), active.profile(), active.startAt(), now + active.profile().channelTicks());
+            swing(net.minecraft.world.InteractionHand.MAIN_HAND, true);
+        } else if (active.finishAt() != 0 && now >= active.finishAt()) {
+            com.sandrone.cs2grenade.SurgeryKit.applyTreatment(this, active.profile());
+            finishMedical(active, now);
+        }
+        return true;
+    }
+
+    void cancelMedical(int now) {
+        if (treatment == null) return;
+        if (treatment.finishAt() == 0) {
+            treatment = null;
+            return;
+        }
+        finishMedical(treatment, now + com.sandrone.cs2grenade.SurgeryKit.CANCEL_TICKS);
+    }
+
+    private void finishMedical(MedicalUse use, int now) {
+        if (com.sandrone.cs2grenade.SurgeryKit.remainingUses(use.stack()) <= 0) use.stack().shrink(1);
+        medicalReady = now + use.profile().cooldownTicks();
+        treatment = null;
+    }
+
+    private boolean switchToLoadedSpare() {
+        var gun = IGun.getIGunOrNull(spareGun);
+        if (gun == null) return false;
+        var data = com.tacz.guns.api.TimelessAPI.getCommonGunIndex(gun.getGunId(spareGun)).orElse(null);
+        if (data == null) return false;
+        var gunData = data.getGunData();
+        if (gun.getCurrentAmmoCount(spareGun) <= 0
+                && (gunData.getBolt() == Bolt.OPEN_BOLT || !gun.hasBulletInBarrel(spareGun))) return false;
+        var held = getMainHandItem();
+        setItemSlot(EquipmentSlot.MAINHAND, spareGun);
+        spareGun = held;
+        magazineSize = gunData.getAmmoAmount();
+        bolt = gunData.getBolt();
+        var cooldown = gunData.getReloadData() == null ? null : gunData.getReloadData().getCooldown();
+        emptyReloadTicks = cooldown == null ? 44 : Math.clamp(Math.round(cooldown.getEmptyTime() * 20),15,160);
+        tacticalReloadTicks = cooldown == null ? 36 : Math.clamp(Math.round(cooldown.getTacticalTime() * 20),15,160);
+        IGunOperator.fromLivingEntity(this).draw(this::getMainHandItem);
+        return true;
+    }
 
     TrainingBot(ServerLevel level, BotProfile profile, ItemStack weapon, int magazineSize, Bolt bolt,
                 int emptyReloadTicks, int tacticalReloadTicks,
@@ -81,14 +179,15 @@ final class TrainingBot extends Vindicator {
         IGun gun = IGun.getIGunOrNull(stack);
         if (gun == null) return false;
         if (roundsLeft(gun, stack) == 0) {
-            beginReload(now, gun, stack, true);
+            if (!switchToLoadedSpare()) beginReload(now, gun, stack, true);
             return false;
         }
         IGunOperator operator = IGunOperator.fromLivingEntity(this);
         lastShot = operator.shoot(() -> pitch, () -> yaw);
         if (lastShot == ShootResult.NEED_BOLT) operator.bolt();
-        if (lastShot != ShootResult.SUCCESS) return false;
-        return true;
+        else if (lastShot == ShootResult.NO_AMMO) beginReload(now, gun, stack, true);
+        else if (lastShot == ShootResult.NOT_DRAW) operator.draw(this::getMainHandItem);
+        return lastShot == ShootResult.SUCCESS;
     }
 
     boolean lowAmmo() {
@@ -104,7 +203,7 @@ final class TrainingBot extends Vindicator {
         if (gun == null) return false;
         int rounds = roundsLeft(gun, stack);
         if (rounds > 0 && (!safe || !lowAmmo())) return false;
-        beginReload(now, gun, stack, rounds == 0);
+        if (rounds != 0 || !switchToLoadedSpare()) beginReload(now, gun, stack, rounds == 0);
         return true;
     }
 

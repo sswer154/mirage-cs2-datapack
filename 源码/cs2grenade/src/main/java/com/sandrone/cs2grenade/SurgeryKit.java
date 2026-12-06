@@ -39,6 +39,10 @@ public final class SurgeryKit {
         final String soundStart;
         final String soundEnd;
 
+        public int channelTicks() { return channelTicks; }
+        public int cooldownTicks() { return cooldownTicks; }
+        public boolean standStill() { return standStill; }
+
         Profile(String util, int channelTicks, int cooldownTicks, float heal, int uses,
                 boolean standStill, int regenTicks, String soundStart, String soundEnd) {
             this.util = util;
@@ -109,7 +113,7 @@ public final class SurgeryKit {
     }
 
     /** 物品对应的医疗用品参数，不认识就返回 null。 */
-    private static Profile profileOf(ItemStack stack) {
+    public static Profile profileOf(ItemStack stack) {
         if (stack.isEmpty()) {
             return null;
         }
@@ -137,6 +141,18 @@ public final class SurgeryKit {
         }
         CompoundTag tag = data.copyTag();
         return tag.contains("cs2_uses") ? tag.getInt("cs2_uses") : max;
+    }
+
+    /** Charge a use at the beginning of treatment, even if the action is later cancelled. */
+    public static int consumeCharge(ItemStack stack, Profile profile) {
+        if (profile == null || profileOf(stack) != profile || remainingUses(stack) <= 0) return -1;
+        int usesLeft = remainingUses(stack) - 1;
+        CompoundTag tag = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        tag.putInt("cs2_uses", Math.max(0, usesLeft));
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        stack.setDamageValue(Math.max(0, profile.uses - Math.max(0, usesLeft)));
+
+        return usesLeft;
     }
 
     /** 右键开始施法。返回 true 表示已接管这次点击。 */
@@ -170,11 +186,8 @@ public final class SurgeryKit {
         }
         int slot = player.getInventory().selected;
         // 只要开始使用就扣一次，即使之后被打断
-        int usesLeft = remainingUses(stack) - 1;
-        CompoundTag tag = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
-        tag.putInt("cs2_uses", Math.max(0, usesLeft));
-        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
-        stack.setDamageValue(Math.max(0, profile.uses - Math.max(0, usesLeft)));
+        int usesLeft = consumeCharge(stack, profile);
+        if (usesLeft < 0) return true;
 
         Channel ch = new Channel(player, profile, slot, nowTick);
         ch.usesLeft = usesLeft;
@@ -302,18 +315,22 @@ public final class SurgeryKit {
         if (p != ch.profile) {
             return;
         }
-        player.heal(ch.profile.heal);
-        for (MobEffectInstance effect : new ArrayList<>(player.getActiveEffects())) {
-            if (!effect.getEffect().value().isBeneficial()) {
-                player.removeEffect(effect.getEffect());
-            }
-        }
-        if (ch.profile.regenTicks > 0) {
-            player.addEffect(new MobEffectInstance(MobEffects.REGENERATION, ch.profile.regenTicks, 0, false, false, true));
-        }
+        applyTreatment(player, p);
         playSound(player, ch.profile.soundEnd);
         COOLDOWNS.put(player.getUUID(), nowTick + ch.profile.cooldownTicks);
         applySharedCooldown(player, stack, ch.profile.cooldownTicks);
+    }
+
+    public static void applyTreatment(net.minecraft.world.entity.LivingEntity target, Profile profile) {
+        target.heal(profile.heal);
+        for (MobEffectInstance effect : new ArrayList<>(target.getActiveEffects())) {
+            if (!effect.getEffect().value().isBeneficial()) {
+                target.removeEffect(effect.getEffect());
+            }
+        }
+        if (profile.regenTicks > 0) {
+            target.addEffect(new MobEffectInstance(MobEffects.REGENERATION, profile.regenTicks, 0, false, false, true));
+        }
     }
 
     private static void dropIfExhausted(ServerPlayer player, Channel ch) {

@@ -85,13 +85,22 @@ public final class LobbyMaps {
         }
     }
 
-    public record Point(String role, String dimension, double x, double y, double z, float yaw, float pitch, PointRange range) {
+    public record Point(String role, String dimension, double x, double y, double z, float yaw, float pitch, PointRange range, List<String> scopes) {
+        public Point { scopes = scopes == null ? List.of() : List.copyOf(scopes); }
+
+        public Point(String role, String dimension, double x, double y, double z, float yaw, float pitch, PointRange range) {
+            this(role, dimension, x, y, z, yaw, pitch, range, List.of());
+        }
         public Point(String role, String dimension, double x, double y, double z, float yaw, float pitch) {
             this(role, dimension, x, y, z, yaw, pitch, null);
         }
 
         Point withRange(PointRange range) {
-            return new Point(role, dimension, x, y, z, yaw, pitch, range);
+            return new Point(role, dimension, x, y, z, yaw, pitch, range, scopes);
+        }
+
+        Point withScopes(List<String> scopes) {
+            return new Point(role, dimension, x, y, z, yaw, pitch, range, scopes);
         }
         static Point of(String role, net.minecraft.world.entity.Entity entity) {
             return new Point(role, entity.level().dimension().location().toString(),
@@ -171,8 +180,13 @@ public final class LobbyMaps {
             try (var reader = Files.newBufferedReader(path(server))) {
                 Map<String, MapEntry> local = JSON.fromJson(reader, new TypeToken<LinkedHashMap<String, MapEntry>>() {}.getType());
                 if (local == null) throw new IllegalArgumentException("maps.json needs a JSON object");
-                local.forEach(LobbyMaps::validate);
-                maps.putAll(local);
+                local.forEach((key, entry) -> {
+                    if (entry == null) maps.remove(key);
+                    else {
+                        validate(key, entry);
+                        maps.put(key, entry);
+                    }
+                });
             }
         }
         return Map.copyOf(maps);
@@ -202,7 +216,9 @@ public final class LobbyMaps {
             }
         }
         for (Point point : map.points) {
-            if (!roles(mode).contains(point.role) || ResourceLocation.tryParse(point.dimension) == null
+            boolean validRole = point.scopes.isEmpty() ? roles(mode).contains(point.role)
+                    : point.scopes.stream().allMatch(scope -> scopeAllowed(point, scope));
+            if (!validRole || ResourceLocation.tryParse(point.dimension) == null
                     || !Double.isFinite(point.x) || !Double.isFinite(point.y) || !Double.isFinite(point.z)
                     || Math.abs(point.x) > 29_999_984 || Math.abs(point.z) > 29_999_984
                     || !Float.isFinite(point.yaw) || !Float.isFinite(point.pitch)) {
@@ -218,8 +234,11 @@ public final class LobbyMaps {
         Path temp = Files.createTempFile(target.getParent(), "maps-", ".tmp");
         try {
             var local = new LinkedHashMap<>(maps);
-            packaged(server).forEach((key, original) -> local.remove(key, original));
-            Files.writeString(temp, JSON.toJson(local));
+            packaged(server).forEach((key, original) -> {
+                if (!maps.containsKey(key)) local.put(key, null);
+                else local.remove(key, original);
+            });
+            Files.writeString(temp, new GsonBuilder().serializeNulls().setPrettyPrinting().disableHtmlEscaping().create().toJson(local));
             try {
                 Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } catch (java.nio.file.AtomicMoveNotSupportedException ignored) {
@@ -250,6 +269,227 @@ public final class LobbyMaps {
         else maps.put(key, next);
         save(server, maps);
         return true;
+    }
+
+    static boolean scopeAllowed(Point point, String scope) {
+        String[] parts = scope.split("/", -1);
+        if (parts.length != 2) return false;
+        var mode = LobbyMenu.Mode.byId(parts[0]);
+        return mode != null && mode.submodes.contains(parts[1]) && roles(mode).contains(point.role);
+    }
+
+    static List<String> scopes(MapEntry map, Point point) {
+        if (!point.scopes().isEmpty()) return point.scopes();
+        if (map.mode().equals("bomb") && map.submode().equals("standard")) return List.of("bomb/standard", "bomb/training");
+        return List.of(map.mode() + "/" + map.submode());
+    }
+
+    static MapEntry forMode(MapEntry map, LobbyMenu.Mode mode, String submode) {
+        if (map == null) return null;
+        String scope = mode.id + "/" + submode;
+        var points = map.points().stream().filter(point -> scopes(map, point).contains(scope)).toList();
+        return new MapEntry(map.name(), mode.id, submode, points, map.regions());
+    }
+
+    static boolean supports(MapEntry map, LobbyMenu.Mode mode, String submode) {
+        String scope = mode.id + "/" + submode;
+        return map.points().stream().anyMatch(point -> scopes(map, point).contains(scope))
+                || map.mode().equals(mode.id) && map.submode().equals(submode);
+    }
+
+    static Region boundary(MapEntry map) {
+        return map.regions().stream().filter(Region::boundary).findFirst().orElse(null);
+    }
+
+    private static boolean sameBoundary(Region a, Region b) {
+        return a != null && b != null && a.dimension().equals(b.dimension())
+                && a.minX()==b.minX() && a.minY()==b.minY() && a.minZ()==b.minZ()
+                && a.maxX()==b.maxX() && a.maxY()==b.maxY() && a.maxZ()==b.maxZ();
+    }
+
+    static String saveBoundary(ServerPlayer player, String key, Region region) throws IOException {
+        if (!LobbyMapEditor.canEdit(player)) return null;
+        var server = player.server;
+        var maps = new LinkedHashMap<>(read(server));
+        var old = maps.get(key);
+        if (old == null) return null;
+        var collisions = maps.entrySet().stream()
+                .filter(entry -> !entry.getKey().equals(key) && sameBoundary(boundary(entry.getValue()), region))
+                .sorted(Map.Entry.comparingByKey()).toList();
+        String active = server.getCommandStorage().get(MAP).getString("active");
+        String selected = LobbyMenu.configuration(server).getString("map");
+        // Keep a key that is in use, so saved match and editor references do not move unnecessarily.
+        String target = collisions.stream().map(Map.Entry::getKey).filter(other -> other.equals(active)).findFirst()
+                .orElseGet(() -> collisions.stream().map(Map.Entry::getKey).filter(other -> other.equals(selected)).findFirst().orElse(key));
+        var canonical = maps.get(target);
+        var points = new ArrayList<Point>();
+        var regions = new ArrayList<Region>();
+        regions.add(region);
+        var sources = new ArrayList<MapEntry>();
+        sources.add(canonical);
+        if (!target.equals(key)) sources.add(old);
+        collisions.stream().filter(entry -> !entry.getKey().equals(target)).map(Map.Entry::getValue).forEach(sources::add);
+        if (sources.size() == 1) points.addAll(old.points());
+        else for (var source : sources) {
+            for (var point : source.points()) {
+                var bare = point.withScopes(List.of());
+                int duplicate = -1;
+                for (int i = 0; i < points.size(); i++) {
+                    if (points.get(i).withScopes(List.of()).equals(bare)) { duplicate = i; break; }
+                }
+                if (duplicate < 0) points.add(point.withScopes(scopes(source, point)));
+                else {
+                    var scope = new java.util.LinkedHashSet<>(points.get(duplicate).scopes());
+                    scope.addAll(scopes(source, point));
+                    points.set(duplicate, bare.withScopes(List.copyOf(scope)));
+                }
+            }
+        }
+        for (var source : sources) for (var other : source.regions()) {
+            if (other.boundary() || regions.contains(other)) continue;
+            if (regions.stream().anyMatch(saved -> saved.id().equals(other.id()))) {
+                throw new IllegalArgumentException("合并地图时发现重名的区域 ID，请先解决区域冲突");
+            }
+            String name = other.name();
+            int suffix = 2;
+            while (hasRegionName(regions, name)) {
+                name = other.name().substring(0, Math.min(41, other.name().length())) + " " + suffix++;
+            }
+            regions.add(new Region(other.id(), name, other.dimension(), false, other.minX(), other.minY(),
+                    other.minZ(), other.maxX(), other.maxY(), other.maxZ()));
+        }
+        var oldKeys = new java.util.HashSet<>(collisions.stream().map(Map.Entry::getKey).toList());
+        oldKeys.add(key);
+        oldKeys.remove(target);
+        var authoringId = ResourceLocation.fromNamespaceAndPath("cs2ai", "map_authoring");
+        var authoring = server.getCommandStorage().get(authoringId).copy();
+        var replacedBoundaries = new java.util.HashMap<String, String>();
+        for (var entry : maps.entrySet()) {
+            var previous = boundary(entry.getValue());
+            if ((entry.getKey().equals(target) || oldKeys.contains(entry.getKey()))
+                    && previous != null && !previous.id().equals(region.id())) {
+                replacedBoundaries.put(entry.getKey(), previous.id());
+            }
+        }
+        for (String section : List.of("groups", "interactions")) {
+            var rows = authoring.getCompound(section);
+            for (String id : rows.getAllKeys()) {
+                var row = rows.getCompound(id);
+                String previous = replacedBoundaries.get(row.getString("map"));
+                for (String field : List.of("region", "spawn_area", "patrol_area", "chase_area")) {
+                    if (previous != null && previous.equals(row.getString(field))) row.putString(field, region.id());
+                }
+            }
+        }
+        if (!oldKeys.isEmpty()) rekeyAuthoring(authoring, oldKeys, target);
+        collisions.forEach(entry -> maps.remove(entry.getKey()));
+        maps.remove(key);
+        maps.put(target, new MapEntry(canonical.name(), canonical.mode(), canonical.submode(), points, regions));
+        save(server, maps);
+        if ((!oldKeys.isEmpty() || !replacedBoundaries.isEmpty()) && !authoring.isEmpty()) server.getCommandStorage().set(authoringId, authoring);
+        if (!selected.isEmpty() && !maps.containsKey(selected)) {
+            var config = LobbyMenu.configuration(server).copy();
+            config.putString("map", target);
+            LobbyMenu.save(server, config);
+        }
+        if (!active.isEmpty() && !maps.containsKey(active)) {
+            var storage = server.getCommandStorage().get(MAP).copy();
+            storage.putString("active", target);
+            server.getCommandStorage().set(MAP, storage);
+        }
+        return target;
+    }
+
+    private static boolean hasRegionName(List<Region> regions, String name) {
+        return regions.stream().anyMatch(region -> region.name().equals(name));
+    }
+
+    private static void rekeyAuthoring(CompoundTag layout, java.util.Set<String> oldKeys, String target) {
+        var phaseSets = layout.getCompound("expedition_phases");
+        var all = layout.getCompound("expedition_plans");
+        var selections = layout.getCompound("active_expedition_plan");
+        var targetPlans = plansForMerge(layout, target);
+        String active = selections.getString(target);
+        if (!targetPlans.contains(active)) active = targetPlans.getAllKeys().stream().sorted().findFirst().orElse("");
+        for (String old : oldKeys.stream().sorted().toList()) {
+            var source = plansForMerge(layout, old);
+            String sourceActive = selections.getString(old);
+            if (!source.contains(sourceActive)) sourceActive = source.getAllKeys().stream().sorted().findFirst().orElse("");
+            for (String id : source.getAllKeys().stream().sorted().toList()) {
+                var plan = source.getCompound(id).copy();
+                String name = plan.getString("name");
+                if (hasPlanName(targetPlans, name)) {
+                    String prefix = name.substring(0, name.offsetByCodePoints(0, Math.min(40, name.codePointCount(0, name.length()))));
+                    int suffix = 2;
+                    do { name = prefix + " " + suffix++; } while (hasPlanName(targetPlans, name));
+                    plan.putString("name", name);
+                }
+                String destination = targetPlans.contains(id) ? java.util.UUID.randomUUID().toString() : id;
+                targetPlans.put(destination, plan);
+                if (active.isEmpty() && sourceActive.equals(id)) active = destination;
+            }
+            all.remove(old);
+            selections.remove(old);
+            phaseSets.remove(old);
+        }
+        if (!targetPlans.isEmpty()) {
+            all.put(target, targetPlans);
+            selections.putString(target, active);
+            phaseSets.remove(target);
+            layout.put("expedition_plans", all);
+            layout.put("active_expedition_plan", selections);
+        }
+        for (String key : List.of("placements", "groups", "interactions")) {
+            var rows = layout.getCompound(key);
+            for (String id : rows.getAllKeys()) {
+                var row = rows.getCompound(id);
+                if (oldKeys.contains(row.getString("map"))) row.putString("map", target);
+            }
+        }
+    }
+
+    private static boolean hasPlanName(CompoundTag plans, String name) {
+        return plans.getAllKeys().stream().map(plans::getCompound).anyMatch(plan -> name.equals(plan.getString("name")));
+    }
+
+    private static CompoundTag plansForMerge(CompoundTag layout, String map) {
+        var plans = layout.getCompound("expedition_plans").getCompound(map);
+        if (!plans.isEmpty()) return plans.copy();
+        var phases = layout.getCompound("expedition_phases").getCompound(map);
+        var bindings = layout.getCompound("interactions");
+        var rules = new CompoundTag();
+        for (String id : bindings.getAllKeys()) {
+            var row = bindings.getCompound(id);
+            if (!map.equals(row.getString("map"))) continue;
+            var rule = new CompoundTag();
+            for (String key : List.of("action", "group", "phase", "next", "cleared", "requires", "sets", "event", "hold", "players")) {
+                if (row.contains(key)) rule.put(key, row.get(key).copy());
+            }
+            rules.put(id, rule);
+        }
+        if (phases.isEmpty() && rules.isEmpty()) return plans;
+        var defaults = new CompoundTag();
+        defaults.putString("name", "默认方案");
+        defaults.put("phases", phases.copy());
+        defaults.put("rules", rules);
+        var result = new CompoundTag();
+        result.put("default", defaults);
+        return result;
+    }
+
+    static int toggleScope(ServerPlayer player, String key, int index, Point expected, String scope) {
+        if (!LobbyMapEditor.canEdit(player) || !scopeAllowed(expected, scope)) return 0;
+        return change(player.createCommandSourceStack(), source -> update(player.server, key, old -> {
+            if (index < 0 || index >= old.points().size() || !expected.equals(old.points().get(index))) {
+                throw new IllegalArgumentException("点位已变更，请刷新列表");
+            }
+            var scopes = new ArrayList<>(scopes(old, expected));
+            if (!scopes.remove(scope)) scopes.add(scope);
+            if (scopes.isEmpty()) throw new IllegalArgumentException("至少保留一种点位用途");
+            var points = new ArrayList<>(old.points());
+            points.set(index, expected.withScopes(scopes));
+            return new MapEntry(old.name(), old.mode(), old.submode(), points, old.regions());
+        }) ? reply(source, "点位用途已更新", 1) : 0);
     }
 
     static List<String> roles(LobbyMenu.Mode mode) {
@@ -522,7 +762,7 @@ public final class LobbyMaps {
                 throw new IllegalArgumentException("点位已变更，请刷新列表");
             }
             var points = new ArrayList<>(old.points);
-            points.set(index, Point.of(expected.role, player).withRange(expected.range));
+            points.set(index, Point.of(expected.role, player).withRange(expected.range).withScopes(expected.scopes));
             return new MapEntry(old.name, old.mode, old.submode, points, old.regions);
         }) ? reply(source, "地图点位已更新", 1) : reply(source, "找不到地图", 0));
     }

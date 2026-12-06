@@ -14,11 +14,30 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
 final class ExpeditionEditor {
-    private static final Set<String> ACTIONS = Set.of("activate_group", "evacuate", "stop_group", "open_door", "unlock_container", "update_task");
+    private static final Set<String> ACTIONS = Set.of("", "activate_group", "evacuate", "stop_group", "open_door", "unlock_container", "update_task");
     private final BotAuthoring authoring;
     private final Map<UUID, Session> sessions = new HashMap<>();
+    private final Map<ServerPlayer, Undo> undo = new java.util.WeakHashMap<>();
 
     private record Session(String map, int token, CompoundTag layout) {}
+
+    record Undo(String map, String plan, String page, String selected, CompoundTag before, CompoundTag after,
+                CompoundTag activeRules) {
+        boolean restore(CompoundTag root) {
+            if (!plan.equals(ExpeditionPlan.selected(root, map)) || !after.equals(editValue(root, map, page, selected))) return false;
+            switch (page) {
+                case "phases" -> {
+                    if (!activeRules.equals(ExpeditionPlan.interactions(root, map, false))) return false;
+                    ExpeditionPlan.writePhases(root, map, before.copy());
+                }
+                case "groups" -> root.getCompound("groups").put(selected, before.copy());
+                case "interactions" -> ExpeditionPlan.writeInteraction(root, map, selected,
+                        before.getString("action").isEmpty() ? null : before);
+                default -> { return false; }
+            }
+            return true;
+        }
+    }
 
     ExpeditionEditor(BotAuthoring authoring) {
         this.authoring = authoring;
@@ -28,7 +47,10 @@ final class ExpeditionEditor {
         var bus = NeoForge.EVENT_BUS;
         bus.addListener((PlayerEvent.PlayerLoggedOutEvent e) -> sessions.remove(e.getEntity().getUUID()));
         bus.addListener((PlayerEvent.PlayerChangedDimensionEvent e) -> sessions.remove(e.getEntity().getUUID()));
-        bus.addListener((ServerStoppingEvent e) -> sessions.clear());
+        bus.addListener((ServerStoppingEvent e) -> {
+            sessions.clear();
+            undo.clear();
+        });
     }
 
     private static boolean allowed(ServerPlayer player) {
@@ -36,6 +58,10 @@ final class ExpeditionEditor {
     }
 
     void open(ServerPlayer player, String map, String page, String selected, String message) {
+        open(player, map, page, selected, message, false);
+    }
+
+    private void open(ServerPlayer player, String map, String page, String selected, String message, boolean retry) {
         if (!allowed(player) || map.length() > 32) return;
         var regions = ExpeditionRun.runtimeRegions(player.server, map);
         if (regions == null) {
@@ -56,10 +82,15 @@ final class ExpeditionEditor {
         data.putString("page", page);
         data.putString("selected", selected);
         data.putString("message", message);
+        data.putBoolean("retry", retry);
+        var last = undo.get(player);
+        data.putBoolean("can_undo", last != null && last.map.equals(map) && last.plan.equals(ExpeditionPlan.selected(layout, map)));
+        data.putString("plan", ExpeditionPlan.selected(layout, map));
+        data.put("plans", ExpeditionPlan.listPlans(layout, map));
         data.put("phases", ExpeditionPlan.records(phases, ""));
         data.put("groups", ExpeditionPlan.records(layout.getCompound("groups"), map));
         data.put("regions", ExpeditionPlan.records(regions, ""));
-        data.put("interactions", ExpeditionPlan.records(layout.getCompound("interactions"), map));
+        data.put("interactions", ExpeditionPlan.records(ExpeditionPlan.interactions(layout, map, true), map));
         PacketDistributor.sendToPlayer(player, new ExpeditionEditorWire.Open(data));
     }
 
@@ -76,30 +107,59 @@ final class ExpeditionEditor {
         var storage = player.server.getCommandStorage();
         var root = storage.get(BotAuthoring.STORAGE).copy();
         String page = request.getString("page");
-        if (!Set.of("phases", "groups", "interactions").contains(page)) return;
+        if (!Set.of("phases", "groups", "interactions", "plans").contains(page)
+                || ExpeditionRun.runtimeRegions(player.server, session.map) == null) return;
         String selected = request.getString("selected");
         if (selected.length() > 36) return;
+        String operation = request.getString("op");
+        if (!ExpeditionPlan.selected(root, session.map).equals(ExpeditionPlan.selected(session.layout, session.map))) {
+            open(player, session.map, page, "", "当前方案已变化，请重新编辑。");
+            return;
+        }
+        if (Set.of("select_plan", "new_plan", "copy_plan", "rename_plan").contains(operation)) {
+            String result = ExpeditionPlan.editPlan(root, session.map, operation, request.getString("plan_id"),
+                    request.getString("plan_name").strip());
+            if (result.isEmpty()) storage.set(BotAuthoring.STORAGE, root);
+            open(player, session.map, page, "", result.isEmpty() ? "已保存并选用方案。" : result, !result.isEmpty());
+            return;
+        }
+        if (operation.equals("undo")) {
+            var last = undo.get(player);
+            if (last == null || !last.map.equals(session.map)) {
+                open(player, session.map, page, selected, "当前地图没有可撤回的保存。");
+                return;
+            }
+            if (!last.restore(root)) {
+                open(player, session.map, page, selected, "保存后的数据已变化，无法撤回。");
+                return;
+            }
+            undo.remove(player);
+            storage.set(BotAuthoring.STORAGE, root);
+            open(player, session.map, last.page, last.selected, "已撤回上次保存。");
+            return;
+        }
+        if (page.equals("plans") || !Set.of("save", "trial", "stop_trial", "check").contains(operation)) return;
         String message;
-        if (request.getString("op").equals("check")) message = diagnose(root, session.map);
-        else if (request.getString("op").equals("stop_trial")) {
+        if (operation.equals("check")) message = diagnose(root, session.map);
+        else if (operation.equals("stop_trial")) {
             authoring.clearGroup(player.getUUID());
             message = "已清理试跑 Bot。";
-        } else if (request.getString("op").equals("trial")) {
+        } else if (operation.equals("trial")) {
             message = trial(player, root, session.map, page, selected);
-        }
-        else {
+        } else {
             if (!section(session.layout, session.map, page).getCompound(selected)
                     .equals(section(root, session.map, page).getCompound(selected))) {
                 open(player, session.map, page, selected, "这一项已被其他管理员修改，请重新编辑。");
                 return;
             }
-            if (page.equals("phases") && selected.isEmpty()) {
+            if (page.equals("phases")) {
                 if (!ExpeditionPlan.phases(root, session.map).equals(ExpeditionPlan.phases(session.layout, session.map))) {
-                    open(player, session.map, page, "", "阶段列表已更新，请重新编辑。");
+                    open(player, session.map, page, selected, "阶段列表已更新，请重新编辑。");
                     return;
                 }
-                selected = UUID.randomUUID().toString();
+                if (selected.isEmpty()) selected = UUID.randomUUID().toString();
             }
+            var before = editValue(root, session.map, page, selected).copy();
             message = switch (page) {
                 case "phases" -> savePhase(root, session.map, selected, request);
                 case "groups" -> {
@@ -112,17 +172,24 @@ final class ExpeditionEditor {
                 }
                 default -> saveInteraction(root, session.map, selected, request);
             };
-            if (message.isEmpty()) {
-                storage.set(BotAuthoring.STORAGE, root);
-                message = "已保存。";
+            if (!message.isEmpty()) {
+                open(player, session.map, page, request.getString("selected"), message, true);
+                return;
             }
+            var after = editValue(root, session.map, page, selected).copy();
+            if (!after.equals(before)) {
+                undo.put(player, new Undo(session.map, ExpeditionPlan.selected(root, session.map), page, selected, before, after,
+                        page.equals("phases") ? ExpeditionPlan.interactions(root, session.map, false) : new CompoundTag()));
+            }
+            storage.set(BotAuthoring.STORAGE, root);
+            message = "已保存。";
         }
         open(player, session.map, page, selected, message);
     }
 
     private String trial(ServerPlayer player, CompoundTag layout, String map, String page, String selected) {
         if (page.equals("groups")) return authoring.tryGroupPreview(player, map, Set.of(selected));
-        var rows = layout.getCompound("interactions");
+        var rows = ExpeditionPlan.interactions(layout, map, false);
         var ids = new java.util.LinkedHashSet<String>();
         if (page.equals("phases") && !ExpeditionPlan.phases(layout, map).contains(selected)) return "请先选择已保存阶段。";
         int matched = 0;
@@ -139,16 +206,24 @@ final class ExpeditionEditor {
     }
 
     private static CompoundTag section(CompoundTag layout, String map, String page) {
-        return page.equals("phases") ? ExpeditionPlan.phases(layout, map) : layout.getCompound(page);
+        return switch (page) {
+            case "phases" -> ExpeditionPlan.phases(layout, map);
+            case "interactions" -> ExpeditionPlan.interactions(layout, map, true);
+            default -> layout.getCompound(page);
+        };
+    }
+
+    private static CompoundTag editValue(CompoundTag root, String map, String page, String selected) {
+        var section = section(root, map, page);
+        return page.equals("phases") ? section : section.getCompound(selected);
     }
 
     static String savePhase(CompoundTag root, String map, String id, CompoundTag input) {
-        var all = root.getCompound("expedition_phases");
-        var phases = all.getCompound(map);
+        var phases = ExpeditionPlan.phases(root, map);
         String name = input.getString("name").strip();
         String hint = input.getString("hint").strip();
         if (!validText(name, 48) || hint.length() > 120 || hint.codePoints().anyMatch(Character::isISOControl)) return "阶段名称或提示无效。";
-        if (!phases.contains(id) && phases.size() >= 32) return "每图最多 32 个阶段。";
+        if (!phases.contains(id) && phases.size() >= 32) return "每套方案最多 32 个阶段。";
         for (String existing : phases.getAllKeys()) {
             if (!existing.equals(id) && phases.getCompound(existing).getString("name").equals(name)) return "阶段名称重复。";
         }
@@ -158,8 +233,7 @@ final class ExpeditionEditor {
         phase.putBoolean("entry", phases.isEmpty() || input.getBoolean("entry") || phases.getCompound(id).getBoolean("entry"));
         if (phase.getBoolean("entry")) for (String existing : phases.getAllKeys()) phases.getCompound(existing).remove("entry");
         phases.put(id, phase);
-        all.put(map, phases);
-        root.put("expedition_phases", all);
+        ExpeditionPlan.writePhases(root, map, phases);
         return "";
     }
 
@@ -180,11 +254,18 @@ final class ExpeditionEditor {
     }
 
     static String saveInteraction(CompoundTag root, String map, String id, CompoundTag input) {
-        var row = root.getCompound("interactions").getCompound(id);
+        var row = ExpeditionPlan.interactions(root, map, true).getCompound(id);
         String action = input.getString("action");
         String group = input.getString("group");
         var groups = root.getCompound("groups");
         if (!map.equals(row.getString("map")) || !ACTIONS.contains(action)) return "请选择已经绑定的交互。";
+        if (action.isEmpty()) {
+            if (ExpeditionPlan.plans(root, map).isEmpty()) {
+                ExpeditionPlan.savePlans(root, map, ExpeditionPlan.planRows(root, map), "default");
+            }
+            ExpeditionPlan.writeInteraction(root, map, id, null);
+            return "";
+        }
         if ((action.equals("activate_group") || action.equals("stop_group"))
                 && !map.equals(groups.getCompound(group).getString("map"))) return "请选择当前地图的小队。";
         if ((action.equals("open_door") || action.equals("unlock_container")) && !row.contains("point"))
@@ -202,11 +283,12 @@ final class ExpeditionEditor {
         row.putString("event", rule.event());
         row.putInt("hold", rule.hold());
         row.putInt("players", rule.players());
+        ExpeditionPlan.writeInteraction(root, map, id, row);
         return "";
     }
 
     private static String diagnose(CompoundTag layout, String map) {
-        var rows = layout.getCompound("interactions");
+        var rows = ExpeditionPlan.interactions(layout, map, false);
         var rules = new LinkedHashMap<String, CompoundTag>();
         for (String id : rows.getAllKeys()) if (map.equals(rows.getCompound(id).getString("map"))) rules.put(id, rows.getCompound(id));
         if (rules.values().stream().noneMatch(row -> row.getString("action").equals("evacuate"))) return "缺少撤离区域。";

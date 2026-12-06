@@ -177,10 +177,10 @@ final class LobbyRules {
             keys.remove(STANDARD);
             keys.sort(java.util.Comparator.comparing(key -> map.getCompound(key).getString("name")));
             int selectedPage = Math.max(0, Math.min((keys.size() - 1) / 28, presetPage.getOrDefault(player.getUUID(), 0)));
-            entries.add(LobbyMenu.icon(9, standard ? Items.LIME_STAINED_GLASS_PANE : Items.BOOK, "标准比赛", "rule select standard", deathmatch ? "可修改比赛结构" : "不可修改或删除"));
+            entries.add(LobbyMenu.modeIcon(9, Items.BOOK, standard, "标准比赛", "rule select standard", deathmatch ? "可修改比赛结构" : "不可修改或删除"));
             for (int i = 0; i < 28 && selectedPage * 28 + i < keys.size(); i++) {
                 String key = keys.get(selectedPage * 28 + i);
-                entries.add(LobbyMenu.icon(10 + i / 7 * 9 + i % 7, key.equals(selected(server)) ? Items.LIME_STAINED_GLASS_PANE : Items.BOOK,
+                entries.add(LobbyMenu.modeIcon(10 + i / 7 * 9 + i % 7, Items.WRITABLE_BOOK, key.equals(selected(server)),
                         map.getCompound(key).getString("name"), "rule select " + key, "自定义"));
             }
             if (selectedPage > 0) entries.add(LobbyMenu.icon(45, Items.ARROW, "上一页", "rule page " + (selectedPage - 1)));

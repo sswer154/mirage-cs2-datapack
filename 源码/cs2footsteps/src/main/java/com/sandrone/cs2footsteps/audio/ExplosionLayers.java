@@ -18,7 +18,8 @@ public final class ExplosionLayers {
     private ExplosionLayers() {}
 
     public record Variant(int number, ResourceLocation clip) {}
-    public record Plan(ResourceLocation base, List<Pipeline.Layer> additions) {}
+    public record Plan(ResourceLocation base, float baseGain, List<Pipeline.Layer> additions) {}
+    private record Blend(String base, String other, float otherGain) {}
 
     public static boolean controls(String event) {
         return event.startsWith("grenade.dry_") || event.startsWith("flash.dry_burst");
@@ -71,23 +72,54 @@ public final class ExplosionLayers {
     }
 
     public static Plan choose(String event, double distance, long seed, Predicate<ResourceLocation> exists) {
+        return choose(event, distance, seed, exists, 80, 20, 40, 0, 0);
+    }
+
+    public static Plan choose(String event, double distance, long seed, Predicate<ResourceLocation> exists,
+                              float range, float near, float far, float nearTransition, float farTransition) {
         boolean indoor = event.contains("_indoor");
         boolean highExplosive = event.startsWith("grenade.dry_he");
         boolean stone = event.endsWith("_stone");
-        String band = band(indoor, distance);
-        var base = pick("base/" + (indoor ? "indoor/" : "outdoor/") + band, BASE_VARIANTS, seed, exists);
-        if (base == null) return null;
+        var bands = blend(indoor, distance, near, far, nearTransition, farTransition);
+        String basePath = "base/" + (indoor ? "indoor/" : "outdoor/");
+        var base = pick(basePath + bands.base, BASE_VARIANTS, seed, exists);
+        var other = bands.other == null ? null : pick(basePath + bands.other, BASE_VARIANTS, seed, exists);
+        if (base == null && other == null) return null;
 
+        String primary = base != null ? bands.base : bands.other;
+        float otherGain = base != null && other != null ? bands.otherGain : 0;
+        float baseGain = 1 - otherGain;
         var additions = new ArrayList<Pipeline.Layer>();
+        if (otherGain > 0) add(additions, other, otherGain);
         if (highExplosive) {
-            add(additions, pick("he/" + band, HE_VARIANTS, seed ^ 0x43abL, exists), HE_GAIN);
+            add(additions, pick("he/" + primary, HE_VARIANTS, seed ^ 0x43abL, exists), HE_GAIN * baseGain);
+            if (otherGain > 0) add(additions, pick("he/" + bands.other, HE_VARIANTS, seed ^ 0x43abL, exists), HE_GAIN * otherGain);
             if (stone) add(additions, pick("stone", List.of(1, 3), seed ^ 0x417cL, exists), STONE_GAIN);
-            double progress = Math.clamp((distance - 40) / 32, 0, 1);
-            if (!indoor && progress > 0) {
-                add(additions, pick("shock", List.of(4), seed, exists), (float)(SHOCK_GAIN * progress * progress * (3 - 2 * progress)));
+            if (!indoor) {
+                double progress = Math.clamp((distance - far) / ((range - far) * .8), 0, 1);
+                if (progress > 0) add(additions, pick("shock", List.of(4), seed, exists),
+                        (float)(SHOCK_GAIN * progress * progress * (3 - 2 * progress)));
             }
         }
-        return new Plan(base.clip, List.copyOf(additions));
+        return new Plan((base != null ? base : other).clip, baseGain, List.copyOf(additions));
+    }
+
+    private static Blend blend(boolean indoor, double distance, float near, float far,
+                               float nearTransition, float farTransition) {
+        float half = nearTransition * .5f;
+        if (half > 0 && Math.abs(distance - near) < half) {
+            return across("close", "mid", distance, near, half);
+        }
+        half = farTransition * .5f;
+        if (!indoor && half > 0 && Math.abs(distance - far) < half) {
+            return across("mid", "far", distance, far, half);
+        }
+        return new Blend(distance < near ? "close" : indoor || distance < far ? "mid" : "far", null, 0);
+    }
+
+    private static Blend across(String lower, String upper, double distance, float boundary, float half) {
+        float fraction = (float)((distance - boundary + half) / (2 * half));
+        return fraction <= .5f ? new Blend(lower, upper, fraction) : new Blend(upper, lower, 1 - fraction);
     }
 
     public static long seed(ResourceLocation fallbackClip, Vec3 position) {

@@ -39,7 +39,7 @@ public final class Pipeline {
     private record Listener(Vec3 position, Vec3 forward, Vec3 up) {}
     private record Pcm(float[] data, int rate, int channels) {}
     public record Layer(ResourceLocation clip, float gain) {}
-    private record Task(ResourceLocation event, SoundSource category, ResourceLocation clip, java.util.List<Layer> additions,
+    private record Task(ResourceLocation event, SoundSource category, ResourceLocation clip, float baseGain, java.util.List<Layer> additions,
                         Vec3 position, boolean relative,
                         float gain, float pitch, double cutoff, double direct, double reflections, int priority, Runnable fallback) {}
     private record Voice(int source, int buffer, Task task) {}
@@ -79,12 +79,19 @@ public final class Pipeline {
     public boolean playLayers(ResourceLocation event, SoundSource source, ResourceLocation clip, java.util.List<Layer> additions,
                               Vec3 position, boolean relative, float gain, float pitch, double cutoff, double direct,
                               double reflections, int priority, Runnable fallback) {
+        return playLayers(event, source, clip, 1, additions, position, relative, gain, pitch, cutoff, direct,
+                reflections, priority, fallback);
+    }
+
+    public boolean playLayers(ResourceLocation event, SoundSource source, ResourceLocation clip, float baseGain,
+                              java.util.List<Layer> additions, Vec3 position, boolean relative, float gain, float pitch,
+                              double cutoff, double direct, double reflections, int priority, Runnable fallback) {
         synchronized (pending) {
             if (!ready || !enabled || paused || pending.size() >= MAX_PENDING) {
                 diagnostic("fallback", event, clip, "unavailable, paused or queue full");
                 return false;
             }
-            pending.add(new Task(event, source, clip, java.util.List.copyOf(additions), position, relative, gain, pitch, cutoff, direct, reflections, priority, fallback));
+            pending.add(new Task(event, source, clip, baseGain, java.util.List.copyOf(additions), position, relative, gain, pitch, cutoff, direct, reflections, priority, fallback));
             return true;
         }
     }
@@ -230,7 +237,7 @@ public final class Pipeline {
             var layers = new ArrayList<Pcm>();
             var gains = new ArrayList<Float>();
             layers.add(pcm);
-            gains.add(1f);
+            gains.add(task.baseGain);
             for (var addition : task.additions) {
                 try {
                     layers.add(sample(addition.clip));

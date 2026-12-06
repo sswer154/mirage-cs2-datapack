@@ -150,7 +150,7 @@ final class ExpeditionRun {
     private int prepare(MinecraftServer server, String map) {
         if (active || prepared) return 0;
         var layout = server.getCommandStorage().get(BotAuthoring.STORAGE);
-        var records = layout.getCompound("interactions");
+        var records = ExpeditionPlan.interactions(layout, map, false);
         var placements = layout.getCompound("placements");
         var groups = layout.getCompound("groups");
         phases = ExpeditionPlan.phases(layout, map).copy();

@@ -18,8 +18,11 @@ final class BotEditorWire {
         @Override public Type<Open> type() { return TYPE; }
     }
 
-    record Edit(int token, int action, String map, String name, int difficulty, int health, int armor, String weapon)
+    record Edit(int token, int action, String map, String name, int difficulty, int health, int armor, String weapon, CompoundTag options)
             implements CustomPacketPayload {
+        Edit(int token, int action, String map, String name, int difficulty, int health, int armor, String weapon) {
+            this(token, action, map, name, difficulty, health, armor, weapon, new CompoundTag());
+        }
         static final Type<Edit> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath("cs2ai", "bot_editor_edit"));
         static final StreamCodec<ByteBuf, Edit> CODEC = StreamCodec.of((buf, edit) -> {
             ByteBufCodecs.VAR_INT.encode(buf, edit.token);
@@ -30,15 +33,16 @@ final class BotEditorWire {
             ByteBufCodecs.VAR_INT.encode(buf, edit.health);
             ByteBufCodecs.VAR_INT.encode(buf, edit.armor);
             ByteBufCodecs.stringUtf8(96).encode(buf, edit.weapon);
+            ByteBufCodecs.COMPOUND_TAG.encode(buf, edit.options);
         }, buf -> new Edit(ByteBufCodecs.VAR_INT.decode(buf), ByteBufCodecs.VAR_INT.decode(buf),
                 ByteBufCodecs.stringUtf8(32).decode(buf), ByteBufCodecs.stringUtf8(48).decode(buf),
                 ByteBufCodecs.VAR_INT.decode(buf), ByteBufCodecs.VAR_INT.decode(buf), ByteBufCodecs.VAR_INT.decode(buf),
-                ByteBufCodecs.stringUtf8(96).decode(buf)));
+                ByteBufCodecs.stringUtf8(96).decode(buf), ByteBufCodecs.COMPOUND_TAG.decode(buf)));
         @Override public Type<Edit> type() { return TYPE; }
     }
 
     static void register(RegisterPayloadHandlersEvent event, IPayloadHandler<Open> open, IPayloadHandler<Edit> edit) {
-        var protocol = event.registrar("1").optional();
+        var protocol = event.registrar("2").optional();
         protocol.playToClient(Open.TYPE, Open.CODEC, open);
         protocol.playToServer(Edit.TYPE, Edit.CODEC, edit);
     }

@@ -34,21 +34,42 @@ final class BotAuthoring {
     private static final String TOOL = "cs2_bot_editor_tool";
     static final ResourceLocation STORAGE = ResourceLocation.fromNamespaceAndPath("cs2ai", "map_authoring");
 
-    record Setup(String name, BotProfile profile, int health, int armor, ResourceLocation weapon) {
+    record Setup(String name, BotProfile profile, int health, int armor, ResourceLocation weapon,
+                 String difficultyId, CompoundTag loadouts, String equipment, String skin) {
+        Setup(String name, BotProfile profile, int health, int armor, ResourceLocation weapon) {
+            this(name, profile, health, armor, weapon, "", new CompoundTag(), "", "");
+        }
+
+        Setup withEquipment(CompoundTag loadouts, String equipment) {
+            return new Setup(name, profile, health, armor, weapon, difficultyId, loadouts, equipment, skin);
+        }
+        Setup withSkin(String skin) {
+            return new Setup(name, profile, health, armor, weapon, difficultyId, loadouts, equipment, skin);
+        }
         static Setup defaults() {
             return new Setup("默认 Bot", BotProfile.NORMAL, 20, 0, null);
         }
         static Setup read(CompoundTag data) {
             return new Setup(data.getString("name"), BotProfile.values()[Math.clamp(data.getInt("difficulty"), 0, 3)],
-                    Math.clamp(data.getInt("health"), 1, 1024), Math.clamp(data.getInt("armor"), 0, 2),
-                    data.getString("weapon").isEmpty() ? null : ResourceLocation.tryParse(data.getString("weapon")));
+                    Math.clamp(data.getInt("health"), 1, 1024), data.contains("armor_points")
+                            ? Math.clamp(data.getInt("armor_points"), 0, 30) : legacyArmor(data.getInt("armor")),
+                    data.getString("weapon").isEmpty() ? null : ResourceLocation.tryParse(data.getString("weapon")),
+                    data.getString("difficulty_id"), data.getCompound("loadouts").copy(), data.getString("equipment"), data.getString("skin"));
+        }
+
+        static int legacyArmor(int armor) {
+            return armor <= 0 ? 0 : armor == 1 ? 11 : 20;
         }
         CompoundTag write() {
             var data = new CompoundTag();
             data.putString("name", name);
             data.putInt("difficulty", profile.ordinal());
             data.putInt("health", health);
-            data.putInt("armor", armor);
+            data.putInt("armor_points", armor);
+            data.putString("difficulty_id", difficultyId);
+            data.put("loadouts", loadouts.copy());
+            data.putString("equipment", equipment);
+            data.putString("skin", skin);
             if (weapon != null) data.putString("weapon", weapon.toString());
             return data;
         }
@@ -109,7 +130,12 @@ final class BotAuthoring {
                     if (RegionEditor.snapshot(player) == null) return 0;
                     for (var tool : toolStacks()) player.getInventory().placeItemBackInInventory(tool);
                     return 1;
-                }));
+                }).then(Commands.literal("edit").executes(ctx -> {
+                    var player = ctx.getSource().getPlayerOrException();
+                    if (!RegionEditor.canEdit(player)) return 0;
+                    open(player);
+                    return 1;
+                })));
     }
 
     static List<ItemStack> toolStacks() {
@@ -124,6 +150,8 @@ final class BotAuthoring {
         tag.putInt(TOOL, tool);
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
         stack.set(DataComponents.CUSTOM_NAME, Component.literal(title));
+        if (tool == 1) stack.set(DataComponents.LORE, new net.minecraft.world.item.component.ItemLore(
+                List.of(Component.literal("测试实体会在退出服务器时清除；请保存需要保留的布置。"))));
         return stack;
     }
 
@@ -195,9 +223,18 @@ final class BotAuthoring {
         session.token = player.getRandom().nextInt(1, Integer.MAX_VALUE);
         data.putInt("token", session.token);
         data.putString("map", session.map);
+        data.putString("feedback", RegionEditor.feedback(player));
         data.put("setup", session.setup.write());
+        var difficulties = player.server.getCommandStorage().get(STORAGE).getCompound("difficulties");
+        data.put("difficulties", difficulties.copy());
+        data.putString("lobby_difficulty", player.server.getCommandStorage().get(STORAGE).getString("lobby_difficulty"));
         var presets = new ListTag();
         var storage = player.server.getCommandStorage().get(STORAGE);
+        var skins = storage.getCompound("skins");
+        data.put("skins", skins.copy());
+        var selectedSkin = skins.getCompound(session.setup.skin());
+        data.putByteArray("skin_png", BotSkins.read(player.server, selectedSkin));
+        data.putBoolean("skin_slim", selectedSkin.getBoolean("slim"));
         var names = storage.getCompound("presets");
         names.getAllKeys().stream().sorted().forEach(name -> presets.add(names.getCompound(name).copy()));
         data.put("presets", presets);
@@ -260,6 +297,13 @@ final class BotAuthoring {
             }
             case 14 -> session.pointsPage = !session.pointsPage && session.placement != null;
             case 15 -> editPoint(player, session, request.name());
+            case 16, 17, 18, 19, 20, 29, 30 -> equipment(player, session, request);
+            case 21, 22, 23, 24 -> difficulty(player, request);
+            case 26, 27, 28 -> appearance(player, session, request);
+            case 25 -> {
+                var preset = player.server.getCommandStorage().get(STORAGE).getCompound("presets").getCompound(request.name());
+                if (!preset.isEmpty()) session.setup = Setup.read(preset);
+            }
             default -> { }
         }
         if (request.action() != 2 && request.action() != 11 && !(request.action() == 15 && session.pointEdit != null)) open(player);
@@ -410,12 +454,19 @@ final class BotAuthoring {
         var id = weapon.isEmpty() ? null : ResourceLocation.tryParse(weapon);
         if (name.isEmpty() || name.codePoints().anyMatch(Character::isISOControl) || request.difficulty() < 0
                 || request.difficulty() >= BotProfile.values().length || request.health() < 1 || request.health() > 1024
-                || request.armor() < 0 || request.armor() > 2 || (!weapon.isEmpty()
+                || request.armor() < 0 || request.armor() > 30 || (!weapon.isEmpty()
                 && (id == null || TimelessAPI.getCommonGunIndex(id).isEmpty()))) {
             RegionEditor.say(player, "方案无效，请核对名称、血量、护甲和枪械 ID。");
             return;
         }
-        var setup = new Setup(name, BotProfile.values()[request.difficulty()], request.health(), request.armor(), id);
+        String difficultyId = request.options().getString("difficulty_id");
+        if (!difficultyId.isEmpty() && !player.server.getCommandStorage().get(STORAGE)
+                .getCompound("difficulties").contains(difficultyId)) {
+            RegionEditor.say(player, "所选自定义难度已删除。");
+            return;
+        }
+        var setup = new Setup(name, BotProfile.values()[request.difficulty()], request.health(), request.armor(), id,
+                difficultyId, session.setup.loadouts(), session.setup.equipment(), session.setup.skin());
         if (request.action() == 1) {
             var root = player.server.getCommandStorage().get(STORAGE).copy();
             var presets = root.getCompound("presets");
@@ -436,6 +487,162 @@ final class BotAuthoring {
             case 12 -> "已保存 Bot 布置方案。";
             default -> "方案已选用。";
         });
+    }
+
+    private static void appearance(ServerPlayer player, Session session, BotEditorWire.Edit request) {
+        var storage = player.server.getCommandStorage();
+        var root = storage.get(STORAGE).copy();
+        var skins = root.getCompound("skins");
+        String name = request.name().strip();
+        if (request.action() == 26) {
+            byte[] data = request.options().getByteArray("png");
+            if (!validLabel(name) || skins.contains(name) || skins.size() >= 32 || !BotSkins.valid(data)) {
+                RegionEditor.say(player, "需使用唯一名称且 PNG 为 64×64 或 64×32，最多 32 KiB。");
+                return;
+            }
+            var info = new CompoundTag();
+            try {
+                info.putString("file", BotSkins.put(player.server, data));
+            } catch (java.io.IOException error) {
+                RegionEditor.say(player, "无法写入世界的皮肤目录。");
+                return;
+            }
+            info.putBoolean("slim", request.options().getBoolean("slim") && data[23] == 64);
+            skins.put(name, info);
+            session.setup = session.setup.withSkin(name);
+        } else if (request.action() == 27) {
+            if (!name.isEmpty() && !skins.contains(name)) return;
+            session.setup = session.setup.withSkin(name);
+        } else {
+            BotSkins.delete(player.server, skins.getCompound(name));
+            skins.remove(name);
+            if (name.equals(session.setup.skin())) session.setup = session.setup.withSkin("");
+        }
+        root.put("skins", skins);
+        storage.set(STORAGE, root);
+        RegionEditor.say(player, "皮肤设置已更新。");
+    }
+
+    private static boolean validLabel(String name) {
+        return !name.isBlank() && name.length() <= 48 && name.codePoints().noneMatch(Character::isISOControl);
+    }
+
+    private static void difficulty(ServerPlayer player, BotEditorWire.Edit request) {
+        var storage = player.server.getCommandStorage();
+        var root = storage.get(STORAGE).copy();
+        var profiles = root.getCompound("difficulties");
+        String name = request.name().strip(), from = request.options().getString("source");
+        switch (request.action()) {
+            case 21 -> {
+                if (!validLabel(name) || (!profiles.contains(name) && profiles.size() >= 64)) {
+                    RegionEditor.say(player, "难度名称无效或数量已达上限。");
+                    return;
+                }
+                profiles.put(name, BotDifficulty.validated(request.options().getCompound("values")));
+            }
+            case 22 -> {
+                if (!profiles.contains(name)) return;
+                profiles.remove(name);
+                if (root.getString("lobby_difficulty").equals(name)) root.remove("lobby_difficulty");
+            }
+            case 23 -> {
+                if (!validLabel(name) || profiles.contains(name) || !profiles.contains(from)) return;
+                profiles.put(name, profiles.getCompound(from).copy());
+                profiles.remove(from);
+                if (root.getString("lobby_difficulty").equals(from)) root.putString("lobby_difficulty", name);
+                for (var collection : List.of("presets", "placements")) {
+                    var rows = root.getCompound(collection);
+                    for (String key : rows.getAllKeys()) {
+                        var row = rows.getCompound(key);
+                        var setup = collection.equals("presets") ? row : row.getCompound("setup");
+                        if (setup.getString("difficulty_id").equals(from)) setup.putString("difficulty_id", name);
+                    }
+                }
+            }
+            case 24 -> {
+                if (!name.isEmpty() && !profiles.contains(name)) return;
+                root.putString("lobby_difficulty", name);
+            }
+            default -> { return; }
+        }
+        root.put("difficulties", profiles);
+        storage.set(STORAGE, root);
+        RegionEditor.say(player, "难度设置已保存。");
+    }
+
+    private static void equipment(ServerPlayer player, Session session, BotEditorWire.Edit request) {
+        var sets = session.setup.loadouts().copy();
+        String name = request.name().strip();
+        String current = session.setup.equipment();
+        String from = request.options().getString("source");
+        switch (request.action()) {
+            case 16, 29 -> {
+                String slot = request.action() == 16 ? BotLoadout.PRIMARY : request.options().getString("slot");
+                var stack = player.getMainHandItem();
+                if (!validLabel(name) || !BotLoadout.validSlot(slot) || !sets.contains(name) && sets.size() >= 16) {
+                    RegionEditor.say(player, "装备预设名称或槽位无效，或已达数量上限。");
+                    return;
+                }
+                boolean gunSlot = BotLoadout.PRIMARY.equals(slot) || BotLoadout.SECONDARY.equals(slot);
+                if (!(gunSlot ? validEquipment(player.registryAccess(), stack) : BotLoadout.validUtility(player.server, stack))) {
+                    RegionEditor.say(player, gunSlot ? "请持有效的 TaCZ 枪械。" : "请手持有效的投掷物或有剩余次数的医疗用品。");
+                    return;
+                }
+                var saved = (CompoundTag) stack.copyWithCount(gunSlot ? 1 : Math.min(stack.getCount(), stack.getMaxStackSize()))
+                        .save(player.registryAccess());
+                if (saved.toString().length() > 8192) {
+                    RegionEditor.say(player, "物品数据过大。");
+                    return;
+                }
+                var slots = BotLoadout.slots(sets.getCompound(name));
+                slots.put(slot, saved);
+                if (slots.toString().length() > 16384) {
+                    RegionEditor.say(player, "该装备方案的数据过大。");
+                    return;
+                }
+                sets.put(name, slots);
+            }
+            case 30 -> {
+                String slot = request.options().getString("slot");
+                if (!sets.contains(name) || !BotLoadout.validSlot(slot)) return;
+                var slots = BotLoadout.slots(sets.getCompound(name));
+                slots.remove(slot);
+                sets.put(name, slots);
+            }
+            case 17 -> {
+                if (!sets.contains(name)) return;
+                sets.remove(name);
+                if (current.equals(name)) current = "";
+            }
+            case 18 -> {
+                if (!name.isEmpty() && !sets.contains(name)) return;
+                current = name;
+            }
+            case 19, 20 -> {
+                if (!validLabel(name) || sets.contains(name) || !sets.contains(from) || request.action() == 20 && sets.size() >= 16) return;
+                sets.put(name, sets.getCompound(from).copy());
+                if (request.action() == 19) {
+                    sets.remove(from);
+                    if (current.equals(from)) current = name;
+                }
+            }
+            default -> { return; }
+        }
+        session.setup = session.setup.withEquipment(sets, current);
+        RegionEditor.say(player, "装备预设已更新，可通过另存方案或保存布置持久化。");
+    }
+
+    static boolean validEquipment(net.minecraft.core.HolderLookup.Provider registry, ItemStack stack) {
+        var gun = com.tacz.guns.api.item.IGun.getIGunOrNull(stack);
+        if (gun == null || TimelessAPI.getCommonGunIndex(gun.getGunId(stack)).isEmpty()) return false;
+        for (var slot : com.tacz.guns.api.item.attachment.AttachmentType.values()) {
+            var attachment = gun.getAttachmentTag(stack, slot);
+            if (attachment == null || attachment.isEmpty()) continue;
+            var id = gun.getAttachmentId(stack, slot);
+            if (id == null || TimelessAPI.getCommonAttachmentIndex(id).isEmpty()
+                    || gun.getAttachment(registry, stack, slot).isEmpty()) return false;
+        }
+        return true;
     }
 
     private static boolean savePlacementSetup(ServerPlayer player, Session session, Setup setup) {

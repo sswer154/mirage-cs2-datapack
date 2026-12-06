@@ -32,17 +32,79 @@ public final class Cs2AiClient {
     public static boolean isTrackedBot(UUID id) {
         return bots.containsKey(id);
     }
+    private record Skin(ResourceLocation texture, boolean slim) {}
+    private static final Map<UUID, Skin> skins = new HashMap<>();
     private BotRenderer renderer;
+    private BotRenderer slimRenderer;
+
+    static void preview(Vindicator bot, byte[] data, boolean slim) {
+        bots.put(bot.getUUID(), Long.MIN_VALUE);
+        setSkin(bot.getUUID(), data, slim);
+    }
+
+    static void forgetPreview(UUID id) {
+        bots.remove(id);
+        forgetSkin(id);
+    }
+
+    private static void forgetSkin(UUID id) {
+        Skin old = skins.remove(id);
+        if (old != null) Minecraft.getInstance().getTextureManager().release(old.texture());
+    }
+
+    private static void setSkin(UUID id, byte[] data, boolean slim) {
+        forgetSkin(id);
+        if (!BotSkins.valid(data)) return;
+        try {
+            var image = com.mojang.blaze3d.platform.NativeImage.read(data);
+            if (image.getHeight() == 32) {
+                var expanded = new com.mojang.blaze3d.platform.NativeImage(64, 64, true);
+                expanded.copyFrom(image);
+                image.close();
+                expanded.fillRect(0, 32, 64, 32, 0);
+                int[][] faces = {{4,16,16,4,4},{8,16,16,4,4},{0,20,24,4,12},{4,20,16,4,12},
+                        {8,20,8,4,12},{12,20,16,4,12},{44,16,-8,4,4},{48,16,-8,4,4},
+                        {40,20,0,4,12},{44,20,-8,4,12},{48,20,-16,4,12},{52,20,-8,4,12}};
+                for (int[] face : faces) expanded.copyRect(face[0],face[1],face[2],32,face[3],face[4],true,false);
+                image = expanded;
+            }
+            var texture = ResourceLocation.fromNamespaceAndPath("cs2ai","bot_skins/" + id);
+            Minecraft.getInstance().getTextureManager().register(texture,
+                    new net.minecraft.client.renderer.texture.DynamicTexture(image));
+            skins.put(id,new Skin(texture,slim));
+        } catch (java.io.IOException | RuntimeException invalid) {
+            com.mojang.logging.LogUtils.getLogger().debug("Bot skin is not usable: {}", id, invalid);
+        }
+    }
     private String debugText = "";
     private final RegionWorldPreview mapPreview = new RegionWorldPreview();
     private final Map<UUID, Long> emitted = new HashMap<>();
 
     public Cs2AiClient(IEventBus bus) {
         bus.addListener(Cs2AiClient::addEditorTools);
-        bus.addListener((EntityRenderersEvent.AddLayers event) -> renderer = new BotRenderer(event.getContext()));
+        bus.addListener((EntityRenderersEvent.AddLayers event) -> {
+            renderer = new BotRenderer(event.getContext(), false);
+            slimRenderer = new BotRenderer(event.getContext(), true);
+        });
         bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) -> {
-            ExpeditionEditorWire.register(event, (payload, context) -> context.enqueueWork(() ->
-                    Minecraft.getInstance().setScreen(new ExpeditionEditorScreen(payload.data()))), (payload, context) -> {});
+            LobbyPickerWire.register(event, (payload, context) -> context.enqueueWork(() -> {
+                var client = Minecraft.getInstance();
+                var data = payload.data();
+                if (!(client.screen instanceof net.minecraft.client.gui.screens.inventory.ContainerScreen container)
+                        || container.getMenu().containerId != data.getInt("container")) return;
+                var rows = data.getList("choices", net.minecraft.nbt.Tag.TAG_STRING);
+                var choices = java.util.stream.IntStream.range(0, rows.size())
+                        .mapToObj(i -> new EditorPicker.Choice(Integer.toString(i), rows.getString(i))).toList();
+                client.setScreen(new EditorPicker(container, data.getString("title"), choices, data.getString("current"), choice ->
+                        net.neoforged.neoforge.network.PacketDistributor.sendToServer(
+                                new LobbyPickerWire.Select(data.getInt("token"), Integer.parseInt(choice.key())))));
+            }), (payload, context) -> {});
+            ExpeditionEditorWire.register(event, (payload, context) -> context.enqueueWork(() -> {
+                var client = Minecraft.getInstance();
+                var editor = new ExpeditionEditorScreen(payload.data());
+                if (client.screen instanceof ExpeditionEditorScreen previous) editor.resumeDraft(previous);
+                client.setScreen(editor);
+            }), (payload, context) -> {});
             InteractionWire.register(event, (payload, context) -> context.enqueueWork(() ->
                     Minecraft.getInstance().setScreen(new InteractionEditorScreen(payload.data()))), (payload, context) -> {});
             BotEditorWire.register(event, (payload, context) -> context.enqueueWork(() ->
@@ -53,9 +115,11 @@ public final class Cs2AiClient {
                 else Minecraft.getInstance().setScreen(new RegionEditorScreen(payload.data()));
             }), (payload, context) -> {}, (payload, context) -> {});
             BotDebugWire.register(event, (payload, context) -> context.enqueueWork(() -> debugText = payload.text()));
+            BotSkinWire.register(event, (payload, context) -> context.enqueueWork(() -> setSkin(payload.id(),payload.png(),payload.slim())));
             BotWire.register(event, (payload, context) -> context.enqueueWork(() -> {
                     if (payload.action() == 0) {
                         bots.remove(payload.entity());
+                        forgetSkin(payload.entity());
                         emitted.remove(payload.entity());
                     }
                     else if (payload.action() == 1) bots.put(payload.entity(), Long.MIN_VALUE);
@@ -73,11 +137,13 @@ public final class Cs2AiClient {
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent event) -> {
             if (event.getLevel().isClientSide() && event.getEntity() instanceof Vindicator entity) {
                 bots.remove(entity.getUUID());
+                forgetSkin(entity.getUUID());
                 emitted.remove(entity.getUUID());
             }
         });
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> {
             bots.clear();
+            for (UUID id : java.util.List.copyOf(skins.keySet())) forgetSkin(id);
             emitted.clear();
             debugText = "";
             mapPreview.clear();
@@ -94,7 +160,7 @@ public final class Cs2AiClient {
     }
 
     private void render(RenderLivingEvent.Pre<?, ?> event) {
-        if (renderer == null || event.getRenderer() == renderer || !(event.getEntity() instanceof Vindicator bot)) return;
+        if (renderer == null || event.getRenderer() == renderer || event.getRenderer() == slimRenderer || !(event.getEntity() instanceof Vindicator bot)) return;
         Long flashUntil = bots.get(bot.getUUID());
         if (flashUntil == null) return;
         var level = Minecraft.getInstance().level;
@@ -106,7 +172,9 @@ public final class Cs2AiClient {
                     muzzle.x, muzzle.y, muzzle.z, 0, .01, 0);
             bot.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
         }
-        renderer.render(bot, bot.getYRot(), event.getPartialTick(), event.getPoseStack(),
+        Skin skin = skins.get(bot.getUUID());
+        var active = skin != null && skin.slim() ? slimRenderer : renderer;
+        active.render(bot, bot.getYRot(), event.getPartialTick(), event.getPoseStack(),
                 event.getMultiBufferSource(), event.getPackedLight());
     }
 
@@ -114,8 +182,12 @@ public final class Cs2AiClient {
         private static final ResourceLocation T_SKIN = ResourceLocation.withDefaultNamespace("textures/entity/player/wide/steve.png");
         private static final ResourceLocation CT_SKIN = ResourceLocation.withDefaultNamespace("textures/entity/player/wide/kai.png");
 
-        BotRenderer(EntityRendererProvider.Context context) {
-            super(context, new PlayerModel<>(context.bakeLayer(ModelLayers.PLAYER), false), .5f);
+        BotRenderer(EntityRendererProvider.Context context, boolean slim) {
+            super(context, new PlayerModel<>(context.bakeLayer(slim ? ModelLayers.PLAYER_SLIM : ModelLayers.PLAYER), slim), .5f);
+            addLayer(new net.minecraft.client.renderer.entity.layers.HumanoidArmorLayer<>(this,
+                    new net.minecraft.client.model.HumanoidModel<>(context.bakeLayer(ModelLayers.PLAYER_INNER_ARMOR)),
+                    new net.minecraft.client.model.HumanoidModel<>(context.bakeLayer(ModelLayers.PLAYER_OUTER_ARMOR)),
+                    context.getModelManager()));
         }
 
         @Override
@@ -127,6 +199,8 @@ public final class Cs2AiClient {
 
         @Override
         public ResourceLocation getTextureLocation(Vindicator bot) {
+            var skin = skins.get(bot.getUUID());
+            if (skin != null) return skin.texture();
             var team = bot.getTeam();
             if (team != null) {
                 if (team.getName().startsWith("cs2dm_ct_")) return CT_SKIN;

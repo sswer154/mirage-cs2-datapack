@@ -15,7 +15,8 @@ public final class Cs2Footsteps {
     public static final String MODID = "cs2footsteps";
     public static final Logger LOGGER = LogUtils.getLogger();
 
-    public Cs2Footsteps() {
+    public Cs2Footsteps(net.neoforged.bus.api.IEventBus modBus) {
+        modBus.addListener(GrenadeSoundPayload::register);
         if (FMLEnvironment.dist.isClient()) {
             NeoForge.EVENT_BUS.addListener(Cs2Footsteps::tick);
             NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) -> {

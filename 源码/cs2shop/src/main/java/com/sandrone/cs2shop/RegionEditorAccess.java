@@ -26,6 +26,7 @@ public final class RegionEditorAccess {
                     row.putString("name", entry.getValue().name());
                     row.putString("mode", entry.getValue().mode());
                     row.putString("submode", entry.getValue().submode());
+                    row.putBoolean("expedition", LobbyMaps.supports(entry.getValue(), LobbyMenu.Mode.PVE, "expedition"));
                     row.putInt("regions", entry.getValue().regions().size());
                     maps.add(row);
                 });
@@ -35,7 +36,7 @@ public final class RegionEditorAccess {
 
     public static CompoundTag runtimeRegions(net.minecraft.server.MinecraftServer server, String key) {
         var map = LobbyMaps.all(server).get(key);
-        if (map == null || !map.mode().equals("pve") || !map.submode().equals("expedition")) return null;
+        if (map == null || !LobbyMaps.supports(map, LobbyMenu.Mode.PVE, "expedition")) return null;
         var result = new CompoundTag();
         for (var region : map.regions()) {
             var row = box(region.minX(), region.minY(), region.minZ(), region.maxX() + 1d,
@@ -63,7 +64,8 @@ public final class RegionEditorAccess {
             box.putString("region_name", region.name());
             boxes.add(box);
         }
-        map.points().stream().filter(point -> dimension.equals(point.dimension())).limit(512).forEach(point ->
+        var scoped = LobbyMaps.forMode(map, LobbyMenu.mode(player.server), LobbyMenu.submode(player.server));
+        scoped.points().stream().filter(point -> dimension.equals(point.dimension())).limit(512).forEach(point ->
                 boxes.add(box(point.x() - .22, point.y(), point.z() - .22, point.x() + .22, point.y() + .6,
                         point.z() + .22, point.role().equals("bot_cover") ? 3 : 2)));
         result.put("boxes", boxes);
