@@ -40,7 +40,8 @@ final class GrenadeAudio {
         for (var player : level.players()) {
             var ear = listener(player).getEyePosition();
             double distance = ear.distanceTo(origin);
-            float volume = volume(level, listener(player), ear, origin, profile.attenuation(distance));
+            // 只发送遮挡/墙体带来的音量系数；距离衰减由客户端按爆炸瞬间的实际位置计算。
+            float volume = volume(level, listener(player), ear, origin, 1f);
             if (volume <= 0) continue;
             int band = profile.band(distance);
             String event = prefix + (indoor ? "indoor" : LEGACY_LAYERS[band]);

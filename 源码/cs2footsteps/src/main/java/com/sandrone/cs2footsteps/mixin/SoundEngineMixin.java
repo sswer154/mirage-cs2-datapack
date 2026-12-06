@@ -54,6 +54,10 @@ abstract class SoundEngineMixin {
         var mix = sound.isRelative() ? new Acoustics.Mix(1, 20000, 0) : Acoustics.mix(client.level, camera, pos);
         var clip = plan == null ? fallbackClip : plan.base();
         double attenuation = 1;
+        if (config != null && (name.startsWith("grenade.explosion") || name.startsWith("grenade.impact_explosion"))) {
+            double ratio = Math.clamp(distance / config.range, 0, 1);
+            attenuation = 1 - ratio * ratio;
+        }
         double filter = 20000;
         boolean dryExplosion = plan != null && profile.startsWith("grenade.dry_");
         if (dryExplosion) {
