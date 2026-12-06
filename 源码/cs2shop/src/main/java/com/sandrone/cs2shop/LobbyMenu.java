@@ -206,7 +206,7 @@ final class LobbyMenu {
         switch (name) {
             case "modes" -> {
                 title = "选择模式";
-                entries.add(icon(4, mode.icon, "当前模式 · " + mode.name, "page submodes", "子模式 · " + submodeName(selection.submode())));
+                entries.add(modeIcon(4, mode.icon, true, "当前模式 · " + mode.name, "page submodes", "子模式 · " + submodeName(selection.submode())));
                 int slot = 19;
                 for (Mode choice : Mode.values()) {
                     entries.add(modeIcon(slot, choice.icon, mode == choice, choice.name,
@@ -217,7 +217,7 @@ final class LobbyMenu {
             }
             case "submodes" -> {
                 title = "选择子模式";
-                entries.add(icon(4, mode.icon, "当前模式 · " + mode.name, "", "子模式 · " + submodeName(selection.submode())));
+                entries.add(modeIcon(4, mode.icon, true, "当前模式 · " + mode.name, "", "子模式 · " + submodeName(selection.submode())));
                 int slot = 20;
                 for (String choice : mode.submodes) {
                     Item choiceIcon = TRAINING.equals(choice) ? Items.TARGET : mode.icon;
@@ -786,7 +786,7 @@ final class LobbyMenu {
         if (side == 0) {
             String command = deathmatchColor(teamName(player)) > 0 && score(player, "cs2_dm") == 0
                     ? "cs2dm leave" : "function cs2:join/leave";
-            run(source.withPermission(2), command);
+            run(quiet(source), command);
             forget(player);
             return page(player, "team", "");
         }
@@ -802,25 +802,25 @@ final class LobbyMenu {
         String team = teamName(player);
         boolean wasCaster = team.equals("cs2_cast");
         if (wasCaster || (inLobby && mode != Mode.BOMB && (team.equals("cs2_t") || team.equals("cs2_ct")))) {
-            run(source.withPermission(2), "function cs2:join/leave");
+            run(quiet(source), "function cs2:join/leave");
             if (team.equals(teamName(player))) return LobbyMaps.reply(source, "退出原队伍失败，仍保留原身份", 0);
             if (wasCaster) {
                 player.setGameMode(net.minecraft.world.level.GameType.ADVENTURE);
                 source = player.createCommandSourceStack();
             }
         } else if (inLobby && !mode.deathmatch() && deathmatchColor(team) > 0) {
-            if (executeLobbyCommand(source.withPermission(2), "cs2dm leave") == 0) return 0;
+            if (executeLobbyCommand(quiet(source), "cs2dm leave") == 0) return 0;
         }
         if (mode == Mode.BOMB) {
             String suffix = side == 1 ? "t" : "ct";
             String command = inLobby || training ? "function cs2:join/" + suffix : "function cs2:join/lobby_queue_" + suffix;
-            run(source.withPermission(2), command);
+            run(quiet(source), command);
             boolean joined = inLobby || training ? side(player) == side : score(player, "cs2_queued_team") == side;
             if (training) joined &= score(player, "cs2_inmatch") == 1;
             if (!joined) return restoreCasterOnFailedJoin(player, wasCaster);
             if (!inLobby) return page(player, "team", "");
         } else if (mode.deathmatch()) {
-            if (executeLobbyCommand(source.withPermission(2), "cs2dm lobby_join " + side) == 0) {
+            if (executeLobbyCommand(quiet(source), "cs2dm lobby_join " + side) == 0) {
                 return restoreCasterOnFailedJoin(player, wasCaster);
             }
             if (!inLobby) return page(player, "team", "");
@@ -829,10 +829,15 @@ final class LobbyMenu {
         return page(player, "team", "");
     }
 
+    /** 静默执行：隐藏函数运行与返回值反馈，只保留函数内部的 tellraw。 */
+    private static CommandSourceStack quiet(CommandSourceStack source) {
+        return source.withPermission(2).withSuppressedOutput();
+    }
+
     private static int restoreCasterOnFailedJoin(ServerPlayer player, boolean wasCaster) {
         if (wasCaster) {
             var source = player.createCommandSourceStack();
-            run(source.withPermission(2), "function cs2:join/cast");
+            run(quiet(source), "function cs2:join/cast");
             if (teamName(player).equals("cs2_cast")) LobbyMaps.reply(source, "未加入阵营，已恢复解说身份", 0);
             else LobbyMaps.reply(source, "未加入阵营，恢复解说身份也失败", 0);
         }
@@ -978,7 +983,9 @@ final class LobbyMenu {
     }
 
     static int run(CommandSourceStack source, String command) {
-        source.getServer().getCommands().performPrefixedCommand(source, command);
+        var actual = command.startsWith("function ") || command.contains(" function ")
+                ? source.withSuppressedOutput() : source;
+        source.getServer().getCommands().performPrefixedCommand(actual, command);
         return 1;
     }
 
