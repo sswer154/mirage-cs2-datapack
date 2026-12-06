@@ -311,7 +311,7 @@ public final class MatchFairPlay {
 
     private static void scheduleRebind(ServerPlayer player) {
         if (player.getServer() == null) return;
-        REBINDS.put(player.getUUID(), new int[]{player.getServer().getTickCount() + 10, 3});
+        REBINDS.put(player.getUUID(), new int[]{player.getServer().getTickCount() + 5, 0, 0});
     }
 
     private static void processRebinds(ServerTickEvent.Post event) {
@@ -323,17 +323,28 @@ public final class MatchFairPlay {
             if (player == null || player.isRemoved()) { it.remove(); continue; }
             int[] state = entry.getValue();
             if (now < state[0]) continue;
-            ProneTaCZ.forceRebind(player);
-            ProneTaCZ.recoverUndrawnGun(player);
-            state[1]--;
-            if (state[1] <= 0) {
-                Cs2FairPlay.LOGGER.info("[rebind] finished player={} bound={} mainhand={}",
-                        player.getScoreboardName(), ProneTaCZ.bound(player),
-                        BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()));
-                it.remove();
+            boolean holdingGun = ProneTaCZ.holdingGun(player);
+            if (holdingGun) {
+                ProneTaCZ.forceRebind(player);
+                ProneTaCZ.recoverUndrawnGun(player);
+                state[1]++;
+                state[0] = now + 10;
+                if (state[1] >= 3) {
+                    Cs2FairPlay.LOGGER.info("[rebind] finished player={} bound={} mainhand={}",
+                            player.getScoreboardName(), ProneTaCZ.bound(player),
+                            BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()));
+                    it.remove();
+                }
             } else {
-                // 立即复活时首个 draw 包可能落在客户端重生界面里被丢弃，隔 10/20 tick 再补两次。
-                state[0] = now + (state[1] == 2 ? 10 : 20);
+                // 复活时手上可能拿着商店/道具，等玩家切回枪械后再重绑。
+                state[2] += 5;
+                state[0] = now + 5;
+                if (state[2] >= 400) {
+                    Cs2FairPlay.LOGGER.info("[rebind] expired player={} mainhand={}",
+                            player.getScoreboardName(),
+                            BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()));
+                    it.remove();
+                }
             }
         }
     }
