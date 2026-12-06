@@ -107,9 +107,17 @@ public final class Cs2AiClient {
             }), (payload, context) -> {});
             InteractionWire.register(event, (payload, context) -> context.enqueueWork(() ->
                     Minecraft.getInstance().setScreen(new InteractionEditorScreen(payload.data()))), (payload, context) -> {});
-            BotEditorWire.register(event, (payload, context) -> context.enqueueWork(() ->
-                    Minecraft.getInstance().setScreen(payload.data().getBoolean("points_page")
-                            ? new BotPointsScreen(payload.data()) : new BotEditorScreen(payload.data()))), (payload, context) -> {});
+            BotEditorWire.register(event, (payload, context) -> context.enqueueWork(() -> {
+                var client = Minecraft.getInstance();
+                if (payload.data().getBoolean("points_page")) {
+                    client.setScreen(new BotPointsScreen(payload.data()));
+                    return;
+                }
+                var previous = client.screen;
+                var editor = new BotEditorScreen(payload.data());
+                client.setScreen(editor);
+                if (previous instanceof BotEditorScreen old) editor.resumeLoadout(old);
+            }), (payload, context) -> {});
             RegionEditorWire.register(event, (payload, context) -> context.enqueueWork(() -> {
                 if (payload.data().contains("preview_dimension")) mapPreview.show(payload.data());
                 else Minecraft.getInstance().setScreen(new RegionEditorScreen(payload.data()));

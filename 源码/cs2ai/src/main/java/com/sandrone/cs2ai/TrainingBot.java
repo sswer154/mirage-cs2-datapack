@@ -8,6 +8,10 @@ import com.tacz.guns.network.message.event.ServerMessageGunReload;
 import com.tacz.guns.resource.pojo.data.gun.Bolt;
 import net.minecraft.network.chat.Component;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.core.Holder;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.server.level.ServerLevel;
@@ -37,17 +41,20 @@ final class TrainingBot extends Vindicator {
     private java.util.List<ItemStack> utilities = java.util.List.of();
     private boolean configuredUtilities;
     private MedicalUse treatment;
+    private BackpackUse backpackAction;
     private int medicalReady;
 
     private record MedicalUse(ItemStack stack, com.sandrone.cs2grenade.SurgeryKit.Profile profile,
                               int startAt, int finishAt) {}
+
+    private record BackpackUse(int slot, int finishAt) {}
 
     void secondary(ItemStack stack) {
         spareGun = stack;
     }
 
     void utilities(java.util.List<ItemStack> items) {
-        utilities = java.util.List.copyOf(items);
+        utilities = new java.util.ArrayList<>(items);
         configuredUtilities = true;
     }
 
@@ -93,6 +100,60 @@ final class TrainingBot extends Vindicator {
             finishMedical(active, now);
         }
         return true;
+    }
+
+    boolean tryBackpackConsumable(int now, boolean safe) {
+        if (!safe) {
+            backpackAction = null;
+            return false;
+        }
+        if (backpackAction == null) {
+            if (now < medicalReady) return false;
+            for (int slot = 0; slot < utilities.size(); slot++) {
+                var item = utilities.get(slot);
+                if (!canUseBackpackItem(item)) continue;
+                backpackAction = new BackpackUse(slot, now + Math.max(1, item.getUseDuration(this)));
+                swing(net.minecraft.world.InteractionHand.MAIN_HAND, true);
+                return true;
+            }
+            return false;
+        }
+        if (now >= backpackAction.finishAt()) {
+            int slot = backpackAction.slot();
+            var item = utilities.get(slot);
+            backpackAction = null;
+            if (!canUseBackpackItem(item)) return false;
+            var food = item.get(DataComponents.FOOD);
+            var original = item.getItem();
+            var used = item.copyWithCount(1);
+            var remainder = used.finishUsingItem(level(), this);
+            item.shrink(1);
+            if (item.isEmpty() && !remainder.isEmpty() && !remainder.is(original)) utilities.set(slot, remainder);
+            if (food != null) heal(food.nutrition());
+            medicalReady = now + 20;
+        }
+        return true;
+    }
+
+    void cancelBackpackUse() {
+        backpackAction = null;
+    }
+
+    private boolean canUseBackpackItem(ItemStack item) {
+        if (item.isEmpty()) return false;
+        boolean injured = getHealth() < getMaxHealth() * .72f;
+        var food = item.get(DataComponents.FOOD);
+        if (food != null) return injured && food.nutrition() > 0;
+        if (!item.is(Items.POTION)) return false;
+        var contents = item.getOrDefault(DataComponents.POTION_CONTENTS, PotionContents.EMPTY);
+        boolean useful = false;
+        for (var effect : contents.getAllEffects()) {
+            var type = effect.getEffect();
+            if (!type.value().isBeneficial()) return false;
+            if (type.equals(MobEffects.HEAL) || type.equals(MobEffects.REGENERATION)) useful |= injured && !hasEffect(type);
+            else useful |= !hasEffect(type);
+        }
+        return useful;
     }
 
     void cancelMedical(int now) {

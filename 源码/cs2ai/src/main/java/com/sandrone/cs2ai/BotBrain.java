@@ -343,13 +343,23 @@ final class BotBrain {
         bot.updateMagazine(now);
         if (evadeGrenade(now)) {
             bot.cancelMedical(now);
+            bot.cancelBackpackUse();
             return;
         }
-        if (advanceGrenade(now)) return;
+        if (advanceGrenade(now)) {
+            bot.cancelBackpackUse();
+            return;
+        }
         if (bot.hasEffect(MobEffects.BLINDNESS)) visualMemory.clear();
         if (candidate == null && now >= nextSense) sense(now);
         else if (candidate != null && now >= nextRetarget) retarget(now);
-        if (bot.tryMedical(now, candidate == null && now >= pressureUntil && now >= hitPenaltyUntil)) {
+        boolean safeToUseItem = candidate == null && now >= pressureUntil && now >= hitPenaltyUntil;
+        if (bot.tryMedical(now, safeToUseItem)) {
+            bot.cancelBackpackUse();
+            stop();
+            return;
+        }
+        if (bot.tryBackpackConsumable(now, safeToUseItem)) {
             stop();
             return;
         }

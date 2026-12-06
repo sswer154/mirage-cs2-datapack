@@ -8,6 +8,7 @@ import java.util.UUID;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -35,16 +36,23 @@ final class BotAuthoring {
     static final ResourceLocation STORAGE = ResourceLocation.fromNamespaceAndPath("cs2ai", "map_authoring");
 
     record Setup(String name, BotProfile profile, int health, int armor, ResourceLocation weapon,
-                 String difficultyId, CompoundTag loadouts, String equipment, String skin) {
+                 String difficultyId, CompoundTag loadouts, String equipment, String skin, int backpackCapacity) {
         Setup(String name, BotProfile profile, int health, int armor, ResourceLocation weapon) {
-            this(name, profile, health, armor, weapon, "", new CompoundTag(), "", "");
+            this(name, profile, health, armor, weapon, "", new CompoundTag(), "", "", -1);
         }
 
         Setup withEquipment(CompoundTag loadouts, String equipment) {
-            return new Setup(name, profile, health, armor, weapon, difficultyId, loadouts, equipment, skin);
+            return new Setup(name, profile, health, armor, weapon, difficultyId, loadouts, equipment, skin, backpackCapacity);
         }
         Setup withSkin(String skin) {
-            return new Setup(name, profile, health, armor, weapon, difficultyId, loadouts, equipment, skin);
+            return new Setup(name, profile, health, armor, weapon, difficultyId, loadouts, equipment, skin, backpackCapacity);
+        }
+        Setup withBackpackCapacity(int capacity) {
+            return new Setup(name, profile, health, armor, weapon, difficultyId, loadouts, equipment, skin, capacity);
+        }
+        int effectiveCapacity() {
+            int capacity = backpackCapacity < 0 ? BotLoadout.defaultCapacity(profile.ordinal()) : backpackCapacity;
+            return Math.max(capacity, BotLoadout.occupiedCapacity(loadouts));
         }
         static Setup defaults() {
             return new Setup("默认 Bot", BotProfile.NORMAL, 20, 0, null);
@@ -54,7 +62,8 @@ final class BotAuthoring {
                     Math.clamp(data.getInt("health"), 1, 1024), data.contains("armor_points")
                             ? Math.clamp(data.getInt("armor_points"), 0, 30) : legacyArmor(data.getInt("armor")),
                     data.getString("weapon").isEmpty() ? null : ResourceLocation.tryParse(data.getString("weapon")),
-                    data.getString("difficulty_id"), data.getCompound("loadouts").copy(), data.getString("equipment"), data.getString("skin"));
+                    data.getString("difficulty_id"), data.getCompound("loadouts").copy(), data.getString("equipment"), data.getString("skin"), data.contains("backpack_capacity", Tag.TAG_INT)
+                            ? Math.clamp(data.getInt("backpack_capacity"), 0, BotLoadout.MAX_BACKPACK) : -1);
         }
 
         static int legacyArmor(int armor) {
@@ -70,6 +79,7 @@ final class BotAuthoring {
             data.put("loadouts", loadouts.copy());
             data.putString("equipment", equipment);
             data.putString("skin", skin);
+            if (backpackCapacity >= 0) data.putInt("backpack_capacity", backpackCapacity);
             if (weapon != null) data.putString("weapon", weapon.toString());
             return data;
         }
@@ -225,6 +235,7 @@ final class BotAuthoring {
         data.putString("map", session.map);
         data.putString("feedback", RegionEditor.feedback(player));
         data.put("setup", session.setup.write());
+        data.putInt("backpack_size", session.setup.effectiveCapacity());
         var difficulties = player.server.getCommandStorage().get(STORAGE).getCompound("difficulties");
         data.put("difficulties", difficulties.copy());
         data.putString("lobby_difficulty", player.server.getCommandStorage().get(STORAGE).getString("lobby_difficulty"));
@@ -297,7 +308,8 @@ final class BotAuthoring {
             }
             case 14 -> session.pointsPage = !session.pointsPage && session.placement != null;
             case 15 -> editPoint(player, session, request.name());
-            case 16, 17, 18, 19, 20, 29, 30 -> equipment(player, session, request);
+            case 17, 18, 19, 20, 29, 30 -> equipment(player, session, request);
+            case 31 -> changeBackpackCapacity(player, session, request.options());
             case 21, 22, 23, 24 -> difficulty(player, request);
             case 26, 27, 28 -> appearance(player, session, request);
             case 25 -> {
@@ -466,7 +478,7 @@ final class BotAuthoring {
             return;
         }
         var setup = new Setup(name, BotProfile.values()[request.difficulty()], request.health(), request.armor(), id,
-                difficultyId, session.setup.loadouts(), session.setup.equipment(), session.setup.skin());
+                difficultyId, session.setup.loadouts(), session.setup.equipment(), session.setup.skin(), session.setup.backpackCapacity());
         if (request.action() == 1) {
             var root = player.server.getCommandStorage().get(STORAGE).copy();
             var presets = root.getCompound("presets");
@@ -570,22 +582,53 @@ final class BotAuthoring {
         RegionEditor.say(player, "难度设置已保存。");
     }
 
+    private static void changeBackpackCapacity(ServerPlayer player, Session session, CompoundTag options) {
+        if (!options.contains("capacity", Tag.TAG_INT)) return;
+        int capacity = options.getInt("capacity");
+        int occupied = BotLoadout.occupiedCapacity(session.setup.loadouts());
+        if (capacity < -1 || capacity > BotLoadout.MAX_BACKPACK) {
+            RegionEditor.say(player, "背包容量需要在 0–" + BotLoadout.MAX_BACKPACK + " 格之间。");
+            return;
+        }
+        if (capacity >= 0 && capacity < occupied) {
+            RegionEditor.say(player, "请先清空各装备预设中超出目标容量的物品。");
+            return;
+        }
+        session.setup = session.setup.withBackpackCapacity(capacity);
+        RegionEditor.say(player, "当前方案背包容量为 " + session.setup.effectiveCapacity() + " 格，可另存方案或保存布置。");
+    }
+
+    static ItemStack readInventorySelection(HolderLookup.Provider registry, net.minecraft.world.entity.player.Inventory inventory,
+                                            CompoundTag options) {
+        if (!options.contains("inventory_slot", Tag.TAG_INT) || !options.contains("fingerprint", Tag.TAG_INT)) return ItemStack.EMPTY;
+        int index = options.getInt("inventory_slot");
+        if (index < 0 || index >= inventory.items.size()) return ItemStack.EMPTY;
+        var stack = inventory.getItem(index);
+        return !stack.isEmpty() && BotLoadout.fingerprint(registry, stack) == options.getInt("fingerprint")
+                ? stack : ItemStack.EMPTY;
+    }
+
     private static void equipment(ServerPlayer player, Session session, BotEditorWire.Edit request) {
         var sets = session.setup.loadouts().copy();
         String name = request.name().strip();
         String current = session.setup.equipment();
         String from = request.options().getString("source");
         switch (request.action()) {
-            case 16, 29 -> {
-                String slot = request.action() == 16 ? BotLoadout.PRIMARY : request.options().getString("slot");
-                var stack = player.getMainHandItem();
-                if (!validLabel(name) || !BotLoadout.validSlot(slot) || !sets.contains(name) && sets.size() >= 16) {
+            case 29 -> {
+                String slot = request.options().getString("slot");
+                if (!validLabel(name) || !BotLoadout.validSlot(slot, session.setup.effectiveCapacity())
+                        || !sets.contains(name) && sets.size() >= 16) {
                     RegionEditor.say(player, "装备预设名称或槽位无效，或已达数量上限。");
                     return;
                 }
-                boolean gunSlot = BotLoadout.PRIMARY.equals(slot) || BotLoadout.SECONDARY.equals(slot);
-                if (!(gunSlot ? validEquipment(player.registryAccess(), stack) : BotLoadout.validUtility(player.server, stack))) {
-                    RegionEditor.say(player, gunSlot ? "请持有效的 TaCZ 枪械。" : "请手持有效的投掷物或有剩余次数的医疗用品。");
+                var stack = readInventorySelection(player.registryAccess(), player.getInventory(), request.options());
+                if (stack.isEmpty()) {
+                    RegionEditor.say(player, "选中的背包物品已变化，请重新选择。");
+                    return;
+                }
+                boolean gunSlot = BotLoadout.gunSlot(slot);
+                if (gunSlot && !validEquipment(player.registryAccess(), stack)) {
+                    RegionEditor.say(player, "武器格需要选择有效的 TaCZ 枪械。");
                     return;
                 }
                 var saved = (CompoundTag) stack.copyWithCount(gunSlot ? 1 : Math.min(stack.getCount(), stack.getMaxStackSize()))
@@ -596,7 +639,7 @@ final class BotAuthoring {
                 }
                 var slots = BotLoadout.slots(sets.getCompound(name));
                 slots.put(slot, saved);
-                if (slots.toString().length() > 16384) {
+                if (slots.toString().length() > Math.max(16384, session.setup.effectiveCapacity() * 2048)) {
                     RegionEditor.say(player, "该装备方案的数据过大。");
                     return;
                 }
@@ -604,7 +647,7 @@ final class BotAuthoring {
             }
             case 30 -> {
                 String slot = request.options().getString("slot");
-                if (!sets.contains(name) || !BotLoadout.validSlot(slot)) return;
+                if (!sets.contains(name) || !BotLoadout.validSlot(slot, session.setup.effectiveCapacity())) return;
                 var slots = BotLoadout.slots(sets.getCompound(name));
                 slots.remove(slot);
                 sets.put(name, slots);
@@ -627,6 +670,11 @@ final class BotAuthoring {
                 }
             }
             default -> { return; }
+        }
+        int dataSize = sets.toString().length();
+        if (dataSize > 262144 && dataSize > session.setup.loadouts().toString().length()) {
+            RegionEditor.say(player, "装备预设的总数据过大。");
+            return;
         }
         session.setup = session.setup.withEquipment(sets, current);
         RegionEditor.say(player, "装备预设已更新，可通过另存方案或保存布置持久化。");
