@@ -54,7 +54,7 @@ final class BotEditorScreen extends Screen {
     }
 
     @Override protected void init() {
-        panelWidth=Math.min(360,width-12);
+        panelWidth=Math.min(520,Math.max(360,Math.round(width*.58f)));
         left=(width-panelWidth)/2;
         top=Math.max(4,(height-224)/2);
         int content=top+46, col=(panelWidth-28)/3;
@@ -356,6 +356,10 @@ final class BotEditorScreen extends Screen {
         if(page==Page.ROLE && x>left+panelWidth*2/3 && y>top+42 && y<height-40) {zoom=Math.clamp(zoom+(float)v*.1f,.65f,1.5f);return true;}
         return super.mouseScrolled(x,y,h,v);
     }
+    @Override public void renderBackground(GuiGraphics g,int x,int y,float delta) {
+        // 不使用原版菜单模糊：它会把已经画好的文字一起盖掉，按钮因为后画才保持清晰。
+    }
+
     @Override public void render(GuiGraphics g,int x,int y,float delta) {
         g.fill(0,0,width,height,0xC0060C10);
         g.fill(left,top,left+panelWidth,height-3,0xFF172630);
@@ -368,7 +372,7 @@ final class BotEditorScreen extends Screen {
         }
         String status=message.isEmpty()?(waiting?"正在保存或加载…":mapName()+" · "+difficultyName()
                 +" · 生成点 "+data.getInt("spawns")+" / 巡逻 "+data.getInt("path")+(dirty?" · 未保存":"")):message;
-        g.drawString(font,font.plainSubstrByWidth(status,panelWidth-16),left+8,height-37,0xFFF2DFC1);
+        g.drawString(font,font.plainSubstrByWidth(status,panelWidth-16),left+8,height-37,0xFFFFFFFF);
         super.render(g,x,y,delta);
     }
     @Override public boolean isPauseScreen(){return false;}
