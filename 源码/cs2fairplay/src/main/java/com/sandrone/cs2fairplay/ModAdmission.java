@@ -149,6 +149,12 @@ final class ModAdmission {
                 : new Decision("accepted", null, unapproved);
     }
 
+    static boolean hasMod(ServerPlayer player, String modId) {
+        var manifest = reported(player);
+        return manifest != null && manifest != PENDING && manifest != INVALID
+                && manifest.mods().stream().anyMatch(entry -> entry.id().equals(modId));
+    }
+
     private static Manifest reported(ServerPlayer player) {
         var connection = player.connection == null ? null : player.connection.getConnection();
         return connection == null || connection.channel() == null ? null : connection.channel().attr(REPORTED).get();
