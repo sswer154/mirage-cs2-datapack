@@ -85,6 +85,12 @@ final class BotEditorScreen extends Screen {
         field(left+7,y+24,col,"生命值",health,4,v->{health=v;changed();});
         field(left+12+col,y+24,col,"护甲 0–30",armor,2,v->{armor=v;changed();});
         gunButton(left+7,y+48,2*col+4,"武器",weapon);
+        if (y+144<height-39) {
+            button(left+7,y+120,2*col+4,"编辑物品栏（主/副/背包）",null,()->{
+                if (equipmentTarget.isEmpty()) equipmentTarget="当前";
+                editLoadout(equipmentTarget);
+            });
+        }
         button(left+7,y+72,col,"难度 · "+difficultyName(),null,this::pickDifficulty);
         button(left+12+col,y+72,col,"编辑难度",null,()->editDifficulty(false));
         if (y+116<height-39) {
@@ -97,14 +103,15 @@ final class BotEditorScreen extends Screen {
     }
 
     private void pickWeapon() {
-        if (minecraft.level == null) return;
-        var registry = minecraft.level.registryAccess();
+        if (minecraft.level == null || minecraft.player == null) return;
         var options = new java.util.ArrayList<EditorPicker.Choice>();
-        for (var entry : com.tacz.guns.api.TimelessAPI.getAllClientGunIndex()) {
-            var stack = com.tacz.guns.api.item.builder.GunItemBuilder.create()
-                    .setId(entry.getKey()).build(registry);
-            if (stack.isEmpty()) continue;
-            options.add(new EditorPicker.Choice(entry.getKey().toString(), stack.getHoverName().getString(), stack));
+        var inventory = minecraft.player.getInventory();
+        for (int index = 0; index < inventory.items.size(); index++) {
+            var stack = inventory.getItem(index);
+            var gun = com.tacz.guns.api.item.IGun.getIGunOrNull(stack);
+            if (gun == null) continue;
+            options.add(new EditorPicker.Choice(gun.getGunId(stack).toString(),
+                    stack.getHoverName().getString(), stack.copy()));
         }
         options.sort(java.util.Comparator.comparing(EditorPicker.Choice::name));
         EditorPicker.Choice empty = new EditorPicker.Choice("", "不使用枪械");
@@ -161,7 +168,7 @@ final class BotEditorScreen extends Screen {
     private void equipment(int y,int col) {
         var sets=setup.getCompound("loadouts");
         field(left+7,y,col*2+5,"新装备名称",equipmentName,48,v->equipmentName=v);
-        button(left+17+2*col,y,col,"新建装备",null,()->editLoadout(equipmentName));
+        button(left+17+2*col,y,col,"新建装备预设",null,()->editLoadout(equipmentName));
         button(left+7,y+24,col*2+5,"装备 · "+(equipmentTarget.isEmpty()?"请选择":equipmentTarget),sets.isEmpty()?"没有已保存的装备":null,
                 ()->pick("装备预设",choices(sets),equipmentTarget,c->{equipmentTarget=c.key(); rebuildWidgets();}));
         button(left+17+2*col,y+24,col,"固定使用",equipmentTarget.isEmpty()?"先选择装备":null,()->perform(18,equipmentTarget,new CompoundTag(),false));

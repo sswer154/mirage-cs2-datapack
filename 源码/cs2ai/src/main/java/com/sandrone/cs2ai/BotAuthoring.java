@@ -308,7 +308,7 @@ final class BotAuthoring {
             }
             case 14 -> session.pointsPage = !session.pointsPage && session.placement != null;
             case 15 -> editPoint(player, session, request.name());
-            case 17, 18, 19, 20, 29, 30 -> equipment(player, session, request);
+            case 17, 18, 19, 20, 29, 30, 32 -> equipment(player, session, request);
             case 31 -> changeBackpackCapacity(player, session, request.options());
             case 21, 22, 23, 24 -> difficulty(player, request);
             case 26, 27, 28 -> appearance(player, session, request);
@@ -477,8 +477,10 @@ final class BotAuthoring {
             RegionEditor.say(player, "所选自定义难度已删除。");
             return;
         }
+        String equipment = session.setup.equipment();
+        if (equipment.isEmpty() && session.setup.loadouts().contains("当前")) equipment = "当前";
         var setup = new Setup(name, BotProfile.values()[request.difficulty()], request.health(), request.armor(), id,
-                difficultyId, session.setup.loadouts(), session.setup.equipment(), session.setup.skin(), session.setup.backpackCapacity());
+                difficultyId, session.setup.loadouts(), equipment, session.setup.skin(), session.setup.backpackCapacity());
         if (request.action() == 1) {
             var root = player.server.getCommandStorage().get(STORAGE).copy();
             var presets = root.getCompound("presets");
