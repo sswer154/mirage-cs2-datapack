@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.gradle.userdev' version '7.1.39'
 }
 
-version = '0.3.31'
+version = '0.3.32'
 group = 'com.sandrone.cs2fairplay'
 
 base {
