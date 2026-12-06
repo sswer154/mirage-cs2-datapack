@@ -91,6 +91,10 @@ final class InteractionAuthoring {
     }
 
     private void open(ServerPlayer player, Draft draft) {
+        open(player, draft, "", null);
+    }
+
+    private void open(ServerPlayer player, Draft draft, String message, InteractionWire.Edit retained) {
         var result = RegionEditor.snapshot(player);
         if (result == null) return;
         if (player.connection == null || !NetworkRegistry.hasChannel(player.connection, InteractionWire.Open.TYPE.id())) {
@@ -111,6 +115,13 @@ final class InteractionAuthoring {
         }
         result.put("regions", regions);
         result.put("groups", groups(player, draft.map));
+        result.putString("message", message);
+        if (retained != null) {
+            result.putString("draft_name", retained.name());
+            result.putString("draft_target", retained.target());
+            result.putString("draft_group", retained.group());
+            result.putInt("draft_action", retained.action());
+        }
         PacketDistributor.sendToPlayer(player, new InteractionWire.Open(result));
     }
 
@@ -134,43 +145,41 @@ final class InteractionAuthoring {
         draft.token = 0;
         var map = RegionEditor.mapPreview(player, request.map());
         if (map == null) {
-            RegionEditor.say(player, "请选择仍存在的地图。");
-            open(player, draft);
+            open(player, draft, "请选择仍存在的地图。", request.action() == 0 ? null : request);
             return;
         }
         draft.map = request.map();
-        if (request.action() != 0) {
-            save(player, draft, request, map);
+        if (request.action() == 0) {
+            open(player, draft);
+            return;
         }
-        open(player, draft);
+        String error = save(player, draft, request, map);
+        if (error.isEmpty()) open(player, draft, "已保存交互布置 " + request.name().strip() + "。", null);
+        else open(player, draft, error, request);
     }
 
-    private static void save(ServerPlayer player, Draft draft, InteractionWire.Edit request, CompoundTag map) {
+    private static String save(ServerPlayer player, Draft draft, InteractionWire.Edit request, CompoundTag map) {
         String name = request.name().strip();
         boolean evacuation = request.action() == 2;
         boolean task = request.action() == 3;
         boolean point = request.target().isEmpty();
         if ((request.action() != 1 && !evacuation && !task) || name.isBlank() || name.codePoints().anyMatch(Character::isISOControl)) {
-            RegionEditor.say(player, "请填写有效的交互名称。");
-            return;
+            return "请填写有效的交互名称。";
         }
         if (point ? evacuation || draft.point == null
                 : map.getList("boxes", Tag.TAG_COMPOUND).stream().map(t -> (CompoundTag)t)
                         .noneMatch(row -> request.target().equals(row.getString("region_id")))) {
-            RegionEditor.say(player, "请选择有效区域，或重新绑定一个交互点。");
-            return;
+            return "请选择有效区域，或重新绑定一个交互点。";
         }
         if (!evacuation && !task && groups(player, draft.map).stream().map(t -> (CompoundTag)t)
                 .noneMatch(row -> request.group().equals(row.getString("id")))) {
-            RegionEditor.say(player, "请先为当前地图创建并选择一个小队。");
-            return;
+            return "请先为当前地图创建并选择一个小队。";
         }
         var root = player.server.getCommandStorage().get(BotAuthoring.STORAGE).copy();
         var records = root.getCompound("interactions");
         if (records.size() >= 256 || records.getAllKeys().stream().map(records::getCompound)
                 .anyMatch(row -> draft.map.equals(row.getString("map")) && name.equals(row.getString("name")))) {
-            RegionEditor.say(player, "交互名称重复或数量已达上限。");
-            return;
+            return "交互名称重复或数量已达上限。";
         }
         var row = new CompoundTag();
         row.putString("map", draft.map);
@@ -181,9 +190,11 @@ final class InteractionAuthoring {
             row.putLong("point", draft.point.asLong());
             row.putString("dimension", draft.dimension);
         } else row.putString("region", request.target());
-        records.put(UUID.randomUUID().toString(), row);
+        String id = UUID.randomUUID().toString();
+        records.put(id, row);
         root.put("interactions", records);
+        ExpeditionPlan.writeInteraction(root, draft.map, id, row);
         player.server.getCommandStorage().set(BotAuthoring.STORAGE, root);
-        RegionEditor.say(player, "已保存交互布置 " + name + "。");
+        return "";
     }
 }

@@ -2,6 +2,7 @@ package com.sandrone.cs2footsteps.mixin;
 
 import com.sandrone.cs2footsteps.audio.Acoustics;
 import com.sandrone.cs2footsteps.audio.ExplosionLayers;
+import com.sandrone.cs2footsteps.audio.ConfiguredGrenadeSound;
 import com.sandrone.cs2footsteps.audio.Pipeline;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.SoundInstance;
@@ -34,32 +35,37 @@ abstract class SoundEngineMixin {
         var camera = client.gameRenderer.getMainCamera();
         if (client.level == null || !camera.isInitialized() || !sound.canPlaySound() || sound.isLooping()) return;
         var manager = client.getSoundManager();
-        if (sound.resolve(manager) == null || sound.getSound() == SoundManager.EMPTY_SOUND
-                || sound.getSound() == SoundManager.INTENTIONALLY_EMPTY_SOUND) return;
+        var config = sound instanceof ConfiguredGrenadeSound configured ? configured : null;
         var pos = new Vec3(sound.getX(), sound.getY(), sound.getZ());
         double distance = sound.isRelative() ? 0 : camera.getPosition().distanceTo(pos);
-        var mix = sound.isRelative() ? new Acoustics.Mix(1, 20000, 0) : Acoustics.mix(client.level, camera, pos);
-        ResourceLocation fallbackClip = sound.getSound().getPath();
-        String profile = ExplosionLayers.profile(name, false);
-        if (profile != null && profile.startsWith("grenade.dry_he") && !ExplosionLayers.controls(name)
+        boolean resolved = sound.resolve(manager) != null && sound.getSound() != SoundManager.EMPTY_SOUND
+                && sound.getSound() != SoundManager.INTENTIONALLY_EMPTY_SOUND;
+        if (!resolved && config == null) return;
+        ResourceLocation fallbackClip = resolved ? sound.getSound().getPath() : null;
+        String profile = ExplosionLayers.profile(name, config != null && config.stone);
+        if (config == null && profile != null && profile.startsWith("grenade.dry_he") && !ExplosionLayers.controls(name)
                 && Acoustics.nearHardSurface(client.level, pos)) profile = ExplosionLayers.profile(name, true);
-        var plan = profile == null ? null : ExplosionLayers.choose(profile, distance, ExplosionLayers.seed(fallbackClip, pos),
-                path -> client.getResourceManager().getResource(path).isPresent());
-        if (profile != null && plan == null || ExplosionLayers.controls(name) && profile == null) return;
+        var resources = client.getResourceManager();
+        var plan = profile == null ? null : config == null
+                ? ExplosionLayers.choose(profile, distance, ExplosionLayers.seed(fallbackClip, pos), path -> resources.getResource(path).isPresent())
+                : ExplosionLayers.choose(profile, distance, config.seed, path -> resources.getResource(path).isPresent(),
+                        config.range, config.near, config.far, config.nearTransition, config.farTransition);
+        if (plan == null && (!resolved || profile != null || ExplosionLayers.controls(name))) return;
+        var mix = sound.isRelative() ? new Acoustics.Mix(1, 20000, 0) : Acoustics.mix(client.level, camera, pos);
         var clip = plan == null ? fallbackClip : plan.base();
         double attenuation = 1;
         double filter = 20000;
         boolean dryExplosion = plan != null && profile.startsWith("grenade.dry_");
         if (dryExplosion) {
-            double range = ExplosionLayers.usesLegacyGain(name) ? 80 : sound.getSound().getAttenuationDistance();
+            double range = config != null ? config.range : ExplosionLayers.usesLegacyGain(name) ? 80 : sound.getSound().getAttenuationDistance();
             double ratio = Math.clamp(distance / range, 0, 1);
-            if (!ExplosionLayers.usesLegacyGain(name)) attenuation = 1 - ratio * ratio;
+            if (config == null && !ExplosionLayers.usesLegacyGain(name)) attenuation = 1 - ratio * ratio;
             // Shift the spectrum continuously across near, middle and far; use the same transient.
             double middle = smooth(distance / (range * .5));
             double far = smooth((distance - range * .33) / (range * .67));
             filter = 20000 - 11500 * middle - 5000 * far;
         }
-        if (name.startsWith("smoke.hiss_slot_")) {
+        if (config == null && name.startsWith("smoke.hiss_slot_")) {
             double t = Math.clamp(distance / 12.8, 0, 1);
             attenuation = 1 - t * t;
         }
@@ -78,9 +84,10 @@ abstract class SoundEngineMixin {
                 cs2footsteps$fallback = false;
             }
         };
-        if (pipeline.playLayers(id, sound.getSource(), clip, plan == null ? java.util.List.of() : plan.additions(),
+        if (pipeline.playLayers(id, sound.getSource(), clip, plan == null ? 1 : plan.baseGain(),
+                plan == null ? java.util.List.of() : plan.additions(),
                 pos, sound.isRelative(), gain, sound.getPitch(),
-                Math.min(filter, mix.cutoff()), plan != null && ExplosionLayers.usesLegacyGain(name) ? 1 : mix.direct(),
+                Math.min(filter, mix.cutoff()), config != null || plan != null && ExplosionLayers.usesLegacyGain(name) ? 1 : mix.direct(),
                 mix.reflections(), 2, fallback)) ci.cancel();
     }
 

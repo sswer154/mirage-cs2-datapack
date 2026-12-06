@@ -391,6 +391,18 @@ public final class FairPlayClient {
     }
 
     @SubscribeEvent
+    public static void scrollMapTool(InputEvent.MouseScrollingEvent event) {
+        var mc = Minecraft.getInstance();
+        if (mc.player == null || mc.screen != null || !mc.player.isShiftKeyDown() || event.getScrollDeltaY() == 0) return;
+        var data = mc.player.getMainHandItem().get(net.minecraft.core.component.DataComponents.CUSTOM_DATA);
+        if (data == null) return;
+        var tag = data.copyTag();
+        if (!tag.contains("cs2_map_boundary") && !tag.contains("cs2_point_polygon")) return;
+        mc.player.connection.sendCommand("cs2maptool " + (event.getScrollDeltaY() > 0 ? "next" : "previous"));
+        event.setCanceled(true);
+    }
+
+    @SubscribeEvent
     public static void mouse(InputEvent.MouseButton.Pre event) {
         var mc = Minecraft.getInstance();
         int button = event.getButton();

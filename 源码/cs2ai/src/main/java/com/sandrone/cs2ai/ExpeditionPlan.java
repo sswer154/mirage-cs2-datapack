@@ -30,8 +30,132 @@ final class ExpeditionPlan {
         }
     }
 
+    static CompoundTag plans(CompoundTag layout, String map) {
+        return layout.getCompound("expedition_plans").getCompound(map);
+    }
+
+    static String selected(CompoundTag layout, String map) {
+        var plans = plans(layout, map);
+        String id = layout.getCompound("active_expedition_plan").getString(map);
+        return plans.contains(id) ? id : plans.getAllKeys().stream().sorted().findFirst().orElse("default");
+    }
+
     static CompoundTag phases(CompoundTag layout, String map) {
-        return layout.getCompound("expedition_phases").getCompound(map);
+        var plans = plans(layout, map);
+        return plans.isEmpty() ? layout.getCompound("expedition_phases").getCompound(map)
+                : plans.getCompound(selected(layout, map)).getCompound("phases");
+    }
+
+    static void writePhases(CompoundTag layout, String map, CompoundTag phases) {
+        var plans = plans(layout, map);
+        if (!plans.isEmpty()) plans.getCompound(selected(layout, map)).put("phases", phases);
+        else {
+            var legacy = layout.getCompound("expedition_phases");
+            legacy.put(map, phases);
+            layout.put("expedition_phases", legacy);
+        }
+    }
+
+    static CompoundTag interactions(CompoundTag layout, String map, boolean includeInactive) {
+        var result = new CompoundTag();
+        var plans = plans(layout, map);
+        var rules = plans.getCompound(selected(layout, map)).getCompound("rules");
+        var bindings = layout.getCompound("interactions");
+        for (String id : bindings.getAllKeys()) {
+            var binding = bindings.getCompound(id);
+            if (!map.equals(binding.getString("map"))) continue;
+            if (plans.isEmpty()) result.put(id, binding.copy());
+            else if (includeInactive || rules.contains(id)) {
+                var row = binding.copy();
+                for (String key : RULE_KEYS) row.remove(key);
+                row.merge(rules.getCompound(id));
+                result.put(id, row);
+            }
+        }
+        return result;
+    }
+
+    private static final java.util.List<String> RULE_KEYS = java.util.List.of(
+            "action", "group", "phase", "next", "cleared", "requires", "sets", "event", "hold", "players");
+
+    static CompoundTag ruleFields(CompoundTag row) {
+        var rules = new CompoundTag();
+        for (String key : RULE_KEYS) if (row.contains(key)) rules.put(key, row.get(key).copy());
+        return rules;
+    }
+
+    static void writeInteraction(CompoundTag layout, String map, String id, CompoundTag row) {
+        var plans = plans(layout, map);
+        if (plans.isEmpty()) {
+            if (row != null) layout.getCompound("interactions").put(id, row);
+            return;
+        }
+        var plan = plans.getCompound(selected(layout, map));
+        var rules = plan.getCompound("rules");
+        if (row == null) rules.remove(id);
+        else rules.put(id, ruleFields(row));
+        plan.put("rules", rules);
+    }
+
+    static ListTag listPlans(CompoundTag layout, String map) {
+        var plans = planRows(layout, map);
+        var list = new ListTag();
+        for (String id : plans.getAllKeys().stream().sorted().toList()) {
+            var row = new CompoundTag();
+            row.putString("id", id);
+            row.putString("name", plans.getCompound(id).getString("name"));
+            list.add(row);
+        }
+        return list;
+    }
+
+    static CompoundTag planRows(CompoundTag layout, String map) {
+        var plans = plans(layout, map);
+        if (!plans.isEmpty()) return plans;
+        var defaults = new CompoundTag();
+        var row = new CompoundTag();
+        row.putString("name", "默认方案");
+        row.put("phases", phases(layout, map).copy());
+        var rules = new CompoundTag();
+        var interactions = interactions(layout, map, false);
+        for (String id : interactions.getAllKeys()) rules.put(id, ruleFields(interactions.getCompound(id)));
+        row.put("rules", rules);
+        defaults.put("default", row);
+        return defaults;
+    }
+
+    static String editPlan(CompoundTag layout, String map, String operation, String id, String name) {
+        var plans = planRows(layout, map);
+        String active = selected(layout, map);
+        if (operation.equals("select_plan")) {
+            if (!plans.contains(id)) return "方案已失效。";
+            active = id;
+        } else {
+            boolean rename = operation.equals("rename_plan");
+            if (name.isBlank() || name.length() > 48 || name.codePoints().anyMatch(Character::isISOControl))
+                return "输入 1–48 字的方案名称。";
+            for (String key : plans.getAllKeys()) {
+                if ((!rename || !key.equals(active)) && name.equals(plans.getCompound(key).getString("name")))
+                    return "方案名称重复。";
+            }
+            if (!rename && plans.size() >= 32) return "每张地图最多 32 套方案。";
+            var plan = rename || operation.equals("copy_plan") ? plans.getCompound(active).copy() : new CompoundTag();
+            plan.putString("name", name);
+            if (!rename) active = java.util.UUID.randomUUID().toString();
+            plans.put(active, plan);
+        }
+        savePlans(layout, map, plans, active);
+        return "";
+    }
+
+    static void savePlans(CompoundTag layout, String map, CompoundTag plans, String active) {
+        var all = layout.getCompound("expedition_plans");
+        all.put(map, plans);
+        layout.put("expedition_plans", all);
+        var selections = layout.getCompound("active_expedition_plan");
+        selections.putString(map, active);
+        layout.put("active_expedition_plan", selections);
+        layout.getCompound("expedition_phases").remove(map);
     }
 
     static boolean validRule(Rule rule, CompoundTag phases, CompoundTag groups, String map, boolean region, boolean evac) {

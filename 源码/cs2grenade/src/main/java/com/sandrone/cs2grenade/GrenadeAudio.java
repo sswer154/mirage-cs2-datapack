@@ -4,6 +4,7 @@ import java.util.Map;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ClipContext;
@@ -11,60 +12,77 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 final class GrenadeAudio {
-    private static final double EXPLOSION_RANGE = 80;
-    private static final boolean DRY_EXPLOSIONS = Boolean.getBoolean("cs2grenade.dryExplosions");
-    private static final String[] LEGACY_LAYERS = {"close", "far", "distant", "far3"};
+    private static final String[] LEGACY_LAYERS = {"close", "far", "distant"};
 
     private GrenadeAudio() {}
 
-    static void flash(ServerLevel level, Vec3 origin, double range, Map<UUID, Double> flashed) {
-        long seed = DRY_EXPLOSIONS ? level.getRandom().nextLong() : 0;
-        String dryEvent = DRY_EXPLOSIONS && indoors(level, origin) ? "flash.dry_burst_indoor" : "flash.dry_burst";
+    static void flash(ServerLevel level, Vec3 origin, ResourceLocation type, Map<UUID, Double> flashed) {
+        var profile = GrenadeAudioConfig.get("flash", type);
+        if (!profile.enabled()) return;
+        long seed = level.getRandom().nextLong();
+        String event = indoors(level, origin) ? "flash.burst_indoor" : "flash.burst";
         for (var player : level.players()) {
-            var listener = listener(player);
-            var ear = listener.getEyePosition();
+            var ear = listener(player).getEyePosition();
             double distance = ear.distanceTo(origin);
-            if (distance >= range) continue;
             float sensitivity = (float) (1 - .65 * Math.min(1, flashed.getOrDefault(player.getUUID(), 0.0)));
-            double fraction = distance / range;
-            float pitch = (float) (1.08 - .12 * distance / range);
-            if (DRY_EXPLOSIONS) {
-                GrenadeManager.playCs2For(player, origin, dryEvent, (float)(sensitivity * (1 - fraction * fraction)), pitch, seed);
-            } else {
-                String event = indoors(level, origin) ? "flash.burst_indoor" : "flash.burst";
-                play(level, player, listener, ear, origin, range, distance, sensitivity, pitch, event);
-            }
+            float pitch = (float) (1.08 - .12 * Math.min(distance / profile.range(), 1));
+            play(level, player, ear, origin, profile, distance, sensitivity, pitch, event, seed, false);
         }
     }
 
-    static void explosion(ServerLevel level, Vec3 origin, boolean impact) {
-        boolean indoors = indoors(level, origin);
-        long seed = DRY_EXPLOSIONS ? level.getRandom().nextLong() : 0;
-        boolean stone = DRY_EXPLOSIONS && !impact && nearHardSurface(level, origin);
-        String dryEvent = (impact ? "grenade.dry_impact" : "grenade.dry_he")
-                + (indoors ? "_indoor" : "") + (stone ? "_stone" : "");
+    static void explosion(ServerLevel level, Vec3 origin, ResourceLocation type, boolean impact) {
+        var profile = GrenadeAudioConfig.get(impact ? "impact" : "he", type);
+        if (!profile.enabled()) return;
+        boolean indoor = indoors(level, origin);
+        boolean stone = !impact && nearHardSurface(level, origin);
+        long seed = level.getRandom().nextLong();
+        String prefix = impact ? "grenade.impact_explosion_" : "grenade.explosion_";
         for (var player : level.players()) {
-            var target = listener(player);
-            var ear = target.getEyePosition();
+            var ear = listener(player).getEyePosition();
             double distance = ear.distanceTo(origin);
-            if (distance >= EXPLOSION_RANGE) continue;
-            if (DRY_EXPLOSIONS) {
-                GrenadeManager.playCs2For(player, origin, dryEvent, 1f, 1f, seed);
-            } else {
-                String prefix = impact ? "grenade.impact_explosion_" : "grenade.explosion_";
-                String event = prefix + (indoors ? "indoor" : LEGACY_LAYERS[(int)(distance / 20)]);
-                play(level, player, target, ear, origin, EXPLOSION_RANGE, distance, 1f, 1f, event);
-            }
+            float volume = volume(level, listener(player), ear, origin, profile.attenuation(distance));
+            if (volume <= 0) continue;
+            int band = profile.band(distance);
+            String event = prefix + (indoor ? "indoor" : LEGACY_LAYERS[band]);
+            if (GrenadeSoundPayload.send(player, event, origin, volume, 1f, seed, profile, stone)) continue;
+            if (!indoor && blendLegacy(player, origin, profile, distance, volume, prefix, seed)) continue;
+            GrenadeManager.playCs2For(player, origin, event, volume, 1f, seed);
         }
     }
 
-    static void burst(ServerLevel level, Vec3 origin, double range, float gain, float pitch, String open, String room) {
-        String event = room != null && indoors(level, origin) ? room : open;
+    private static boolean blendLegacy(ServerPlayer player, Vec3 origin, GrenadeAudioConfig.Profile profile,
+                                       double distance, float volume, String prefix, long seed) {
+        for (int lower = 0; lower < 2; lower++) {
+            float boundary = lower == 0 ? profile.near() : profile.far();
+            float width = lower == 0 ? profile.nearTransition() : profile.farTransition();
+            float half = width * .5f;
+            if (half <= 0 || Math.abs(distance - boundary) >= half) continue;
+            float upper = (float)((distance - boundary + half) / width);
+            GrenadeManager.playCs2For(player, origin, prefix + LEGACY_LAYERS[lower], volume * (1 - upper), 1f, seed);
+            GrenadeManager.playCs2For(player, origin, prefix + LEGACY_LAYERS[lower + 1], volume * upper, 1f, seed);
+            return true;
+        }
+        return false;
+    }
+
+    static void burst(ServerLevel level, Vec3 origin, GrenadeAudioConfig.Profile profile,
+                      float gain, float pitch, String event) {
+        if (!profile.enabled()) return;
+        long seed = level.getRandom().nextLong();
         for (var player : level.players()) {
-            var listener = listener(player);
-            var ear = listener.getEyePosition();
-            double distance = ear.distanceTo(origin);
-            if (distance < range) play(level, player, listener, ear, origin, range, distance, gain, pitch, event);
+            var ear = listener(player).getEyePosition();
+            play(level, player, ear, origin, profile, ear.distanceTo(origin), gain, pitch, event, seed, false);
+        }
+    }
+
+    static void smokeHiss(ServerPlayer player, ServerLevel level, Vec3 origin, GrenadeAudioConfig.Profile profile,
+                          float gain, String event) {
+        double distance = listener(player).getEyePosition().distanceTo(origin);
+        float volume = gain * profile.attenuation(distance);
+        if (volume <= 0) return;
+        long seed = level.getRandom().nextLong();
+        if (!GrenadeSoundPayload.send(player, event, origin, volume, 1f, seed, profile, false)) {
+            GrenadeManager.playCs2For(player, origin, event, volume, 1f, seed);
         }
     }
 
@@ -73,14 +91,22 @@ final class GrenadeAudio {
         return target != null && target.level() == player.level() ? target : player;
     }
 
-    private static void play(ServerLevel level, ServerPlayer player, Entity listener, Vec3 ear, Vec3 origin,
-                             double range, double distance, float scale, float pitch, String event) {
-        double normalized = distance / range;
-        float volume = (float) (scale * (1 - normalized * normalized));
+    private static void play(ServerLevel level, ServerPlayer player, Vec3 ear, Vec3 origin,
+                             GrenadeAudioConfig.Profile profile, double distance, float scale, float pitch, String event,
+                             long seed, boolean stone) {
+        float volume = volume(level, listener(player), ear, origin, profile.attenuation(distance) * scale);
+        if (volume <= 0) return;
+        if (!GrenadeSoundPayload.send(player, event, origin, volume, pitch, seed, profile, stone)) {
+            GrenadeManager.playCs2For(player, origin, event, volume, pitch, seed);
+        }
+    }
+
+    private static float volume(ServerLevel level, Entity listener, Vec3 ear, Vec3 origin, float dry) {
+        if (dry <= 0) return 0;
         var hit = level.clip(new ClipContext(ear, origin.add(0, .08, 0), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, listener));
         if (hit.getType() == HitResult.Type.BLOCK && hit.getLocation().distanceToSqr(origin) > .12
-                && level.getBlockState(hit.getBlockPos()).isSolidRender(level, hit.getBlockPos())) volume *= .65f;
-        if (volume >= .01f) GrenadeManager.playCs2For(player, level, origin, event, volume, pitch);
+                && level.getBlockState(hit.getBlockPos()).isSolidRender(level, hit.getBlockPos())) return dry * .65f;
+        return dry;
     }
 
     private static boolean indoors(ServerLevel level, Vec3 origin) {

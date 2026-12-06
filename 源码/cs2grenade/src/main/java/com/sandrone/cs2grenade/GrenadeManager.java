@@ -1,6 +1,6 @@
 /*
  * Decompiled with CFR 0.152.
- * 
+ *
  * Could not load the following classes:
  *  net.minecraft.commands.CommandSourceStack
  *  net.minecraft.core.BlockPos
@@ -140,10 +140,9 @@ public final class GrenadeManager {
     private static final List<SmokeZone> SMOKE_ZONES;
     private static final int SMOKE_HISS_SLOTS = 32;
     private static final float SMOKE_HISS_VOLUME = 0.8f;
-    private static final double SMOKE_HISS_RANGE = 16.0 * SMOKE_HISS_VOLUME;
     // hiss.ogg 长 8 秒，按实际时间续播，避免同一颗烟的两段音效重叠。
     private static final long SMOKE_HISS_DURATION_MS = 8_000;
-    private record SmokeVoice(int slot, long nextPlay) {}
+    private record SmokeVoice(int slot, long nextPlay, GrenadeAudioConfig.Profile profile) {}
     private static final Map<UUID, Map<SmokeZone, SmokeVoice>> SMOKE_HISS_LISTENERS = new HashMap<>();
     private static int smokeVolumeId;
     private static final List<FireZone> FIRE_ZONES;
@@ -292,7 +291,7 @@ public final class GrenadeManager {
         var launch = new PracticeGrenadeReplay.Launch(level2, pos, velocity, fuse, type);
         if (!spawnGrenade(player, launch)) return false;
 
-        if (!player.isCreative()) stack.shrink(1);
+        consumeThrow(stack, player.isCreative());
         if (player instanceof ServerPlayer thrower) {
             PracticeGrenadeReplay.remember(thrower, launch);
             net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new GrenadeThrownEvent(thrower, type.id(), "flash".equals(type.effect())));
@@ -306,6 +305,23 @@ public final class GrenadeManager {
 
     public static int throwFuse(GrenadeType type, int heldTicks) {
         return Math.max(20, type.fuse() - heldTicks);
+    }
+
+    public static ResourceLocation utilityGrenadeId(ItemStack stack) {
+        String kind = utilOf(stack);
+        if (kind == null || SurgeryKit.profileOf(stack) != null) return null;
+        return ResourceLocation.tryParse(kind.contains(":") ? kind : "cs2:" + kind);
+    }
+
+    private static void consumeThrow(ItemStack stack, boolean creative) {
+        if (!creative) stack.shrink(1);
+    }
+
+    public static boolean throwBotGrenade(LivingEntity bot, ItemStack stack, int heldTicks, boolean lowThrow) {
+        ResourceLocation id = utilityGrenadeId(stack);
+        if (id == null || !throwBotGrenade(bot, id, heldTicks, lowThrow)) return false;
+        consumeThrow(stack, false);
+        return true;
     }
 
     public static boolean throwBotGrenade(LivingEntity bot, ResourceLocation grenadeId) {
@@ -341,7 +357,7 @@ public final class GrenadeManager {
     }
 
     /** 耳鸣：每个玩家一条，时长跟着黑屏走。 */
-    private record Ring(int holdEnd, int fadeTicks, int nextTick, float volume, int fadeSec) {
+    private record Ring(int holdEnd, int fadeTicks, int nextTick, float volume, int fadeSec, ResourceLocation type, float gain) {
     }
 
     private static final java.util.Map<java.util.UUID, Ring> RING_STATE = new java.util.HashMap<>();
@@ -361,6 +377,12 @@ public final class GrenadeManager {
                 continue;
             }
             Ring r = e.getValue();
+            var audio = GrenadeAudioConfig.get("flash_ring", r.type());
+            if (!audio.enabled() || audio.gain() == 0) {
+                stopRingSounds(player);
+                it.remove();
+                continue;
+            }
             int end = r.holdEnd() + r.fadeTicks();
             if (now >= end) {
                 Cs2Grenade.debug("耳鸣结束，停止播放 fadeSec={}", r.fadeSec());
@@ -375,6 +397,11 @@ public final class GrenadeManager {
             if (now < r.nextTick()) {
                 continue;
             }
+            if (r.gain() != audio.gain()) {
+                if (r.nextTick() != 0) stopRingSounds(player);
+                r = new Ring(r.holdEnd(), r.fadeTicks(), 0, r.volume(), 0, r.type(), audio.gain());
+                e.setValue(r);
+            }
             boolean fading = now >= r.holdEnd();
             float fade = 1.0f;
             if (fading && r.fadeTicks() > 0) {
@@ -387,9 +414,9 @@ public final class GrenadeManager {
                             net.minecraft.core.Holder.direct(SoundEvent.createVariableRangeEvent(
                                     ResourceLocation.fromNamespaceAndPath("cs2", "flash.ring_long"))),
                             SoundSource.PLAYERS, player,
-                            r.volume() * 0.5f, 1.0f, net.minecraft.util.RandomSource.create().nextLong()));
+                            r.volume() * audio.gain() * 0.5f, 1.0f, net.minecraft.util.RandomSource.create().nextLong()));
                     // 下一次唤醒点设在保持段结束，那一步才切进淡出
-                    e.setValue(new Ring(r.holdEnd(), r.fadeTicks(), r.holdEnd(), r.volume(), 0));
+                    e.setValue(new Ring(r.holdEnd(), r.fadeTicks(), r.holdEnd(), r.volume(), 0, r.type(), r.gain()));
                 }
             } else {
                 if (r.nextTick() != -2) {
@@ -401,8 +428,8 @@ public final class GrenadeManager {
                             net.minecraft.core.Holder.direct(SoundEvent.createVariableRangeEvent(
                                     ResourceLocation.fromNamespaceAndPath("cs2", "flash.ring_fade_" + sec))),
                             SoundSource.PLAYERS, player,
-                            r.volume() * 0.5f, 1.0f, net.minecraft.util.RandomSource.create().nextLong()));
-                    e.setValue(new Ring(r.holdEnd(), r.fadeTicks(), -2, r.volume(), sec));
+                            r.volume() * audio.gain() * 0.5f, 1.0f, net.minecraft.util.RandomSource.create().nextLong()));
+                    e.setValue(new Ring(r.holdEnd(), r.fadeTicks(), -2, r.volume(), sec, r.type(), r.gain()));
                 }
             }
         }
@@ -500,6 +527,26 @@ public final class GrenadeManager {
         });
     }
 
+    public record BotThreat(UUID id, Vec3 position, int ticks, boolean flash) {}
+
+    public static BotThreat nearbyBotThreat(ServerLevel level, Vec3 observer) {
+        BotThreat closest = null;
+        double closestDistance = Double.POSITIVE_INFINITY;
+        for (var grenade : ACTIVE) {
+            if (grenade.level != level || grenade.display.isRemoved() || grenade.fuse <= 0) continue;
+            boolean flash = "flash".equals(grenade.type.effect());
+            if (!flash && !"he".equals(grenade.type.effect()) && !"fire".equals(grenade.type.effect()) && !"impact".equals(grenade.type.effect())) continue;
+            Vec3 position = grenade.display.position();
+            double distance = position.distanceToSqr(observer);
+            double radius = flash ? 9 : 7;
+            if (distance <= radius * radius && distance < closestDistance) {
+                closestDistance = distance;
+                closest = new BotThreat(grenade.display.getUUID(), position, grenade.fuse, flash);
+            }
+        }
+        return closest;
+    }
+
     private static String utilOf(ItemStack stack) {
         CustomData data = (CustomData)stack.get(DataComponents.CUSTOM_DATA);
         if (data == null) {
@@ -509,20 +556,19 @@ public final class GrenadeManager {
         return util.isEmpty() ? null : util;
     }
 
+    private static ResourceLocation grenadeAudioType(String item) {
+        return item == null ? null : ResourceLocation.tryParse(item.contains(":") ? item : "cs2:" + item);
+    }
+
     public static void playerTick(ServerPlayer player, int now) {
         String held = GrenadeManager.utilOf(player.getMainHandItem());
         String last = LAST_HELD.get(player.getUUID());
-        boolean isGrenade = false;
-        if (held != null) {
-            ResourceLocation loc = held.contains(":")
-                    ? ResourceLocation.parse(held)
-                    : ResourceLocation.fromNamespaceAndPath("cs2", held);
-            isGrenade = GrenadeLoader.get(loc) != null;
-        }
+        ResourceLocation type = grenadeAudioType(held);
+        boolean isGrenade = type != null && GrenadeLoader.get(type) != null;
         if (isGrenade && !held.equals(last)) {
             DRAW_READY.put(player.getUUID(), now + 10);
             player.getCooldowns().addCooldown(player.getMainHandItem().getItem(), 10);
-            GrenadeManager.playCs2((ServerLevel)player.level(), player.position(), "grenade.draw", 0.6f, 1.0f);
+            GrenadeAudio.burst(player.serverLevel(), player.position(), GrenadeAudioConfig.get("draw", type), .6f, 1f, "grenade.draw");
         }
         LAST_HELD.put(player.getUUID(), held == null ? "" : held);
         PendingThrow pt = PENDING_THROW.get(player.getUUID());
@@ -540,7 +586,7 @@ public final class GrenadeManager {
         PENDING_THROW.remove(player.getUUID());
         if (GrenadeManager.throwGrenade((Player)player, player.getMainHandItem(), 0)) {
             int pick = 1 + ThreadLocalRandom.current().nextInt(3);
-            GrenadeManager.playCs2((ServerLevel)player.level(), player.position(), "grenade.fuze_" + pick, 0.55f, 1.0f);
+            GrenadeAudio.burst(player.serverLevel(), player.position(), GrenadeAudioConfig.get("fuse", type), .55f, 1f, "grenade.fuze_" + pick);
         }
         // Right-click is predicted on the client, but the throw resolves later on the server.
         resyncThrowInventory(player);
@@ -567,7 +613,7 @@ public final class GrenadeManager {
             return false;
         }
         PENDING_THROW.put(player.getUUID(), new PendingThrow(now + 6, player.getInventory().selected, util));
-        GrenadeManager.playCs2((ServerLevel)player.level(), player.position(), "grenade.pin", 0.7f, 1.0f);
+        GrenadeAudio.burst(player.serverLevel(), player.position(), GrenadeAudioConfig.get("pin", grenadeAudioType(util)), .7f, 1f, "grenade.pin");
         return true;
     }
 
@@ -804,7 +850,8 @@ public final class GrenadeManager {
         float materialPitch = sound == SoundType.METAL || sound == SoundType.CHAIN ? 1.12f
                 : sound == SoundType.WOOD ? .92f : 1f;
         float gain = (float) Math.clamp(baseVolume * (heavy ? 1.8 : 1.05) * normalSpeed / .32, .12, 1);
-        GrenadeAudio.burst(grenade.level, pos, heavy ? 24 : 12, gain, basePitch * materialPitch, event, null);
+        GrenadeAudio.burst(grenade.level, pos, GrenadeAudioConfig.get(heavy ? "bounce_heavy" : "bounce_light", grenade.type.id()),
+                gain, basePitch * materialPitch, event);
     }
 
     /** 地面反弹时切向速度的保留比例（带一点摩擦，避免落地后像冰壶一样滑）。 */
@@ -1077,7 +1124,7 @@ public final class GrenadeManager {
         } else {
             FIRE_ZONES.add(zone);
         }
-        GrenadeAudio.burst(level, pos, 12.8, .8f, 1.1f, "grenade.explosion_fire_close", null);
+        GrenadeAudio.burst(level, pos, GrenadeAudioConfig.get("fire", g.type.id()), .8f, 1.1f, "grenade.explosion_fire_close");
         if (g.display != null && !g.display.isRemoved()) {
             g.display.discard();
         }
@@ -1623,7 +1670,7 @@ public final class GrenadeManager {
         int volumeId = ++smokeVolumeId;
         List<SmokeCard> cards = spawnSmokeCards(level, pos, g.type.cloudRadius(), volumeId);
         int born = serverRef == null ? 0 : serverRef.getTickCount();
-        SmokeZone zone = new SmokeZone(level, pos, born, life, g.type.cloudRadius(), 0, volumeId, g.display, cards);
+        SmokeZone zone = new SmokeZone(level, pos, born, life, g.type.cloudRadius(), 0, volumeId, g.display, cards, g.type.id());
         SMOKE_ZONES.add(zone);
         if (g.display != null && !g.display.isRemoved()) {
             PERSIST_DISPLAYS.add(g.display.getUUID());
@@ -1653,16 +1700,16 @@ public final class GrenadeManager {
             if (!z.fadedOut && remaining <= 60) {
                 z.fadedOut = true;
                 z.nextVisualTick = now;
-                GrenadeManager.playCs2(z.level, z.pos, "smoke.end", 0.8f, 1.0f);
+                GrenadeAudio.burst(z.level, z.pos, GrenadeAudioConfig.get("smoke_end", z.type), .8f, 1f, "smoke.end");
             }
             tickSmokeVisuals(z, now, remaining);
         }
         SMOKE_ZONES.removeAll(expired);
     }
 
-    private static boolean canHearSmoke(ServerPlayer player, SmokeZone zone) {
-        return !zone.fadedOut && player.level() == zone.level
-                && GrenadeAudio.listener(player).getEyePosition().distanceToSqr(zone.pos) <= SMOKE_HISS_RANGE * SMOKE_HISS_RANGE;
+    private static boolean canHearSmoke(ServerPlayer player, SmokeZone zone, GrenadeAudioConfig.Profile profile) {
+        return !zone.fadedOut && profile.enabled() && profile.gain() > 0 && player.level() == zone.level
+                && GrenadeAudio.listener(player).getEyePosition().distanceToSqr(zone.pos) < profile.range() * profile.range();
     }
 
     private static String hiss(int slot) {
@@ -1681,20 +1728,23 @@ public final class GrenadeManager {
             var voices = sounds.entrySet().iterator();
             while (voices.hasNext()) {
                 var voice = voices.next();
-                if (!SMOKE_ZONES.contains(voice.getKey()) || !canHearSmoke(player, voice.getKey())) {
+                var profile = GrenadeAudioConfig.get("smoke_hiss", voice.getKey().type);
+                if (!SMOKE_ZONES.contains(voice.getKey()) || !canHearSmoke(player, voice.getKey(), profile)
+                        || !voice.getValue().profile().equals(profile)) {
                     stopSoundFor(player, hiss(voice.getValue().slot()));
                     voices.remove();
                 }
             }
             for (SmokeZone zone : SMOKE_ZONES) {
-                if (!canHearSmoke(player, zone)) continue;
+                var profile = GrenadeAudioConfig.get("smoke_hiss", zone.type);
+                if (!canHearSmoke(player, zone, profile)) continue;
                 var voice = sounds.get(zone);
                 if (voice != null && now < voice.nextPlay()) continue;
                 int slot = voice == null ? freeSmokeSlot(sounds.values()) : voice.slot();
                 if (slot < 0) continue;
                 if (voice != null) stopSoundFor(player, hiss(slot));
-                sounds.put(zone, new SmokeVoice(slot, now + SMOKE_HISS_DURATION_MS));
-                playCs2For(player, zone.level, zone.pos, hiss(slot), SMOKE_HISS_VOLUME, 1f);
+                sounds.put(zone, new SmokeVoice(slot, now + SMOKE_HISS_DURATION_MS, profile));
+                GrenadeAudio.smokeHiss(player, zone.level, zone.pos, profile, SMOKE_HISS_VOLUME, hiss(slot));
             }
             if (sounds.isEmpty()) SMOKE_HISS_LISTENERS.remove(id);
         }
@@ -1804,7 +1854,7 @@ public final class GrenadeManager {
                 flashPower.put(pp.getUUID(), it);
             }
         }
-        GrenadeAudio.flash(level, pos, range, flashPower);
+        GrenadeAudio.flash(level, pos, g.type.id(), flashPower);
         for (ServerPlayer p : level.players()) {
             Double power = flashPower.get(p.getUUID());
             if (power == null) continue;
@@ -1818,11 +1868,13 @@ public final class GrenadeManager {
             Ring prevRing = RING_STATE.get(p.getUUID());
             int prevRemaining = prevRing == null ? 0 : prevRing.holdEnd() + prevRing.fadeTicks() - ringNow;
             float ringVolume = (float)(0.35 + 0.85 * intensity);
-            if (prevRemaining <= 0 || (ringVolume >= prevRing.volume() && ticks + fadeTicks > prevRemaining)) {
+            var ringAudio = GrenadeAudioConfig.get("flash_ring", g.type.id());
+            if (ringAudio.enabled() && ringAudio.gain() > 0
+                    && (prevRemaining <= 0 || ringVolume >= prevRing.volume() && ticks + fadeTicks > prevRemaining)) {
                 Cs2Grenade.debug("耳鸣登记 {} 强度={} 保持={}t 淡出={}t",
                         p.getScoreboardName(), String.format(Locale.ROOT, "%.2f", intensity), ticks, fadeTicks);
                 stopRingSounds(p);
-                RING_STATE.put(p.getUUID(), new Ring(ringNow + ticks, fadeTicks, 0, ringVolume, 0));
+                RING_STATE.put(p.getUUID(), new Ring(ringNow + ticks, fadeTicks, 0, ringVolume, 0, g.type.id(), ringAudio.gain()));
             }
             PendingMask current = PENDING_MASKS.get(p.getUUID());
             if (current != null && !current.immediate()) {
@@ -1927,7 +1979,7 @@ public final class GrenadeManager {
             level.sendParticles(p, (ParticleOptions)ParticleTypes.EXPLOSION, true, pos.x, pos.y, pos.z, 4, 0.6, 0.6, 0.6, 0.05);
         }
         level.sendParticles((ParticleOptions)ParticleTypes.EXPLOSION_EMITTER, pos.x, pos.y, pos.z, 1, 0.0, 0.0, 0.0, 0.0);
-        GrenadeAudio.explosion(level, pos, "impact".equals(g.type.effect()));
+        GrenadeAudio.explosion(level, pos, g.type.id(), "impact".equals(g.type.effect()));
         if (g.display != null) {
             g.display.discard();
         }
@@ -1992,6 +2044,7 @@ public final class GrenadeManager {
         final int startTick;
         final int lifeTicks;
         final double maxRadius;
+        final ResourceLocation type;
         int nextPuff;
         int volumeId;
         Display.ItemDisplay display;
@@ -2000,7 +2053,7 @@ public final class GrenadeManager {
         final List<SmokeHole> holes = new ArrayList<>();
         final List<SmokeCard> cards;
 
-        SmokeZone(ServerLevel level, Vec3 pos, int startTick, int lifeTicks, double maxRadius, int nextPuff, int volumeId, Display.ItemDisplay display, List<SmokeCard> cards) {
+        SmokeZone(ServerLevel level, Vec3 pos, int startTick, int lifeTicks, double maxRadius, int nextPuff, int volumeId, Display.ItemDisplay display, List<SmokeCard> cards, ResourceLocation type) {
             this.level = level;
             this.pos = pos;
             this.startTick = startTick;
@@ -2009,6 +2062,7 @@ public final class GrenadeManager {
             this.nextPuff = nextPuff;
             this.volumeId = volumeId;
             this.cards = cards;
+            this.type = type;
             this.display = display;
             this.nextVisualTick = startTick + 1;
         }

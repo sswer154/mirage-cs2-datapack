@@ -16,7 +16,9 @@ final class BotGrenades {
 
     private BotGrenades() {}
 
-    record Throw(String kind, boolean low) {}
+    record Throw(String kind, boolean low, net.minecraft.world.item.ItemStack item) {
+        Throw(String kind, boolean low) { this(kind, low, net.minecraft.world.item.ItemStack.EMPTY); }
+    }
     record Aim(float yaw, float pitch) {
         void apply(TrainingBot bot) {
             bot.setYRot(yaw);
@@ -30,7 +32,11 @@ final class BotGrenades {
         if (distance < 36 || distance > 36 * 36 || bot.getDeltaMovement().horizontalDistanceSqr() > .025) return null;
         if (distance > 24 * 24 && bot.getRandom().nextInt(4) != 0) return null;
         String kind = behindCover && distance >= 12 * 12 ? "smoke" : distance < 14 * 14 ? "he" : "flash";
-        return new Throw(kind, bot.isShiftKeyDown() || behindCover);
+        boolean low = bot.isShiftKeyDown() || behindCover;
+        if (!bot.configuredUtilities()) return new Throw(kind, low);
+        var item = bot.grenade(kind);
+        var id = GrenadeManager.utilityGrenadeId(item);
+        return id == null ? null : new Throw(id.getPath(), low, item);
     }
 
     static Aim aim(TrainingBot bot, Vec3 contact, Throw grenade, int heldTicks) {
@@ -65,11 +71,14 @@ final class BotGrenades {
     }
 
     static boolean release(TrainingBot bot, Throw grenade, int heldTicks) {
-        return GrenadeManager.throwBotGrenade(bot, id(grenade), heldTicks, grenade.low());
+        return grenade.item().isEmpty() ? !bot.configuredUtilities()
+                && GrenadeManager.throwBotGrenade(bot, id(grenade), heldTicks, grenade.low())
+                : GrenadeManager.throwBotGrenade(bot, grenade.item(), heldTicks, grenade.low());
     }
 
     private static ResourceLocation id(Throw grenade) {
-        return ResourceLocation.fromNamespaceAndPath("cs2", grenade.kind());
+        return grenade.item().isEmpty() ? ResourceLocation.fromNamespaceAndPath("cs2", grenade.kind())
+                : GrenadeManager.utilityGrenadeId(grenade.item());
     }
 
     private static Vec3 firstImpact(ServerLevel level, TrainingBot bot, Vec3 eye, Vec3 direction,

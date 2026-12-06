@@ -252,7 +252,15 @@ final class RegionEditor {
         }
     }
 
+    private static final java.util.Map<ServerPlayer,String> FEEDBACK = new java.util.WeakHashMap<>();
+
+    static String feedback(ServerPlayer player) {
+        String message = FEEDBACK.remove(player);
+        return message == null ? "" : message;
+    }
+
     static void say(ServerPlayer player, String message) {
+        FEEDBACK.put(player,message);
         player.displayClientMessage(Component.literal(message), true);
     }
 }

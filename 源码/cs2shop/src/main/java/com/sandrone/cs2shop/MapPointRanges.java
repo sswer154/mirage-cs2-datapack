@@ -158,6 +158,10 @@ public final class MapPointRanges {
     }
 
     static int preview(ServerPlayer player, LobbyMaps.Point point) {
+        return preview(player, point, true);
+    }
+
+    static int preview(ServerPlayer player, LobbyMaps.Point point, boolean message) {
         if (!LobbyMapEditor.canEdit(player)) return LobbyMapEditor.denied(player);
         var level = player.serverLevel();
         if (point.level(player.server) != level) return LobbyMaps.reply(player.createCommandSourceStack(), "请先到点位所在维度。", 0);
@@ -174,7 +178,7 @@ public final class MapPointRanges {
             }
             MapPolygonTool.outline(player, floor, true);
             MapPolygonTool.outline(player, ceiling, true);
-            return LobbyMaps.reply(player.createCommandSourceStack(), describe(point), 1);
+            return message ? LobbyMaps.reply(player.createCommandSourceStack(), describe(point), 1) : 1;
         }
         int samples = 36;
         for (int i = 0; i < samples; i++) {
@@ -202,7 +206,7 @@ public final class MapPointRanges {
                 dot(player, point, 0, x, z);
             }
         }
-        return LobbyMaps.reply(player.createCommandSourceStack(), describe(point), 1);
+        return message ? LobbyMaps.reply(player.createCommandSourceStack(), describe(point), 1) : 1;
     }
 
     private static void dot(ServerPlayer player, LobbyMaps.Point point, double x, double y, double z) {

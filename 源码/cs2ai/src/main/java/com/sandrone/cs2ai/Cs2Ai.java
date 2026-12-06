@@ -92,7 +92,12 @@ public final class Cs2Ai {
         var expeditionEditor = new ExpeditionEditor(authoring);
         expeditionEditor.register();
         modBus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) -> {
+            LobbyPickerWire.register(event, (payload, context) -> {}, (payload, context) ->
+                    context.enqueueWork(() -> {
+                        if (context.player() instanceof ServerPlayer player) LobbyPickerWire.select(player, payload);
+                    }));
             BotWire.register(event);
+            BotSkinWire.register(event, (payload, context) -> {});
             ExpeditionEditorWire.register(event, (payload, context) -> {}, (payload, context) ->
                     context.enqueueWork(() -> {
                         if (context.player() instanceof ServerPlayer player) expeditionEditor.edit(player, payload);
@@ -131,6 +136,9 @@ public final class Cs2Ai {
             if (viewer.connection != null && NetworkRegistry.hasChannel(viewer.connection, BotWire.TYPE.id())) {
                 botViewers.computeIfAbsent(bot.getUUID(), id -> new HashSet<>()).add(viewer);
                 PacketDistributor.sendToPlayer(viewer, new BotWire(bot.getUUID(), 1));
+                if (bot.skinPng.length > 0 && NetworkRegistry.hasChannel(viewer.connection, BotSkinWire.TYPE.id())) {
+                    PacketDistributor.sendToPlayer(viewer, new BotSkinWire(bot.getUUID(), bot.skinPng, bot.slimSkin));
+                }
             } else if (fallback.add(viewer.getUUID())) {
                 com.mojang.logging.LogUtils.getLogger().info("[cs2ai] {} viewer(s) using vanilla bot appearance", fallback.size());
             }
@@ -270,6 +278,22 @@ public final class Cs2Ai {
             default -> "tacz:glock_17";
         });
         if (weapon == null) weapon = TEST_GUN;
+        ItemStack storedGun = ItemStack.EMPTY;
+        net.minecraft.nbt.CompoundTag equipment = null;
+        if (preview != null && !preview.loadouts().isEmpty()) {
+            var names = preview.loadouts().getAllKeys().stream().sorted().toList();
+            String selected = preview.equipment().isEmpty() ? names.get(level.random.nextInt(names.size())) : preview.equipment();
+            equipment = BotLoadout.slots(preview.loadouts().getCompound(selected));
+            storedGun = BotLoadout.read(level.registryAccess(), equipment, BotLoadout.PRIMARY);
+            if (BotAuthoring.validEquipment(level.registryAccess(), storedGun)) {
+                weapon = com.tacz.guns.api.item.IGun.getIGunOrNull(storedGun).getGunId(storedGun);
+            } else {
+                storedGun = ItemStack.EMPTY;
+                if (equipment.contains(BotLoadout.PRIMARY)) {
+                    source.sendFailure(Component.literal("装备预设「" + selected + "」的主武器或配件已缺失，改用默认装备。"));
+                }
+            }
+        }
         var gunData = TimelessAPI.getCommonGunIndex(weapon).orElse(null);
         if (gunData == null && category == 0) {
             weapon = TEST_GUN;
@@ -290,13 +314,36 @@ public final class Cs2Ai {
         int tacticalReloadTicks = cooldown == null ? 36 : Math.clamp(Math.round(cooldown.getTacticalTime() * 20), 15, 160);
         var stack = GunItemBuilder.create().setId(weapon).setFireMode(fireMode)
                 .setAmmoCount(Math.max(0, magazine - (chambered ? 1 : 0))).setAmmoInBarrel(chambered).build(level.registryAccess());
+        if (!storedGun.isEmpty()) {
+            stack = storedGun.copyWithCount(1);
+            var gun = com.tacz.guns.api.item.IGun.getIGunOrNull(stack);
+            gun.setCurrentAmmoCount(stack, Math.clamp(gun.getCurrentAmmoCount(stack), 0, magazine));
+        }
         if (stack.isEmpty()) return fail(source, "无法创建训练枪械。");
         double weaponSight = category == 3 ? 1.2 : category == 6 || weapon.equals(TEST_GUN) ? .9 : 1;
         var bot = new TrainingBot(level, profile, stack, magazine, bolt, emptyReloadTicks, tacticalReloadTicks, pos,
                 source.getRotation().y, weaponSight, this::shareContact, this::botReload, work, debug);
+        if (equipment != null) {
+            var secondary = BotLoadout.read(level.registryAccess(), equipment, BotLoadout.SECONDARY);
+            if (BotAuthoring.validEquipment(level.registryAccess(), secondary)) bot.secondary(secondary);
+            else if (equipment.contains(BotLoadout.SECONDARY)) {
+                source.sendFailure(Component.literal("副武器或其配件已缺失，跳过该槽位。"));
+            }
+            var utilities = BotLoadout.utilities(level.getServer(), equipment);
+            long utilitySlots = BotLoadout.UTILITIES.stream().filter(equipment::contains).count();
+            if (utilities.size() < utilitySlots) source.sendFailure(Component.literal("部分道具已缺失或已耗尽，跳过对应槽位。"));
+            bot.utilities(utilities);
+        }
         int armorRule = matchSlot < 0 ? 0 : score(level.getServer(), ScoreHolder.forNameOnly("#state"), "cs2_dm_armor");
-        int armor = preview != null ? preview.armor() : armorRule == 0 ? tuning.armor().get() : armorRule - 1;
+        int armor = armorRule == 0 ? tuning.armor().get() : armorRule - 1;
+        var difficultyData = level.getServer().getCommandStorage().get(BotAuthoring.STORAGE);
+        String difficultyId = preview == null ? matchSlot >= 0 ? difficultyData.getString("lobby_difficulty") : "" : preview.difficultyId();
+        var numbers = difficultyData.getCompound("difficulties").getCompound(difficultyId);
+        bot.brain.customDifficulty(numbers);
         if (preview != null) {
+            var skin = difficultyData.getCompound("skins").getCompound(preview.skin());
+            bot.skinPng = BotSkins.read(level.getServer(), skin);
+            bot.slimSkin = skin.getBoolean("slim");
             var health = bot.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH);
             if (health != null) health.setBaseValue(preview.health());
             bot.setHealth(preview.health());
@@ -307,11 +354,17 @@ public final class Cs2Ai {
                 bot.configureEditorPreview();
             }
         }
-        if (armor > 0) {
+        if (preview != null || !numbers.isEmpty()) {
+            var armorAttribute = bot.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR);
+            if (armorAttribute != null) armorAttribute.setBaseValue(preview == null ? BotDifficulty.ARMOR.get(numbers, BotAuthoring.Setup.legacyArmor(armor)) : preview.armor());
+            var maxHealth = bot.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH);
+            if (maxHealth != null && preview == null) maxHealth.setBaseValue(BotDifficulty.HEALTH.get(numbers, bot.getMaxHealth()));
+            bot.setHealth(bot.getMaxHealth());
+        } else if (armor > 0) {
             armor(bot, EquipmentSlot.HEAD, new ItemStack(Items.NETHERITE_HELMET));
             armor(bot, EquipmentSlot.CHEST, new ItemStack(Items.NETHERITE_CHESTPLATE));
         }
-        if (armor == 2) {
+        if (preview == null && numbers.isEmpty() && armor == 2) {
             armor(bot, EquipmentSlot.LEGS, new ItemStack(Items.NETHERITE_LEGGINGS));
             armor(bot, EquipmentSlot.FEET, new ItemStack(Items.NETHERITE_BOOTS));
         }
@@ -379,7 +432,16 @@ public final class Cs2Ai {
         debug.tick(server, bots);
         if (bots.isEmpty() && projectiles.isEmpty()) return;
         if (!trainingActive(server) && !deathmatchActive(server) && !ExpeditionRun.inPhase(server)) {
-            clear();
+            for (var projectile : projectiles) projectile.discard();
+            projectiles.clear();
+            bots.removeIf(bot -> {
+                if (bot.isAlive() && bot.getTags().contains("cs2_editor_bot")) return false;
+                bot.discard();
+                botViewers.remove(bot.getUUID());
+                return true;
+            });
+            noises.clear();
+            previousSteps.clear();
             return;
         }
         bots.removeIf(bot -> {
@@ -551,7 +613,7 @@ public final class Cs2Ai {
         double distance = offset.horizontalDistance();
         var direction = new Vec3(offset.x, 0, offset.z).normalize();
         var signal = bot.position().add(direction.scale(Math.clamp(distance, 2, 8)));
-        bot.brain.hit(level.getServer().getTickCount(), signal);
+        bot.brain.hit(level.getServer().getTickCount(), signal, enemy);
     }
 
     private void shareContact(TrainingBot sender, Vec3 position) {

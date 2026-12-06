@@ -57,12 +57,15 @@ public class Cs2Shop {
         NeoForge.EVENT_BUS.addListener(this::onPlayerTick);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent event) -> {
             if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player) {
+                LobbyMenu.discardSelection(player);
                 LobbyMenu.forget(player);
                 LobbyRename.forget(player);
             }
         });
         NeoForge.EVENT_BUS.addListener(MatchHistory::register);
         NeoForge.EVENT_BUS.addListener(this::onRightClick);
+        NeoForge.EVENT_BUS.addListener(MapBoundaryTool::left);
+        NeoForge.EVENT_BUS.addListener(MapBoundaryTool::right);
         NeoForge.EVENT_BUS.addListener(MapPolygonTool::click);
         NeoForge.EVENT_BUS.addListener(MapPolygonTool::air);
         NeoForge.EVENT_BUS.addListener(this::onLobbyBlockClick);
@@ -82,7 +85,11 @@ public class Cs2Shop {
 
     private void onContainerClose(net.neoforged.neoforge.event.entity.player.PlayerContainerEvent.Close event) {
         if (event.getEntity() instanceof ServerPlayer player && event.getContainer() instanceof ShopMenu menu
-                && menu.displays(LobbyMaps.id("lobby/menu"))) LobbyMapEditor.forgetDelete(player);
+                && menu.displays(LobbyMaps.id("lobby/menu"))) {
+            LobbyMapEditor.forgetDelete(player);
+            if (player.connection != null && player.connection.isAcceptingMessages()) LobbyMenu.commitSelection(player);
+            else LobbyMenu.discardSelection(player);
+        }
         if (!(event.getContainer() instanceof ShopMenu)) {
             return;
         }
@@ -95,6 +102,7 @@ public class Cs2Shop {
 
     private void onCommands(RegisterCommandsEvent event) {
         MapPointRanges.register(event);
+        MapBoundaryTool.register(event);
         ShopCommand.register(event.getDispatcher(), event.getBuildContext());
     }
 
@@ -106,6 +114,10 @@ public class Cs2Shop {
         // A match can restore a saved inventory long after the player logs in.
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         if (player.containerMenu instanceof ShopMenu menu && !menu.stillValid(player)) player.closeContainer();
+        if ((player.tickCount + player.getId()) % 10 == 0) {
+            MapBoundaryTool.heldPreview(player);
+            MapPolygonTool.heldPreview(player);
+        }
         if ((player.tickCount + player.getId()) % 20 == 0) LobbyMenu.migrateLegacyItems(player);
     }
 
