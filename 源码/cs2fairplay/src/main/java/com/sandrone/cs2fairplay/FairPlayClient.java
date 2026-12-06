@@ -254,9 +254,6 @@ public final class FairPlayClient {
                             try {
                                 var type = Class.forName("com.tacz.guns.api.client.gameplay.IClientPlayerGunOperator");
                                 var op = type.getMethod("fromLocalPlayer", net.minecraft.client.player.LocalPlayer.class).invoke(null, checked);
-                                Cs2FairPlay.LOGGER.info("[clientredraw] later ready={} item={}",
-                                        type.getMethod("isReadyToDraw").invoke(op),
-                                        net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(checked.getMainHandItem().getItem()));
                             } catch (Throwable error) {
                                 Cs2FairPlay.LOGGER.warn("Could not check TaCZ draw state", error);
                             }
@@ -684,10 +681,6 @@ public final class FairPlayClient {
             data.getClass().getField("lockedCondition").set(data, null);
             Object lock = data.getClass().getField("clientStateLock").get(data);
             Object bolting = data.getClass().getField("isBolting").get(data);
-            Cs2FairPlay.LOGGER.info("[clientredraw] player={} item={} ready={} lock={} bolting={}",
-                    player.getScoreboardName(),
-                    net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()),
-                    type.getMethod("isReadyToDraw").invoke(operator), lock, bolting);
             return true;
         } catch (Throwable error) {
             Cs2FairPlay.LOGGER.warn("Could not redraw TaCZ gun on client respawn", error);
