@@ -40,13 +40,13 @@ final class GrenadeAudio {
         for (var player : level.players()) {
             var ear = listener(player).getEyePosition();
             double distance = ear.distanceTo(origin);
-            float volume = volume(level, listener(player), ear, origin, profile.attenuation(distance));
-            if (volume <= 0) continue;
+            // 与塔科夫一致：只给基准音量，距离衰减交给音频引擎的 rolloff，不做射线遮挡衰减。
+            float volume = 1f;
             int band = profile.band(distance);
             String event = prefix + (indoor ? "indoor" : LEGACY_LAYERS[band]);
             if (GrenadeSoundPayload.send(player, event, origin, volume, 1f, seed, profile, stone)) continue;
             if (!indoor && blendLegacy(player, origin, profile, distance, volume, prefix, seed)) continue;
-            GrenadeManager.playCs2For(player, origin, event, volume, 1f, seed);
+            GrenadeManager.playCs2ForRange(player, origin, event, volume, 1f, seed, profile.range());
         }
     }
 
@@ -69,9 +69,19 @@ final class GrenadeAudio {
                       float gain, float pitch, String event) {
         if (!profile.enabled()) return;
         long seed = level.getRandom().nextLong();
+        boolean vanilla = event.startsWith("minecraft:");
         for (var player : level.players()) {
             var ear = listener(player).getEyePosition();
-            play(level, player, ear, origin, profile, ear.distanceTo(origin), gain, pitch, event, seed, false);
+            double distance = ear.distanceTo(origin);
+            if (vanilla) {
+                float volume = volume(level, listener(player), ear, origin, profile.attenuation(distance) * gain);
+                if (volume <= 0) continue;
+                level.playSound(null, origin.x, origin.y, origin.z,
+                        net.minecraft.sounds.SoundEvent.createVariableRangeEvent(ResourceLocation.parse(event)),
+                        net.minecraft.sounds.SoundSource.BLOCKS, volume, pitch);
+                continue;
+            }
+            play(level, player, ear, origin, profile, distance, gain, pitch, event, seed, false);
         }
     }
 
@@ -103,10 +113,24 @@ final class GrenadeAudio {
 
     private static float volume(ServerLevel level, Entity listener, Vec3 ear, Vec3 origin, float dry) {
         if (dry <= 0) return 0;
-        var hit = level.clip(new ClipContext(ear, origin.add(0, .08, 0), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, listener));
-        if (hit.getType() == HitResult.Type.BLOCK && hit.getLocation().distanceToSqr(origin) > .12
-                && level.getBlockState(hit.getBlockPos()).isSolidRender(level, hit.getBlockPos())) return dry * .65f;
-        return dry;
+        var direction = origin.subtract(ear);
+        if (direction.lengthSqr() < 1e-6) return dry;
+        var unit = direction.normalize();
+        var right = unit.cross(new Vec3(0, 1, 0));
+        if (right.lengthSqr() < 1e-6) right = unit.cross(new Vec3(1, 0, 0));
+        right = right.normalize();
+        var up = right.cross(unit).normalize();
+        int blocked = 0;
+        for (int i = 0; i < 5; i++) {
+            double side = switch (i) { case 1 -> .35; case 2 -> -.35; default -> 0; };
+            double rise = switch (i) { case 3 -> .35; case 4 -> -.35; default -> 0; };
+            var end = origin.add(right.scale(side)).add(up.scale(rise)).add(0, .08, 0);
+            var hit = level.clip(new ClipContext(ear, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, listener));
+            if (hit.getType() == HitResult.Type.BLOCK && hit.getLocation().distanceToSqr(end) > .12
+                    && level.getBlockState(hit.getBlockPos()).isSolidRender(level, hit.getBlockPos())) blocked++;
+        }
+        // 只有部分射线被挡时只做轻微衰减，避免露头也被当成完全遮挡。
+        return dry * (1f - .3f * blocked / 5f);
     }
 
     private static boolean indoors(ServerLevel level, Vec3 origin) {

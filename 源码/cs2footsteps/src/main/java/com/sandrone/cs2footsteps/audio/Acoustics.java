@@ -48,17 +48,32 @@ public final class Acoustics {
             double room = room(level, key.ear);
             if (budget > 0 && level.hasChunkAt(key.ear) && level.hasChunkAt(source)) {
                 budget--;
-                var hit = level.clip(new ClipContext(ear, pos.add(0, .05, 0), ClipContext.Block.COLLIDER,
-                        ClipContext.Fluid.NONE, CollisionContext.empty()));
+                var direction = pos.subtract(ear);
                 double wall = 0;
-                if (hit.getType() == HitResult.Type.BLOCK && hit.getLocation().distanceToSqr(pos) > .16) {
-                    wall = level.getBlockState(hit.getBlockPos()).isSolidRender(level, hit.getBlockPos()) ? 1 : .4;
+                if (direction.lengthSqr() > 1e-6) {
+                    var unit = direction.normalize();
+                    var right = unit.cross(new Vec3(0, 1, 0));
+                    if (right.lengthSqr() < 1e-6) right = unit.cross(new Vec3(1, 0, 0));
+                    right = right.normalize();
+                    var up = right.cross(unit).normalize();
+                    int blocked = 0;
+                    for (int i = 0; i < 5; i++) {
+                        double side = switch (i) { case 1 -> .35; case 2 -> -.35; default -> 0; };
+                        double rise = switch (i) { case 3 -> .35; case 4 -> -.35; default -> 0; };
+                        var end = pos.add(right.scale(side)).add(up.scale(rise)).add(0, .05, 0);
+                        var hit = level.clip(new ClipContext(ear, end, ClipContext.Block.COLLIDER,
+                                ClipContext.Fluid.NONE, CollisionContext.empty()));
+                        if (hit.getType() == HitResult.Type.BLOCK && hit.getLocation().distanceToSqr(end) > .16
+                                && level.getBlockState(hit.getBlockPos()).isSolidRender(level, hit.getBlockPos())) blocked++;
+                    }
+                    wall = blocked / 5.0;
                 }
                 cached = new Result(tick, wall, room);
                 if (CACHE.size() < 128 || CACHE.containsKey(key)) CACHE.put(key, cached);
             } else if (cached == null) cached = new Result(tick, 0, room);
         }
-        return new Mix(1 - .43 * cached.wall, 20000 - 18500 * cached.wall, cached.room);
+        // 部分遮挡只做轻微低通与音量损失，完全遮挡才接近隔墙；室内混响按遮挡比例叠加。
+        return new Mix(1 - .3 * cached.wall, 20000 - 14000 * cached.wall * cached.wall, cached.room * (.3 + .7 * cached.wall));
     }
 
     public static boolean nearHardSurface(ClientLevel level, Vec3 origin) {

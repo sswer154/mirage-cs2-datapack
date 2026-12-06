@@ -19,6 +19,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(net.minecraft.client.sounds.SoundEngine.class)
 abstract class SoundEngineMixin {
     @Unique private boolean cs2footsteps$fallback;
+    @Unique private static final java.util.Map<String, Long> cs2footsteps$recent = new java.util.HashMap<>();
     @Unique private int cs2footsteps$generation;
     @Unique private final java.util.Map<ResourceLocation, Integer> cs2footsteps$stopped = new java.util.HashMap<>();
 
@@ -35,6 +36,16 @@ abstract class SoundEngineMixin {
         var camera = client.gameRenderer.getMainCamera();
         if (client.level == null || !camera.isInitialized() || !sound.canPlaySound() || sound.isLooping()) return;
         var manager = client.getSoundManager();
+        if (name.startsWith("grenade.explosion") || name.startsWith("grenade.impact_explosion")) {
+            String key = name + '@' + Math.round(sound.getX() * 2) + ',' + Math.round(sound.getY() * 2) + ',' + Math.round(sound.getZ() * 2);
+            long now = net.minecraft.Util.getMillis();
+            synchronized (cs2footsteps$recent) {
+                Long last = cs2footsteps$recent.get(key);
+                if (last != null && now - last < 300) { ci.cancel(); return; }
+                cs2footsteps$recent.put(key, now);
+                if (cs2footsteps$recent.size() > 128) cs2footsteps$recent.entrySet().removeIf(e -> now - e.getValue() > 1000);
+            }
+        }
         var config = sound instanceof ConfiguredGrenadeSound configured ? configured : null;
         var pos = new Vec3(sound.getX(), sound.getY(), sound.getZ());
         double distance = sound.isRelative() ? 0 : camera.getPosition().distanceTo(pos);
@@ -50,11 +61,14 @@ abstract class SoundEngineMixin {
                 ? ExplosionLayers.choose(profile, distance, ExplosionLayers.seed(fallbackClip, pos), path -> resources.getResource(path).isPresent())
                 : ExplosionLayers.choose(profile, distance, config.seed, path -> resources.getResource(path).isPresent(),
                         config.range, config.near, config.far, config.nearTransition, config.farTransition);
-        if (plan == null && (!resolved || profile != null || ExplosionLayers.controls(name))) return;
+        if (plan == null && (!resolved || (config == null && profile != null) || ExplosionLayers.controls(name))) return;
         var mix = sound.isRelative() ? new Acoustics.Mix(1, 20000, 0) : Acoustics.mix(client.level, camera, pos);
         var clip = plan == null ? fallbackClip : plan.base();
+        boolean configuredExplosion = config != null
+                && (name.startsWith("grenade.explosion") || name.startsWith("grenade.impact_explosion"));
         double attenuation = 1;
         double filter = 20000;
+        if (configuredExplosion) filter = 20000;
         boolean dryExplosion = plan != null && profile.startsWith("grenade.dry_");
         if (dryExplosion) {
             double range = config != null ? config.range : ExplosionLayers.usesLegacyGain(name) ? 80 : sound.getSound().getAttenuationDistance();
@@ -87,8 +101,8 @@ abstract class SoundEngineMixin {
         if (pipeline.playLayers(id, sound.getSource(), clip, plan == null ? 1 : plan.baseGain(),
                 plan == null ? java.util.List.of() : plan.additions(),
                 pos, sound.isRelative(), gain, sound.getPitch(),
-                Math.min(filter, mix.cutoff()), config != null || plan != null && ExplosionLayers.usesLegacyGain(name) ? 1 : mix.direct(),
-                mix.reflections(), 2, fallback)) ci.cancel();
+                Math.min(filter, configuredExplosion ? 20000 : mix.cutoff()), configuredExplosion ? 1 : (config != null || plan != null && ExplosionLayers.usesLegacyGain(name) ? 1 : mix.direct()),
+                mix.reflections(), 2, fallback, configuredExplosion ? config.range : 0)) ci.cancel();
     }
 
     @Unique
