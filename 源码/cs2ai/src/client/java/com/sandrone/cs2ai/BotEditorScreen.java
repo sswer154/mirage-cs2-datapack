@@ -77,7 +77,7 @@ final class BotEditorScreen extends Screen {
         int y=height-25;
         button(left+7,y,col,"关闭",null,this::onClose);
         button(left+12+col,y,col,"另存方案",null,()->apply(1));
-        button(left+17+2*col,y,col,"保存布置",data.contains("placement")?null:"先打开已保存的布置",()->apply(12));
+        button(left+17+2*col,y,col,"保存布置",null,()->apply(12));
     }
 
     private void role(int y,int col) {
@@ -153,7 +153,7 @@ final class BotEditorScreen extends Screen {
         var slots=BotLoadout.slots(loads.getCompound(selected));
         var item=BotLoadout.read(minecraft.level.registryAccess(),slots,BotLoadout.PRIMARY);
         if(item.isEmpty()) {
-            var id=net.minecraft.resources.ResourceLocation.tryParse(weapon.isBlank()?"tacz:glock_17":weapon);
+            var id=weapon.isBlank()?null:net.minecraft.resources.ResourceLocation.tryParse(weapon);
             if(id!=null && com.tacz.guns.api.TimelessAPI.getClientGunIndex(id).isPresent()) {
                 item=com.tacz.guns.api.item.builder.GunItemBuilder.create().setId(id).build(minecraft.level.registryAccess());
             }
@@ -398,7 +398,7 @@ final class BotEditorScreen extends Screen {
     }
     @Override public boolean mouseDragged(double x,double y,int b,double dx,double dy) {
         if(page==Page.ROLE && b==0 && x>left+panelWidth*2/3 && y>top+42 && y<height-40) {
-            rotation+=dx*.045f; return true;
+            rotation=Math.clamp(rotation+(float)dx*.045f,-180f,180f); return true;
         }
         return super.mouseDragged(x,y,b,dx,dy);
     }
@@ -417,6 +417,7 @@ final class BotEditorScreen extends Screen {
         if(page==Page.ROLE && model!=null) {
             int x0=left+panelWidth*2/3+3, x1=left+panelWidth-8, y0=top+46, y1=height-42;
             g.fill(x0,y0,x1,y1,0xFF0D1821);
+            if(model!=null){ model.setYRot(rotation); model.yHeadRot=rotation; model.yBodyRot=rotation; }
             if(y1>y0+20) InventoryScreen.renderEntityInInventoryFollowsAngle(g,x0,y0,x1,y1,
                     Math.max(12,(int)(Math.min(41,(y1-y0)/3)*zoom)),.07f,rotation,0,model);
         }
