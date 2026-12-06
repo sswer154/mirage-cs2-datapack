@@ -28,13 +28,23 @@
 - 解说跟随改善目标自动轮换、跨回合保持和快捷键退出。阵亡观战同步 TaCZ 开火、换弹、切枪和近战，修复闪光遮罩层级、视野和 HUD。
 - 战绩按整场统计胜负，增加 AI 击杀、投掷物伤害和闪光统计，按模式展示专属称号。训练模式不写入正式战绩。
 
+## Hotfix（2026-12-06）
+
+正式部署 `98e1ae4` 后追加的热修复，基于提交 `83c13db`，已随正式服重启生效。
+
+- 修复死斗重复发放两个商店、两把近战，以及商店购买到手两份。
+- 修复死斗闪光弹不生效、Bot 交战后停火或只会点射、不躲避伤害性手雷。
+- 修复死斗目标击杀数在开启其它胜利条件后无法关闭；死斗召唤 Bot 默认血量改为 20。
+- 修复 Bot 编辑器预览贴图与旋转错位、物品选择弹窗遮挡、角色页物品栏与保存布置。
+- Bot 行为批量更新：交战移动、连发与换弹、投掷物威胁、小队与补给逻辑。
+
 ## 安装产物
 
 | 安装位置 | 文件 | 生效方式 |
 | --- | --- | --- |
 | 服务端数据包目录 | [cs2_bomb_datapack.zip](数据包/cs2_bomb_datapack.zip) | 替换后执行 `/reload`，或随模组更新重启服务端 |
-| 服务端模组目录 | [CS2 AI 0.2.12](模组/mods/服务端模组/cs2ai-0.2.12.jar)、[CS2 Fair Play 0.3.29](模组/mods/服务端模组/cs2fairplay-0.3.29.jar)、[CS2 Grenade 0.1.20](模组/mods/服务端模组/cs2grenade-0.1.20.jar)、[CS2 Shop 0.3.39](模组/mods/服务端模组/cs2shop-0.3.39.jar)、[CS2 TaCZ Compat 0.1.1](模组/mods/服务端模组/cs2taczcompat-0.1.1.jar)、[CS2 Team Radar 2.0.1](模组/mods/服务端模组/cs2-team-radar-1.21.1-neoforge-2.0.1.jar) | 替换对应旧版 JAR 后重启服务端 |
-| 客户端模组目录 | [CS2 AI 0.2.12](模组/mods/客户端模组/cs2ai-0.2.12.jar)、[CS2 Fair Play 0.3.29](模组/mods/客户端模组/cs2fairplay-0.3.29.jar)、[CS2 Footsteps 0.2.8](模组/mods/客户端模组/cs2footsteps-0.2.8.jar)、[CS2 Team Radar 2.0.1](模组/mods/客户端模组/cs2-team-radar-1.21.1-neoforge-2.0.1.jar) | 替换对应旧版 JAR 后重启客户端 |
+| 服务端模组目录 | [CS2 AI 0.2.19](模组/mods/服务端模组/cs2ai-0.2.19.jar)、[CS2 Fair Play 0.3.30](模组/mods/服务端模组/cs2fairplay-0.3.30.jar)、[CS2 Grenade 0.2.2](模组/mods/服务端模组/cs2grenade-0.2.2.jar)、[CS2 Shop 0.3.45](模组/mods/服务端模组/cs2shop-0.3.45.jar)、[CS2 TaCZ Compat 0.1.1](模组/mods/服务端模组/cs2taczcompat-0.1.1.jar)、[CS2 Team Radar 2.0.1](模组/mods/服务端模组/cs2-team-radar-1.21.1-neoforge-2.0.1.jar) | 替换对应旧版 JAR 后重启服务端 |
+| 客户端模组目录 | [CS2 AI 0.2.19](模组/mods/客户端模组/cs2ai-0.2.19.jar)、[CS2 Fair Play 0.3.30](模组/mods/客户端模组/cs2fairplay-0.3.30.jar)、[CS2 Footsteps 0.3.1](模组/mods/客户端模组/cs2footsteps-0.3.1.jar)、[CS2 Team Radar 2.0.1](模组/mods/客户端模组/cs2-team-radar-1.21.1-neoforge-2.0.1.jar) | 替换对应旧版 JAR 后重启客户端 |
 | 客户端资源包目录 | [cs2_bomb_resourcepack.zip](资源包/cs2_bomb_resourcepack.zip) | 替换并启用后按 `F3+T` 重载 |
 
 CS2 Fair Play 的客户端与服务端版本应保持一致。CS2 AI 客户端提供 Bot 和 PvE 编辑界面，CS2 Footsteps 负责新的爆炸混音和脚步音效。
