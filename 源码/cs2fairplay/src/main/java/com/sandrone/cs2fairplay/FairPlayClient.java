@@ -605,12 +605,12 @@ public final class FairPlayClient {
         var player = event.getPlayer();
         if (player == null || !net.neoforged.fml.ModList.get().isLoaded("tacz")) return;
         try {
-            var type = Class.forName("com.tacz.guns.api.entity.IGunOperator");
-            var operator = type.getMethod("fromLivingEntity", net.minecraft.world.entity.LivingEntity.class)
+            var type = Class.forName("com.tacz.guns.api.client.gameplay.IClientPlayerGunOperator");
+            var operator = type.getMethod("fromLocalPlayer", net.minecraft.client.player.LocalPlayer.class)
                     .invoke(null, player);
-            type.getMethod("initialData").invoke(operator);
-            type.getMethod("draw", java.util.function.Supplier.class)
-                    .invoke(operator, (java.util.function.Supplier<net.minecraft.world.item.ItemStack>) player::getMainHandItem);
+            type.getMethod("resetDraw").invoke(operator);
+            type.getMethod("draw", net.minecraft.world.item.ItemStack.class)
+                    .invoke(operator, player.getMainHandItem());
         } catch (Throwable error) {
             Cs2FairPlay.LOGGER.warn("Could not redraw TaCZ gun on client respawn", error);
         }
