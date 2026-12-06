@@ -238,14 +238,15 @@ public final class FairPlayClient {
 
     @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
+        recoverTaCZClock();
         if (redrawLeft > 0) {
             var player = Minecraft.getInstance().player;
             long now = net.minecraft.Util.getMillis();
-            if (player != null && now >= redrawAt) {
+            if (player != null && player == recoveryPlayer && now >= redrawAt) {
                 var held = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem());
                 if (held.toString().equals("tacz:modern_kinetic_gun")) {
-                    clientDraw(player);
-                    redrawLeft--;
+                    if (clientDraw(player)) redrawLeft = 0;
+                    else redrawLeft--;
                     redrawAt = now + 1000;
                 } else if (now - redrawStarted > 10000) {
                     redrawLeft = 0;
@@ -620,6 +621,18 @@ public final class FairPlayClient {
     private static int redrawLeft;
     private static long redrawStarted;
     private static long respawnGraceUntil;
+    private static long recoveryLogUntil;
+    private static net.minecraft.client.player.LocalPlayer recoveryPlayer;
+    private static long nextClockCheck;
+    private static int clockRequestsLeft;
+    private static boolean refreshClockOnReady;
+    private static boolean refreshGunState;
+    private static int meleeRequestsLeft;
+    private static long previousMeleeBlock;
+
+    public static boolean logsTaCZRecovery() {
+        return net.minecraft.Util.getMillis() < recoveryLogUntil;
+    }
 
     public static boolean recentRespawn() {
         return net.minecraft.Util.getMillis() < respawnGraceUntil;
@@ -627,20 +640,93 @@ public final class FairPlayClient {
 
     @SubscribeEvent
     public static void respawn(ClientPlayerNetworkEvent.Clone event) {
-        scheduleClientRedraw();
+        scheduleClientRedraw(event.getNewPlayer());
     }
 
     @SubscribeEvent
     public static void login(ClientPlayerNetworkEvent.LoggingIn event) {
-        scheduleClientRedraw();
+        scheduleClientRedraw(event.getPlayer());
     }
 
-    private static void scheduleClientRedraw() {
+    private static void scheduleClientRedraw(net.minecraft.client.player.LocalPlayer player) {
         if (!net.neoforged.fml.ModList.get().isLoaded("tacz")) return;
-        respawnGraceUntil = net.minecraft.Util.getMillis() + 5000;
-        redrawAt = net.minecraft.Util.getMillis();
-        redrawStarted = redrawAt;
+        long now = net.minecraft.Util.getMillis();
+        respawnGraceUntil = now + 5000;
+        recoveryLogUntil = now + 30000;
+        redrawAt = now;
+        redrawStarted = now;
         redrawLeft = 2;
+        recoveryPlayer = player;
+        nextClockCheck = now + 250;
+        clockRequestsLeft = 3;
+        refreshClockOnReady = true;
+        refreshGunState = false;
+        meleeRequestsLeft = 2;
+        previousMeleeBlock = Long.MIN_VALUE;
+    }
+
+    public static void resyncAfterMeleeBlock(net.minecraft.client.player.LocalPlayer player) {
+        if (player != recoveryPlayer || meleeRequestsLeft == 0 || !logsTaCZRecovery()) return;
+        try {
+            long cooldown = (long) TaCZClockFields.MELEE_COOLDOWN.invoke(player);
+            if (cooldown == previousMeleeBlock || cooldown == 0L) return;
+            previousMeleeBlock = cooldown;
+            meleeRequestsLeft--;
+            refreshGunState = true;
+            clockRequestsLeft = Math.max(1, clockRequestsLeft);
+            Cs2FairPlay.LOGGER.debug("[shoot-recovery] Client melee cooldown={}", cooldown);
+        } catch (ReflectiveOperationException | LinkageError error) {
+            Cs2FairPlay.LOGGER.debug("TaCZ melee cooldown unavailable", error);
+        }
+    }
+
+    private static void recoverTaCZClock() {
+        if (recoveryPlayer == null || clockRequestsLeft == 0) return;
+        long now = net.minecraft.Util.getMillis();
+        if (now >= recoveryLogUntil) {
+            recoveryPlayer = null;
+            return;
+        }
+
+        var game = Minecraft.getInstance();
+        if (game.player != recoveryPlayer || !recoveryPlayer.isAlive() || game.screen != null
+                || game.isPaused() || now < nextClockCheck) return;
+        nextClockCheck = now + 1250;
+        var connection = game.getConnection();
+        if (connection == null || !NetworkRegistry.hasChannel(connection, TaCZShotClock.Request.TYPE.id())) return;
+        try {
+            var holder = TaCZClockFields.HOLDER.invoke(recoveryPlayer);
+            // The initial exchange can occur during client loading, before buffered replies are sent.
+            boolean refreshClock = refreshClockOnReady || TaCZClockFields.BASE.getLong(holder) <= 0L;
+            if (!refreshClock && !refreshGunState
+                    && (long) TaCZClockFields.MELEE_COOLDOWN.invoke(recoveryPlayer) >= 0L) return;
+            refreshClockOnReady = false;
+            refreshGunState = false;
+            clockRequestsLeft--;
+            PacketDistributor.sendToServer(new TaCZShotClock.Request(refreshClock));
+            Cs2FairPlay.LOGGER.debug("[shoot-recovery] Requested TaCZ gun state, refreshClock={}", refreshClock);
+        } catch (ReflectiveOperationException | LinkageError error) {
+            recoveryPlayer = null;
+            Cs2FairPlay.LOGGER.debug("TaCZ client shot clock unavailable", error);
+        }
+    }
+
+    private static final class TaCZClockFields {
+        private static final java.lang.reflect.Method HOLDER;
+        private static final java.lang.reflect.Field BASE;
+        private static final java.lang.reflect.Method MELEE_COOLDOWN;
+
+        static {
+            try {
+                var operator = Class.forName("com.tacz.guns.api.client.gameplay.IClientPlayerGunOperator");
+                HOLDER = operator.getMethod("getDataHolder");
+                BASE = HOLDER.getReturnType().getField("clientBaseTimestamp");
+                MELEE_COOLDOWN = Class.forName("com.tacz.guns.api.entity.IGunOperator")
+                        .getMethod("getSynMeleeCoolDown");
+            } catch (ReflectiveOperationException error) {
+                throw new ExceptionInInitializerError(error);
+            }
+        }
     }
 
     private static boolean clientDraw(net.minecraft.client.player.LocalPlayer player) {
@@ -649,10 +735,9 @@ public final class FairPlayClient {
             var operator = type.getMethod("fromLocalPlayer", net.minecraft.client.player.LocalPlayer.class)
                     .invoke(null, player);
             var data = type.getMethod("getDataHolder").invoke(operator);
-            long base = data.getClass().getField("clientBaseTimestamp").getLong(data);
+            // TaCZ r6 initializes the shot clock through its own login/respawn handshake.
+            // reset() clears draw and firing state while preserving that clock.
             data.getClass().getMethod("reset").invoke(data);
-            // reset() 会清掉状态，但也会把时间戳写成 -1；保存原值，缺失时用本地时间兜底。
-            data.getClass().getField("clientBaseTimestamp").setLong(data, base > 0L ? base : System.currentTimeMillis());
             // 复活后旧的状态锁不会被 tickStateLock 解开，手动清掉。
             data.getClass().getField("clientStateLock").setBoolean(data, false);
             data.getClass().getField("lockTimestamp").setLong(data, 0L);
@@ -670,8 +755,8 @@ public final class FairPlayClient {
             data.getClass().getField("clientStateLock").setBoolean(data, false);
             data.getClass().getField("lockTimestamp").setLong(data, 0L);
             data.getClass().getField("lockedCondition").set(data, null);
-            Object lock = data.getClass().getField("clientStateLock").get(data);
-            Object bolting = data.getClass().getField("isBolting").get(data);
+            Cs2FairPlay.LOGGER.debug("[shoot-recovery] TaCZ redraw completed, synchronized={}",
+                    data.getClass().getField("clientBaseTimestamp").getLong(data) > 0L);
             return true;
         } catch (Throwable error) {
             Cs2FairPlay.LOGGER.warn("Could not redraw TaCZ gun on client respawn", error);
@@ -682,6 +767,10 @@ public final class FairPlayClient {
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
         castHighlight = false;
+        redrawLeft = 0;
+        respawnGraceUntil = 0;
+        recoveryLogUntil = 0;
+        recoveryPlayer = null;
         applyPolicy(false, false, false, false, false, false, false);
         FootstepWire.resetLocal();
     }

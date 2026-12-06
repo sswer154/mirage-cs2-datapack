@@ -64,6 +64,7 @@ public final class Cs2FairPlay {
         markers.playToServer(INSTALLED.type(), StreamCodec.unit(INSTALLED), (payload, context) -> {});
         markers.playToServer(current.type(), StreamCodec.unit(current), (payload, context) -> {});
         ProneWire.register(markers);
+        TaCZShotClock.register(markers);
         LobbyBook.register(markers);
         ModAdmission.register(markers);
 

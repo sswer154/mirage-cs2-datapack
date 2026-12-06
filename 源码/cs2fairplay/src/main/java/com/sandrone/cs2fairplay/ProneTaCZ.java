@@ -37,7 +37,7 @@ public final class ProneTaCZ {
             Object data = dataType.getMethod("instance").invoke(null);
             var set = dataType.getMethod("set", net.minecraft.world.entity.Entity.class,
                     Class.forName("com.tacz.guns.entity.sync.core.SyncedDataKey"), Object.class);
-            for (String name : new String[]{"SHOOT_COOL_DOWN_KEY", "DRAW_COOL_DOWN_KEY", "MELEE_COOL_DOWN_KEY"}) {
+            for (String name : new String[]{"SHOOT_COOL_DOWN_KEY", "MELEE_COOL_DOWN_KEY"}) {
                 set.invoke(data, player, mod.getField(name).get(null), 0L);
             }
         } catch (Throwable error) {
@@ -109,7 +109,8 @@ public final class ProneTaCZ {
         if (GunDraw.HOLDER == null || GunDraw.CURRENT_GUN == null) return false;
         try {
             Object holder = GunDraw.HOLDER.invoke(player);
-            return holder != null && GunDraw.CURRENT_GUN.get(holder) != null;
+            return holder != null && GunDraw.CURRENT_GUN.get(holder) instanceof Supplier<?> held
+                    && held.get() == player.getMainHandItem();
         } catch (ReflectiveOperationException error) {
             return false;
         }
