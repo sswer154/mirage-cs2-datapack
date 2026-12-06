@@ -204,7 +204,7 @@ public final class Cs2AiClient {
         @Override
         public void render(Vindicator bot, float yaw, float partial, PoseStack pose, MultiBufferSource buffers, int light) {
             getModel().rightArmPose = bot.getMainHandItem().isEmpty() ? HumanoidModel.ArmPose.EMPTY
-                    : HumanoidModel.ArmPose.BOW_AND_ARROW;
+                    : HumanoidModel.ArmPose.ITEM;
             super.render(bot, yaw, partial, pose, buffers, light);
         }
 
