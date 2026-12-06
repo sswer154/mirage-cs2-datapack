@@ -87,12 +87,10 @@ final class GrenadeAudio {
 
     static void smokeHiss(ServerPlayer player, ServerLevel level, Vec3 origin, GrenadeAudioConfig.Profile profile,
                           float gain, String event) {
-        double distance = listener(player).getEyePosition().distanceTo(origin);
-        float volume = gain * profile.attenuation(distance);
-        if (volume <= 0) return;
+        if (listener(player).getEyePosition().distanceTo(origin) > profile.range()) return;
         long seed = level.getRandom().nextLong();
-        if (!GrenadeSoundPayload.send(player, event, origin, volume, 1f, seed, profile, false)) {
-            GrenadeManager.playCs2For(player, origin, event, volume, 1f, seed);
+        if (!GrenadeSoundPayload.send(player, event, origin, gain, 1f, seed, profile, false)) {
+            GrenadeManager.playCs2ForRange(player, origin, event, gain, 1f, seed, profile.range());
         }
     }
 
