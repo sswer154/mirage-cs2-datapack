@@ -301,12 +301,38 @@ public final class MatchFairPlay {
         if (!Cs2FairPlay.installed(player)) return "未安装 cs2fairplay";
         if (!Cs2FairPlay.versionMatches(player)) return "cs2fairplay 版本与服务器不一致（需要 " + Cs2FairPlay.version() + "）";
         String restriction = ModAdmission.restriction(player);
-        return restriction != null || Cs2FairPlay.ready(player) ? restriction : REQUIREMENT;
+        if (restriction != null) return restriction;
+        if (!ModAdmission.hasMod(player, "phantom_projection")) return "未安装 Phantom Projection（闪光黑屏需要）";
+        return Cs2FairPlay.ready(player) ? null : REQUIREMENT;
+    }
+
+    private static final Map<UUID, int[]> REBINDS = new java.util.HashMap<>();
+
+    private static void scheduleRebind(ServerPlayer player) {
+        if (player.getServer() == null) return;
+        REBINDS.put(player.getUUID(), new int[]{player.getServer().getTickCount() + 2, 3});
+    }
+
+    private static void processRebinds(ServerTickEvent.Post event) {
+        int now = event.getServer().getTickCount();
+        var it = REBINDS.entrySet().iterator();
+        while (it.hasNext()) {
+            var entry = it.next();
+            var player = event.getServer().getPlayerList().getPlayer(entry.getKey());
+            if (player == null || player.isRemoved()) { it.remove(); continue; }
+            int[] state = entry.getValue();
+            if (now < state[0]) continue;
+            ProneTaCZ.forceRebind(player);
+            ProneTaCZ.recoverUndrawnGun(player);
+            state[0] = now + 20;
+            if (--state[1] <= 0) it.remove();
+        }
     }
 
     @SubscribeEvent
     public static void tick(ServerTickEvent.Post event) {
         BombMatchTracker.sampleReview(event.getServer());
+        processRebinds(event);
         var playerList = event.getServer().getPlayerList();
         WAITING.removeIf(player -> playerList.getPlayer(player.getUUID()) != player);
         SENT.keySet().removeIf(player -> playerList.getPlayer(player.getUUID()) != player);
@@ -556,6 +582,7 @@ public final class MatchFairPlay {
             return;
         }
         ProneTaCZ.recoverUndrawnGun(player);
+        scheduleRebind(player);
     }
 
     @SubscribeEvent
@@ -564,6 +591,7 @@ public final class MatchFairPlay {
             WAITING.remove(player);
             SENT.remove(player);
             CAST_SESSIONS.remove(player);
+            REBINDS.remove(player.getUUID());
             BombSpectator.discard(player);
             SpectatorFov.forget(player);
             SpectatorFlash.logout(player);

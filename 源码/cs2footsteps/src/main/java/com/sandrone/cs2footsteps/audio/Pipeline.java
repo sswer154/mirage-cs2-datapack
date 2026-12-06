@@ -41,7 +41,8 @@ public final class Pipeline {
     public record Layer(ResourceLocation clip, float gain) {}
     private record Task(ResourceLocation event, SoundSource category, ResourceLocation clip, float baseGain, java.util.List<Layer> additions,
                         Vec3 position, boolean relative,
-                        float gain, float pitch, double cutoff, double direct, double reflections, int priority, Runnable fallback) {}
+                        float gain, float pitch, double cutoff, double direct, double reflections, int priority, Runnable fallback,
+                        float maxDistance) {}
     private record Voice(int source, int buffer, Task task) {}
 
     private Pipeline() {}
@@ -91,7 +92,22 @@ public final class Pipeline {
                 diagnostic("fallback", event, clip, "unavailable, paused or queue full");
                 return false;
             }
-            pending.add(new Task(event, source, clip, baseGain, java.util.List.copyOf(additions), position, relative, gain, pitch, cutoff, direct, reflections, priority, fallback));
+            pending.add(new Task(event, source, clip, baseGain, java.util.List.copyOf(additions), position, relative, gain, pitch, cutoff, direct, reflections, priority, fallback, 0));
+            return true;
+        }
+    }
+
+    public boolean playLayers(ResourceLocation event, SoundSource source, ResourceLocation clip, float baseGain,
+                              java.util.List<Layer> additions, Vec3 position, boolean relative, float gain, float pitch,
+                              double cutoff, double direct, double reflections, int priority, Runnable fallback,
+                              float maxDistance) {
+        synchronized (pending) {
+            if (!ready || !enabled || paused || pending.size() >= MAX_PENDING) {
+                diagnostic("fallback", event, clip, "unavailable, paused or queue full");
+                return false;
+            }
+            pending.add(new Task(event, source, clip, baseGain, java.util.List.copyOf(additions), position, relative,
+                    gain, pitch, cutoff, direct, reflections, priority, fallback, maxDistance));
             return true;
         }
     }
@@ -161,6 +177,7 @@ public final class Pipeline {
             if (context == 0 || !EXTThreadLocalContext.alcSetThreadContext(context)) return;
             current = true;
             AL.setCurrentThread(AL.createCapabilities(caps));
+            AL10.alDistanceModel(0xD004); // AL_LINEAR_DISTANCE_CLAMPED
             ready = true;
             Listener previous = null;
             while (!Thread.currentThread().isInterrupted()) {
@@ -271,7 +288,13 @@ public final class Pipeline {
             AL10.alSourcei(source, AL10.AL_SOURCE_RELATIVE, task.relative ? AL10.AL_TRUE : AL10.AL_FALSE);
             var pos = task.relative ? Vec3.ZERO : task.position;
             AL10.alSource3f(source, AL10.AL_POSITION, (float)pos.x, (float)pos.y, (float)pos.z);
-            AL10.alSourcef(source, AL10.AL_ROLLOFF_FACTOR, 0);
+            if (task.maxDistance > 0) {
+                AL10.alSourcef(source, AL10.AL_REFERENCE_DISTANCE, 1f);
+                AL10.alSourcef(source, AL10.AL_MAX_DISTANCE, task.maxDistance);
+                AL10.alSourcef(source, AL10.AL_ROLLOFF_FACTOR, 1f);
+            } else {
+                AL10.alSourcef(source, AL10.AL_ROLLOFF_FACTOR, 0);
+            }
             AL10.alSourcePlay(source);
             if (AL10.alGetError() != AL10.AL_NO_ERROR) throw new IOException("OpenAL rejected source");
             active.add(new Voice(source, buffer, task));

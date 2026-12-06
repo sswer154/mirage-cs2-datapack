@@ -29,6 +29,23 @@ public final class ProneTaCZ {
         return ShotResult.CANCELED;
     }
 
+    /** 重登/复活后无条件重绑一次主手，避免 TaCZ 数据持有者残留导致 NOT_DRAW。 */
+    public static void forceRebind(ServerPlayer player) {
+        if (player.getServer() == null || !player.isAlive() || player.isSpectator()
+                || player.getCamera() != player || !ModList.get().isLoaded("tacz")) return;
+        if (!GunDraw.GUN_ITEM.equals(BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()))) return;
+        var inventory = player.getInventory();
+        int slot = inventory.selected;
+        var draw = GunDraw.METHOD;
+        if (draw == null || !draw.getDeclaringClass().isInstance(player)) return;
+        Supplier<ItemStack> held = () -> inventory.getItem(slot);
+        try {
+            draw.invoke(player, held);
+        } catch (ReflectiveOperationException error) {
+            Cs2FairPlay.LOGGER.warn("Could not force rebind TaCZ held gun", error);
+        }
+    }
+
     public static void recoverUndrawnGun(ServerPlayer player) {
         var server = player.getServer();
         if (server == null || !player.isAlive() || player.isSpectator() || player.getCamera() != player
