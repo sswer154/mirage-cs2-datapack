@@ -12,8 +12,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 
 final class BotLoadoutScreen extends FittedEditorScreen {
-    private static final int WIDTH = 216;
-    private static final int HEIGHT = 280;
+    private static final int WIDTH = 280;
+    private static final int HEIGHT = 320;
     private final BotEditorScreen parent;
     private final String kit;
     private final CompoundTag slots;
@@ -40,30 +40,30 @@ final class BotLoadoutScreen extends FittedEditorScreen {
         x = (editorWidth - WIDTH) / 2;
         y = (editorHeight - HEIGHT) / 2;
         if (minecraft.level == null) return;
-        slot(BotLoadout.PRIMARY, "主武器", x + 11, y + 42, 94, 24, "");
-        slot(BotLoadout.SECONDARY, "副武器", x + 111, y + 42, 94, 24, "");
+        slot(BotLoadout.PRIMARY, "主武器", x + 11, y + 50, 124, 28, "");
+        slot(BotLoadout.SECONDARY, "副武器", x + 145, y + 50, 124, 28, "");
 
-        var input = addRenderableWidget(new EditBox(font, x + 11, y + 76, 44, 20, Component.literal("背包容量")));
+        var input = addRenderableWidget(new EditBox(font, x + 11, y + 96, 44, 20, Component.literal("背包容量")));
         input.setMaxLength(2);
         input.setFilter(value -> value.matches("[0-9]{0,2}"));
         input.setValue(capacityInput);
         input.setResponder(value -> capacityInput = value);
         input.setTooltip(Tooltip.create(Component.literal("背包容量 0–36 格")));
-        button(59, 76, 57, "设置容量", () -> {
+        button(60, 96, 70, "设置容量", () -> {
             if (capacityInput.isEmpty() || Integer.parseInt(capacityInput) > BotLoadout.MAX_BACKPACK) {
                 message = "请输入 0–36 格。";
                 return;
             }
             resize(Integer.parseInt(capacityInput));
         });
-        button(121, 76, 84, "使用类型默认", () -> resize(-1)).active = customized;
+        button(136, 96, 110, "使用类型默认", () -> resize(-1)).active = customized;
 
         for (int index = 0; index < capacity; index++) {
             String number = Integer.toString(index + 1);
             slot(BotLoadout.BACKPACK.get(index), "背包 " + number, x + 11 + index % 6 * 33,
-                    y + 115 + index / 6 * 20, 30, 18, number);
+                    y + 140 + index / 6 * 22, 34, 20, number);
         }
-        button(153, 254, 52, "返回", this::onClose);
+        button(216, 292, 56, "返回", this::onClose);
     }
 
     private Button button(int left, int top, int width, String label, Runnable action) {
@@ -119,10 +119,10 @@ final class BotLoadoutScreen extends FittedEditorScreen {
     @Override protected void renderEditor(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
         graphics.fill(x, y, x + WIDTH, y + HEIGHT, 0xFF172630);
         graphics.drawString(font, font.plainSubstrByWidth(kit, WIDTH - 24), x + 11, y + 11, 0xFFF6FAFF);
-        graphics.drawString(font, "主武器", x + 11, y + 30, 0xFFC2D0D8);
-        graphics.drawString(font, "副武器", x + 111, y + 30, 0xFFC2D0D8);
-        graphics.drawString(font, "背包 · " + capacity + " 格" + (customized ? "" : "（随类型）"), x + 11, y + 102, 0xFFC2D0D8);
-        graphics.drawString(font, font.plainSubstrByWidth(message, WIDTH - 22), x + 11, y + 242, 0xFFFFE4AE);
+        graphics.drawString(font, "主武器", x + 11, y + 38, 0xFFC2D0D8);
+        graphics.drawString(font, "副武器", x + 145, y + 38, 0xFFC2D0D8);
+        graphics.drawString(font, "背包 · " + capacity + " 格" + (customized ? "" : "（随类型）"), x + 11, y + 124, 0xFFC2D0D8);
+        graphics.drawString(font, font.plainSubstrByWidth(message, WIDTH - 22), x + 11, y + 272, 0xFFFFE4AE);
     }
 
     @Override public void onClose() { minecraft.setScreen(parent); }

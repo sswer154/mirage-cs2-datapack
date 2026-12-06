@@ -37,17 +37,12 @@ final class EditorPicker extends Screen {
     }
 
     @Override protected void init() {
-        boxWidth = Math.max(20, Math.min(260, width - 16));
-        int below = anchor == null ? 0 : height - anchor.bottom - 8;
-        int above = anchor == null ? 0 : anchor.top - 8;
+        boxWidth = Math.max(20, Math.min(320, width - 20));
         int desiredRows = Math.max(1, Math.min(10, source.size()));
-        int space = anchor == null || Math.max(above, below) < 71 ? height - 12 : Math.max(above, below);
-        rows = Math.max(1, Math.min(desiredRows, (space - 53) / 18));
+        rows = Math.max(1, Math.min(desiredRows, (height - 92) / 18));
         int popupHeight = 53 + rows * 18;
-        int leftEdge = anchor == null ? (width - boxWidth) / 2 : anchor.left;
-        left = Math.clamp(leftEdge, 0, Math.max(0, width - boxWidth));
-        top = below >= popupHeight ? anchor.bottom + 4 : above >= popupHeight ? anchor.top - popupHeight - 4
-                : Math.max(0, (height - popupHeight) / 2);
+        left = Math.max(4, (width - boxWidth) / 2);
+        top = Math.max(8, Math.min((height - popupHeight) / 2, height - popupHeight - 8));
         cursor = 0;
         for (int index = 0; index < filtered.size(); index++) {
             if (filtered.get(index).key.equals(current)) {
@@ -76,7 +71,7 @@ final class EditorPicker extends Screen {
 
     @Override public void render(GuiGraphics g, int x, int y, float delta) {
         parent.render(g, -1, -1, delta);
-        g.fill(0,0,width,height,0x58070D12);
+        g.fill(0,0,width,height,0xD8070D12);
         g.fill(left,top,left+boxWidth,top+53+rows*18,0xFF15232F);
         g.drawString(font,title,left+8,top+8,0xFFFFFFFF);
         ItemStack hovered = ItemStack.EMPTY;
