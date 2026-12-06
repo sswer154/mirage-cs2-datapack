@@ -659,6 +659,10 @@ public final class FairPlayClient {
                     .invoke(null, player);
             var data = type.getMethod("getDataHolder").invoke(operator);
             data.getClass().getMethod("reset").invoke(data);
+            // 复活后旧的状态锁不会被 tickStateLock 解开，手动清掉。
+            data.getClass().getField("clientStateLock").setBoolean(data, false);
+            data.getClass().getField("lockTimestamp").setLong(data, 0L);
+            data.getClass().getField("lockedCondition").set(data, null);
             type.getMethod("resetDraw").invoke(operator);
             type.getMethod("draw", net.minecraft.world.item.ItemStack.class)
                     .invoke(operator, player.getMainHandItem());
