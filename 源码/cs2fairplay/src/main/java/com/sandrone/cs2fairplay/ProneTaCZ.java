@@ -40,6 +40,11 @@ public final class ProneTaCZ {
         if (draw == null || !draw.getDeclaringClass().isInstance(player)) return;
         Supplier<ItemStack> held = () -> inventory.getItem(slot);
         try {
+            Object holder = GunDraw.HOLDER == null ? null : GunDraw.HOLDER.invoke(player);
+            if (holder != null && GunDraw.CURRENT_GUN != null && GunDraw.CURRENT_GUN.get(holder) != null) {
+                // 残留的 currentGunItem 会让 draw 直接跳过，先清掉再重绑。
+                GunDraw.CURRENT_GUN.set(holder, null);
+            }
             draw.invoke(player, held);
         } catch (ReflectiveOperationException error) {
             Cs2FairPlay.LOGGER.warn("Could not force rebind TaCZ held gun", error);
