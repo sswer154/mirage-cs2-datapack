@@ -217,7 +217,9 @@ public final class LobbyMaps {
         }
         for (Point point : map.points) {
             boolean validRole = point.scopes.isEmpty() ? roles(mode).contains(point.role)
-                    : point.scopes.stream().allMatch(scope -> scopeAllowed(point, scope));
+                    || legacyDeathmatchSpawnScope(point, mode.id + "/" + "legacy")
+                    : point.scopes.stream().allMatch(scope -> scopeAllowed(point, scope)
+                            || legacyDeathmatchSpawnScope(point, scope));
             if (!validRole || ResourceLocation.tryParse(point.dimension) == null
                     || !Double.isFinite(point.x) || !Double.isFinite(point.y) || !Double.isFinite(point.z)
                     || Math.abs(point.x) > 29_999_984 || Math.abs(point.z) > 29_999_984
@@ -278,6 +280,11 @@ public final class LobbyMaps {
         return mode != null && mode.submodes.contains(parts[1]) && roles(mode).contains(point.role);
     }
 
+    private static boolean legacyDeathmatchSpawnScope(Point point, String scope) {
+        return point.role().equals("spawn") && scope.startsWith("team_dm/")
+                || (point.role().equals("spawn_t") || point.role().equals("spawn_ct")) && scope.startsWith("solo_dm/");
+    }
+
     static List<String> scopes(MapEntry map, Point point) {
         if (!point.scopes().isEmpty()) return point.scopes();
         if (map.mode().equals("bomb") && map.submode().equals("standard")) return List.of("bomb/standard", "bomb/training");
@@ -287,7 +294,8 @@ public final class LobbyMaps {
     static MapEntry forMode(MapEntry map, LobbyMenu.Mode mode, String submode) {
         if (map == null) return null;
         String scope = mode.id + "/" + submode;
-        var points = map.points().stream().filter(point -> scopes(map, point).contains(scope)).toList();
+        var points = map.points().stream().filter(point -> scopes(map, point).contains(scope))
+                .filter(point -> roles(mode).contains(point.role())).toList();
         return new MapEntry(map.name(), mode.id, submode, points, map.regions());
     }
 
@@ -495,8 +503,8 @@ public final class LobbyMaps {
     static List<String> roles(LobbyMenu.Mode mode) {
         return switch (mode) {
             case BOMB -> BOMB_ROLES;
-            case TEAM_DM, SOLO_DM -> List.of("spawn", "spawn_t", "spawn_ct", "lobby",
-                    "bot_patrol", "bot_route", "bot_route_alt", "bot_cover");
+            case TEAM_DM -> List.of("spawn_t", "spawn_ct", "lobby", "bot_patrol", "bot_route", "bot_route_alt", "bot_cover");
+            case SOLO_DM -> List.of("spawn", "lobby", "bot_patrol", "bot_route", "bot_route_alt", "bot_cover");
             case PVE -> List.of("player", "enemy", "lobby");
         };
     }
@@ -509,7 +517,8 @@ public final class LobbyMaps {
         return switch (LobbyMenu.Mode.byId(map.mode)) {
             case BOMB -> !roles.containsAll(BOMB_ROLES.subList(0, 5)) ? "缺少出生点、包点或大厅"
                     : map.points.stream().map(Point::dimension).distinct().count() > 1 ? "爆破点位必须在同一维度" : "";
-            case TEAM_DM, SOLO_DM -> roles.stream().anyMatch(role -> role.startsWith("spawn")) ? "" : "缺少死斗出生点";
+            case TEAM_DM -> roles.containsAll(List.of("spawn_t", "spawn_ct")) ? "" : "缺少 T 或 CT 的团队死斗出生点";
+            case SOLO_DM -> roles.contains("spawn") ? "" : "缺少个人死斗出生点";
             case PVE -> !roles.contains("player") ? "缺少玩家出生点"
                     : map.submode.equals("expedition") || roles.contains("enemy") ? "" : "缺少敌人出生点";
         };

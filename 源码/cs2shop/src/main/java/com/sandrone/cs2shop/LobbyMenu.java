@@ -241,12 +241,13 @@ final class LobbyMenu {
                 for (int i = start; i < Math.min(start + 28, filtered.size()); ++i) {
                     var entry = filtered.get(i);
                     var map = entry.getValue();
-                    String issue = LobbyMaps.issue(server, editing ? map : LobbyMaps.forMode(map, mode, selected));
+                    var shownMap = editing ? map : LobbyMaps.forMode(map, mode, selected);
+                    String issue = LobbyMaps.issue(server, shownMap);
                     boolean chosen = mapKey.equals(entry.getKey());
                     var item = icon(innerSlot(i - start), Items.MAP,
                             map.name(), editing ? "page edit_map " + entry.getKey() + ":" + page + ":0"
                                     : "map " + entry.getKey() + " " + page, mode.name + " · " + submodeName(map.submode()),
-                            "点位 · " + map.points().size(), LobbyMaps.boundary(map) == null ? "待选择范围" : "已登记范围",
+                            "点位 · " + shownMap.points().size(), LobbyMaps.boundary(map) == null ? "待选择范围" : "已登记范围",
                             issue.isEmpty() ? "可用" : issue);
                     if (chosen) item.display().set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
                     entries.add(item);

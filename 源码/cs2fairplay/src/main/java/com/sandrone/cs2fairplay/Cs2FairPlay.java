@@ -29,11 +29,18 @@ public final class Cs2FairPlay {
     private static final TypeMarker INSTALLED = TypeMarker.named("installed");
     private static final net.neoforged.neoforge.common.ModConfigSpec CONFIG;
     private static final net.neoforged.neoforge.common.ModConfigSpec.BooleanValue DEBUG;
+    private static final net.neoforged.neoforge.common.ModConfigSpec.IntValue DEATHMATCH_BLOOD_SECONDS;
 
     static {
         var builder = new net.neoforged.neoforge.common.ModConfigSpec.Builder();
         DEBUG = builder.comment("Log TaCZ shot and rebind diagnostics.").define("debug", false);
+        DEATHMATCH_BLOOD_SECONDS = builder.comment("Seconds before a deathmatch blood decal is cleaned.")
+                .defineInRange("deathmatchBloodSeconds", 45, 5, 300);
         CONFIG = builder.build();
+    }
+
+    static int deathmatchBloodTicks() {
+        return (CONFIG.isLoaded() ? DEATHMATCH_BLOOD_SECONDS.get() : 45) * 20;
     }
 
     public static void debug(String pattern, Object... args) {

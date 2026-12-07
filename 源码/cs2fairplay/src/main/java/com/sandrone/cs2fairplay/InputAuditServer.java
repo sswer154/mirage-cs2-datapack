@@ -217,6 +217,16 @@ public final class InputAuditServer {
     }
 
     @SubscribeEvent
+    public static void practiceTargetJoined(net.neoforged.neoforge.event.entity.EntityJoinLevelEvent event) {
+        LagCompensation.targetJoined(event.getEntity());
+    }
+
+    @SubscribeEvent
+    public static void practiceTargetLeft(net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent event) {
+        LagCompensation.targetLeft(event.getEntity());
+    }
+
+    @SubscribeEvent
     public static void starting(ServerStartingEvent event) {
         visibilityMode = loadVisibilityMode();
         LagCompensation.loadConfig();

@@ -11,6 +11,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.item.component.CustomData;
 import net.neoforged.bus.api.Event;
@@ -27,7 +28,7 @@ final class TaczHitAttribution {
     private static final ResourceLocation P90 = ResourceLocation.fromNamespaceAndPath("tacz", "p90");
     private static final String HOLLOW_POINT_ATTACHMENT = "huanmeng:ss197sr_57_laser";
     private static final String HOLLOW_POINT_TAG = "cs2:p90_hollow_point";
-    private static final Map<ServerPlayer, Hit> PENDING = new IdentityHashMap<>();
+    private static final Map<LivingEntity, Hit> PENDING = new IdentityHashMap<>();
 
     private TaczHitAttribution() {
     }
@@ -60,7 +61,7 @@ final class TaczHitAttribution {
         return hit != null && (hit.normal() == source || hit.armorPiercing() == source) ? hit : null;
     }
 
-    static Hit consume(ServerPlayer victim, DamageSource source) {
+    static Hit consume(LivingEntity victim, DamageSource source) {
         Hit hit = PENDING.remove(victim);
         return hit != null && (hit.normal() == source || hit.armorPiercing() == source) ? hit : null;
     }
@@ -99,14 +100,14 @@ final class TaczHitAttribution {
 
     static final class Hit {
         private final Entity bullet;
-        private final ServerPlayer attacker;
+        private final LivingEntity attacker;
         private final ResourceLocation gunId;
         private final DamageSource normal;
         private final DamageSource armorPiercing;
         private final boolean headshot;
         private boolean counted;
 
-        Hit(Entity bullet, ServerPlayer attacker, ResourceLocation gunId,
+        Hit(Entity bullet, LivingEntity attacker, ResourceLocation gunId,
             DamageSource normal, DamageSource armorPiercing, boolean headshot) {
             this.bullet = bullet;
             this.attacker = attacker;
@@ -117,7 +118,7 @@ final class TaczHitAttribution {
         }
 
         Entity bullet() { return bullet; }
-        ServerPlayer attacker() { return attacker; }
+        LivingEntity attacker() { return attacker; }
         ResourceLocation gunId() { return gunId; }
         DamageSource normal() { return normal; }
         DamageSource armorPiercing() { return armorPiercing; }
@@ -134,15 +135,19 @@ final class TaczHitAttribution {
                           Method source, Method headShot, Object normalPart, Object armorPiercingPart) {
         void onPre(Event event) {
             try {
-                if (side.invoke(event) != LogicalSide.SERVER || !(target.invoke(event) instanceof ServerPlayer victim)
-                        || !(attacker.invoke(event) instanceof ServerPlayer shooter) || !(bullet.invoke(event) instanceof Entity projectile)
+                if (side.invoke(event) != LogicalSide.SERVER || !(target.invoke(event) instanceof LivingEntity victim)
+                        || !(victim instanceof ServerPlayer || Deathmatch.isMatchBot(victim))
+                        || !(attacker.invoke(event) instanceof LivingEntity shooter)
+                        || !(shooter instanceof ServerPlayer || Deathmatch.isMatchBot(shooter)) || !(bullet.invoke(event) instanceof Entity projectile)
                         || !(gunId.invoke(event) instanceof ResourceLocation id)) {
                     return;
                 }
                 DamageSource normal = (DamageSource) source.invoke(event, normalPart);
                 DamageSource armorPiercing = (DamageSource) source.invoke(event, armorPiercingPart);
                 boolean hs = Boolean.TRUE.equals(headShot.invoke(event));
-                InputAuditServer.onShootHitObserved(shooter, victim, projectile.getId(), id.toString(), hs);
+                if (shooter instanceof ServerPlayer player && victim instanceof ServerPlayer targetPlayer) {
+                    InputAuditServer.onShootHitObserved(player, targetPlayer, projectile.getId(), id.toString(), hs);
+                }
                 if (normal != null || armorPiercing != null) {
                     PENDING.put(victim, new Hit(projectile, shooter, id, normal, armorPiercing, hs));
                 }
@@ -153,7 +158,7 @@ final class TaczHitAttribution {
 
         void onPost(Event event) {
             try {
-                if (side.invoke(event) == LogicalSide.SERVER && target.invoke(event) instanceof ServerPlayer victim) {
+                if (side.invoke(event) == LogicalSide.SERVER && target.invoke(event) instanceof LivingEntity victim) {
                     Hit hit = PENDING.get(victim);
                     if (hit != null && hit.bullet() == bullet.invoke(event)) {
                         PENDING.remove(victim);

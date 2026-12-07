@@ -2,12 +2,15 @@ package com.sandrone.cs2fairplay;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParser;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -15,6 +18,8 @@ import java.util.UUID;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -33,6 +38,9 @@ import net.neoforged.fml.loading.FMLPaths;
  * and exposes exact rewind metadata to ShootTimeline for post-match auditability.
  */
 public final class LagCompensation {
+    private static final ResourceLocation PRACTICE_TARGET = ResourceLocation.fromNamespaceAndPath("tacz", "target_minecart");
+    private static final int CONFIG_VERSION = 2;
+    private static final int DEATHMATCH_PHASE = 8;
     private static final String CONFIG_FILE = "cs2fairplay-lag-compensation.json";
     private static final double MAX_REWIND_DISPLACEMENT_SQR = 0.35 * 0.35;
     private static final int BUFFER_CAPACITY = 10; // 500ms headroom (10 server ticks)
@@ -46,15 +54,17 @@ public final class LagCompensation {
             int max_rewind_ms,
             double max_range,
             double max_tick_mspt_ms,
-            boolean block_when_smoke_occluded) {
-        static final Config DEFAULTS = new Config(true, true, 100, 96.0, 50.0, false);
+            boolean block_when_smoke_occluded,
+            int version) {
+        static final Config DEFAULTS = new Config(true, false, 100, 96.0, 50.0, false, CONFIG_VERSION);
 
         Config sanitized() {
             int maxRewind = Math.max(0, Math.min(100, max_rewind_ms));
             double range = (Double.isFinite(max_range) && max_range >= 8.0 && max_range <= 256.0) ? max_range : 96.0;
             double mspt = (Double.isFinite(max_tick_mspt_ms) && max_tick_mspt_ms >= 20.0 && max_tick_mspt_ms <= 200.0)
                     ? max_tick_mspt_ms : 50.0;
-            return new Config(enabled, formal_only, maxRewind, range, mspt, block_when_smoke_occluded);
+            return new Config(enabled, version >= CONFIG_VERSION && formal_only, maxRewind, range, mspt,
+                    block_when_smoke_occluded, CONFIG_VERSION);
         }
     }
 
@@ -127,7 +137,11 @@ public final class LagCompensation {
     private static final Map<UUID, RingBuffer> HISTORY = new HashMap<>();
     private static final Map<PairKey, RewindDecision> LAST_EVALUATED = new HashMap<>();
     private static final Map<Integer, RewindDecision> BULLET_DECISIONS = new LinkedHashMap<>();
+    private static CombatScope lastScope = CombatScope.NONE;
     private static int lastRound = -1;
+    private static final Set<Entity> TARGETS = new HashSet<>();
+
+    private enum CombatScope { NONE, LOBBY, BOMB, DEATHMATCH }
 
     private LagCompensation() {}
 
@@ -140,8 +154,13 @@ public final class LagCompensation {
                 config = Config.DEFAULTS;
                 return;
             }
-            Config parsed = JSON.fromJson(Files.readString(file, StandardCharsets.UTF_8), Config.class);
-            config = parsed == null ? Config.DEFAULTS : parsed.sanitized();
+            var json = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
+            var fields = JSON.toJsonTree(Config.DEFAULTS).getAsJsonObject();
+            json.entrySet().forEach(entry -> fields.add(entry.getKey(), entry.getValue()));
+            if (!json.has("version")) fields.addProperty("version", 1);
+            Config parsed = JSON.fromJson(fields, Config.class);
+            if (parsed.version() < CONFIG_VERSION) saveConfig(parsed);
+            else config = parsed.sanitized();
         } catch (IOException | RuntimeException error) {
             Cs2FairPlay.LOGGER.warn("Could not load {}; using defaults", file, error);
             config = Config.DEFAULTS;
@@ -163,13 +182,16 @@ public final class LagCompensation {
         return Commands.literal("lagcomp")
                 .then(Commands.literal("status").executes(c -> status(c.getSource())))
                 .then(Commands.literal("on").executes(c -> toggle(c.getSource(), true)))
-                .then(Commands.literal("off").executes(c -> toggle(c.getSource(), false)));
+                .then(Commands.literal("off").executes(c -> toggle(c.getSource(), false)))
+                .then(Commands.literal("scope")
+                        .then(Commands.literal("combat").executes(c -> setScope(c.getSource(), false)))
+                        .then(Commands.literal("formal").executes(c -> setScope(c.getSource(), true))));
     }
 
     private static int status(CommandSourceStack source) {
         Config cfg = config;
         source.sendSuccess(() -> Component.literal(String.format(Locale.ROOT,
-                "TaCZ 服务端延迟补偿 · %s · 仅正式赛=%s · 最大回滚=%dms · 最大距离=%.0fm · MSPT保护=%.0fms · 已缓存玩家=%d",
+                "TaCZ 服务端延迟补偿 · %s · 仅正式赛=%s · 最大回滚=%dms · 最大距离=%.0fm · MSPT保护=%.0fms · 已缓存实体=%d",
                 cfg.enabled() ? "开启" : "关闭", cfg.formal_only(), cfg.max_rewind_ms(),
                 cfg.max_range(), cfg.max_tick_mspt_ms(), HISTORY.size())), false);
         return cfg.enabled() ? 1 : 0;
@@ -178,7 +200,7 @@ public final class LagCompensation {
     private static int toggle(CommandSourceStack source, boolean enabled) {
         Config cur = config;
         saveConfig(new Config(enabled, cur.formal_only(), cur.max_rewind_ms(),
-                cur.max_range(), cur.max_tick_mspt_ms(), cur.block_when_smoke_occluded()));
+                cur.max_range(), cur.max_tick_mspt_ms(), cur.block_when_smoke_occluded(), CONFIG_VERSION));
         if (!enabled) {
             HISTORY.clear();
             LAST_EVALUATED.clear();
@@ -186,44 +208,76 @@ public final class LagCompensation {
         return status(source);
     }
 
-    static void recordTick(MinecraftServer server) {
-        Config cfg = config;
-        if (server == null || !cfg.enabled()) {
-            if (!HISTORY.isEmpty()) HISTORY.clear();
-            LAST_EVALUATED.clear();
-            return;
-        }
-        boolean matchEligible = cfg.formal_only() ? MatchFairPlay.formal(server) : MatchFairPlay.active(server);
-        if (!matchEligible || !BombMatchTracker.reviewCombat(server)) {
-            if (!HISTORY.isEmpty()) HISTORY.clear();
-            LAST_EVALUATED.clear();
-            lastRound = -1;
-            return;
-        }
-        int round = MatchFairPlay.state(server, "#round", "cs2_round");
-        if (round != lastRound) {
-            HISTORY.clear();
-            LAST_EVALUATED.clear();
-            lastRound = round;
-        }
-        int gameTick = server.getTickCount();
+    private static int setScope(CommandSourceStack source, boolean formalOnly) {
+        var cur = config;
+        saveConfig(new Config(cur.enabled(), formalOnly, cur.max_rewind_ms(), cur.max_range(),
+                cur.max_tick_mspt_ms(), cur.block_when_smoke_occluded(), CONFIG_VERSION));
+        HISTORY.clear();
         LAST_EVALUATED.clear();
-        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            if (!MatchFairPlay.participant(player) || !player.isAlive() || player.isSpectator()
-                    || MatchFairPlay.score(server, player, "cs2_alive") != 1) {
-                HISTORY.remove(player.getUUID());
-                continue;
-            }
-            HISTORY.computeIfAbsent(player.getUUID(), ignored -> new RingBuffer())
-                    .push(new Snapshot(
-                            gameTick,
-                            player.level().dimension(),
-                            player.position(),
-                            player.getBoundingBox(),
-                            player.getEyeHeight(),
-                            player.isCrouching(),
-                            player.isInvisible()));
+        return status(source);
+    }
+
+    private static CombatScope combatScope(MinecraftServer server, Config cfg) {
+        if (!cfg.enabled() || server == null) return CombatScope.NONE;
+        if (BombMatchTracker.reviewCombat(server) && (!cfg.formal_only() || MatchFairPlay.formal(server))) {
+            return CombatScope.BOMB;
         }
+        if (cfg.formal_only() || MatchFairPlay.state(server, "#paused", "cs2_counts") == 1) return CombatScope.NONE;
+        return switch (MatchFairPlay.state(server, "#state", "cs2_state")) {
+            case 0 -> CombatScope.LOBBY;
+            case DEATHMATCH_PHASE -> Deathmatch.paused(server) ? CombatScope.NONE : CombatScope.DEATHMATCH;
+            default -> CombatScope.NONE;
+        };
+    }
+
+    private static boolean canFight(ServerPlayer player, CombatScope scope) {
+        if (!player.isAlive() || player.isSpectator()) return false;
+        return switch (scope) {
+            case NONE -> false;
+            case LOBBY -> player.getTeam() == null || !"cs2_cast".equals(player.getTeam().getName());
+            case BOMB -> MatchFairPlay.participant(player)
+                    && MatchFairPlay.score(player.getServer(), player, "cs2_alive") == 1;
+            case DEATHMATCH -> Deathmatch.canFight(player);
+        };
+    }
+
+    static void targetJoined(Entity entity) {
+        if (!entity.level().isClientSide() && isPracticeTarget(entity)) TARGETS.add(entity);
+    }
+
+    static void targetLeft(Entity entity) {
+        if (!entity.level().isClientSide() && TARGETS.remove(entity)) HISTORY.remove(entity.getUUID());
+    }
+
+    public static boolean isPracticeTarget(Entity entity) {
+        return PRACTICE_TARGET.equals(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()));
+    }
+
+    static void recordTick(MinecraftServer server) {
+        var scope = combatScope(server, config);
+        int round = scope == CombatScope.BOMB ? MatchFairPlay.state(server, "#round", "cs2_round") : -1;
+        if (scope != lastScope || round != lastRound) {
+            HISTORY.clear();
+            lastRound = round;
+            lastScope = scope;
+        }
+        LAST_EVALUATED.clear();
+        if (scope == CombatScope.NONE) return;
+        int tick = server.getTickCount();
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (canFight(player, scope)) push(player, tick);
+            else HISTORY.remove(player.getUUID());
+        }
+        TARGETS.removeIf(Entity::isRemoved);
+        for (Entity target : TARGETS) {
+            if (target.isAlive() && target.getServer() == server) push(target, tick);
+        }
+    }
+
+    private static void push(Entity target, int tick) {
+        HISTORY.computeIfAbsent(target.getUUID(), ignored -> new RingBuffer())
+                .push(new Snapshot(tick, target.level().dimension(), target.position(), target.getBoundingBox(),
+                        target.getEyeHeight(), target.isCrouching(), target.isInvisible()));
     }
 
     static void forget(ServerPlayer player) {
@@ -235,6 +289,8 @@ public final class LagCompensation {
         HISTORY.clear();
         LAST_EVALUATED.clear();
         BULLET_DECISIONS.clear();
+        TARGETS.clear();
+        lastScope = CombatScope.NONE;
         lastRound = -1;
     }
 
@@ -244,34 +300,19 @@ public final class LagCompensation {
      */
     public static double broadphaseInflate(Projectile bullet, double original) {
         Config cfg = config;
-        if (!cfg.enabled() || bullet == null || bullet.level().isClientSide()
-                || !(bullet.getOwner() instanceof ServerPlayer shooter)) {
-            return original;
-        }
-        MinecraftServer server = shooter.getServer();
-        if (server == null || shooter.connection == null) return original;
-        boolean matchEligible = cfg.formal_only() ? MatchFairPlay.formal(server) : MatchFairPlay.active(server);
-        if (!matchEligible || !BombMatchTracker.reviewCombat(server) || !MatchFairPlay.participant(shooter)) {
-            return original;
-        }
+        if (bullet == null || bullet.level().isClientSide() || !(bullet.getOwner() instanceof ServerPlayer shooter)
+                || shooter.connection == null || !canFight(shooter, combatScope(shooter.getServer(), cfg))) return original;
         int rtt = shooter.connection.latency();
         if (rtt <= 0 || rtt * 0.5 > cfg.max_rewind_ms()) return original;
-        return Math.max(original, 0.35);
+        return Math.max(original, Math.sqrt(MAX_REWIND_DISPLACEMENT_SQR));
     }
 
-    /**
-     * Computes a non-mutating historical AABB for TaCZ hit detection, or returns null to fall back
-     * to TaCZ's default current-tick hitbox.
-     */
-    public static boolean usesMatchHitbox(ServerPlayer shooter) {
-        var server = shooter.getServer();
-        var cfg = config;
-        return cfg.enabled() && server != null && MatchFairPlay.participant(shooter)
-                && (cfg.formal_only() ? MatchFairPlay.formal(server) : MatchFairPlay.active(server))
-                && BombMatchTracker.reviewCombat(server);
+    public static boolean managesHitbox(Entity target, ServerPlayer shooter) {
+        return config.enabled() && !shooter.level().isClientSide()
+                && (target instanceof ServerPlayer || isPracticeTarget(target));
     }
 
-    public static AABB matchBoundingBox(ServerPlayer target, ServerPlayer shooter, Vec3 start, Vec3 end) {
+    public static AABB matchBoundingBox(Entity target, ServerPlayer shooter, Vec3 start, Vec3 end) {
         LAST_EVALUATED.remove(new PairKey(shooter.getUUID(), target.getUUID()));
         AABB current = target.getBoundingBox();
         if (current.clip(start, end).isPresent()) return current;
@@ -279,24 +320,20 @@ public final class LagCompensation {
         return rewind == null ? current : rewind;
     }
 
-    private static AABB compensatedBoundingBox(ServerPlayer target, ServerPlayer shooter, Vec3 start, Vec3 end) {
+    private static AABB compensatedBoundingBox(Entity target, ServerPlayer shooter, Vec3 start, Vec3 end) {
         Config cfg = config;
-        if (!cfg.enabled() || target == null || shooter == null || target == shooter) return null;
         MinecraftServer server = shooter.getServer();
-        if (server == null || shooter.connection == null || target.level() != shooter.level()) return null;
-        boolean matchEligible = cfg.formal_only() ? MatchFairPlay.formal(server) : MatchFairPlay.active(server);
-        if (!matchEligible || !BombMatchTracker.reviewCombat(server)) return null;
-        if (!MatchFairPlay.participant(shooter) || !MatchFairPlay.participant(target)
-                || !target.isAlive() || target.isSpectator() || !shooter.isAlive() || shooter.isSpectator()) {
-            return null;
-        }
+        var scope = combatScope(server, cfg);
+        if (target == shooter || shooter.connection == null || target.level() != shooter.level()
+                || !target.isAlive() || !canFight(shooter, scope)
+                || target instanceof ServerPlayer player && !canFight(player, scope)) return null;
 
         int currentTick = server.getTickCount();
         int rtt = shooter.connection.latency();
         PairKey key = new PairKey(shooter.getUUID(), target.getUUID());
 
         // Anti-abuse & consistency gates: never rewind invisible, visibility-filtered, out-of-range, or tick-spiked targets.
-        if (target.isInvisible() || InputAuditServer.blockVisibility(shooter, target)) {
+        if (target.isInvisible() || target instanceof ServerPlayer player && InputAuditServer.blockVisibility(shooter, player)) {
             LAST_EVALUATED.put(key, new RewindDecision(currentTick, currentTick, 0, rtt, "blocked_invisible_or_filtered"));
             return null;
         }
@@ -337,7 +374,8 @@ public final class LagCompensation {
             return null;
         }
         double displacement = snapshot.pos().distanceToSqr(target.position());
-        if (displacement > MAX_REWIND_DISPLACEMENT_SQR || snapshot.crouching() != target.isCrouching()) {
+        if (displacement > MAX_REWIND_DISPLACEMENT_SQR || snapshot.crouching() != target.isCrouching()
+                || !(target instanceof ServerPlayer) && snapshot.box().equals(target.getBoundingBox())) {
             LAST_EVALUATED.put(key, new RewindDecision(currentTick, currentTick, 0, rtt, "blocked_displacement"));
             return null;
         }
@@ -363,10 +401,10 @@ public final class LagCompensation {
     public static void onBulletHitEntity(Projectile bullet, Entity entity) {
         if (bullet == null || bullet.level().isClientSide()
                 || !(bullet.getOwner() instanceof ServerPlayer shooter)
-                || !(entity instanceof ServerPlayer target)) {
+                || !(entity instanceof ServerPlayer || isPracticeTarget(entity))) {
             return;
         }
-        RewindDecision decision = LAST_EVALUATED.get(new PairKey(shooter.getUUID(), target.getUUID()));
+        RewindDecision decision = LAST_EVALUATED.get(new PairKey(shooter.getUUID(), entity.getUUID()));
         if (decision == null) return;
         if (BULLET_DECISIONS.size() >= MAX_BULLET_DECISIONS) {
             var it = BULLET_DECISIONS.keySet().iterator();

@@ -24,9 +24,15 @@ public abstract class VisibilityTrackedEntityMixin implements VisibilityTracking
         updatePlayer(viewer);
     }
 
+    @Override
+    public boolean cs2fairplay$isBombLabel() {
+        return VisibilityTracking.isBombLabel(entity);
+    }
+
     @Inject(method = "updatePlayer", at = @At("HEAD"), cancellable = true)
     private void cs2fairplay$filterOpponent(ServerPlayer viewer, CallbackInfo callback) {
-        if (entity instanceof ServerPlayer target && InputAuditServer.blockVisibility(viewer, target)) {
+        if (VisibilityTracking.hideBombLabel(entity, viewer)
+                || entity instanceof ServerPlayer target && InputAuditServer.blockVisibility(viewer, target)) {
             removePlayer(viewer);
             callback.cancel();
         }
