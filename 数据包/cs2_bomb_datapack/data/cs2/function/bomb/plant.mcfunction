@@ -44,7 +44,6 @@ execute if score #state cs2_state matches 4 run title @a[tag=cs2_feed_target,sco
 execute if score #state cs2_state matches 4 run title @a[tag=cs2_feed_target,scores={cs2_hud=1}] subtitle {"text":""}
 execute if score #state cs2_state matches 4 run title @a[tag=cs2_feed_target,scores={cs2_hud=1}] title {"text":"炸弹已安放","color":"red","bold":true}
 tellraw @a[tag=cs2_feed_target] [{"text":"炸弹已安放","color":"red"},{"text":"，","color":"gray"},{"score":{"name":"bomb","objective":"cs2_cfg"},"color":"yellow"},{"text":" 秒后爆炸。","color":"gray"}]
-playsound minecraft:block.respawn_anchor.set_spawn master @a
 # 安包提示音：只给参赛者与解说
 scoreboard players set #c4_sfx cs2_sfx 1
 particle minecraft:smoke ~ ~0.4 ~ 0.25 0.25 0.25 0.01 20 normal

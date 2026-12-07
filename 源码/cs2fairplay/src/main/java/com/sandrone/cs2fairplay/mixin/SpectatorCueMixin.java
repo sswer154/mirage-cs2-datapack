@@ -2,7 +2,6 @@ package com.sandrone.cs2fairplay.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.sandrone.cs2fairplay.FairPlayClient;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
@@ -23,11 +22,13 @@ abstract class SpectatorCueMixin {
                                               Operation<Void> original) {
         var game = Minecraft.getInstance();
         var cue = sound.value().getLocation();
-        // These notices are sent to each listener and should follow the listener's camera.
-        if (source == game.player && game.player.isSpectator()
-                && FairPlayClient.followingPlayer() && game.getCameraEntity() != null
-                && cue.getNamespace().equals("cs2") && (cue.getPath().equals("c4.planted") || cue.getPath().equals("c4.defused"))) {
-            source = game.getCameraEntity();
+        boolean customCue = cue.getNamespace().equals("cs2")
+                && (cue.getPath().equals("c4.planted") || cue.getPath().equals("c4.defused"));
+        boolean plantNotice = cue.equals(net.minecraft.sounds.SoundEvents.RESPAWN_ANCHOR_SET_SPAWN.getLocation())
+                && category == SoundSource.PLAYERS;
+        if (source == game.player && (customCue || plantNotice)) {
+            game.getSoundManager().play(net.minecraft.client.resources.sounds.SimpleSoundInstance.forUI(sound.value(), pitch, volume));
+            return;
         }
         original.call(level, listener, source, sound, category, volume, pitch, seed);
     }

@@ -49,21 +49,21 @@ public final class ProneTaCZ {
         clearSyncedCooldowns(player);
         if (player.getServer() == null || !player.isAlive() || player.isSpectator()
                 || player.getCamera() != player || !ModList.get().isLoaded("tacz")) {
-            Cs2FairPlay.LOGGER.info("[rebind] skip player={} alive={} spectator={} cameraSelf={} tacz={}",
+            Cs2FairPlay.debug("[rebind] skip player={} alive={} spectator={} cameraSelf={} tacz={}",
                     player.getScoreboardName(), player.isAlive(), player.isSpectator(),
                     player.getCamera() == player, ModList.get().isLoaded("tacz"));
             return;
         }
         var heldKey = BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem());
         if (!GunDraw.GUN_ITEM.equals(heldKey)) {
-            Cs2FairPlay.LOGGER.info("[rebind] skip player={} mainhand={}", player.getScoreboardName(), heldKey);
+            Cs2FairPlay.debug("[rebind] skip player={} mainhand={}", player.getScoreboardName(), heldKey);
             return;
         }
         var inventory = player.getInventory();
         int slot = inventory.selected;
         var draw = GunDraw.METHOD;
         if (draw == null || !draw.getDeclaringClass().isInstance(player)) {
-            Cs2FairPlay.LOGGER.info("[rebind] unavailable player={} draw={} holder={} field={}",
+            Cs2FairPlay.debug("[rebind] unavailable player={} draw={} holder={} field={}",
                     player.getScoreboardName(), draw, GunDraw.HOLDER, GunDraw.CURRENT_GUN);
             return;
         }
@@ -88,7 +88,7 @@ public final class ProneTaCZ {
         int other = (slot + 1) % 9;
         inventory.selected = other;
         player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetCarriedItemPacket(other));
-        Cs2FairPlay.LOGGER.info("[rebind] nudge player={} {}->{}", player.getScoreboardName(), slot, other);
+        Cs2FairPlay.debug("[rebind] nudge player={} {}->{}", player.getScoreboardName(), slot, other);
         player.getServer().execute(() -> {
             if (!player.isAlive()) return;
             inventory.selected = slot;

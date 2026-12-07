@@ -339,10 +339,10 @@ final class Deathmatch {
         var color = board.getPlayerTeam(name);
         if (color == null) {
             color = board.addPlayerTeam(name);
-            color.setColor(side == 1 ? ChatFormatting.GOLD : ChatFormatting.AQUA);
             // Personal deathmatch uses these teams for color only.
             color.setAllowFriendlyFire(true);
         }
+        color.setColor(side == 1 ? Side.T.color(board) : Side.CT.color(board));
         if (player.getTeam() != color) board.addPlayerToTeam(player.getScoreboardName(), color);
         setScore(server, player, "cs2_lobby_side", side);
         if (running) {
@@ -562,7 +562,7 @@ final class Deathmatch {
             bot.pendingSpawn = null;
             bot.spawned = true;
             var botName = Component.literal(bot.entry.name);
-            if (bot.entry.side != null) botName.withStyle(bot.entry.side == Side.T ? ChatFormatting.GOLD : ChatFormatting.AQUA);
+            if (bot.entry.side != null) botName.withStyle(bot.entry.side.color(spawn.level.getScoreboard()));
             entity.setCustomName(botName);
             bot.entry.protectedUntil = server.getTickCount() + protectionTicks;
             liveBots.put(entity.getUUID(), bot);
@@ -1311,8 +1311,21 @@ final class Deathmatch {
         }
     }
 
-    private enum Side {
-        T, CT
+    enum Side {
+        T("cs2_t", ChatFormatting.RED), CT("cs2_ct", ChatFormatting.BLUE);
+
+        private final String bombTeam;
+        private final ChatFormatting fallback;
+
+        Side(String bombTeam, ChatFormatting fallback) {
+            this.bombTeam = bombTeam;
+            this.fallback = fallback;
+        }
+
+        ChatFormatting color(Scoreboard board) {
+            var team = board.getPlayerTeam(bombTeam);
+            return team == null ? fallback : team.getColor();
+        }
     }
 
     private static final class TeamMatch {
@@ -1334,15 +1347,15 @@ final class Deathmatch {
             do {
                 run = UUID.randomUUID().toString().substring(0, 6);
             } while (board.getPlayerTeam("cs2dm_t_" + run) != null || board.getPlayerTeam("cs2dm_ct_" + run) != null);
-            t = createTeam(board, "cs2dm_t_" + run, Side.T, ChatFormatting.GOLD);
-            ct = createTeam(board, "cs2dm_ct_" + run, Side.CT, ChatFormatting.AQUA);
+            t = createTeam(board, "cs2dm_t_" + run, Side.T);
+            ct = createTeam(board, "cs2dm_ct_" + run, Side.CT);
             t.setAllowFriendlyFire(friendlyFire);
             ct.setAllowFriendlyFire(friendlyFire);
         }
 
-        private static PlayerTeam createTeam(Scoreboard board, String id, Side side, ChatFormatting color) {
+        private static PlayerTeam createTeam(Scoreboard board, String id, Side side) {
             var team = board.addPlayerTeam(id);
-            team.setColor(color);
+            team.setColor(side.color(board));
             team.setPlayerPrefix(Component.literal("[" + side + "] "));
             team.setAllowFriendlyFire(false);
             return team;

@@ -10,6 +10,7 @@ import net.minecraft.world.item.Items;
 
 final class LobbyMapEditor {
     private static final int PAGE_SIZE = 28;
+    private static final String TOOL_KEY = "cs2_map_editor_tool";
     private static final Map<ServerPlayer, Deletion> DELETIONS = new WeakHashMap<>();
 
     private LobbyMapEditor() {}
@@ -201,7 +202,40 @@ final class LobbyMapEditor {
         entries.add(LobbyMenu.icon(slot, Items.ARROW, label, "page " + page + " " + arg));
     }
 
+    private static boolean toolAllowed(ServerPlayer player) {
+        return player.isCreative() && MapWhitelist.canEdit(player) && LobbyMenu.idle(player.server);
+    }
+
+    static boolean useTool(ServerPlayer player, net.minecraft.world.item.ItemStack stack) {
+        var data = stack.get(net.minecraft.core.component.DataComponents.CUSTOM_DATA);
+        if (!stack.is(Items.PAPER) || data == null || !data.contains(TOOL_KEY)) return false;
+        if (toolAllowed(player)) LobbyMenu.show(player, "edit_maps", "");
+        else toolDenied(player);
+        return true;
+    }
+
+    private static int toolDenied(ServerPlayer player) {
+        return LobbyMaps.reply(player.createCommandSourceStack(), "仅限地图编辑白名单玩家在大厅的创造模式中使用此工具", 0);
+    }
+
+    private static int giveTool(ServerPlayer player) {
+        if (!toolAllowed(player)) return toolDenied(player);
+        var stack = new net.minecraft.world.item.ItemStack(Items.PAPER);
+        stack.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME,
+                net.minecraft.network.chat.Component.literal("地图编辑工具"));
+        stack.set(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+        var data = new net.minecraft.nbt.CompoundTag();
+        data.putBoolean(TOOL_KEY, true);
+        stack.set(net.minecraft.core.component.DataComponents.CUSTOM_DATA,
+                net.minecraft.world.item.component.CustomData.of(data));
+        if (!player.getInventory().contains(stack) && !player.getInventory().add(stack)) {
+            return LobbyMaps.reply(player.createCommandSourceStack(), "背包已满，无法领取地图编辑工具", 0);
+        }
+        return 1;
+    }
+
     static int click(ServerPlayer player, String action, String argument) {
+        if (action.equals("tool")) return giveTool(player);
         if (!canEdit(player)) return denied(player);
         String[] parts = argument.split(" ");
         if (action.equals("newmap")) {

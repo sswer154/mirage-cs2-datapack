@@ -34,6 +34,7 @@ import net.neoforged.fml.loading.FMLPaths;
  */
 public final class LagCompensation {
     private static final String CONFIG_FILE = "cs2fairplay-lag-compensation.json";
+    private static final double MAX_REWIND_DISPLACEMENT_SQR = 0.35 * 0.35;
     private static final int BUFFER_CAPACITY = 10; // 500ms headroom (10 server ticks)
     private static final double MAX_TELEPORT_STEP_SQR = 16.0; // >4 blocks/tick invalidates continuity
     private static final int MAX_BULLET_DECISIONS = 256;
@@ -46,10 +47,10 @@ public final class LagCompensation {
             double max_range,
             double max_tick_mspt_ms,
             boolean block_when_smoke_occluded) {
-        static final Config DEFAULTS = new Config(true, true, 150, 96.0, 50.0, false);
+        static final Config DEFAULTS = new Config(true, true, 100, 96.0, 50.0, false);
 
         Config sanitized() {
-            int maxRewind = Math.max(0, Math.min(200, max_rewind_ms));
+            int maxRewind = Math.max(0, Math.min(100, max_rewind_ms));
             double range = (Double.isFinite(max_range) && max_range >= 8.0 && max_range <= 256.0) ? max_range : 96.0;
             double mspt = (Double.isFinite(max_tick_mspt_ms) && max_tick_mspt_ms >= 20.0 && max_tick_mspt_ms <= 200.0)
                     ? max_tick_mspt_ms : 50.0;
@@ -255,14 +256,30 @@ public final class LagCompensation {
         }
         int rtt = shooter.connection.latency();
         if (rtt <= 0 || rtt * 0.5 > cfg.max_rewind_ms()) return original;
-        return Math.max(original, 2.0);
+        return Math.max(original, 0.35);
     }
 
     /**
      * Computes a non-mutating historical AABB for TaCZ hit detection, or returns null to fall back
      * to TaCZ's default current-tick hitbox.
      */
-    public static AABB compensatedBoundingBox(ServerPlayer target, ServerPlayer shooter) {
+    public static boolean usesMatchHitbox(ServerPlayer shooter) {
+        var server = shooter.getServer();
+        var cfg = config;
+        return cfg.enabled() && server != null && MatchFairPlay.participant(shooter)
+                && (cfg.formal_only() ? MatchFairPlay.formal(server) : MatchFairPlay.active(server))
+                && BombMatchTracker.reviewCombat(server);
+    }
+
+    public static AABB matchBoundingBox(ServerPlayer target, ServerPlayer shooter, Vec3 start, Vec3 end) {
+        LAST_EVALUATED.remove(new PairKey(shooter.getUUID(), target.getUUID()));
+        AABB current = target.getBoundingBox();
+        if (current.clip(start, end).isPresent()) return current;
+        AABB rewind = compensatedBoundingBox(target, shooter, start, end);
+        return rewind == null ? current : rewind;
+    }
+
+    private static AABB compensatedBoundingBox(ServerPlayer target, ServerPlayer shooter, Vec3 start, Vec3 end) {
         Config cfg = config;
         if (!cfg.enabled() || target == null || shooter == null || target == shooter) return null;
         MinecraftServer server = shooter.getServer();
@@ -305,7 +322,7 @@ public final class LagCompensation {
             LAST_EVALUATED.put(key, new RewindDecision(currentTick, currentTick, 0, rtt, "capped_fallback"));
             return null;
         }
-        int rewindTicks = Math.max(0, (int) Math.round(halfRttMs / 50.0));
+        int rewindTicks = Math.max(0, (int) Math.floor(halfRttMs / 50.0));
         if (rewindTicks <= 0) {
             return null;
         }
@@ -319,10 +336,27 @@ public final class LagCompensation {
             LAST_EVALUATED.put(key, new RewindDecision(currentTick, currentTick, 0, rtt, "history_unavailable"));
             return null;
         }
+        double displacement = snapshot.pos().distanceToSqr(target.position());
+        if (displacement > MAX_REWIND_DISPLACEMENT_SQR || snapshot.crouching() != target.isCrouching()) {
+            LAST_EVALUATED.put(key, new RewindDecision(currentTick, currentTick, 0, rtt, "blocked_displacement"));
+            return null;
+        }
+        AABB box = snapshot.box();
+        var hit = box.clip(start, end).orElse(null);
+        if (hit == null) return null;
+        var eye = shooter.getEyePosition();
+        if (OccludedTracking.solidWallBetween(shooter, start, hit)
+                || OccludedTracking.solidWallBetween(shooter, eye, target.getEyePosition())
+                    && OccludedTracking.solidWallBetween(shooter, eye, target.getBoundingBox().getCenter())
+                || cfg.block_when_smoke_occluded() && SmokeOcclusion.occluded(shooter.serverLevel(), start, hit)) {
+            LAST_EVALUATED.put(key, new RewindDecision(currentTick, currentTick, 0, rtt, "blocked_rewind_occlusion"));
+            return null;
+        }
         LAST_EVALUATED.put(key, new RewindDecision(
                 currentTick, snapshot.gameTick(), currentTick - snapshot.gameTick(), rtt, "rewound"));
-        double expandHeight = snapshot.crouching() ? 0.0 : 0.0625;
-        return snapshot.box().expandTowards(0.0, expandHeight, 0.0);
+        Cs2FairPlay.debug("[lagcomp] rewind={} ticks displacement={} blocks",
+                currentTick - snapshot.gameTick(), Math.sqrt(displacement));
+        return box;
     }
 
     /** Records which rewind decision produced a confirmed TaCZ bullet entity intersection. */

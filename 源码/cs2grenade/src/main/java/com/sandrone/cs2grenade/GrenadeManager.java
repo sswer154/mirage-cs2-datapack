@@ -818,6 +818,11 @@ public final class GrenadeManager {
             if (player.connection != null) {
                 player.connection.send(new ClientboundSoundEntityPacket(
                         Holder.direct(sound), SoundSource.PLAYERS, player, volume, 1.0f, seed));
+                if ("c4.planted".equals(id)) {
+                    player.connection.send(new ClientboundSoundEntityPacket(
+                            Holder.direct(net.minecraft.sounds.SoundEvents.RESPAWN_ANCHOR_SET_SPAWN),
+                            SoundSource.PLAYERS, player, volume, 1.0f, seed));
+                }
             }
             return;
         }

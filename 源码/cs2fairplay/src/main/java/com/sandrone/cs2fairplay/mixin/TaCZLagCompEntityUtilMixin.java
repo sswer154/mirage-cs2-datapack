@@ -1,6 +1,11 @@
 package com.sandrone.cs2fairplay.mixin;
 
 import com.sandrone.cs2fairplay.LagCompensation;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.phys.Vec3;
@@ -37,6 +42,15 @@ abstract class TaCZLagCompEntityUtilMixin {
             require = 0)
     private static double cs2fairplay$expandBroadphase(double value) {
         return LagCompensation.broadphaseInflate(CS2_ACTIVE_BULLET.get(), value);
+    }
+
+    @WrapOperation(method = "getHitResult", at = @At(value = "INVOKE",
+            target = "Lcom/tacz/guns/util/HitboxHelper;getFixedBoundingBox(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/entity/Entity;)Lnet/minecraft/world/phys/AABB;"))
+    private static AABB cs2fairplay$chooseMatchHitbox(Entity entity, Entity owner, Operation<AABB> original,
+            @Local(argsOnly = true, ordinal = 0) Vec3 start, @Local(argsOnly = true, ordinal = 1) Vec3 end) {
+        if (!(entity instanceof ServerPlayer target) || !(owner instanceof ServerPlayer shooter)
+                || !LagCompensation.usesMatchHitbox(shooter)) return original.call(entity, owner);
+        return LagCompensation.matchBoundingBox(target, shooter, start, end);
     }
 
     @Inject(method = "getHitResult", at = @At("RETURN"), require = 0)

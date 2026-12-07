@@ -174,7 +174,7 @@ final class HistoryPage {
         } else {
             entries.add(card(24, Items.NETHER_STAR, "称号（二）· 模式独占",
                     mode == Mode.BOMB ? "爆破专属" : "总览：包含全部模式",
-                    "爆炸物专家 " + stats.topPlant(), "拆弹专家 " + stats.topDefuse(),
+                    "爆破专家 " + stats.topPlant(), "拆弹专家 " + stats.topDefuse(),
                     "救火英雄 " + stats.clutchDefuses(),
                     "残局大师 " + stats.topClutch()));
         }
@@ -194,7 +194,7 @@ final class HistoryPage {
         if (t.topTk() > 0) got.add("队友杀手");
         if (t.allRounder() > 0) got.add("全能战士");
         if (t.topSniper() > 0) got.add("神射手");
-        if (t.topPlant() > 0) got.add("爆炸物专家");
+        if (t.topPlant() > 0) got.add("爆破专家");
         if (t.topDefuse() > 0) got.add("拆弹专家");
         if (t.clutchDefuses() > 0) got.add("救火英雄 " + t.clutchDefuses() + " 次");
         return got.isEmpty() ? "无" : String.join("、", got);
