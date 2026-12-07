@@ -313,7 +313,7 @@ final class BombMatchTracker {
             broadcastTitle(server, board, "神射手：", topSniper.winners(), topSniper.value() + " 米击杀");
         }
         if (!topPlant.winners().isEmpty()) {
-            broadcastTitle(server, board, "爆炸物专家：", topPlant.winners(), topPlant.value() + " 次");
+            broadcastTitle(server, board, "爆破专家：", topPlant.winners(), topPlant.value() + " 次");
         }
         if (!topDefuse.winners().isEmpty()) {
             broadcastTitle(server, board, "拆弹专家：", topDefuse.winners(), topDefuse.value() + " 次");
@@ -324,7 +324,7 @@ final class BombMatchTracker {
                             .thenComparing(row -> row.name, String.CASE_INSENSITIVE_ORDER))
                     .map(row -> row.name + " " + row.clutchDefuses + " 次").toList();
             if (!heroes.isEmpty()) broadcast(server, board,
-                    Component.literal("救火英雄 · " + String.join("、", heroes)).withStyle(ChatFormatting.GOLD));
+                    Component.literal("救火英雄：" + String.join("、", heroes)).withStyle(ChatFormatting.GOLD));
         }
         if (!allRounder.winners().isEmpty()) {
             broadcastTitle(server, board, "全能战士：", allRounder.winners(), "共 " + allRounder.rankSum() + " 个称号");

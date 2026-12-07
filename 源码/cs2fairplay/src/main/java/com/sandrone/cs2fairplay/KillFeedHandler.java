@@ -174,7 +174,7 @@ public final class KillFeedHandler {
         if (teamKill) {
             result.append(Component.literal("[友伤] ").withStyle(ChatFormatting.DARK_RED));
         }
-        result.append(teamTag(killerTeam))
+        result.append(teamTag(killer.getScoreboard(), killerTeam))
                 .append(killer.getDisplayName());
         if (weapon != null) {
             result.append(Component.literal(" [").withStyle(ChatFormatting.GRAY))
@@ -184,7 +184,7 @@ public final class KillFeedHandler {
             result.append(Component.literal(" "));
         }
         result.append(Component.literal("击杀了 ").withStyle(ChatFormatting.GRAY))
-                .append(teamTag(victimTeam))
+                .append(teamTag(victim.getScoreboard(), victimTeam))
                 .append(victim.getDisplayName());
         return result;
     }
@@ -275,10 +275,10 @@ public final class KillFeedHandler {
         return weapon.getHoverName().copy().withStyle(ChatFormatting.YELLOW);
     }
 
-    private static Component teamTag(int team) {
+    private static Component teamTag(net.minecraft.world.scores.Scoreboard board, int team) {
         return switch (team) {
-            case 1 -> Component.literal("[T] ").withStyle(ChatFormatting.RED);
-            case 2 -> Component.literal("[CT] ").withStyle(ChatFormatting.BLUE);
+            case 1 -> Component.literal("[T] ").withStyle(Deathmatch.Side.T.color(board));
+            case 2 -> Component.literal("[CT] ").withStyle(Deathmatch.Side.CT.color(board));
             default -> Component.literal("[?] ").withStyle(ChatFormatting.GRAY);
         };
     }

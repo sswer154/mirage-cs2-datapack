@@ -255,6 +255,10 @@ final class LobbyMenu {
                 arrows(entries, name, page, filtered.size(), 28);
                 if (editing) {
                     entries.add(icon(49, Items.ARROW, "返回地图列表", "page maps " + page));
+                    var tool = icon(48, Items.PAPER, "获取地图编辑工具", "mapedit tool",
+                            "创造模式和地图编辑白名单专用");
+                    tool.display().set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+                    entries.add(tool);
                     entries.add(icon(50, Items.EMERALD, "新增地图", "mapedit newmap " + page,
                             "自动生成 ID · 模式取当前大厅选择"));
                 }

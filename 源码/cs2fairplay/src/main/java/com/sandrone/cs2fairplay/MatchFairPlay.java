@@ -334,7 +334,7 @@ public final class MatchFairPlay {
                 state[0] = now + 10;
                 if (state[1] >= 3) {
                     ProneTaCZ.nudgeHeldSlot(player);
-                    Cs2FairPlay.LOGGER.info("[rebind] finished player={} bound={} mainhand={}",
+                    Cs2FairPlay.debug("[rebind] finished player={} bound={} mainhand={}",
                             player.getScoreboardName(), ProneTaCZ.bound(player),
                             BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()));
                     it.remove();
@@ -344,7 +344,7 @@ public final class MatchFairPlay {
                 state[2] += 5;
                 state[0] = now + 5;
                 if (state[2] >= 400) {
-                    Cs2FairPlay.LOGGER.info("[rebind] expired player={} mainhand={}",
+                    Cs2FairPlay.debug("[rebind] expired player={} mainhand={}",
                             player.getScoreboardName(),
                             BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()));
                     it.remove();

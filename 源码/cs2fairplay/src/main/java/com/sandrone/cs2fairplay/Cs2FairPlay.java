@@ -27,7 +27,21 @@ public final class Cs2FairPlay {
     public static final Logger LOGGER = LogUtils.getLogger();
     public static final String MOD_ID = "cs2fairplay";
     private static final TypeMarker INSTALLED = TypeMarker.named("installed");
-    public Cs2FairPlay(IEventBus modBus) {
+    private static final net.neoforged.neoforge.common.ModConfigSpec CONFIG;
+    private static final net.neoforged.neoforge.common.ModConfigSpec.BooleanValue DEBUG;
+
+    static {
+        var builder = new net.neoforged.neoforge.common.ModConfigSpec.Builder();
+        DEBUG = builder.comment("Log TaCZ shot and rebind diagnostics.").define("debug", false);
+        CONFIG = builder.build();
+    }
+
+    public static void debug(String pattern, Object... args) {
+        if (CONFIG.isLoaded() && DEBUG.get()) LOGGER.info(pattern, args);
+    }
+
+    public Cs2FairPlay(IEventBus modBus, net.neoforged.fml.ModContainer container) {
+        container.registerConfig(net.neoforged.fml.config.ModConfig.Type.COMMON, CONFIG);
         modBus.addListener(this::registerPayloads);
         modBus.addListener(ModAdmission::configure);
         MatchState.register(modBus);

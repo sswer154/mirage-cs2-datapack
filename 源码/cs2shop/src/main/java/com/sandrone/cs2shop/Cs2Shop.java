@@ -122,6 +122,12 @@ public class Cs2Shop {
     }
 
     private void onLobbyBlockClick(PlayerInteractEvent.RightClickBlock event) {
+        if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer editor
+                && LobbyMapEditor.useTool(editor, event.getItemStack())) {
+            event.setCanceled(true);
+            event.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
+            return;
+        }
         if (!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)) return;
         if (!LobbyMenu.isMenuItem(event.getItemStack())) return;
         event.setCanceled(true);
@@ -135,6 +141,11 @@ public class Cs2Shop {
             return;
         }
         var stack = event.getItemStack();
+        if (LobbyMapEditor.useTool(player, stack)) {
+            event.setCanceled(true);
+            event.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
+            return;
+        }
         var data = stack.get(net.minecraft.core.component.DataComponents.CUSTOM_DATA);
         if (data == null || !data.contains("cs2_shop_item")) {
             return;
