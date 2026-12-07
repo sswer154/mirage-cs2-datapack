@@ -150,7 +150,7 @@ public final class Cs2Ai {
                 if (bot.skinPng.length > 0 && NetworkRegistry.hasChannel(viewer.connection, BotSkinWire.TYPE.id())) {
                     PacketDistributor.sendToPlayer(viewer, new BotSkinWire(bot.getUUID(), bot.skinPng, bot.slimSkin));
                 }
-            } else if (fallback.add(viewer.getUUID())) {
+            } else if (fallback.add(viewer.getUUID()) && BotConfig.debugLogging()) {
                 com.mojang.logging.LogUtils.getLogger().info("[cs2ai] {} viewer(s) using vanilla bot appearance", fallback.size());
             }
         });

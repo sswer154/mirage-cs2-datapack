@@ -189,6 +189,22 @@ public final class KillFeedHandler {
         return result;
     }
 
+    static Component deathmatchMessage(DamageSource source, LivingEntity victim, Entity killer,
+                                       TaczHitAttribution.Hit hit) {
+        if (killer == null) {
+            if (victim instanceof ServerPlayer player) return player.getCombatTracker().getDeathMessage();
+            return source.getLocalizedDeathMessage(victim);
+        }
+        ItemStack weapon = source.getWeaponItem();
+        var gun = hit == null ? lethalGunId(source, weapon) : hit.gunId();
+        var label = source.is(Taser.DAMAGE) ? Component.literal("电击枪") : weaponLabel(source, weapon, gun);
+        var result = Component.empty().append(killer.getDisplayName());
+        if (label != null) result.append(Component.literal(" [").withStyle(ChatFormatting.GRAY))
+                .append(label).append(Component.literal("]").withStyle(ChatFormatting.GRAY));
+        if (hit != null && hit.headshot()) result.append(Component.literal(" [爆头]").withStyle(ChatFormatting.GOLD));
+        return result.append(Component.literal(" 击杀了 ").withStyle(ChatFormatting.GRAY)).append(victim.getDisplayName());
+    }
+
     private static ResourceLocation lethalGunId(DamageSource source, ItemStack weapon) {
         Entity direct = source.getDirectEntity();
         if (direct != null && TACZ_BULLET.equals(BuiltInRegistries.ENTITY_TYPE.getKey(direct.getType()))) {

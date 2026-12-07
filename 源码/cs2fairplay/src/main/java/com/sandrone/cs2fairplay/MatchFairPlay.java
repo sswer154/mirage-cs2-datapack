@@ -103,15 +103,25 @@ public final class MatchFairPlay {
 
     private static boolean canFollow(ServerPlayer viewer, ServerPlayer target) {
         return isCaster(viewer) && followPhase(viewer.getServer()) && Cs2FairPlay.ready(viewer)
-                && livingParticipant(target);
+                && livingCastParticipant(target);
     }
 
     private static boolean followPhase(MinecraftServer server) {
-        return active(server);
+        return active(server) || Deathmatch.inProgress(server);
+    }
+
+    private static boolean castParticipant(ServerPlayer target) {
+        return participant(target) || Deathmatch.hasParticipant(target);
+    }
+
+    private static boolean livingCastParticipant(ServerPlayer target) {
+        return livingParticipant(target) || Deathmatch.hasParticipant(target)
+                && target.isAlive() && !target.isSpectator()
+                && target.getServer().getPlayerList().getPlayer(target.getUUID()) == target;
     }
 
     static boolean publishesSpectatorFov(ServerPlayer player) {
-        return active(player.getServer()) && livingParticipant(player);
+        return followPhase(player.getServer()) && livingCastParticipant(player);
     }
 
     private static int startCast(ServerPlayer viewer, ServerPlayer target) {
@@ -123,11 +133,11 @@ public final class MatchFairPlay {
             viewer.sendSystemMessage(Component.literal("当前不在比赛进行阶段，无法进入解说跟随。"));
             return 0;
         }
-        if (livingParticipant(target)) {
+        if (livingCastParticipant(target)) {
             attachCast(viewer, target);
             return 1;
         }
-        if (participant(target)) {
+        if (castParticipant(target)) {
             return skipDeadAndAttach(viewer, target, true) ? 1 : 0;
         }
         viewer.sendSystemMessage(Component.literal("只能选择比赛参赛者进行跟随。"));
@@ -167,7 +177,9 @@ public final class MatchFairPlay {
         SpectatorFlash.clear(viewer);
         if (!session.waitingNotified) {
             session.waitingNotified = true;
-            viewer.displayClientMessage(Component.literal("当前没有存活参赛者，等待下一回合…（按退出键或 /cs2watch stop 解除跟随）"), true);
+            viewer.displayClientMessage(Component.literal(Deathmatch.inProgress(viewer.getServer())
+                    ? "当前没有存活参赛者，等待复活（按退出键或 /cs2watch stop 解除跟随）"
+                    : "当前没有存活参赛者，等待下一回合…（按退出键或 /cs2watch stop 解除跟随）"), true);
         }
     }
 
@@ -587,7 +599,7 @@ public final class MatchFairPlay {
     }
 
     private static void broadcastAction(ServerPlayer actor, byte kind) {
-        if (!livingParticipant(actor)) return;
+        if (!livingCastParticipant(actor)) return;
         for (var viewer : actor.getServer().getPlayerList().getPlayers()) {
             if (viewer != actor && isWatchingPlayer(viewer, actor)) {
                 SpectatorFov.sendAction(viewer, actor, kind);
@@ -728,7 +740,7 @@ public final class MatchFairPlay {
                 viewer.displayClientMessage(Component.literal("当前不在比赛进行阶段。"), true);
                 return true;
             }
-            if (livingParticipant(target)) {
+            if (livingCastParticipant(target)) {
                 attachCast(viewer, target);
             } else {
                 skipDeadAndAttach(viewer, target, true);
@@ -753,7 +765,7 @@ public final class MatchFairPlay {
     private static boolean castCamera(ServerPlayer viewer, Entity target) {
         if (target == null || target == viewer) {
             var session = CAST_SESSIONS.get(viewer);
-            if (session != null && session.target != null && !livingParticipant(session.target)) {
+            if (session != null && session.target != null && !livingCastParticipant(session.target)) {
                 // Vanilla releases the camera entity when the target dies or turns spectator;
                 // keep the cast session alive so tick() immediately switches to the next living player.
                 session.target = null;
@@ -779,7 +791,7 @@ public final class MatchFairPlay {
                 return true;
             }
             if (Cs2FairPlay.ready(viewer) && followPhase(viewer.getServer())
-                    && participant(player) && !livingParticipant(player)) {
+                    && castParticipant(player) && !livingCastParticipant(player)) {
                 skipDeadAndAttach(viewer, player, true);
                 return false;
             }

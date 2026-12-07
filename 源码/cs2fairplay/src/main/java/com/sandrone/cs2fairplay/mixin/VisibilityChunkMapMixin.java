@@ -12,6 +12,16 @@ public abstract class VisibilityChunkMapMixin implements com.sandrone.cs2fairpla
     @Shadow @Final private Int2ObjectMap<?> entityMap;
 
     @Override
+    public void cs2fairplay$refreshBombLabels(java.util.List<ServerPlayer> viewers) {
+        if (viewers.isEmpty()) return;
+        for (var tracked : entityMap.values()) {
+            if (tracked instanceof com.sandrone.cs2fairplay.VisibilityTracking.Entry entry && entry.cs2fairplay$isBombLabel()) {
+                for (var viewer : viewers) entry.cs2fairplay$refresh(viewer);
+            }
+        }
+    }
+
+    @Override
     public void cs2fairplay$refresh(ServerPlayer viewer, ServerPlayer target) {
         if (entityMap.get(target.getId()) instanceof com.sandrone.cs2fairplay.VisibilityTracking.Entry entry) {
             entry.cs2fairplay$refresh(viewer);

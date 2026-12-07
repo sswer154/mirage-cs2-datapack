@@ -162,6 +162,7 @@ public final class MapPointRanges {
     }
 
     static int preview(ServerPlayer player, LobbyMaps.Point point, boolean message) {
+        if (LobbyMenu.state(player.server) == 8 && point.role().startsWith("site_")) return 0;
         if (!LobbyMapEditor.canEdit(player)) return LobbyMapEditor.denied(player);
         var level = player.serverLevel();
         if (point.level(player.server) != level) return LobbyMaps.reply(player.createCommandSourceStack(), "请先到点位所在维度。", 0);

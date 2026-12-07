@@ -9,6 +9,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
@@ -29,6 +30,8 @@ public final class RoundBloodDecals {
     private static final ResourceLocation MAP_STORAGE = ResourceLocation.fromNamespaceAndPath("cs2", "map");
     private static final Map<Face, Mark> ROUND = new HashMap<>();
     private static final Map<Face, Mark> PENDING = new HashMap<>();
+    private static final Map<MinecraftServer, LinkedHashMap<Face, Mark>> DEATHMATCH = new HashMap<>();
+    private static final int FACES_PER_TICK = 16;
 
     private RoundBloodDecals() {}
 
@@ -36,12 +39,14 @@ public final class RoundBloodDecals {
         var server = player.getServer();
         int phase = MatchFairPlay.state(server, "#state", "cs2_state");
         // 只按阶段与维度过滤：观众、解说与非参赛玩家在场上受伤留下的血迹同样要清掉。
-        if ((phase != 3 && phase != 4) || !MatchFairPlay.formal(server)
-                || player.isSpectator() || !onMapDimension(player)) return null;
+        boolean deathmatch = Deathmatch.usesMapDimension(player.serverLevel());
+        if (player.isSpectator() || !deathmatch && ((phase != 3 && phase != 4)
+                || !MatchFairPlay.formal(server) || !onMapDimension(player))) return null;
         if (Access.INSTANCE == null) return null;
         var face = new Face(player.serverLevel(), player.getOnPos().immutable());
         try {
-            return new Mark(face, Access.INSTANCE.pixels(face), null);
+            return new Mark(face, Access.INSTANCE.pixels(face), null,
+                    server.getTickCount(), deathmatch, false);
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             Access.warn(e);
             return null;
@@ -69,9 +74,13 @@ public final class RoundBloodDecals {
         try {
             byte[] applied = Access.INSTANCE.pixels(before.face);
             if (applied == null || Arrays.equals(applied, before.original)) return;
-            ROUND.compute(before.face, (face, previous) -> new Mark(face,
+            var marks = before.deathmatch
+                    ? DEATHMATCH.computeIfAbsent(before.face.level.getServer(), server -> new LinkedHashMap<>())
+                    : ROUND;
+            var previous = marks.remove(before.face);
+            marks.put(before.face, new Mark(before.face,
                     previous != null && Arrays.equals(previous.applied, before.original)
-                            ? previous.original : before.original, applied));
+                            ? previous.original : before.original, applied, before.recordedAt, before.deathmatch, false));
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             Access.warn(e);
         }
@@ -81,11 +90,38 @@ public final class RoundBloodDecals {
         ROUND.entrySet().removeIf(entry -> {
             Face face = entry.getKey();
             if (face.level.getServer() != server) return false;
-            LevelChunk chunk = face.loadedChunk();
-            if (chunk == null) PENDING.put(face, entry.getValue());
-            else restore(chunk, entry.getValue());
+            restoreWhenLoaded(entry.getValue());
             return true;
         });
+    }
+
+    static void tickDeathmatch(MinecraftServer server) {
+        var marks = DEATHMATCH.get(server);
+        if (marks == null) return;
+        int now = server.getTickCount();
+        int remaining = FACES_PER_TICK;
+        int duration = Cs2FairPlay.deathmatchBloodTicks();
+        var it = marks.values().iterator();
+        while (it.hasNext() && remaining > 0) {
+            var mark = it.next();
+            if (!mark.finished && now - mark.recordedAt < duration) break;
+            restoreWhenLoaded(mark);
+            it.remove();
+            remaining--;
+        }
+        if (marks.isEmpty()) DEATHMATCH.remove(server);
+    }
+
+    static void endDeathmatch(MinecraftServer server) {
+        var marks = DEATHMATCH.get(server);
+        if (marks == null) return;
+        marks.replaceAll((face, mark) -> new Mark(face, mark.original, mark.applied, mark.recordedAt, true, true));
+    }
+
+    private static void restoreWhenLoaded(Mark mark) {
+        var chunk = mark.face.loadedChunk();
+        if (chunk == null) PENDING.put(mark.face, mark);
+        else restore(chunk, mark);
     }
 
     static void loaded(LevelChunk chunk, ServerLevel level) {
@@ -100,6 +136,8 @@ public final class RoundBloodDecals {
 
     static void stop(MinecraftServer server) {
         clean(server);
+        var marks = DEATHMATCH.remove(server);
+        if (marks != null) marks.values().forEach(RoundBloodDecals::restoreWhenLoaded);
         PENDING.keySet().removeIf(face -> face.level.getServer() == server);
     }
 
@@ -134,7 +172,7 @@ public final class RoundBloodDecals {
         }
     }
 
-    public record Mark(Face face, byte[] original, byte[] applied) {}
+    public record Mark(Face face, byte[] original, byte[] applied, int recordedAt, boolean deathmatch, boolean finished) {}
 
     private record Access(Supplier<AttachmentType<Object>> attachment, Field backing, Constructor<?> face,
                           Method meta, MethodHandle pop, Constructor<?> update) {

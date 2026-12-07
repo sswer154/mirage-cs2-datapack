@@ -96,6 +96,7 @@ final class MapPolygonTool {
     }
 
     static void heldPreview(ServerPlayer player) {
+        if (LobbyMenu.state(player.server) == 8) return;
         var draft = current(player, player.getMainHandItem());
         if (draft == null) return;
         var map = LobbyMaps.all(player.server).get(draft.key);

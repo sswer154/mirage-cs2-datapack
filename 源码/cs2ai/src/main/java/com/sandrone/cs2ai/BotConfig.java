@@ -5,12 +5,15 @@ import java.util.Map;
 import java.util.Locale;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
-final class BotConfig {
+public final class BotConfig {
     static final ModConfigSpec SPEC;
+    private static final ModConfigSpec.BooleanValue DEBUG;
     private static final Map<BotProfile, Tuning> PROFILES = new EnumMap<>(BotProfile.class);
 
     static {
         var config = new ModConfigSpec.Builder();
+        DEBUG = config.comment("Log CS2 AI diagnostics and named Bot deaths in the server console.")
+                .define("debug", false);
         for (var profile : BotProfile.values()) {
             config.push(profile.name().toLowerCase(Locale.ROOT));
             PROFILES.put(profile, new Tuning(
@@ -44,6 +47,10 @@ final class BotConfig {
     }
 
     private BotConfig() {}
+
+    public static boolean debugLogging() {
+        return SPEC.isLoaded() && DEBUG.get();
+    }
 
     static Tuning tuning(BotProfile profile) { return PROFILES.get(profile); }
 
