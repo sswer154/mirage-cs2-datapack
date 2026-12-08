@@ -57,6 +57,7 @@ public final class Cs2FairPlay {
         NeoForge.EVENT_BUS.register(InputAuditServer.class);
         NeoForge.EVENT_BUS.register(ServerFootsteps.class);
         NeoForge.EVENT_BUS.register(FootstepDistanceConfig.class);
+        NeoForge.EVENT_BUS.register(DirectMemoryMonitor.class);
         TaCZAuditEvents.register();
         NeoForge.EVENT_BUS.addListener(LobbyBook::commands);
         if (ModList.get().isLoaded("cmagic")) {

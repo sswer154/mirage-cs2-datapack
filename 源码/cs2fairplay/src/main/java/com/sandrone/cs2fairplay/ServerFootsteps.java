@@ -34,7 +34,8 @@ public final class ServerFootsteps {
 
     /** 比赛队伍成员，或被单独开启的玩家；仍要求存活且非旁观。 */
     public static boolean customSource(ServerPlayer player) {
-        return (onTeam(player) || allowed(player)) && player.isAlive() && !player.isSpectator()
+        return (onTeam(player) || Deathmatch.hasParticipant(player) || allowed(player))
+                && player.isAlive() && !player.isSpectator()
                 && Cs2FairPlay.supportsFootsteps(player);
     }
 
@@ -93,7 +94,7 @@ public final class ServerFootsteps {
     }
 
     private static boolean canHear(ServerPlayer player) {
-        return onTeam(player) || allowed(player)
+        return onTeam(player) || Deathmatch.hasParticipant(player) || allowed(player)
                 || (player.getTeam() != null && "cs2_cast".equals(player.getTeam().getName()));
     }
 

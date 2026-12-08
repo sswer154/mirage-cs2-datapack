@@ -40,10 +40,14 @@ final class TaCZAuditEvents {
         try {
             if (!(actor.invoke(event) instanceof LivingEntity shooter)) return;
             if (side.invoke(event) == LogicalSide.SERVER && shooter instanceof ServerPlayer player) {
-                if (action.equals("fire")) Deathmatch.releaseProtection(player);
+                if (action.equals("fire")) {
+                    Deathmatch.releaseProtection(player);
+                    ProneServer.fired(player);
+                }
                 if (amount == null) MatchFairPlay.broadcastGunAction(player, action);
                 InputAuditServer.action(player, action, amount == null ? "1" : String.valueOf(amount.invoke(event)));
             } else if (side.invoke(event) == LogicalSide.CLIENT && amount == null) {
+                if (action.equals("fire")) ProneClient.fired(shooter);
                 InputAuditClient.weapon(shooter, action);
             }
         } catch (ReflectiveOperationException e) {

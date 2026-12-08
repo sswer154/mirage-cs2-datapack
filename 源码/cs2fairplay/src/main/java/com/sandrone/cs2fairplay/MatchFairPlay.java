@@ -462,7 +462,7 @@ public final class MatchFairPlay {
     }
 
     public static boolean restrictsPlayerInput(ServerPlayer player) {
-        return formal(player.getServer()) && participant(player);
+        return Deathmatch.hasParticipant(player) || formal(player.getServer()) && participant(player);
     }
 
     public static boolean inPreparation(ServerPlayer player) {

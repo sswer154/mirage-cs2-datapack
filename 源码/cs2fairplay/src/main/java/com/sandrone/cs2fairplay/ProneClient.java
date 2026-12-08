@@ -32,6 +32,7 @@ public final class ProneClient {
     private static View own;
     private static View watched;
     private static long pendingUntil;
+    private static long fireLockUntil;
     private static Pose forced;
     private static boolean jumpDown;
     private static boolean holdJump;
@@ -113,7 +114,17 @@ public final class ProneClient {
     }
 
     public static boolean blocksMovement(LivingEntity player) {
-        return controlled(player) && own.phase.blocksMovement();
+        return controlled(player) && (own.phase.blocksMovement() || fireLocked());
+    }
+
+    public static void fired(LivingEntity player) {
+        if (controlled(player) && own.phase == Phase.PRONE) {
+            fireLockUntil = Util.getMillis() + ProneTransition.FIRE_LOCK_TICKS * 50L;
+        }
+    }
+
+    private static boolean fireLocked() {
+        return own != null && own.phase == Phase.PRONE && Util.getMillis() < fireLockUntil;
     }
 
     static boolean blocksWatchedHands(LivingEntity player) {
@@ -141,7 +152,7 @@ public final class ProneClient {
 
     public static boolean request(LocalPlayer player, boolean down) {
         if (!controlled(player)) return false;
-        if (own.phase.transitioning() || Util.getMillis() < pendingUntil
+        if (own.phase.transitioning() || fireLocked() || Util.getMillis() < pendingUntil
                 || down && (own.phase.low() || !player.onGround() || player.isInWater() || player.isPassenger())
                 || !down && own.phase != Phase.PRONE) return true;
         if (connection != null && NetworkRegistry.hasChannel(connection, ProneWire.Request.TYPE.id())) {
@@ -174,6 +185,7 @@ public final class ProneClient {
         own = null;
         watched = null;
         pendingUntil = 0;
+        fireLockUntil = 0;
         riseSoundAt = 0;
         forced = null;
         jumpDown = false;
@@ -186,13 +198,14 @@ public final class ProneClient {
         if (!controlled(event.getEntity())) return;
         updateMoving();
         var input = event.getInput();
-        if (own.phase.blocksMovement()) {
+        if (blocksMovement(local)) {
             input.leftImpulse = 0;
             input.forwardImpulse = 0;
             input.up = false;
             input.down = false;
             input.left = false;
             input.right = false;
+            if (fireLocked()) input.shiftKeyDown = false;
         }
         boolean held = input.jumping;
         if (!held) holdJump = false;

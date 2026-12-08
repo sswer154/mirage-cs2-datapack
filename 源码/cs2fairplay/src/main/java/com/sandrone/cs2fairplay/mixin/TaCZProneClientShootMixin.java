@@ -45,6 +45,11 @@ abstract class TaCZProneClientShootMixin {
     }
 
     @Inject(method = "shoot()Lcom/tacz/guns/api/entity/ShootResult;", at = @At("RETURN"))
+    private void cs2fairplay$lockMovementOnShot(CallbackInfoReturnable<Object> ci) {
+        if (ci.getReturnValue() instanceof Enum<?> result && result.name().equals("SUCCESS")) ProneClient.fired(player);
+    }
+
+    @Inject(method = "shoot()Lcom/tacz/guns/api/entity/ShootResult;", at = @At("RETURN"))
     private void cs2fairplay$logRecoveryResult(CallbackInfoReturnable<Object> ci) {
         if (!FairPlayClient.logsTaCZRecovery()) return;
         var result = ci.getReturnValue();
