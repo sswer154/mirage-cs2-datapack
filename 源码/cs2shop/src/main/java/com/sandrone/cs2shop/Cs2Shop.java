@@ -40,8 +40,11 @@ public class Cs2Shop {
     }
 
     public Cs2Shop(IEventBus modBus, ModContainer container) {
-        container.registerConfig(ModConfig.Type.COMMON, SPEC);
+        container.registerConfig(ModConfig.Type.COMMON, SPEC,
+                Cs2ConfigLayout.relativePath("cs2shop-common.toml"));
         NeoForge.EVENT_BUS.addListener(this::onReload);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStartingEvent event) ->
+                MapWhitelist.reload(event.getServer()));
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.OnDatapackSyncEvent event) -> {
             if (event.getPlayer() == null) LobbyMaps.invalidate(event.getPlayerList().getServer());
         });
@@ -76,7 +79,7 @@ public class Cs2Shop {
         LOGGER.info("[cs2shop] CS2 Shop GUI 已加载（服务端专用）");
     }
 
-    /** 只在 config/cs2shop-common.toml 的 debug=true 时输出，避免刷屏。 */
+    /** 只在 config/cs2/cs2shop-common.toml 的 debug=true 时输出，避免刷屏。 */
     public static void debug(String format, Object... args) {
         if (DEBUG.get()) {
             LOGGER.info("[cs2shop] " + format, args);

@@ -8,12 +8,11 @@ import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Set;
 import net.minecraft.server.MinecraftServer;
-import net.neoforged.fml.loading.FMLPaths;
 
-/** 地图编辑与删除白名单，存放在 config/cs2map-whitelist.json，改完执行 /cs2map whitelist reload。 */
+/** 地图编辑与删除白名单，存放在 config/cs2/cs2map-whitelist.json，改完执行 /cs2map whitelist reload。 */
 final class MapWhitelist {
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
-    private static final Path FILE = FMLPaths.CONFIGDIR.get().resolve("cs2map-whitelist.json");
+    private static final Path FILE = Cs2ConfigLayout.prepare("cs2map-whitelist.json");
     private static final Set<String> EDITOR = new HashSet<>();
     private static final Set<String> DELETE = new HashSet<>();
     private static boolean loaded;

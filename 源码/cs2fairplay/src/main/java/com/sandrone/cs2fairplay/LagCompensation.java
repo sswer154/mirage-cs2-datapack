@@ -31,7 +31,6 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.fml.loading.FMLPaths;
 
 /**
  * Server-side lag compensation for TaCZ bullet hit detection (#628).
@@ -45,6 +44,7 @@ public final class LagCompensation {
     private static final int CONFIG_VERSION = 2;
     private static final int DEATHMATCH_PHASE = 8;
     private static final String CONFIG_FILE = "cs2fairplay-lag-compensation.json";
+    private static final Path CONFIG_PATH = Cs2ConfigLayout.prepare(CONFIG_FILE);
     // CS2-like: rewind to the fire tick, including client interpolation and bullet flight.
     private static final double CLIENT_INTERP_TICKS = 4.0; // ~200ms entity interpolation + partial tick
     private static final double MAX_SPEED_PER_TICK = 0.45; // Speed II sprint + margin
@@ -185,7 +185,7 @@ public final class LagCompensation {
     private LagCompensation() {}
 
     static void loadConfig() {
-        Path file = FMLPaths.CONFIGDIR.get().resolve(CONFIG_FILE);
+        Path file = CONFIG_PATH;
         try {
             if (Files.notExists(file)) {
                 Files.createDirectories(file.getParent());
@@ -208,7 +208,7 @@ public final class LagCompensation {
 
     private static void saveConfig(Config updated) {
         config = updated.sanitized();
-        Path file = FMLPaths.CONFIGDIR.get().resolve(CONFIG_FILE);
+        Path file = CONFIG_PATH;
         try {
             Files.createDirectories(file.getParent());
             Files.writeString(file, JSON.toJson(config) + "\n", StandardCharsets.UTF_8);

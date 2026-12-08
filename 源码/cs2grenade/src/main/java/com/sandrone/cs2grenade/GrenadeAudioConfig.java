@@ -13,11 +13,11 @@ import java.util.Map;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
-import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
 final class GrenadeAudioConfig {
     private static final String FILE = "cs2grenade-audio.json";
+    private static final Path CONFIG_PATH = Cs2ConfigLayout.prepare(FILE);
     private static final Map<String, Profile> BUILTIN = Map.ofEntries(
             Map.entry("he", grenadeBands(200, 1000)), Map.entry("impact", grenadeBands(80, 600)),
             Map.entry("flash", grenadeBands(80, 300)),
@@ -60,14 +60,14 @@ final class GrenadeAudioConfig {
         event.getDispatcher().register(Commands.literal("cs2grenade").then(Commands.literal("audio")
                 .requires(source -> source.hasPermission(2))
                 .then(Commands.literal("reload").executes(context -> {
-                    boolean clean = reload(FMLPaths.CONFIGDIR.get().resolve(FILE));
+                    boolean clean = reload(CONFIG_PATH);
                     context.getSource().sendSuccess(() -> Component.literal(clean ? "投掷物音效配置已重载。"
                             : "投掷物音效配置已重载，无效项使用默认值。详情见服务端日志。"), true);
                     return Command.SINGLE_SUCCESS;
                 }))));
     }
 
-    static void load() { reload(FMLPaths.CONFIGDIR.get().resolve(FILE)); }
+    static void load() { reload(CONFIG_PATH); }
 
     static boolean reload(Path path) {
         try {
