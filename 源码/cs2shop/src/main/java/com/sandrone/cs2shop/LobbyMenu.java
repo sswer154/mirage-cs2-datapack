@@ -112,6 +112,11 @@ final class LobbyMenu {
         return mode(server).submodes.contains(selected) ? selected : "standard";
     }
 
+    private static String scopeLabel(String scope) {
+        var parts = scope.split("/", 2);
+        return Mode.byId(parts[0]).name + " · " + submodeName(parts[1]);
+    }
+
     static String submodeName(String id) {
         return switch (id) {
             case "expedition" -> "地图探索";
@@ -244,11 +249,20 @@ final class LobbyMenu {
                     var shownMap = editing ? map : LobbyMaps.forMode(map, mode, selected);
                     String issue = LobbyMaps.issue(server, shownMap);
                     boolean chosen = mapKey.equals(entry.getKey());
+                    var lore = new ArrayList<String>();
+                    if (editing) {
+                        var labels = LobbyMaps.supportedScopes(map).stream().map(LobbyMenu::scopeLabel).toList();
+                        lore.add(labels.getFirst() + (labels.size() == 1 ? "" : " 等 " + labels.size() + " 种"));
+                        if (labels.size() > 1) lore.addAll(labels);
+                    } else {
+                        lore.add(mode.name + " · " + submodeName(selected));
+                    }
+                    lore.add("点位 · " + shownMap.points().size());
+                    lore.add(LobbyMaps.boundary(map) == null ? "待选择范围" : "已登记范围");
+                    lore.add(issue.isEmpty() ? "可用" : issue);
                     var item = icon(innerSlot(i - start), Items.MAP,
                             map.name(), editing ? "page edit_map " + entry.getKey() + ":" + page + ":0"
-                                    : "map " + entry.getKey() + " " + page, mode.name + " · " + submodeName(map.submode()),
-                            "点位 · " + shownMap.points().size(), LobbyMaps.boundary(map) == null ? "待选择范围" : "已登记范围",
-                            issue.isEmpty() ? "可用" : issue);
+                                    : "map " + entry.getKey() + " " + page, lore.toArray(String[]::new));
                     if (chosen) item.display().set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
                     entries.add(item);
                 }

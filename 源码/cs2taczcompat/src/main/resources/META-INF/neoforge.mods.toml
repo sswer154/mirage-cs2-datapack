@@ -4,7 +4,7 @@ license = "All rights reserved"
 
 [[mods]]
 modId = "cs2taczcompat"
-version = "0.1.1"
+version = "0.1.2"
 displayName = "CS2 TaCZ Compatibility"
 description = "Snapshots the gun item in TaCZ fire notifications and provides a configurable channel exclusion list with optional NotEnoughBandwidth adaptation."
 displayTest = "IGNORE_SERVER_VERSION"

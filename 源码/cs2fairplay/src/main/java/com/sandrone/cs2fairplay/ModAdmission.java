@@ -29,7 +29,6 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ConfigurationTask;
-import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.network.configuration.ICustomConfigurationTask;
 import net.neoforged.neoforge.network.event.RegisterConfigurationTasksEvent;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
@@ -47,6 +46,7 @@ final class ModAdmission {
             "513fd2a026a8c8a5f5cbbad9c13f3d4d21023938660871c479915ab93e7aab08",
             "7cc94b4504dcc08b00bba7d130e8b0f7af02e7135327f8839d141484e77b03f7");
     private static final String CONFIG_FILE = "cs2fairplay-mod-admission.json";
+    private static final Path CONFIG_PATH = Cs2ConfigLayout.prepare(CONFIG_FILE);
     static final int MAX_CHARS = 24_576;
     static final int MAX_MODS = 256;
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
@@ -240,6 +240,10 @@ final class ModAdmission {
         }
     }
 
+    static void starting(net.neoforged.neoforge.event.server.ServerStartingEvent event) {
+        policy(event.getServer());
+    }
+
     private static Policy policy(MinecraftServer server) {
         return POLICIES.computeIfAbsent(server, key -> {
             try {
@@ -252,7 +256,7 @@ final class ModAdmission {
     }
 
     private static Policy load() throws IOException {
-        Path file = FMLPaths.CONFIGDIR.get().resolve(CONFIG_FILE);
+        Path file = CONFIG_PATH;
         if (Files.notExists(file)) Files.writeString(file, JSON.toJson(DEFAULT));
         var next = JSON.fromJson(Files.readString(file), Policy.class);
         if (next == null || !next.valid()) throw new IOException("Invalid mod admission policy");

@@ -49,7 +49,8 @@ public class Cs2Grenade {
 
     public Cs2Grenade(IEventBus modBus, ModContainer container) {
         modBus.addListener(GrenadeSoundPayload::register);
-        container.registerConfig(ModConfig.Type.COMMON, SPEC);
+        container.registerConfig(ModConfig.Type.COMMON, SPEC,
+                Cs2ConfigLayout.relativePath("cs2grenade-common.toml"));
         NeoForge.EVENT_BUS.addListener(this::onRightClick);
         NeoForge.EVENT_BUS.addListener(this::onRightClickBlock);
         NeoForge.EVENT_BUS.addListener(this::onLivingTick);
@@ -67,7 +68,7 @@ public class Cs2Grenade {
         LOGGER.info("[cs2] CS2 投掷物已加载（服务端专用）");
     }
 
-    /** 只在 config/cs2grenade-common.toml 的 debug=true 时输出，避免刷屏。 */
+    /** 只在 config/cs2/cs2grenade-common.toml 的 debug=true 时输出，避免刷屏。 */
     public static void debug(String format, Object... args) {
         if (DEBUG.get()) {
             LOGGER.info("[cs2] " + format, args);

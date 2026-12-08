@@ -1,0 +1,14 @@
+// Compile the same migration code into each mod's own package so each JAR can load independently.
+def layoutSource = file('../config-layout/Cs2ConfigLayout.java')
+def layoutPackage = "com.sandrone.${project.name}"
+def layoutOutput = layout.buildDirectory.dir('generated/sources/cs2ConfigLayout')
+def generateLayout = tasks.register('generateCs2ConfigLayout', Sync) {
+    from(layoutSource) {
+        filteringCharset = 'UTF-8'
+        filter { line -> line.replace('package cs2_config_package;', "package ${layoutPackage};") }
+        into(layoutPackage.replace('.', '/'))
+    }
+    into(layoutOutput)
+    inputs.property('packageName', layoutPackage)
+}
+sourceSets.main.java.srcDir(generateLayout)

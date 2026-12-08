@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -303,6 +304,13 @@ public final class LobbyMaps {
         String scope = mode.id + "/" + submode;
         return map.points().stream().anyMatch(point -> scopes(map, point).contains(scope))
                 || map.mode().equals(mode.id) && map.submode().equals(submode);
+    }
+
+    static List<String> supportedScopes(MapEntry map) {
+        var supported = new LinkedHashSet<String>();
+        supported.add(map.mode() + "/" + map.submode());
+        for (var point : map.points()) supported.addAll(scopes(map, point));
+        return List.copyOf(supported);
     }
 
     static Region boundary(MapEntry map) {
@@ -782,9 +790,12 @@ public final class LobbyMaps {
         if (mode == null || !mode.submodes.contains(submode)) return reply(source, "模式或子模式无效", 0);
         var server = player.server;
         int result = change(source, command -> update(server, key, old -> {
-            var invalid = old.points.stream().map(Point::role).distinct().filter(role -> !roles(mode).contains(role)).toList();
-            if (!invalid.isEmpty()) throw new IllegalArgumentException("目标模式不支持这些点位类型 · " + String.join("、", invalid));
-            return new MapEntry(old.name, mode.id, submode, old.points, old.regions);
+            if (old.mode().equals(mode.id) && old.submode().equals(submode)) return old;
+            // Store the previous defaults for legacy points before changing the map default.
+            var points = old.points().stream()
+                    .map(point -> point.scopes().isEmpty() ? point.withScopes(scopes(old, point)) : point)
+                    .toList();
+            return new MapEntry(old.name, mode.id, submode, points, old.regions);
         }) ? reply(command, "地图模式已更新", 1) : reply(command, "找不到地图", 0));
         if (result != 0 && !LobbyMenu.mapMatches(all(server).get(key), LobbyMenu.mode(server), LobbyMenu.submode(server))) {
             clearSelection(server, source, key);

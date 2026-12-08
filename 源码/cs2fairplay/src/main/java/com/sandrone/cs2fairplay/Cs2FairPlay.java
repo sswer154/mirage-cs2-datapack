@@ -48,9 +48,11 @@ public final class Cs2FairPlay {
     }
 
     public Cs2FairPlay(IEventBus modBus, net.neoforged.fml.ModContainer container) {
-        container.registerConfig(net.neoforged.fml.config.ModConfig.Type.COMMON, CONFIG);
+        container.registerConfig(net.neoforged.fml.config.ModConfig.Type.COMMON, CONFIG,
+                Cs2ConfigLayout.relativePath("cs2fairplay-common.toml"));
         modBus.addListener(this::registerPayloads);
         modBus.addListener(ModAdmission::configure);
+        NeoForge.EVENT_BUS.addListener(ModAdmission::starting);
         MatchState.register(modBus);
         NeoForge.EVENT_BUS.register(MatchFairPlay.class);
         NeoForge.EVENT_BUS.register(MatchAudit.class);

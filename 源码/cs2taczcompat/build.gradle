@@ -3,8 +3,10 @@ plugins {
     id 'net.neoforged.gradle.userdev' version '7.1.39'
 }
 
-version = '0.1.1'
+version = '0.1.2'
 group = 'com.sandrone.cs2taczcompat'
+
+apply from: '../cs2-config-layout.gradle'
 
 base {
     archivesName = 'cs2taczcompat'

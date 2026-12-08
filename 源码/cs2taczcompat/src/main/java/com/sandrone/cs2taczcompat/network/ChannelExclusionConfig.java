@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import net.minecraft.resources.ResourceLocation;
-import net.neoforged.fml.loading.FMLPaths;
+import com.sandrone.cs2taczcompat.Cs2ConfigLayout;
 import org.slf4j.Logger;
 
 /**
@@ -96,8 +96,10 @@ public final class ChannelExclusionConfig {
         }
     }
 
+    private static final Path CONFIG_PATH = Cs2ConfigLayout.prepare(FILE_NAME);
+
     public static Path configPath() {
-        return FMLPaths.CONFIGDIR.get().resolve(FILE_NAME);
+        return CONFIG_PATH;
     }
 
     public boolean enabled() {

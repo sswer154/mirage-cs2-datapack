@@ -84,7 +84,8 @@ public final class Cs2Ai {
     }
 
     public Cs2Ai(IEventBus modBus, ModContainer container) {
-        container.registerConfig(ModConfig.Type.COMMON, BotConfig.SPEC);
+        container.registerConfig(ModConfig.Type.COMMON, BotConfig.SPEC,
+                Cs2ConfigLayout.relativePath("cs2ai-common.toml"));
         var authoring = new BotAuthoring((source, pos, setup) -> {
             int id = spawn(source, pos, setup.profile(), -1, setup);
             return source.getLevel().getEntity(id) instanceof TrainingBot bot ? bot : null;

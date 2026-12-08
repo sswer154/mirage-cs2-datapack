@@ -15,7 +15,6 @@ import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
@@ -23,6 +22,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 
 final class FootstepDistanceConfig {
     private static final String FILE = "cs2fairplay-footsteps.json";
+    private static final Path CONFIG_PATH = Cs2ConfigLayout.prepare(FILE);
     private static final FootstepWire.Ranges DEFAULTS = new FootstepWire.Ranges(Map.of());
     private static FootstepWire.Ranges current = DEFAULTS;
 
@@ -70,7 +70,7 @@ final class FootstepDistanceConfig {
     }
 
     private static Path path() {
-        return FMLPaths.CONFIGDIR.get().resolve(FILE);
+        return CONFIG_PATH;
     }
 
     static FootstepWire.Ranges load(Path file) throws IOException {

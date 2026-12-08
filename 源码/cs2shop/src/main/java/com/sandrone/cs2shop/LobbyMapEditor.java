@@ -175,7 +175,7 @@ final class LobbyMapEditor {
                 entries.add(LobbyMenu.icon(47, Items.NAME_TAG, "修改地图名称", "mapedit rename " + current.argument()));
                 entries.add(LobbyMenu.icon(48, Items.COMPARATOR, "修改模式与子模式",
                         "page edit_map_mode " + current.argument(), LobbyMenu.Mode.byId(map.mode()).name,
-                        LobbyMenu.submodeName(map.submode())));
+                        LobbyMenu.submodeName(map.submode()), "只影响默认模式，已有点位用途不变"));
                 entries.add(LobbyMenu.icon(51, Items.ENDER_PEARL, "新增点位", "page edit_add " + current.argument()));
                 if (LobbyMaps.canDelete(player)) {
                     entries.add(LobbyMenu.icon(52, Items.BARRIER, "删除地图", "mapedit delete " + current.argument()));

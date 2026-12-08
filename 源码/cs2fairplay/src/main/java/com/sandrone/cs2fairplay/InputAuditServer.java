@@ -39,7 +39,6 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
 
 public final class InputAuditServer {
@@ -212,8 +211,10 @@ public final class InputAuditServer {
         }
     }
 
+    private static final java.nio.file.Path CONFIG_PATH = Cs2ConfigLayout.prepare("cs2fairplay-visibility.json");
+
     private static java.nio.file.Path visibilityConfig() {
-        return FMLPaths.CONFIGDIR.get().resolve("cs2fairplay-visibility.json");
+        return CONFIG_PATH;
     }
 
     @SubscribeEvent
@@ -230,6 +231,7 @@ public final class InputAuditServer {
     public static void starting(ServerStartingEvent event) {
         visibilityMode = loadVisibilityMode();
         LagCompensation.loadConfig();
+        MatchReview.loadConfig();
         event.getServer().sendSystemMessage(Component.literal(
                 "可见性过滤默认值：" + (visibilityMode == VisibilityStudy.Mode.FILTER ? "开启" : "关闭")));
     }

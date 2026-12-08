@@ -18,7 +18,6 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.network.chat.Component;
-import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
 final class MatchReview {
@@ -70,9 +69,10 @@ final class MatchReview {
     private enum ViewMode { VERIFY_ONLY, SHOW, CASES, TIMELINE }
 
     private MatchReview() {}
+    private static final Path CONFIG_PATH = Cs2ConfigLayout.prepare("cs2fairplay-match-review.json");
 
     static Config loadConfig() {
-        Path file = FMLPaths.CONFIGDIR.get().resolve("cs2fairplay-match-review.json");
+        Path file = CONFIG_PATH;
         try {
             if (Files.notExists(file)) {
                 Files.writeString(file, JSON.toJson(DEFAULTS), StandardOpenOption.CREATE_NEW);

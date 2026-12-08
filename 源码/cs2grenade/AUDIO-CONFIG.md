@@ -1,6 +1,6 @@
 # 投掷物音效配置
 
-服务端启动时生成 `config/cs2grenade-audio.json`。修改后由管理员或控制台执行 `/cs2grenade audio reload`。配置模板随 CS2 Grenade JAR 分发。
+服务端启动时生成 `config/cs2/cs2grenade-audio.json`。修改后由管理员或控制台执行 `/cs2grenade audio reload`。配置模板随 CS2 Grenade JAR 分发。
 
 `profiles` 定义全局音频参数。`types` 按数据包投掷物 ID 覆盖同名音效。下面的配置将高爆传播距离设为 100 格，并为碰炸手雷设置单独的分档。
 
