@@ -72,7 +72,19 @@ public final class ProneServer {
 
     public static boolean blocksMovement(ServerPlayer player) {
         var entry = ACTIVE.get(player);
-        return entry != null && entry.transition.phase().blocksMovement() && controlled(player);
+        return entry != null && controlled(player) && (entry.transition.phase().blocksMovement()
+                || fireLocked(entry, player.getServer().getTickCount()));
+    }
+
+    static void fired(ServerPlayer player) {
+        var entry = ACTIVE.get(player);
+        if (entry != null && entry.transition.phase() == Phase.PRONE && controlled(player)) {
+            entry.fireLockUntil = player.getServer().getTickCount() + ProneTransition.FIRE_LOCK_TICKS;
+        }
+    }
+
+    private static boolean fireLocked(Entry entry, int now) {
+        return entry.transition.phase() == Phase.PRONE && now < entry.fireLockUntil;
     }
 
     public static boolean blocksHands(ServerPlayer player) {
@@ -96,6 +108,10 @@ public final class ProneServer {
         if (!controlled(player)) return;
         int now = player.getServer().getTickCount();
         var entry = entryFor(player);
+        if (fireLocked(entry, now)) {
+            send(player, seen(player, entry, now), SELF, true, now, true);
+            return;
+        }
         boolean grounded = player.onGround() && !player.isInWater() && !player.isPassenger();
         var next = entry.transition.request(down, grounded,
                 !down && entry.transition == ProneTransition.PRONE && headroom(player), now);
@@ -136,6 +152,7 @@ public final class ProneServer {
                 continue;
             }
             var entry = entryFor(player);
+            if (fireLocked(entry, now)) player.setShiftKeyDown(false);
             var current = entry.transition;
             if (current.phase().low()) updateMotion(player, entry, now);
             var next = current.tick(now, current.phase() != Phase.RISING || headroom(player));
@@ -217,6 +234,7 @@ public final class ProneServer {
         private boolean applying;
         private Pose forced;
         private ProneMotion motion;
+        private int fireLockUntil;
     }
 
     private record Seen(int subject, Phase phase, int deadline, boolean moving) {}

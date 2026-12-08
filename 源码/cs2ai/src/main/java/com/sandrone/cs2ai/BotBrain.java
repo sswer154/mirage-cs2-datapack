@@ -215,6 +215,9 @@ final class BotBrain {
     private boolean inArea(Vec3 point) {
         if (expeditionBounds != null) return expeditionBounds.contains(point);
         if (point.distanceToSqr(anchor) <= 48 * 48) return true;
+        if (bot.mode == TrainingBot.Mode.DEATHMATCH && lastSeen != null
+                && point.distanceToSqr(anchor) <= 160 * 160
+                && (point.distanceToSqr(lastSeen) <= 20 * 20 || point.distanceToSqr(bot.position()) <= 26 * 26)) return true;
         return route.stream().anyMatch(goal -> goal.distanceToSqr(point) <= 48 * 48)
                 || !route.isEmpty() && bot.distanceToSqr(point) <= 36 * 36;
     }
@@ -386,7 +389,8 @@ final class BotBrain {
     private void rememberContact(Vec3 point, int now) {
         var offset = point.subtract(anchor);
         lastSeen = expeditionBounds != null ? inArea(point) ? point : anchor
-                : !route.isEmpty() || inArea(point) ? point : anchor.add(offset.normalize().scale(47));
+                : bot.mode == TrainingBot.Mode.DEATHMATCH && offset.lengthSqr() <= 160 * 160
+                || !route.isEmpty() || inArea(point) ? point : anchor.add(offset.normalize().scale(47));
         contactAt = now;
         pursuitUntil = now + Math.clamp(100 + (int) (bot.position().distanceTo(lastSeen) * 8),
                 180, MAX_PURSUIT_TICKS);
@@ -455,6 +459,8 @@ final class BotBrain {
     void tick(int now) {
         State previous = state;
         decide(now);
+        bot.aimWeapon(candidate != null && lastVisualTick == now && !bot.isReloading()
+                && (state == State.AIM || state == State.ENGAGE));
         if (debug.recording() && previous != state) {
             String reason = switch (state) {
                 case AIM -> "visible_unconfirmed";
@@ -563,10 +569,7 @@ final class BotBrain {
             burstSize = 0;
         }
 
-        if (bot.reloadIfNeeded(now, now - lastVisualTick >= 10 && now >= pressureUntil) && bot.isReloading()) {
-            stop();
-            return;
-        }
+        bot.reloadIfNeeded(now, now - lastVisualTick >= 10 && now >= pressureUntil);
         if (squadOrder == SquadOrder.HOLD) {
             state = State.COVER;
             stop();
@@ -588,9 +591,6 @@ final class BotBrain {
             state = State.INVESTIGATE;
             if (followsSound(now) || destination != null && destination.equals(soundPoint)) {
                 moveAndWatch(soundPoint, now);
-            } else if (bot.mode == TrainingBot.Mode.DEATHMATCH && !route.isEmpty()) {
-                state = State.ROUTE;
-                followRoute(now);
             } else {
                 stop();
                 turnToward(soundPoint.add(0, 1.2, 0));
@@ -799,13 +799,21 @@ final class BotBrain {
     }
 
     private void pursueLastSeen(int now) {
-        if (pursuitStep == null ? now >= nextSearchPoint : bot.distanceToSqr(pursuitStep) < 2.5) {
-            pursuitStep = bot.distanceToSqr(lastSeen) <= 26 * 26 && walkable(lastSeen) ? lastSeen
-                    : DefaultRandomPos.getPosTowards(bot, 16, 6, lastSeen, Math.PI / 3);
+        if (now >= nextSearchPoint && (pursuitStep == null || bot.distanceToSqr(pursuitStep) < 2.5)) {
+            pursuitStep = bot.distanceToSqr(lastSeen) <= 26 * 26 ? approachContact(lastSeen) : null;
+            if (pursuitStep == null) pursuitStep = DefaultRandomPos.getPosTowards(bot, 16, 6, lastSeen, Math.PI / 3);
             nextSearchPoint = now + 12;
         }
         if (pursuitStep != null) moveAndWatch(pursuitStep, now);
         else turnToward(lastSeen.add(0, 1, 0));
+    }
+
+    private Vec3 approachContact(Vec3 point) {
+        if (walkable(point)) return point;
+        var centre = BlockPos.containing(point);
+        return Direction.Plane.HORIZONTAL.stream().map(centre::relative)
+                .map(Vec3::atBottomCenterOf).filter(this::walkable)
+                .min(Comparator.comparingDouble(bot::distanceToSqr)).orElse(null);
     }
 
     private Vec3 reachableNearby(Vec3 centre, double min, double max) {
@@ -1081,9 +1089,17 @@ final class BotBrain {
                 * (candidate.getDeltaMovement().horizontalDistanceSqr() > .025 ? 1.22f : 1.0f)
                 * (now < pressureUntil ? 1.65f : 1.0f)
                 * (now < panicUntil ? 1.35f : 1.0f)
-                * (bot.getHealth() < bot.getMaxHealth() * .35f ? 1.25f : 1.0f)
-                * (float) Mth.clamp(distance / 22, 0.6, 1.9)
-                + (now < panicUntil ? hitOffset : 0.0f);
+                * (bot.getHealth() < bot.getMaxHealth() * .35f ? 1.25f : 1.0f);
+        if (distance >= 16) {
+            float targetScale = 0.25f + 0.10f * (BotProfile.BOSS.ordinal() - profile.ordinal());
+            float ceiling = (float) Math.toDegrees(Math.atan2(targetScale + distance * .008, distance));
+            float burstFactor = 1.0f + Math.min(shotsInBurst, 5) * .09f;
+            float pressure = now < panicUntil ? Math.min(hitOffset * .03f, ceiling * .30f) : 0;
+            error = Math.min(error + pressure, ceiling * burstFactor);
+        } else {
+            error = error * (float) Mth.clamp(distance / 22, .6, 1)
+                    + (now < panicUntil ? hitOffset : 0);
+        }
         boolean bossPressure = profile == BotProfile.BOSS && distance < 18;
         boolean automaticBurst = bot.automaticWeapon() && distance <= MEDIUM_BURST_RANGE;
         int interval = Math.max(3, (int) setting(BotDifficulty.INTERVAL, tuning.shotInterval().get())

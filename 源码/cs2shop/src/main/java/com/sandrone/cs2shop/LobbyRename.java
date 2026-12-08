@@ -41,7 +41,13 @@ public final class LobbyRename {
     }
 
     static int open(ServerPlayer player, String preset, String currentName) {
-        return open(player, currentName, new Target("修改预设名称", name -> LobbyRules.rename(player, preset, name),
+        var mode = LobbyMenu.mode(player.server);
+        return open(player, currentName, new Target("修改预设名称", name -> {
+            if (LobbyMenu.mode(player.server) != mode) {
+                return LobbyMaps.reply(player.createCommandSourceStack(), "模式已切换，请重新打开改名", 0);
+            }
+            return LobbyRules.rename(player, preset, name);
+        },
                 () -> LobbyMenu.show(player, "presets")));
     }
 
@@ -55,9 +61,9 @@ public final class LobbyRename {
         String override = LobbyMenu.configuration(player.server).getString("rename_input");
         String method = METHODS.contains(override) ? override : Cs2Shop.RENAME_INPUT.get();
         if (method.equals("anvil")) {
-            player.openMenu(new SimpleMenuProvider((id, inventory, owner) -> new RenameAnvil(id, inventory, player, target, currentName),
-                    Component.literal(target.title)));
-            return 1;
+            return player.openMenu(new SimpleMenuProvider((id, inventory, owner) -> new RenameAnvil(id, inventory, player, target, currentName),
+                    Component.literal(target.title)))
+                    .isPresent() ? 1 : 0;
         }
         player.closeContainer();
         if (method.equals("book")) {

@@ -24,6 +24,7 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundSetCarriedItemPacket;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -103,7 +104,8 @@ final class Deathmatch {
     private int headshotBonus;
     private int tkPenalty;
     private int shopSeconds;
-    private boolean friendlyFire;
+    private int friendlyFirePercent;
+    private static final double SHOP_DISTANCE_SQUARED = 4;
     private boolean infiniteGrenades;
     private boolean ticketEnding;
     private boolean timed;
@@ -131,6 +133,7 @@ final class Deathmatch {
             }
         });
         bus.addListener(EventPriority.HIGHEST, Deathmatch::protect);
+        bus.addListener(EventPriority.HIGH, Deathmatch::scaleFriendlyDamage);
         bus.addListener(EventPriority.LOWEST, (AttackEntityEvent event) -> {
             if (event.getEntity() instanceof ServerPlayer player) releaseProtection(player);
         });
@@ -150,7 +153,10 @@ final class Deathmatch {
             }
         });
         bus.addListener((PlayerEvent.PlayerRespawnEvent event) -> {
-            if (event.getEntity() instanceof ServerPlayer player) game(player.getServer()).respawn(player);
+            if (event.getEntity() instanceof ServerPlayer player) {
+                restoreRespawnInventory(player);
+                game(player.getServer()).respawn(player);
+            }
         });
         bus.addListener((PlayerEvent.PlayerLoggedInEvent event) -> {
             if (event.getEntity() instanceof ServerPlayer player) {
@@ -409,7 +415,8 @@ final class Deathmatch {
         protectionTicks = option(rules, "protection", 5, 15) * 20;
         headshotBonus = option(rules, "headshot", 1, 3);
         tkPenalty = option(rules, "team_tk", 1, 5);
-        friendlyFire = option(rules, "team_friendly", 1, 1) == 1;
+        friendlyFirePercent = rules.contains("team_friendly_pct") ? option(rules, "team_friendly_pct", 100, 100)
+                : option(rules, "team_friendly", 1, 1) * 100;
         infiniteGrenades = wantsInfiniteGrenades;
         shopSeconds = Math.max(1, option(rules, "shop_seconds", DEFAULT_SHOP_SECONDS, 120));
         setScore(server, STATE, "cs2_dm_weapon", option(rules, "weapon", 0, 6));
@@ -427,7 +434,7 @@ final class Deathmatch {
         lastKiller = wipeLeader = defender = null;
         running = true;
         settled = false;
-        teams = team ? new TeamMatch(server.getScoreboard(), startingTickets, friendlyFire) : null;
+        teams = team ? new TeamMatch(server.getScoreboard(), startingTickets, friendlyFirePercent > 0) : null;
         setScore(server, STATE, "cs2_state", PHASE);
         var bombBar = server.getCustomBossEvents().get(ResourceLocation.fromNamespaceAndPath("cs2", "bomb"));
         if (bombBar != null) bombBar.removeAllPlayers();
@@ -745,6 +752,9 @@ final class Deathmatch {
         original.putFloat("health", player.getHealth());
         original.putInt("food", player.getFoodData().getFoodLevel());
         original.putFloat("saturation", player.getFoodData().getSaturationLevel());
+        var effects = new ListTag();
+        player.getActiveEffects().forEach(effect -> effects.add(effect.save()));
+        original.put("previous_effects", effects);
         var entry = new Participant(player.getScoreboardName());
         entry.tickets = startingTickets;
         entry.lateJoin = lateJoin;
@@ -838,26 +848,38 @@ final class Deathmatch {
         entry.protectedUntil = now + protectionTicks;
         entry.respawnAt = now;
         entry.aliveSince = now;
-        entry.respawns++;
+        boolean initialSpawn = entry.respawns++ == 0;
+        if (entry.respawnSlot >= 0) {
+            player.getInventory().selected = entry.respawnSlot;
+            player.connection.send(new ClientboundSetCarriedItemPacket(entry.respawnSlot));
+            entry.respawnSlot = -1;
+        }
         player.setGameMode(GameType.ADVENTURE);
         player.setCamera(player);
         point.teleport(player);
-        player.getInventory().clearContent();
         if (infiniteGrenades) {
             entry.shopOrigin = null;
             setScore(player.getServer(), player, SHOP_SCORE, 0);
-            run(player, "function cs2:util/give_test_infinite_he");
+            if (initialSpawn) run(player, "function cs2:util/give_test_infinite_he");
         } else {
             entry.shopUntil = now + shopSeconds * 20;
             entry.shopOrigin = player.position();
             setScore(player.getServer(), player, SHOP_SCORE, 1);
-            run(player, "function cs2:deathmatch/equip");
+            if (initialSpawn) run(player, "function cs2:deathmatch/equip");
+            else {
+                if (player.getInventory().getFreeSlot() >= 0) run(player, "function cs2:deathmatch/shop_entry");
+                player.sendSystemMessage(Component.literal("复活选购 · [打开商店]").withStyle(style -> style.withClickEvent(
+                        new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/cs2dm shop"))));
+            }
         }
         player.setHealth(player.getMaxHealth());
         refillFood(player);
+        player.removeAllEffects();
+        run(player, "function cs2:util/speed");
         applyMovementSpeed(player);
         run(player, "scoreboard players enable @s cs2_shop");
         player.inventoryMenu.broadcastFullState();
+        ProneTaCZ.recoverUndrawnGun(player);
         if (protectionTicks > 0) player.displayClientMessage(Component.literal(
                 "复活保护 " + protectionTicks / 20 + " 秒 · 攻击会提前解除"), true);
     }
@@ -895,11 +917,9 @@ final class Deathmatch {
     private boolean shopOpen(ServerPlayer player) {
         var entry = participant(player);
         if (entry == null || entry.shopOrigin == null) return false;
-        var origin = entry.shopOrigin;
-        double x = player.getX() - origin.x;
-        double z = player.getZ() - origin.z;
         return player.isAlive() && player.level() == entry.lastSpawn.level
-                && entry.shopUntil - player.getServer().getTickCount() > 0 && x * x + z * z <= 0.25;
+                && entry.shopUntil - player.getServer().getTickCount() > 0
+                && player.position().distanceToSqr(entry.shopOrigin) <= SHOP_DISTANCE_SQUARED;
     }
 
     private static void closeShop(ServerPlayer player, Participant entry) {
@@ -920,6 +940,14 @@ final class Deathmatch {
         setScore(player.getServer(), player, SHOP_SCORE, 0);
         if (!player.isAlive() || MatchInventory.restore(player) != 1) return;
         var original = player.getData(RETURN_STATE);
+        if (original.contains("previous_effects", Tag.TAG_LIST)) {
+            player.removeAllEffects();
+            var saved = original.getList("previous_effects", Tag.TAG_COMPOUND);
+            for (int i = 0; i < saved.size(); i++) {
+                var effect = net.minecraft.world.effect.MobEffectInstance.load(saved.getCompound(i));
+                if (effect != null) player.addEffect(effect);
+            }
+        }
         var team = player.getTeam();
         if (team != null && team.getName().equals(original.getString("team"))) {
             var board = player.getScoreboard();
@@ -971,22 +999,43 @@ final class Deathmatch {
     }
 
     private static void protect(LivingIncomingDamageEvent event) {
-        var victim = event.getEntity() instanceof ServerPlayer player ? player : null;
-        var attacker = attacker(event.getSource()) instanceof ServerPlayer player ? player : null;
-        var victimEntry = victim == null ? null : game(victim.getServer()).participant(victim);
-        if (event.getEntity().level() instanceof ServerLevel level) {
-            var game = game(level.getServer());
-            var bot = game.liveBots.get(event.getEntity().getUUID());
-            if (bot != null && bot.entry.protectedAt(level.getServer().getTickCount())) event.setCanceled(true);
-        }
-        var attackerEntry = attacker == null ? null : game(attacker.getServer()).participant(attacker);
-        boolean friendly = victimEntry != null && attackerEntry != null && attackerEntry != victimEntry
-                && !enemyOf(victimEntry, attackerEntry);
-        if (victimEntry != null && victimEntry.protectedAt(victim.getServer().getTickCount())
-                || victim != null && attacker != null && (victimEntry == null) != (attackerEntry == null)
-                || friendly && !game(victim.getServer()).friendlyFire) {
+        var victim = event.getEntity();
+        if (!(victim.level() instanceof ServerLevel level)) return;
+        var match = GAMES.get(level.getServer());
+        if (match == null || !match.running) return;
+        var attacker = damageAttacker(victim, event.getSource());
+        var received = match.combatant(victim);
+        var dealt = match.combatant(attacker);
+        if (received != null && received.protectedAt(level.getServer().getTickCount())
+                || victim instanceof ServerPlayer && attacker instanceof ServerPlayer && (received == null) != (dealt == null)
+                || sameSide(received, dealt) && match.friendlyFirePercent == 0) {
             event.setCanceled(true);
         }
+    }
+
+    private static void scaleFriendlyDamage(net.neoforged.neoforge.event.entity.living.LivingDamageEvent.Pre event) {
+        var victim = event.getEntity();
+        if (!(victim.level() instanceof ServerLevel level)) return;
+        var match = GAMES.get(level.getServer());
+        if (match == null || !match.running) return;
+        if (sameSide(match.combatant(victim), match.combatant(damageAttacker(victim, event.getSource())))) {
+            event.setNewDamage(event.getNewDamage() * match.friendlyFirePercent / 100f);
+        }
+    }
+
+    private static boolean sameSide(Participant a, Participant b) {
+        return a != null && b != null && a != b && a.side != null && a.side == b.side;
+    }
+
+    private static Entity damageAttacker(LivingEntity victim, DamageSource source) {
+        var gun = victim instanceof ServerPlayer player ? TaczHitAttribution.peek(player, source) : null;
+        return gun == null ? attacker(source) : gun.attacker();
+    }
+
+    private Participant combatant(Entity entity) {
+        if (entity instanceof ServerPlayer player) return participant(player);
+        var bot = entity == null ? null : liveBots.get(entity.getUUID());
+        return bot == null ? null : bot.entry;
     }
 
     static WeaponStats weaponStats(ServerPlayer player) {
@@ -1027,6 +1076,10 @@ final class Deathmatch {
         if (entry == null) return false;
         int now = victim.getServer().getTickCount();
         closeShop(victim, entry);
+        var saved = victim.getData(RETURN_STATE);
+        saved.put("respawn_inventory", victim.getInventory().save(new ListTag()));
+        entry.respawnSlot = victim.getInventory().selected;
+        victim.setData(RETURN_STATE, saved);
         entry.breakProtection(now);
         entry.respawnAt = now + deathmatch.respawnTicks;
         entry.endLife(now);
@@ -1036,6 +1089,15 @@ final class Deathmatch {
             deathmatch.recordDeath(victim, entry, attacker != victim ? attacker : null, source, gunHit, now);
         }
         return true;
+    }
+
+    private static void restoreRespawnInventory(ServerPlayer player) {
+        if (!player.hasData(RETURN_STATE)) return;
+        var saved = player.getData(RETURN_STATE);
+        if (!saved.contains("respawn_inventory", Tag.TAG_LIST)) return;
+        player.getInventory().load(saved.getList("respawn_inventory", Tag.TAG_COMPOUND));
+        saved.remove("respawn_inventory");
+        player.setData(RETURN_STATE, saved);
     }
 
     private static Entity attacker(DamageSource source) {
@@ -1660,6 +1722,7 @@ final class Deathmatch {
         int lastScoreAt;
         int respawnAt;
         int respawns;
+        int respawnSlot = -1;
         int aliveSince = -1;
         int aliveTicks;
         int longestLife;

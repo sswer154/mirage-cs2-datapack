@@ -4,7 +4,7 @@ license="All Rights Reserved"
 
 [[mods]]
 modId="cs2ai"
-version="0.2.22"
+version="0.2.23"
 displayName="CS2 Training AI"
 description='''Server-side TaCZ training opponents.'''
 displayTest="IGNORE_ALL_VERSION"

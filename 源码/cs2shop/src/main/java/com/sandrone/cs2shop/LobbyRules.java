@@ -62,7 +62,7 @@ final class LobbyRules {
             new Rule("weapon", "equipment", "武器限定", 0, new int[]{0, 1, 2, 3, 4, 5, 6}, Kind.WEAPON),
             new Rule("armor", "equipment", "护甲限定", 0, new int[]{0, 1, 2, 3}, Kind.ARMOR),
             new Rule("grenade_limit", "equipment", "投掷物限购", 1, ENABLED, Kind.TOGGLE),
-            new Rule("team_friendly", "combat", "友伤", 1, ENABLED, Kind.TOGGLE),
+            new Rule("team_friendly_pct", "combat", "友伤倍率", 100, new int[]{0, 10, 25, 50, 75, 100}, Kind.FRIENDLY_MULTIPLIER),
             new Rule("headshot", "combat", "爆头额外计分", 1, new int[]{0, 1, 2, 3}, Kind.NUMBER),
             new Rule("team_tk", "combat", "TK 惩罚", 1, new int[]{0, 1, 2, 3, 4, 5}, Kind.NUMBER));
     private static final List<String> END_CONDITIONS = List.of("kills", "minutes", "tickets");
@@ -133,6 +133,9 @@ final class LobbyRules {
         }
         var preset = presets(server).getCompound(selected(server));
         int fallback = teamDm(server) && rule.field.equals("kills") ? 50 : rule.defaultValue;
+        if (rule.field.equals("team_friendly_pct") && !preset.contains(rule.field) && preset.contains("team_friendly")) {
+            return preset.getInt("team_friendly") > 0 ? 100 : 0;
+        }
         int value = preset.contains(rule.field) ? preset.getInt(rule.field) : fallback;
         return Arrays.stream(rule.values).anyMatch(option -> option == value) ? value : fallback;
     }
@@ -294,11 +297,9 @@ final class LobbyRules {
                     var numeric = rules(server).stream().filter(item -> item.field.equals(base)).findFirst().orElse(null);
                     if (numeric == null) return 0;
                     boolean enabled = value(server, numeric) > 0;
-                    if (enabled && END_CONDITIONS.contains(base)
-                            && END_CONDITIONS.stream().filter(field -> !field.equals(base))
-                                    .noneMatch(field -> value(server, rules(server).stream()
-                                            .filter(item -> item.field.equals(field)).findFirst().orElse(numeric)) > 0)) {
-                        return fail(player, "至少保留一种结算条件");
+                    if (enabled && lastEndCondition(server, base)) {
+                        player.displayClientMessage(Component.literal("至少保留一种结算条件"), true);
+                        return 0;
                     }
                     int next = enabled ? 0 : (base.equals("kills") ? (teamDm(server) ? 50 : 30)
                             : base.equals("minutes") ? 5 : 50);
@@ -317,12 +318,8 @@ final class LobbyRules {
                 int current = value(server, rule);
                 int index = 0;
                 while (index < rule.values.length && rule.values[index] != current) index++;
-                int next = rule.values[(index + 1) % rule.values.length];
-                if (dm(server) && next == 0 && END_CONDITIONS.contains(arg)
-                        && rules(server).stream().noneMatch(other -> END_CONDITIONS.contains(other.field)
-                        && !other.field.equals(arg) && value(server, other) > 0)) {
-                    return fail(player, "至少保留一种结算条件");
-                }
+                int next = rule.values[index == rule.values.length ? 0 : (index + 1) % rule.values.length];
+                if (dm(server) && next == 0 && lastEndCondition(server, arg)) next = rule.values[1];
                 var values = presets.getCompound(selected);
                 values.putInt(arg, next);
                 presets.put(selected, values);
@@ -338,6 +335,12 @@ final class LobbyRules {
     }
 
     private static boolean pendingReset;
+
+    private static boolean lastEndCondition(MinecraftServer server, String field) {
+        return END_CONDITIONS.contains(field) && rules(server).stream()
+                .noneMatch(other -> END_CONDITIONS.contains(other.field) && !other.field.equals(field)
+                        && value(server, other) > 0);
+    }
     private static long pendingResetAt;
 
     private static void saveRules(MinecraftServer server, CompoundTag root, CompoundTag config) {
@@ -366,9 +369,15 @@ final class LobbyRules {
             if (!key.equals(id) && name.equals(presets.getCompound(key).getString("name"))) return fail(player, "预设名称已存在");
         }
         if (name.equals("标准比赛")) return fail(player, "预设名称已存在");
-        presets.getCompound(id).putString("name", name);
+        var renamed = presets.getCompound(id).copy();
+        renamed.putString("name", name);
+        presets.put(id, renamed);
         config.put("presets", presets);
         saveModeConfig(player.server, root, config);
+        var visible = new ArrayList<>(presets.getAllKeys());
+        visible.remove(STANDARD);
+        visible.sort(java.util.Comparator.comparing(key -> presets.getCompound(key).getString("name")));
+        presetPage.put(player.getUUID(), visible.indexOf(id) / 28);
         player.sendSystemMessage(Component.literal("预设已改名为 " + name));
         return 1;
     }

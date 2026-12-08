@@ -318,6 +318,11 @@ final class TrainingBot extends Vindicator {
         operator.draw(this::getMainHandItem);
     }
 
+    void aimWeapon(boolean aiming) {
+        var operator = IGunOperator.fromLivingEntity(this);
+        if (operator.getDataHolder().isAiming != aiming) operator.aim(aiming);
+    }
+
     void updateMagazine(int now) {
         if (reloadReady == 0 || now < reloadReady) return;
         ItemStack gun = getMainHandItem();

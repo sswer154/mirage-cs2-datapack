@@ -657,17 +657,27 @@ public final class Cs2Ai {
         var attacker = botAttacker(source);
         boolean trackedProjectile = source.getDirectEntity() instanceof Projectile bullet && projectiles.contains(bullet);
         if (attacker != null || trackedProjectile) {
-            if (attacker == null || !validTarget(attacker, event.getEntity(), level)) {
+            if (attacker == null || !validTarget(attacker, event.getEntity(), level)
+                    && !friendlyDeathmatchDamage(attacker, event.getEntity(), level)) {
                 event.setCanceled(true);
                 return;
             }
         }
         if (event.getEntity() instanceof TrainingBot bot) {
             if ((!trainingActive(level.getServer()) && !deathmatchActive(level.getServer()) && !ExpeditionRun.inPhase(level.getServer()))
-                    || source.getEntity() instanceof ServerPlayer player && !validTarget(bot, player, level)) {
+                    || source.getEntity() instanceof ServerPlayer player && !validTarget(bot, player, level)
+                    && !friendlyDeathmatchDamage(bot, player, level)) {
                 event.setCanceled(true);
             }
         }
+    }
+
+    private static boolean friendlyDeathmatchDamage(TrainingBot bot, LivingEntity target, ServerLevel level) {
+        var team = bot.getTeam();
+        return deathmatchActive(level.getServer()) && bot.mode == TrainingBot.Mode.DEATHMATCH
+                && team != null && team.isAllowFriendlyFire() && target != bot && target.getTeam() == team
+                && (target instanceof ServerPlayer player && validTarget(player, level)
+                || target instanceof TrainingBot ally && ally.mode == TrainingBot.Mode.DEATHMATCH && ally.isAlive());
     }
 
     private void hurt(net.neoforged.neoforge.event.entity.living.LivingDamageEvent.Post event) {

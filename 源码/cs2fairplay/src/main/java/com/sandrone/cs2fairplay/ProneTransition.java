@@ -3,6 +3,7 @@ package com.sandrone.cs2fairplay;
 record ProneTransition(Phase phase, int deadline) {
     static final int RECOVERY_TICKS = 10;
     static final int RISING_TICKS = 14;
+    static final int FIRE_LOCK_TICKS = 6;
     static final ProneTransition STANDING = new ProneTransition(Phase.STANDING, 0);
     static final ProneTransition PRONE = new ProneTransition(Phase.PRONE, 0);
 
