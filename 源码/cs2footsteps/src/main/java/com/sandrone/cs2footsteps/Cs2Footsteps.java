@@ -24,7 +24,6 @@ public final class Cs2Footsteps {
                 com.sandrone.cs2footsteps.audio.Acoustics.clear();
             });
             NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.GameShuttingDownEvent event) -> Pipeline.get().shutdown());
-            NeoForge.EVENT_BUS.addListener(BotFootsteps::suppressVanillaStep);
             com.sandrone.cs2footsteps.audio.Pipeline.get().start();
         }
     }

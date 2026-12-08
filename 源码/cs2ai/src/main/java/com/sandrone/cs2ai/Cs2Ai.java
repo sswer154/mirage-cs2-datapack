@@ -65,7 +65,7 @@ public final class Cs2Ai {
     private static final int MAX_PROJECTILES = 128;
     private final List<TrainingBot> bots = new ArrayList<>();
     private final List<Projectile> projectiles = new ArrayList<>();
-    private final Map<UUID, Vec3> previousSteps = new HashMap<>();
+    private final Map<UUID, StepSample> previousSteps = new HashMap<>();
     private final List<Noise> noises = new ArrayList<>();
     private int stepSample;
     private final BotWork work = new BotWork();
@@ -375,6 +375,14 @@ public final class Cs2Ai {
         double weaponSight = category == 3 ? 1.2 : category == 6 || weapon.equals(TEST_GUN) ? .9 : 1;
         var bot = new TrainingBot(level, profile, stack, magazine, bolt, emptyReloadTicks, tacticalReloadTicks, pos,
                 source.getRotation().y, weaponSight, this::shareContact, this::botReload, work, debug);
+        if (preview == null || matchSlot == -2) {
+            var spawn = BotNavigation.spawnPosition(bot, pos);
+            if (spawn == null) return fail(source, "出生点附近没有可站立且无人占用的位置。");
+            if (!spawn.equals(pos)) {
+                bot.moveTo(spawn.x, spawn.y, spawn.z, source.getRotation().y, 0);
+                bot.brain.reanchor(spawn, level.getServer().getTickCount());
+            }
+        }
         if (equipment != null) {
             var secondary = BotLoadout.read(level.registryAccess(), equipment, BotLoadout.SECONDARY);
             if (BotAuthoring.validEquipment(level.registryAccess(), secondary)) bot.secondary(secondary);
@@ -546,22 +554,36 @@ public final class Cs2Ai {
         work.finishTick(startedWork);
     }
 
+    private record StepSample(ServerLevel level, Vec3 position) {}
+
     private void sampleSteps(MinecraftServer server, int now) {
         if (now < stepSample) return;
         stepSample = now + 5;
-        Map<UUID, Vec3> current = new HashMap<>();
+        Map<UUID, StepSample> samples = new HashMap<>();
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            if (!validTarget(player, player.serverLevel())) continue;
-            Vec3 pos = player.position();
-            current.put(player.getUUID(), pos);
-            Vec3 previous = previousSteps.get(player.getUUID());
-            if (previous == null || !player.onGround() || player.isCrouching()) continue;
-            double movement = pos.subtract(previous).horizontalDistanceSqr();
-            if (movement < 0.09 || movement > 9 || Math.abs(pos.y - previous.y) > 1.5) continue;
-            queueNoise(player.serverLevel(), pos.add(0, 0.8, 0), player.isSprinting() ? 13 : 8, player, NoiseKind.STEP);
+            if (validTarget(player, player.serverLevel())) sampleStep(player, player.serverLevel(), samples);
+        }
+        if (deathmatchActive(server)) {
+            for (TrainingBot bot : bots) {
+                if (bot.isAlive() && bot.mode == TrainingBot.Mode.DEATHMATCH && bot.level() instanceof ServerLevel level) {
+                    sampleStep(bot, level, samples);
+                }
+            }
         }
         previousSteps.clear();
-        previousSteps.putAll(current);
+        previousSteps.putAll(samples);
+    }
+
+    private void sampleStep(LivingEntity source, ServerLevel level, Map<UUID, StepSample> samples) {
+        Vec3 pos = source.position();
+        samples.put(source.getUUID(), new StepSample(level, pos));
+        var previous = previousSteps.get(source.getUUID());
+        if (previous == null || previous.level() != level || !source.onGround() || source.isSilent()
+                || source.isShiftKeyDown() || source.isCrouching()) return;
+        Vec3 movement = pos.subtract(previous.position());
+        double horizontal = movement.horizontalDistanceSqr();
+        if (horizontal < .09 || horizontal > 9 || Math.abs(movement.y) > 1.5) return;
+        queueNoise(level, pos.add(0, 0.8, 0), source.isSprinting() ? 13 : 8, source, NoiseKind.STEP);
     }
 
     private void gunshot(GunFireEvent event) {

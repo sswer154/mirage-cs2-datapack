@@ -204,8 +204,12 @@ public final class ClientFootsteps {
     private static final float GAIN_JUMP = 0.75f;
 
     public static boolean replacesFootsteps(Player player) {
-        return player.level().isClientSide() && !player.isSpectator() && !player.isDeadOrDying()
-                && FootstepWire.permits(player.level().dimension().location(), player.getId());
+        return replacesFootsteps((LivingEntity) player);
+    }
+
+    public static boolean replacesFootsteps(LivingEntity entity) {
+        return entity != null && entity.level().isClientSide() && entity.isAlive() && !entity.isSilent() && !entity.isSpectator()
+                && FootstepWire.permits(entity.level().dimension().location(), entity.getId());
     }
 
     static void tick() {
@@ -224,10 +228,9 @@ public final class ClientFootsteps {
             return;
         }
         var players = level.players();
-        boolean botsEnabled = BotFootsteps.available() && replacesFootsteps(localPlayer);
         STATES.keySet().removeIf(entity -> entity.isRemoved() || entity.level() != level
                 || entity instanceof Player player && !players.contains(player)
-                || entity instanceof Vindicator bot && (!botsEnabled || !BotFootsteps.tracked(bot)));
+                || entity instanceof Vindicator bot && !replacesFootsteps(bot));
         int now = localPlayer.tickCount;
         var manager = mc.getSoundManager();
         playing.removeIf(voice -> now - voice.start() > 2 && !manager.isActive(voice.sound()));
@@ -238,16 +241,12 @@ public final class ClientFootsteps {
             }
             step(p, level, now);
         }
-        if (botsEnabled) {
-            var camera = mc.getCameraEntity();
-            if (camera != null) {
-                int range = Math.max(FootstepWire.localDistance(Kind.SPRINT), FootstepWire.localDistance(Kind.WALK));
-                range = Math.max(range, FootstepWire.localDistance(Kind.RUN));
-                range = Math.max(range, FootstepWire.localDistance(Kind.LANDING));
-                for (var bot : level.getEntitiesOfClass(Vindicator.class, camera.getBoundingBox().inflate(range + 2),
-                        entity -> entity.isAlive() && !entity.isSilent() && BotFootsteps.tracked(entity))) {
-                    step(bot, level, now);
-                }
+        var camera = mc.getCameraEntity();
+        if (camera != null) {
+            int range = java.util.Arrays.stream(Kind.values()).mapToInt(FootstepWire::localDistance).max().orElse(0);
+            for (var bot : level.getEntitiesOfClass(Vindicator.class, camera.getBoundingBox().inflate(range + 2),
+                    ClientFootsteps::replacesFootsteps)) {
+                step(bot, level, now);
             }
         }
         pending.sort(Comparator.comparingDouble(Voice::priority).reversed());
