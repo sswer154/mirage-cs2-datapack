@@ -316,11 +316,24 @@ public final class LagCompensation {
     }
 
     public static AABB matchBoundingBox(Entity target, ServerPlayer shooter, Vec3 start, Vec3 end, Projectile bullet) {
-        LAST_EVALUATED.remove(new PairKey(shooter.getUUID(), target.getUUID()));
+        PairKey key = new PairKey(shooter.getUUID(), target.getUUID());
+        LAST_EVALUATED.remove(key);
         AABB current = target.getBoundingBox();
-        if (current.clip(start, end).isPresent()) return current;
+        boolean currentHit = current.clip(start, end).isPresent();
+        Cs2FairPlay.debug("[lagcomp] probe target={} age={} rtt={} currentHit={}",
+                target.getName().getString(), bullet == null ? -1 : bullet.tickCount,
+                shooter.connection == null ? -1 : shooter.connection.latency(), currentHit);
+        if (currentHit) return current;
         AABB rewind = compensatedBoundingBox(target, shooter, start, end, bullet);
-        return rewind == null ? current : rewind;
+        if (rewind == null) {
+            RewindDecision decision = LAST_EVALUATED.get(key);
+            Cs2FairPlay.debug("[lagcomp] no-rewind target={} age={} rtt={} status={}",
+                    target.getName().getString(), bullet == null ? -1 : bullet.tickCount,
+                    shooter.connection == null ? -1 : shooter.connection.latency(),
+                    decision == null ? "none" : decision.status());
+            return current;
+        }
+        return rewind;
     }
 
     private static AABB compensatedBoundingBox(Entity target, ServerPlayer shooter, Vec3 start, Vec3 end, Projectile bullet) {
@@ -358,11 +371,7 @@ public final class LagCompensation {
             return null;
         }
         double halfRttMs = rtt * 0.5;
-        if (halfRttMs > cfg.max_rewind_ms()) {
-            LAST_EVALUATED.put(key, new RewindDecision(currentTick, currentTick, 0, rtt, "capped_fallback"));
-            return null;
-        }
-        int networkTicks = Math.max(0, (int) Math.round(halfRttMs / 50.0));
+        int networkTicks = Math.max(0, (int) Math.round(Math.min(halfRttMs, cfg.max_rewind_ms()) / 50.0));
         int flightTicks = bullet == null ? 0 : Math.max(0, bullet.tickCount);
         int rewindTicks = Math.min(BUFFER_CAPACITY - 1, networkTicks + CLIENT_INTERP_TICKS + flightTicks);
         if (rewindTicks <= 0) {
