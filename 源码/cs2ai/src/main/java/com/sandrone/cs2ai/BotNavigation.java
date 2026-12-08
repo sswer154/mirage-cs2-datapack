@@ -1,0 +1,40 @@
+package com.sandrone.cs2ai;
+
+import java.util.Comparator;
+import java.util.function.Predicate;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.phys.Vec3;
+
+final class BotNavigation {
+    private BotNavigation() {}
+
+    static boolean standable(TrainingBot bot, Vec3 point) {
+        var level = (ServerLevel) bot.level();
+        var feet = BlockPos.containing(point);
+        var ground = feet.below();
+        if (!level.hasChunkAt(feet) || !level.getWorldBorder().isWithinBounds(feet)
+                || !level.getBlockState(ground).isFaceSturdy(level, ground, Direction.UP)
+                || !level.getFluidState(feet).isEmpty()) return false;
+        return level.noCollision(bot, bot.getBoundingBox().move(point.subtract(bot.position())));
+    }
+
+    static Vec3 spawnPosition(TrainingBot bot, Vec3 requested) {
+        var level = (ServerLevel) bot.level();
+        Predicate<Vec3> clear = point -> standable(bot, point) && level.getEntitiesOfClass(
+                LivingEntity.class, bot.getBoundingBox().move(point.subtract(bot.position())).inflate(.01),
+                entity -> entity != bot && entity.isAlive() && !entity.isSpectator()).isEmpty();
+        return clear.test(requested) ? requested : nearby(requested, clear);
+    }
+
+    static Vec3 nearby(Vec3 point, Predicate<Vec3> allowed) {
+        var centre = BlockPos.containing(point);
+        return BlockPos.betweenClosedStream(centre.offset(-2, -1, -2), centre.offset(2, 1, 2))
+                .map(Vec3::atBottomCenterOf)
+                .filter(candidate -> candidate.distanceToSqr(point) <= 6.25)
+                .sorted(Comparator.comparingDouble(candidate -> candidate.distanceToSqr(point)))
+                .filter(allowed).findFirst().orElse(null);
+    }
+}

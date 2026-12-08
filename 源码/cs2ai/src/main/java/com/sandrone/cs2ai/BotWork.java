@@ -46,6 +46,10 @@ final class BotWork {
         return true;
     }
 
+    boolean canPath() {
+        return remainingPaths > 0;
+    }
+
     boolean path() {
         if (remainingPaths <= 0) return false;
         remainingPaths--;

@@ -20,6 +20,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.monster.Vindicator;
 import net.minecraft.world.entity.ai.goal.OpenDoorGoal;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
@@ -292,6 +293,8 @@ final class TrainingBot extends Vindicator {
                 java.util.function.Consumer<TrainingBot> reportReload, BotWork work, BotDebug debug) {
         super(EntityType.VINDICATOR, level);
         var navigation = (GroundPathNavigation) getNavigation();
+        getAttribute(Attributes.FOLLOW_RANGE).setBaseValue(28);
+        navigation.setMaxVisitedNodesMultiplier(1.5f);
         navigation.setCanOpenDoors(true);
         navigation.setCanFloat(true);
         this.magazineSize = magazineSize;
@@ -363,6 +366,35 @@ final class TrainingBot extends Vindicator {
         var stack = getMainHandItem();
         var gun = IGun.getIGunOrNull(stack);
         return gun != null && gun.getFireMode(stack) == com.tacz.guns.api.item.gun.FireMode.AUTO;
+    }
+
+    private com.tacz.guns.resource.index.CommonGunIndex currentGunIndex() {
+        var stack = getMainHandItem();
+        var gun = IGun.getIGunOrNull(stack);
+        return gun == null ? null : com.tacz.guns.api.TimelessAPI.getCommonGunIndex(gun.getGunId(stack)).orElse(null);
+    }
+
+    int shortBurstRange() {
+        var index = currentGunIndex();
+        return index == null ? 38 : switch (index.getType()) {
+            case "smg" -> 36;
+            case "mg", "machine_gun" -> 46;
+            case "pistol", "shotgun" -> 24;
+            default -> 44;
+        };
+    }
+
+    double bulletTravelTicks(double distance) {
+        var index = currentGunIndex();
+        return index == null ? 0 : Math.clamp(distance * 20 / Math.max(1, index.getBulletData().getSpeed()), 0, 3);
+    }
+
+    double aimSpreadScale() {
+        var index = currentGunIndex();
+        if (index == null) return 1;
+        float inaccuracy = index.getGunData().getInaccuracy(
+                com.tacz.guns.resource.pojo.data.gun.InaccuracyType.AIM);
+        return Math.clamp(.85 + inaccuracy * .10, .85, 1.4);
     }
 
     boolean coolingDown() {
