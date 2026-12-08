@@ -152,6 +152,7 @@ final class BotBrain {
     private int suppressIndex;
     private List<Vec3> suppressPoints = List.of();
     private int reloadCoverAt;
+    private int emptyMagazineSince = -1;
     private int holdUntil;
     private int shotsInBurst;
     private Vec3 pathProgress;
@@ -1044,6 +1045,10 @@ final class BotBrain {
                 && now - lastHostileShot >= 24 && now >= pressureUntil && now >= hitPenaltyUntil) {
             reloading = bot.reloadIfNeeded(now, true);
         }
+        if (bot.emptyMagazine()) {
+            if (emptyMagazineSince < 0) emptyMagazineSince = now;
+            if (!reloading && now - emptyMagazineSince >= 18) reloading = bot.reloadIfNeeded(now, true);
+        } else emptyMagazineSince = -1;
         if (!reloading && bot.emptyMagazine()) {
             if (now >= reloadCoverAt) {
                 reloadCoverAt = now + 16;
@@ -1193,7 +1198,7 @@ final class BotBrain {
 
     private float aimError(float base, double distance, int now) {
         if (distance < 3) return 0;
-        double physicalSpread = bot.aimSpreadScale() * (.13 + Math.pow(distance, 1.25) * .006);
+        double physicalSpread = bot.aimSpreadScale() * (.11 + Math.pow(distance, 1.25) * .0037);
         double burstExpansion = 1 + Math.min(shotsInBurst, 6) * .12;
         double correction = 1 - Math.min(shotsAtTarget, 8) * .025;
         double difficulty = 1 + (BotProfile.BOSS.ordinal() - profile.ordinal()) * .28;
