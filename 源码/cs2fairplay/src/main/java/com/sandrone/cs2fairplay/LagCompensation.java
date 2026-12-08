@@ -26,6 +26,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.Level;
+import net.minecraft.util.Mth;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.loading.FMLPaths;
@@ -43,7 +44,7 @@ public final class LagCompensation {
     private static final int DEATHMATCH_PHASE = 8;
     private static final String CONFIG_FILE = "cs2fairplay-lag-compensation.json";
     // CS2-like: rewind to the fire tick, including client interpolation and bullet flight.
-    private static final int CLIENT_INTERP_TICKS = 3; // ~150ms entity interpolation
+    private static final double CLIENT_INTERP_TICKS = 4.0; // ~200ms entity interpolation + partial tick
     private static final double MAX_SPEED_PER_TICK = 0.45; // Speed II sprint + margin
     private static final double HITBOX_MARGIN = 0.35;
     private static final int BUFFER_CAPACITY = 20; // 1s headroom (20 server ticks)
@@ -103,6 +104,36 @@ public final class LagCompensation {
             head = (head + 1) % BUFFER_CAPACITY;
             slots[head] = snapshot;
             if (count < BUFFER_CAPACITY) count++;
+        }
+
+        Snapshot lookup(double targetTick, int currentTick, ResourceKey<Level> dimension) {
+            if (count == 0 || head < 0) return null;
+            Snapshot lower = null;
+            Snapshot upper = null;
+            for (int step = 0; step < count; step++) {
+                int idx = Math.floorMod(head - step, BUFFER_CAPACITY);
+                Snapshot cur = slots[idx];
+                if (cur == null || !cur.dimension().equals(dimension)) return null;
+                if (cur.gameTick() == Math.floor(targetTick) && Math.abs(cur.gameTick() - targetTick) < 1.0e-6) return cur;
+                if (cur.gameTick() <= targetTick && (lower == null || cur.gameTick() > lower.gameTick())) lower = cur;
+                if (cur.gameTick() >= targetTick && (upper == null || cur.gameTick() < upper.gameTick())) upper = cur;
+            }
+            if (lower == null || upper == null || upper.gameTick() - lower.gameTick() > 1 || upper.gameTick() == lower.gameTick()) {
+                return lookup((int)Math.round(targetTick), currentTick, dimension);
+            }
+            double f = (targetTick - lower.gameTick()) / (double)(upper.gameTick() - lower.gameTick());
+            AABB box = new AABB(
+                    Mth.lerp(f, lower.box().minX, upper.box().minX),
+                    Mth.lerp(f, lower.box().minY, upper.box().minY),
+                    Mth.lerp(f, lower.box().minZ, upper.box().minZ),
+                    Mth.lerp(f, lower.box().maxX, upper.box().maxX),
+                    Mth.lerp(f, lower.box().maxY, upper.box().maxY),
+                    Mth.lerp(f, lower.box().maxZ, upper.box().maxZ));
+            return new Snapshot((int)Math.round(targetTick), lower.dimension(),
+                    lower.pos().lerp(upper.pos(), f), box,
+                    (float)Mth.lerp(f, lower.eyeHeight(), upper.eyeHeight()),
+                    f < 0.5 ? lower.crouching() : upper.crouching(),
+                    lower.invisible() || upper.invisible());
         }
 
         Snapshot lookup(int targetTick, int currentTick, ResourceKey<Level> dimension) {
@@ -306,7 +337,7 @@ public final class LagCompensation {
         if (bullet == null || bullet.level().isClientSide() || !(bullet.getOwner() instanceof ServerPlayer shooter)
                 || shooter.connection == null || !canFight(shooter, combatScope(shooter.getServer(), cfg))) return original;
         int rtt = shooter.connection.latency();
-        if (rtt <= 0 || rtt * 0.5 > cfg.max_rewind_ms()) return original;
+        if (rtt < 0) return original;
         return Math.max(original, MAX_SPEED_PER_TICK * (CLIENT_INTERP_TICKS + 2) + HITBOX_MARGIN);
     }
 
@@ -315,28 +346,19 @@ public final class LagCompensation {
                 && (target instanceof ServerPlayer || isPracticeTarget(target));
     }
 
-    public static AABB matchBoundingBox(Entity target, ServerPlayer shooter, Vec3 start, Vec3 end, Projectile bullet) {
+    public static AABB matchBoundingBox(Entity target, ServerPlayer shooter, Vec3 start, Vec3 end, Projectile bullet, AABB fixedBox) {
         PairKey key = new PairKey(shooter.getUUID(), target.getUUID());
         LAST_EVALUATED.remove(key);
-        AABB current = target.getBoundingBox();
+        AABB current = fixedBox == null ? target.getBoundingBox() : fixedBox;
         boolean currentHit = current.clip(start, end).isPresent();
-        Cs2FairPlay.debug("[lagcomp] probe target={} age={} rtt={} currentHit={}",
-                target.getName().getString(), bullet == null ? -1 : bullet.tickCount,
-                shooter.connection == null ? -1 : shooter.connection.latency(), currentHit);
         if (currentHit) return current;
-        AABB rewind = compensatedBoundingBox(target, shooter, start, end, bullet);
-        if (rewind == null) {
-            RewindDecision decision = LAST_EVALUATED.get(key);
-            Cs2FairPlay.debug("[lagcomp] no-rewind target={} age={} rtt={} status={}",
-                    target.getName().getString(), bullet == null ? -1 : bullet.tickCount,
-                    shooter.connection == null ? -1 : shooter.connection.latency(),
-                    decision == null ? "none" : decision.status());
-            return current;
-        }
+        AABB rewind = compensatedBoundingBox(target, shooter, start, end, bullet, current);
+        if (rewind == null) return current;
         return rewind;
     }
 
-    private static AABB compensatedBoundingBox(Entity target, ServerPlayer shooter, Vec3 start, Vec3 end, Projectile bullet) {
+    private static AABB compensatedBoundingBox(Entity target, ServerPlayer shooter, Vec3 start, Vec3 end, Projectile bullet,
+                                               AABB fixedBox) {
         Config cfg = config;
         MinecraftServer server = shooter.getServer();
         var scope = combatScope(server, cfg);
@@ -367,13 +389,11 @@ public final class LagCompensation {
             LAST_EVALUATED.put(key, new RewindDecision(currentTick, currentTick, 0, rtt, "suspended_high_mspt"));
             return null;
         }
-        if (rtt <= 0) {
-            return null;
-        }
-        double halfRttMs = rtt * 0.5;
+        double halfRttMs = Math.max(0, rtt * 0.5);
         int networkTicks = Math.max(0, (int) Math.round(Math.min(halfRttMs, cfg.max_rewind_ms()) / 50.0));
         int flightTicks = bullet == null ? 0 : Math.max(0, bullet.tickCount);
-        int rewindTicks = Math.min(BUFFER_CAPACITY - 1, networkTicks + CLIENT_INTERP_TICKS + flightTicks);
+        // Include the bullet's age so the rewind lands on the fire-time view the shooter actually saw.
+        double rewindTicks = Math.min(BUFFER_CAPACITY - 1, networkTicks + CLIENT_INTERP_TICKS + flightTicks);
         if (rewindTicks <= 0) {
             return null;
         }
@@ -388,6 +408,13 @@ public final class LagCompensation {
             return null;
         }
         double displacement = snapshot.pos().distanceToSqr(target.position());
+        // A history snapshot must be behind, not ahead of, the target's current motion.
+        Vec3 motion = target.getDeltaMovement();
+        if (Math.abs(motion.x) + Math.abs(motion.z) > 1.0e-4
+                && snapshot.pos().subtract(target.position()).dot(motion) > 0.0) {
+            LAST_EVALUATED.put(key, new RewindDecision(currentTick, currentTick, 0, rtt, "blocked_rewind_ahead_of_motion"));
+            return null;
+        }
         // Allow the displacement implied by the actual rewind window, but never an arbitrary large value.
         double allowed = MAX_SPEED_PER_TICK * rewindTicks + HITBOX_MARGIN;
         if (displacement > allowed * allowed || snapshot.crouching() != target.isCrouching()
@@ -395,7 +422,8 @@ public final class LagCompensation {
             LAST_EVALUATED.put(key, new RewindDecision(currentTick, currentTick, 0, rtt, "blocked_displacement"));
             return null;
         }
-        AABB box = snapshot.box();
+        // Keep TaCZ's fixed hitbox shape (practice targets differ from the raw entity AABB), only move it to the historical position.
+        AABB box = fixedBox.move(snapshot.pos().subtract(target.position()));
         var hit = box.clip(start, end).orElse(null);
         if (hit == null) return null;
         var eye = shooter.getEyePosition();
@@ -412,9 +440,6 @@ public final class LagCompensation {
         }
         LAST_EVALUATED.put(key, new RewindDecision(
                 currentTick, snapshot.gameTick(), currentTick - snapshot.gameTick(), rtt, "rewound"));
-        Cs2FairPlay.debug("[lagcomp] rewind={} ticks (net={} interp={} flight={}) displacement={} blocks",
-                currentTick - snapshot.gameTick(), networkTicks, CLIENT_INTERP_TICKS, flightTicks,
-                Math.sqrt(displacement));
         return box;
     }
 

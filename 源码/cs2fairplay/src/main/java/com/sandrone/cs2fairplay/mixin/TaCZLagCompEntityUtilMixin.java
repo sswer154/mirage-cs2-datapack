@@ -49,10 +49,11 @@ abstract class TaCZLagCompEntityUtilMixin {
     private static AABB cs2fairplay$chooseMatchHitbox(Entity entity, Entity owner, Operation<AABB> original,
             @Local(argsOnly = true, ordinal = 0) Vec3 start, @Local(argsOnly = true, ordinal = 1) Vec3 end,
             @Local(argsOnly = true) Projectile bullet) {
+        AABB fixed = original.call(entity, owner);
         if (!(owner instanceof ServerPlayer shooter) || !LagCompensation.managesHitbox(entity, shooter)) {
-            return original.call(entity, owner);
+            return fixed;
         }
-        return LagCompensation.matchBoundingBox(entity, shooter, start, end, bullet);
+        return LagCompensation.matchBoundingBox(entity, shooter, start, end, bullet, fixed);
     }
 
     @Inject(method = "getHitResult", at = @At("RETURN"), require = 0)
