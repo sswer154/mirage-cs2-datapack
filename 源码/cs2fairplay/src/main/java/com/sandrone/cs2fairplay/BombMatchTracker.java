@@ -258,16 +258,16 @@ final class BombMatchTracker {
         }
 
         // Compute all titles (ties all displayed per #512; 0 omitted; topKills min 3).
-        TitleResult topKills = pickMaxLong(participants, r -> r.kills, 3);
-        TitleResult topGrenade = pickMaxLong(participants, r -> r.grenadeKills, 1);
-        TitleResult topMelee = pickMaxLong(participants, r -> r.meleeKills, 1);
-        TitleResult topHeadshot = pickMaxLong(participants, r -> r.headshotKills, 1);
-        TitleResult topFirstKill = pickMaxLong(participants, r -> r.firstKills, 1);
-        TitleResult topMultiKill = pickMaxLong(participants, MatchRow::multiKillsTotal, 1);
+        TitleResult topKills = pickMaxLong(participants, r -> r.kills, MatchAward.KILLS.minimum);
+        TitleResult topGrenade = pickMaxLong(participants, r -> r.grenadeKills, MatchAward.GRENADE.minimum);
+        TitleResult topMelee = pickMaxLong(participants, r -> r.meleeKills, MatchAward.MELEE.minimum);
+        TitleResult topHeadshot = pickMaxLong(participants, r -> r.headshotKills, MatchAward.HEADSHOT.minimum);
+        TitleResult topFirstKill = pickMaxLong(participants, r -> r.firstKills, MatchAward.FIRST_KILL.minimum);
+        TitleResult topMultiKill = pickMaxLong(participants, MatchRow::multiKillsTotal, MatchAward.MULTIKILL.minimum);
         TitleResult topClutch = pickMaxLong(participants, MatchRow::clutchWinsTotal, 1);
         AdrTitleResult topAdr = pickMaxAdr(participants);
-        TitleResult topTk = pickMaxLong(participants, r -> r.teamKills, 1);
-        TitleResult topSniper = pickMaxLong(participants, r -> Math.round(r.longestKill), 51);
+        TitleResult topTk = pickMaxLong(participants, r -> r.teamKills, MatchAward.TEAM_KILL.minimum);
+        TitleResult topSniper = pickMaxLong(participants, r -> Math.round(r.longestKill), MatchAward.SNIPER.minimum);
         boolean bombMode = "bomb".equals(lobbyMode(server));
         TitleResult topPlant = bombMode ? pickMaxLong(participants, r -> r.plants, 1) : new TitleResult(0, List.of(), Set.of());
         TitleResult topDefuse = bombMode ? pickMaxLong(participants, r -> r.defuses, 1) : new TitleResult(0, List.of(), Set.of());
@@ -282,22 +282,22 @@ final class BombMatchTracker {
         if (topKills.winners().isEmpty()) {
             broadcast(server, board, Component.literal("本场没有产生 1st（需至少 3 杀）。").withStyle(ChatFormatting.GRAY));
         } else {
-            broadcastTitle(server, board, "1st：", topKills.winners(), topKills.value() + " 杀");
+            broadcastTitle(server, board, MatchAward.KILLS, topKills);
         }
         if (!topGrenade.winners().isEmpty()) {
-            broadcastTitle(server, board, "最佳掷弹兵：", topGrenade.winners(), topGrenade.value() + " 杀");
+            broadcastTitle(server, board, MatchAward.GRENADE, topGrenade);
         }
         if (!topMelee.winners().isEmpty()) {
-            broadcastTitle(server, board, "刀锋战士：", topMelee.winners(), topMelee.value() + " 杀");
+            broadcastTitle(server, board, MatchAward.MELEE, topMelee);
         }
         if (!topHeadshot.winners().isEmpty()) {
-            broadcastTitle(server, board, "猎头者：", topHeadshot.winners(), "爆头 " + topHeadshot.value() + " 个");
+            broadcastTitle(server, board, MatchAward.HEADSHOT, topHeadshot);
         }
         if (!topFirstKill.winners().isEmpty()) {
-            broadcastTitle(server, board, "先声夺人：", topFirstKill.winners(), topFirstKill.value() + " 次");
+            broadcastTitle(server, board, MatchAward.FIRST_KILL, topFirstKill);
         }
         if (!topMultiKill.winners().isEmpty()) {
-            broadcastTitle(server, board, "陆战英豪：", topMultiKill.winners(), topMultiKill.value() + " 次");
+            broadcastTitle(server, board, MatchAward.MULTIKILL, topMultiKill);
         }
         if (!topClutch.winners().isEmpty()) {
             broadcastTitle(server, board, "残局大师：", topClutch.winners(), topClutch.value() + " 胜");
@@ -307,10 +307,10 @@ final class BombMatchTracker {
                     String.format(Locale.ROOT, "%.1f ADR", topAdr.adr()));
         }
         if (!topTk.winners().isEmpty()) {
-            broadcastTitle(server, board, "队友杀手：", topTk.winners(), topTk.value() + " 次");
+            broadcastTitle(server, board, MatchAward.TEAM_KILL, topTk);
         }
         if (!topSniper.winners().isEmpty()) {
-            broadcastTitle(server, board, "神射手：", topSniper.winners(), topSniper.value() + " 米击杀");
+            broadcastTitle(server, board, MatchAward.SNIPER, topSniper);
         }
         if (!topPlant.winners().isEmpty()) {
             broadcastTitle(server, board, "爆破专家：", topPlant.winners(), topPlant.value() + " 次");
@@ -508,17 +508,8 @@ final class BombMatchTracker {
     }
 
     private static TitleResult pickMaxLong(List<MatchRow> rows, ToLongFunction<MatchRow> extractor, long minVal) {
-        long best = minVal - 1;
-        List<MatchRow> winners = new ArrayList<>();
-        for (MatchRow row : rows) {
-            long v = extractor.applyAsLong(row);
-            if (v < minVal || v < best) continue;
-            if (v > best) {
-                best = v;
-                winners.clear();
-            }
-            winners.add(row);
-        }
+        var leaders = MatchAward.leaders(rows, extractor, minVal);
+        var winners = leaders.entries();
         winners.sort(Comparator.comparing(r -> r.name));
         Set<UUID> ids = new HashSet<>();
         List<String> names = new ArrayList<>();
@@ -526,7 +517,7 @@ final class BombMatchTracker {
             ids.add(row.uuid);
             names.add(row.name);
         }
-        return new TitleResult(best, names, ids);
+        return new TitleResult(leaders.value(), names, ids);
     }
 
     private static AdrTitleResult pickMaxAdr(List<MatchRow> rows) {
@@ -630,28 +621,21 @@ final class BombMatchTracker {
         return ranks;
     }
 
+    private static void broadcastTitle(MinecraftServer server, Scoreboard board, MatchAward award, TitleResult leaders) {
+        broadcastTitle(server, board, award.label + "：", leaders.winners(), award.suffix(leaders.value()));
+    }
+
     private static void broadcastTitle(MinecraftServer server, Scoreboard board, String title,
                                        List<String> leaders, String suffix) {
-        var message = Component.literal(title).withStyle(ChatFormatting.GOLD);
-        for (int i = 0; i < leaders.size(); i++) {
-            if (i != 0) message.append(Component.literal("、").withStyle(ChatFormatting.GRAY));
-            String name = leaders.get(i);
-            var player = server.getPlayerList().getPlayerByName(name);
-            message.append(player == null ? Component.literal(name).withStyle(ChatFormatting.YELLOW) : player.getDisplayName());
-        }
-        message.append(Component.literal("  " + suffix).withStyle(ChatFormatting.GOLD));
-        broadcast(server, board, message);
+        broadcast(server, board, MatchAward.message(server, title, leaders, suffix));
     }
 
     private static void broadcast(MinecraftServer server, Scoreboard board, Component message) {
         var inMatch = board.getObjective("cs2_inmatch");
-        for (var player : server.getPlayerList().getPlayers()) {
+        MatchAward.broadcast(server, player -> {
             var score = inMatch == null ? null : board.getPlayerScoreInfo(player, inMatch);
-            boolean caster = player.getTeam() != null && "cs2_cast".equals(player.getTeam().getName());
-            if ((score != null && score.value() == 1) || caster) {
-                player.sendSystemMessage(message);
-            }
-        }
+            return score != null && score.value() == 1;
+        }, message);
     }
 
     private static boolean isInMatch(MinecraftServer server, ServerPlayer player) {

@@ -2,6 +2,7 @@ package com.sandrone.cs2fairplay;
 
 import com.mojang.authlib.GameProfile;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.sandrone.cs2fairplay.mixin.WalkAnimationStateAccessor;
 import com.sandrone.cs2fairplay.mixin.SpectatorItemHandMixin;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
@@ -173,6 +174,12 @@ public final class SpectatorHands {
             setPose(target.getPose());
             setShiftKeyDown(target.isShiftKeyDown());
             setSprinting(target.isSprinting());
+            var observedWalk = target.walkAnimation;
+            var sourceWalk = (WalkAnimationStateAccessor) (Object) observedWalk;
+            var renderWalk = (WalkAnimationStateAccessor) (Object) walkAnimation;
+            walkAnimation.setSpeed(observedWalk.speed());
+            renderWalk.cs2fairplay$previousSpeed(sourceWalk.cs2fairplay$previousSpeed());
+            renderWalk.cs2fairplay$position(observedWalk.position());
             setOnGround(target.onGround());
             setDeltaMovement(target.getDeltaMovement());
             getInventory().selected = target.getInventory().selected;

@@ -131,6 +131,7 @@ final class LobbyRules {
             Rule numeric = rules(server).stream().filter(item -> item.field.equals(base)).findFirst().orElse(null);
             if (numeric != null) return value(server, numeric) > 0 ? 1 : 0;
         }
+        if (dm(server) && !teamDm(server) && standard(server) && rule.field.equals("headshot")) return 0;
         var preset = presets(server).getCompound(selected(server));
         int fallback = teamDm(server) && rule.field.equals("kills") ? 50 : rule.defaultValue;
         if (rule.field.equals("team_friendly_pct") && !preset.contains(rule.field) && preset.contains("team_friendly")) {
@@ -211,7 +212,7 @@ final class LobbyRules {
             var icon = rule.kind == Kind.TOGGLE ? (value == 1 ? Items.LIME_WOOL : Items.RED_WOOL)
                     : rule.kind == Kind.FRIENDLY_MULTIPLIER ? (value == 0 ? Items.RED_WOOL : Items.LIME_WOOL)
                     : Items.PAPER;
-            entries.add(LobbyMenu.icon(19 + i++, icon, rule.label + " · " + display(rule, value),
+            entries.add(LobbyMenu.icon(19 + i++, icon, rule.label + " · " + display(rule, value, deathmatch),
                     "rule toggle " + rule.field,
                     standard && (!deathmatch || !page.equals("structure")) ? "标准比赛规则只读" : "点击切换至下一项"));
         }
@@ -226,7 +227,7 @@ final class LobbyRules {
 
     private static final java.util.Map<UUID, Integer> presetPage = new java.util.HashMap<>();
 
-    private static String display(Rule rule, int value) {
+    private static String display(Rule rule, int value, boolean deathmatch) {
         return switch (rule.kind) {
             case TOGGLE -> value == 0 ? "关闭" : "开启";
             case SECONDS -> value == 0 ? "不热身" : value + " 秒";
@@ -234,8 +235,8 @@ final class LobbyRules {
             case MULTIPLIER -> formatMultiplier(value);
             case FRIENDLY_MULTIPLIER -> value == 0 ? "关闭 (0 倍)" : formatMultiplier(value);
             case NUMBER -> Integer.toString(value);
-            case MINUTES -> value == 0 ? "关闭" : value + " 分钟";
-            case OPTIONAL -> value == 0 ? "关闭" : Integer.toString(value);
+            case MINUTES -> !deathmatch && value == 0 ? "关闭" : value + " 分钟";
+            case OPTIONAL -> !deathmatch && value == 0 ? "关闭" : Integer.toString(value);
             case RESPAWN -> value == 0 ? "无" : value + " 秒";
             case WEAPON -> WEAPONS.get(value);
             case ARMOR -> ARMOR.get(value);
@@ -272,6 +273,7 @@ final class LobbyRules {
             case "copy" -> {
                 String key = UUID.randomUUID().toString();
                 var copy = presets.getCompound(selected).copy();
+                if (dm(server) && !teamDm(server) && standard(server)) copy.putInt("headshot", 0);
                 copy.putString("name", "自定义 " + key.substring(0, 4));
                 presets.put(key, copy);
                 config.putString("preset", key);
