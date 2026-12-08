@@ -25,9 +25,11 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.loading.FMLPaths;
 
@@ -426,17 +428,14 @@ public final class LagCompensation {
             return null;
         }
         // Keep TaCZ's fixed hitbox shape (practice targets differ from the raw entity AABB), only move it to the historical position.
-        AABB box = fixedBox.move(snapshot.pos().subtract(target.position()));
+        Vec3 rewindOffset = snapshot.pos().subtract(target.position());
+        AABB box = fixedBox.move(rewindOffset);
         var hit = box.clip(start, end).orElse(null);
         if (hit == null) return null;
         var eye = shooter.getEyePosition();
-        var snapshotEye = snapshot.pos().add(0, snapshot.eyeHeight(), 0);
-        var snapshotCenter = snapshot.box().getCenter();
-        if (OccludedTracking.solidWallBetween(shooter, start, hit)
-                || OccludedTracking.solidWallBetween(shooter, eye, target.getEyePosition())
-                    && OccludedTracking.solidWallBetween(shooter, eye, target.getBoundingBox().getCenter())
-                || OccludedTracking.solidWallBetween(shooter, eye, snapshotEye)
-                    && OccludedTracking.solidWallBetween(shooter, eye, snapshotCenter)
+        if (blockedByCover(shooter, start, hit)
+                || blockedByCover(shooter, eye, hit)
+                || blockedByCover(shooter, eye, hit.subtract(rewindOffset))
                 || cfg.block_when_smoke_occluded() && SmokeOcclusion.occluded(shooter.serverLevel(), start, hit)) {
             LAST_EVALUATED.put(key, new RewindDecision(currentTick, currentTick, 0, rtt, "blocked_rewind_occlusion"));
             return null;
@@ -444,6 +443,13 @@ public final class LagCompensation {
         LAST_EVALUATED.put(key, new RewindDecision(
                 currentTick, snapshot.gameTick(), currentTick - snapshot.gameTick(), rtt, "rewound"));
         return box;
+    }
+
+    private static boolean blockedByCover(ServerPlayer shooter, Vec3 from, Vec3 to) {
+        var obstruction = shooter.level().clip(new ClipContext(from, to, ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE, shooter));
+        return obstruction.getType() == HitResult.Type.BLOCK
+                && obstruction.getLocation().distanceToSqr(from) + .01 < to.distanceToSqr(from);
     }
 
     /** Records which rewind decision produced a confirmed TaCZ bullet entity intersection. */

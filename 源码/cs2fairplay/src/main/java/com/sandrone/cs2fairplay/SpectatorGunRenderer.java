@@ -362,6 +362,7 @@ final class SpectatorGunRenderer {
                     }
                     pose.mulPose(Axis.XP.rotationDegrees(-35f * Mth.sin(Mth.PI * swing)));
                 }
+                applyMovement(pose, target, partialTick, smoothAim);
                 pose.translate(0, 1.5, 0);
                 pose.mulPose(Axis.ZP.rotationDegrees(180));
                 position(pose, viewModel, stack, smoothAim);
@@ -381,6 +382,17 @@ final class SpectatorGunRenderer {
                 restorePose.invoke(viewModel);
             }
             return true;
+        }
+
+        private static void applyMovement(PoseStack pose, AbstractClientPlayer target, float partialTick, float aim) {
+            float speed = target.walkAnimation.speed(partialTick);
+            if (speed <= 0) return;
+            float phase = target.walkAnimation.position(partialTick) * Mth.PI;
+            float intensity = Mth.clamp(speed, 0, 1) * (1 - aim) * (target.isSprinting() ? 1f : .45f);
+            if (target.isCrouching()) intensity *= .55f;
+            pose.translate(Mth.sin(phase) * intensity * .06f, -Math.abs(Mth.cos(phase)) * intensity * .07f, 0);
+            pose.mulPose(Axis.ZP.rotationDegrees(Mth.sin(phase) * intensity * 3));
+            pose.mulPose(Axis.XP.rotationDegrees(Math.abs(Mth.cos(phase)) * intensity * 4));
         }
 
         private void position(PoseStack pose, Object viewModel, ItemStack stack, float aim) throws ReflectiveOperationException {

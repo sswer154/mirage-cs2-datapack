@@ -831,8 +831,11 @@ public final class MatchFairPlay {
             case "cs2_ct" -> "cs2_lobby_ct";
             default -> null;
         };
-        if (teamLobby != null && teleportToMarker(player, teamLobby)) return true;
-        return teleportToMarker(player, "cs2_lobby");
+        return sendToLobby(player, teamLobby);
+    }
+
+    static boolean sendToLobby(ServerPlayer player, String teamLobby) {
+        return teamLobby != null && teleportToMarker(player, teamLobby) || teleportToMarker(player, "cs2_lobby");
     }
 
     private static boolean teleportToMarker(ServerPlayer player, String tag) {
