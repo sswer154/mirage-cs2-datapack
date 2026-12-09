@@ -1,4 +1,4 @@
-# 191式突击步枪  $3100
+# 191式突击步枪  $3900
 scoreboard players set @s cs2_wclass 3
 tag @s add cs2_shop_buying
 scoreboard players set @s cs2_primary 0

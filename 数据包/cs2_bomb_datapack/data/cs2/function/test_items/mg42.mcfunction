@@ -1,0 +1,8 @@
+# MG42  $6600
+scoreboard players set @s cs2_wclass 6
+tag @s add cs2_shop_buying
+scoreboard players set @s cs2_primary 0
+function cs2:shop/clear_primary
+give @s tacz:modern_kinetic_gun[minecraft:custom_data={cs2_primary_gun:1b,GunCurrentAmmoCount:75,GunFireMode:"AUTO",GunId:"bf1:mg42",HasBulletInBarrel:0b}]
+scoreboard players set @s cs2_primary 1
+tag @s remove cs2_shop_buying

@@ -1,4 +1,4 @@
-# G36K突击步枪  $2200
+# G36K突击步枪  $1800
 scoreboard players set @s cs2_wclass 3
 tag @s add cs2_shop_buying
 scoreboard players set @s cs2_primary 0

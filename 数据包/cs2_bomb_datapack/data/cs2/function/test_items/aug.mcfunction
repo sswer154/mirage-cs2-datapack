@@ -1,4 +1,4 @@
-# AUG突击步枪  $2400
+# AUG突击步枪  $1950
 scoreboard players set @s cs2_wclass 3
 tag @s add cs2_shop_buying
 scoreboard players set @s cs2_primary 0
