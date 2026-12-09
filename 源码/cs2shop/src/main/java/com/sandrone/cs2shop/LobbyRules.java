@@ -249,7 +249,7 @@ final class LobbyRules {
         return (percent / 100.0) + " 倍";
     }
 
-    private static boolean editable(ServerPlayer player) {
+    static boolean editable(ServerPlayer player) {
         return player.hasPermissions(2) && LobbyMenu.idle(player.server) && (LobbyMenu.mode(player.server) == LobbyMenu.Mode.BOMB || dm(player.server));
     }
 
