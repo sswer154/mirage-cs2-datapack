@@ -77,13 +77,23 @@ public final class RoundBloodDecals {
             var marks = before.deathmatch
                     ? DEATHMATCH.computeIfAbsent(before.face.level.getServer(), server -> new LinkedHashMap<>())
                     : ROUND;
-            var previous = marks.remove(before.face);
-            marks.put(before.face, new Mark(before.face,
-                    previous != null && Arrays.equals(previous.applied, before.original)
-                            ? previous.original : before.original, applied, before.recordedAt, before.deathmatch, false));
+            var previous = marks.get(before.face);
+            byte[] original = previous == null ? before.original : originalForNextMark(previous, before.original);
+            // A busy spawn should still clear: repeated hits do not postpone the first stain's deadline.
+            int recordedAt = previous != null && before.deathmatch ? previous.recordedAt : before.recordedAt;
+            boolean finished = previous != null && previous.finished;
+            marks.put(before.face, new Mark(before.face, original, applied, recordedAt, before.deathmatch, finished));
+            Cs2FairPlay.debug("cMagic blood marked at {} (deathmatch={})", before.face.pos, before.deathmatch);
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             Access.warn(e);
         }
+    }
+
+    private static byte[] originalForNextMark(Mark previous, byte[] before) {
+        if (Arrays.equals(previous.applied, before)) return previous.original;
+        if (!previous.deathmatch || before == null) return before;
+        // Keep any edits made to the face between hits while carrying the prior blood baseline forward.
+        return restorePixels(before, previous.applied, previous.original);
     }
 
     static void clean(MinecraftServer server) {
@@ -149,20 +159,37 @@ public final class RoundBloodDecals {
             if (layers == null || layers.isEmpty()) return;
             Object top = layers.peekLast();
             byte[] pixels = (byte[]) access.meta.invoke(top);
-            // The source mod blends decals into the same bitmap. Preserve a face modified by another effect.
-            if (!Arrays.equals(pixels, mark.applied)) return;
-            if (mark.original == null) {
+            boolean unchanged = Arrays.equals(pixels, mark.applied);
+            if (unchanged && mark.original == null) {
                 access.pop(holder, mark.face);
             } else {
-                System.arraycopy(mark.original, 0, pixels, 0, pixels.length);
+                // If another effect changed this face, only undo pixels that still match the blood snapshot.
+                byte[] restored = unchanged ? mark.original
+                        : mark.deathmatch ? restorePixels(pixels, mark.applied, mark.original) : pixels;
+                if (Arrays.equals(restored, pixels)) return;
+                System.arraycopy(restored, 0, pixels, 0, pixels.length);
                 chunk.setUnsaved(true);
                 var packet = (CustomPacketPayload) access.update.newInstance(chunk.getPos(),
                         access.face.newInstance(mark.face.pos, Direction.UP), top);
                 PacketDistributor.sendToPlayersTrackingChunk(mark.face.level, chunk.getPos(), packet);
             }
+            Cs2FairPlay.debug("cMagic blood cleared at {} (deathmatch={})", mark.face.pos, mark.deathmatch);
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             Access.warn(e);
         }
+    }
+
+    private static byte[] restorePixels(byte[] current, byte[] applied, byte[] original) {
+        if (current.length != applied.length || current.length % 4 != 0
+                || original != null && current.length != original.length) return current;
+        byte[] restored = current.clone();
+        for (int pixel = 0; pixel < current.length; pixel += 4) {
+            int end = pixel + 4;
+            if (!Arrays.equals(current, pixel, end, applied, pixel, end)) continue;
+            if (original == null) Arrays.fill(restored, pixel, end, (byte) 0);
+            else System.arraycopy(original, pixel, restored, pixel, 4);
+        }
+        return restored;
     }
 
     private record Face(ServerLevel level, BlockPos pos) {

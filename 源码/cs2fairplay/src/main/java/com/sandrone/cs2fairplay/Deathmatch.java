@@ -51,7 +51,6 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
-import net.neoforged.neoforge.event.entity.item.ItemTossEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDropsEvent;
 import net.neoforged.neoforge.event.entity.living.LivingExperienceDropEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
@@ -149,12 +148,6 @@ final class Deathmatch {
         bus.addListener(EventPriority.LOWEST, (LivingExperienceDropEvent event) -> {
             if (event.getEntity() instanceof ServerPlayer player && player.hasData(RETURN_STATE)
                     && game(player.getServer()).infiniteGrenades) event.setCanceled(true);
-        });
-        bus.addListener((ItemTossEvent event) -> {
-            if (event.getPlayer() instanceof ServerPlayer player && player.hasData(RETURN_STATE)) {
-                event.setCanceled(true);
-                player.getInventory().add(event.getEntity().getItem());
-            }
         });
         bus.addListener((PlayerEvent.PlayerRespawnEvent event) -> {
             if (event.getEntity() instanceof ServerPlayer player) {
@@ -1242,6 +1235,10 @@ final class Deathmatch {
     static boolean inProgress(MinecraftServer server) {
         var match = GAMES.get(server);
         return match != null && match.running;
+    }
+
+    static boolean blocksManualDrop(ServerPlayer player) {
+        return player.hasData(RETURN_STATE);
     }
 
     static boolean hasParticipant(ServerPlayer player) {
