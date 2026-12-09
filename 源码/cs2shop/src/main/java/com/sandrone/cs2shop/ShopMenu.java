@@ -1,5 +1,7 @@
 package com.sandrone.cs2shop;
 
+import net.minecraft.ChatFormatting;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
@@ -11,6 +13,8 @@ import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.ItemLore;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -29,6 +33,10 @@ public class ShopMenu extends AbstractContainerMenu {
     private final int shopSlots;
     /** 实际上屏的位置 -> 条目（重排后 original slot 已经不等于显示位置）。 */
     private final Map<Integer, ShopDefinition.ShopEntry> shown = new LinkedHashMap<>();
+    private int page;
+    private int totalPages = 1;
+    private int prevPageSlot = -1;
+    private int nextPageSlot = -1;
 
     private static MenuType<?> typeForRows(int rows) {
         return switch (rows) {
@@ -84,6 +92,7 @@ public class ShopMenu extends AbstractContainerMenu {
             return false;
         }
         this.def = next;
+        this.page = 0;
         this.shown.clear();
         for (int i = 0; i < this.shopSlots; i++) {
             this.container.setItem(i, ItemStack.EMPTY);
@@ -119,20 +128,23 @@ public class ShopMenu extends AbstractContainerMenu {
         return false;
     }
 
-    /** 同一 group 相邻摆放，组间空一列，排满换行。 */
-    private Map<Integer, ShopDefinition.ShopEntry> reflow(List<ShopDefinition.ShopEntry> list) {
-        Map<Integer, ShopDefinition.ShopEntry> out = new LinkedHashMap<>();
-        // 只对带 group 的商品重排；玻璃、返回这类装饰保持原位
+    /** 同一 group 相邻摆放，组间空一列，排满 4 行自动分页，不截断任何枪械。 */
+    private List<Map<Integer, ShopDefinition.ShopEntry>> reflowPages(List<ShopDefinition.ShopEntry> list) {
         List<ShopDefinition.ShopEntry> goods = new ArrayList<>();
+        List<ShopDefinition.ShopEntry> fixed = new ArrayList<>();
         for (ShopDefinition.ShopEntry e : list) {
             if (!e.group().isEmpty()) {
                 goods.add(e);
+            } else if (e.slot() >= 0) {
+                fixed.add(e);
             }
         }
+        List<Map<Integer, ShopDefinition.ShopEntry>> pages = new ArrayList<>();
+        Map<Integer, ShopDefinition.ShopEntry> current = new LinkedHashMap<>();
         int rowIdx = 0;
         int cursor = 0;
         int i = 0;
-        while (i < goods.size() && rowIdx < INNER_ROWS.length) {
+        while (i < goods.size()) {
             String group = goods.get(i).group();
             List<ShopDefinition.ShopEntry> block = new ArrayList<>();
             block.add(goods.get(i));
@@ -144,24 +156,63 @@ public class ShopMenu extends AbstractContainerMenu {
             if (cursor > 0 && cursor + block.size() > INNER_COLS.length) {
                 rowIdx++;
                 cursor = 0;
-                if (rowIdx >= INNER_ROWS.length) {
-                    break;
-                }
+            }
+            if (rowIdx >= INNER_ROWS.length) {
+                pages.add(current);
+                current = new LinkedHashMap<>();
+                rowIdx = 0;
+                cursor = 0;
             }
             for (int k = 0; k < block.size(); k++) {
                 int slot = INNER_ROWS[rowIdx] * 9 + INNER_COLS[cursor + k];
-                out.put(slot, block.get(k));
+                current.put(slot, block.get(k));
             }
             cursor += block.size() + 1;
             i = j;
         }
-        // 装饰、返回按钮等没有 group 的条目保持原位
-        for (ShopDefinition.ShopEntry e : list) {
-            if (e.group().isEmpty() && e.slot() >= 0) {
-                out.putIfAbsent(e.slot(), e);
+        if (!current.isEmpty() || pages.isEmpty()) {
+            pages.add(current);
+        }
+        // 装饰、返回按钮等没有 group 的条目每页保持原位
+        for (Map<Integer, ShopDefinition.ShopEntry> pageMap : pages) {
+            for (ShopDefinition.ShopEntry e : fixed) {
+                pageMap.putIfAbsent(e.slot(), e);
             }
         }
-        return out;
+        return pages;
+    }
+
+    private boolean isSlotFreeForPager(Map<Integer, ShopDefinition.ShopEntry> pageMap, int slot) {
+        if (slot < 45 || slot >= shopSlots || slot == def.balanceSlot()) {
+            return false;
+        }
+        ShopDefinition.ShopEntry existing = pageMap.get(slot);
+        return existing == null || existing.commands().isEmpty();
+    }
+
+    private int pickPagerSlot(Map<Integer, ShopDefinition.ShopEntry> pageMap, int... candidates) {
+        for (int slot : candidates) {
+            if (isSlotFreeForPager(pageMap, slot)) {
+                return slot;
+            }
+        }
+        return -1;
+    }
+
+    private ItemStack pagerButton(String title, String hint) {
+        ItemStack stack = new ItemStack(Items.ARROW);
+        stack.set(DataComponents.CUSTOM_NAME, Component.literal(title).withStyle(ChatFormatting.YELLOW));
+        stack.set(DataComponents.LORE, new ItemLore(List.of(Component.literal(hint).withStyle(ChatFormatting.GRAY))));
+        return stack;
+    }
+
+    private ItemStack pageIndicator(int currentPage, int pageCount, int totalGoods) {
+        ItemStack stack = new ItemStack(Items.PAPER);
+        stack.set(DataComponents.CUSTOM_NAME,
+                Component.literal("第 " + (currentPage + 1) + " / " + pageCount + " 页").withStyle(ChatFormatting.AQUA));
+        stack.set(DataComponents.LORE, new ItemLore(List.of(
+                Component.literal("本类共 " + totalGoods + " 件商品").withStyle(ChatFormatting.GRAY))));
+        return stack;
     }
 
     private boolean allowedForTeam(ShopDefinition.ShopEntry e, int team) {
@@ -181,39 +232,75 @@ public class ShopMenu extends AbstractContainerMenu {
 
     /** 右下角显示余额的格子。 */
     private ItemStack balanceIcon() {
-        ItemStack stack = new ItemStack(net.minecraft.world.item.Items.GOLD_INGOT);
-        stack.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME,
+        ItemStack stack = new ItemStack(Items.GOLD_INGOT);
+        stack.set(DataComponents.CUSTOM_NAME,
                 Component.literal(DeathmatchShop.challengePage(def.id())
                         ? "补给积分 " + playerMoney() : "余额：$" + playerMoney())
-                        .withStyle(s -> s.withColor(net.minecraft.ChatFormatting.GOLD)));
-        stack.set(net.minecraft.core.component.DataComponents.LORE,
-                new net.minecraft.world.item.component.ItemLore(java.util.List.of(
-                        Component.literal("本回合可用资金").withStyle(net.minecraft.ChatFormatting.GRAY))));
+                        .withStyle(s -> s.withColor(ChatFormatting.GOLD)));
+        stack.set(DataComponents.LORE,
+                new ItemLore(List.of(
+                        Component.literal("本回合可用资金").withStyle(ChatFormatting.GRAY))));
         return stack;
     }
 
-    /** 按定义把格子填成商品图标；阵营不符的直接不显示。 */
+    /** 按定义把格子填成商品图标；阵营不符的直接不显示；超过单页容量自动分页。 */
     public final void refresh() {
         for (int i = 0; i < shopSlots; i++) {
             container.setItem(i, ItemStack.EMPTY);
         }
         int team = playerTeam();
-        // 过滤掉本队买不了的；剩下的按「枪族成对、族间空一列」重新排，避免出现空洞
+        // 过滤掉本队买不了的；剩下的按「枪族成对、族间空一列」重新排，超过一页自动分页
         List<ShopDefinition.ShopEntry> visible = new ArrayList<>();
+        int goodsCount = 0;
         for (ShopDefinition.ShopEntry e : def.entries()) {
             if (allowedForTeam(e, team)) {
                 visible.add(e);
+                if (!e.group().isEmpty()) {
+                    goodsCount++;
+                }
             }
         }
         shown.clear();
+        prevPageSlot = -1;
+        nextPageSlot = -1;
+        totalPages = 1;
         if (shopSlots >= 54 && hasGroups(visible)) {
-            for (Map.Entry<Integer, ShopDefinition.ShopEntry> en : reflow(visible).entrySet()) {
+            List<Map<Integer, ShopDefinition.ShopEntry>> pages = reflowPages(visible);
+            totalPages = Math.max(1, pages.size());
+            if (page >= totalPages) {
+                page = totalPages - 1;
+            }
+            if (page < 0) {
+                page = 0;
+            }
+            Map<Integer, ShopDefinition.ShopEntry> currentMap = pages.get(page);
+            for (Map.Entry<Integer, ShopDefinition.ShopEntry> en : currentMap.entrySet()) {
                 if (en.getKey() >= 0 && en.getKey() < shopSlots) {
                     container.setItem(en.getKey(), display(en.getValue()));
                     shown.put(en.getKey(), en.getValue());
                 }
             }
+            if (totalPages > 1) {
+                int prevSlot = pickPagerSlot(currentMap, 46, 45, 47);
+                int nextSlot = pickPagerSlot(currentMap, 52, 51, 50);
+                if (prevSlot >= 0 && page > 0) {
+                    prevPageSlot = prevSlot;
+                    shown.remove(prevSlot);
+                    container.setItem(prevSlot, pagerButton("上一页", "切换到第 " + page + " / " + totalPages + " 页"));
+                }
+                if (nextSlot >= 0 && page + 1 < totalPages) {
+                    nextPageSlot = nextSlot;
+                    shown.remove(nextSlot);
+                    container.setItem(nextSlot, pagerButton("下一页", "切换到第 " + (page + 2) + " / " + totalPages + " 页"));
+                }
+                int indicatorSlot = pickPagerSlot(currentMap, 48, 50, 47, 51, 45);
+                if (indicatorSlot >= 0 && indicatorSlot != prevSlot && indicatorSlot != nextSlot) {
+                    shown.remove(indicatorSlot);
+                    container.setItem(indicatorSlot, pageIndicator(page, totalPages, goodsCount));
+                }
+            }
         } else {
+            page = 0;
             for (ShopDefinition.ShopEntry e : visible) {
                 if (e.slot() >= 0 && e.slot() < shopSlots) {
                     container.setItem(e.slot(), display(e));
@@ -230,12 +317,12 @@ public class ShopMenu extends AbstractContainerMenu {
     /** 展示物品统一清掉属性修饰符，避免悬停出现原版攻击力与攻速。 */
     private static ItemStack display(ShopDefinition.ShopEntry entry) {
         ItemStack stack = entry.display().copy();
-        stack.set(net.minecraft.core.component.DataComponents.ATTRIBUTE_MODIFIERS,
-                new net.minecraft.world.item.component.ItemAttributeModifiers(java.util.List.of(), false));
+        stack.set(DataComponents.ATTRIBUTE_MODIFIERS,
+                new net.minecraft.world.item.component.ItemAttributeModifiers(List.of(), false));
         // 选中项的附魔光效在部分物品（例如头颅）上会随 copy 丢失，这里显式再写一次。
-        var glint = entry.display().get(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE);
+        var glint = entry.display().get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE);
         if (glint != null && glint) {
-            stack.set(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+            stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
         }
         return stack;
     }
@@ -249,6 +336,16 @@ public class ShopMenu extends AbstractContainerMenu {
             return;
         }
         if (slotId >= 0 && slotId < shopSlots) {
+            if (slotId == prevPageSlot && page > 0) {
+                page--;
+                refresh();
+                return;
+            }
+            if (slotId == nextPageSlot && page + 1 < totalPages) {
+                page++;
+                refresh();
+                return;
+            }
             ShopDefinition.ShopEntry entry = shown.get(slotId);
             if (entry != null && !allowedForTeam(entry, playerTeam())) {
                 if (player instanceof ServerPlayer sp2) {

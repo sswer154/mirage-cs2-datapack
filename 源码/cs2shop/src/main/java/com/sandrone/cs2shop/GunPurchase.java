@@ -20,17 +20,17 @@ final class GunPurchase {
 
     enum Slot {
         PRIMARY("cs2_primary_gun", Set.of(
-                "bf1:lewis", "bf1:m2_2", "bf1:man_m95",
-                "bf1:vp1915", "tacz:aa12", "tacz:ai_awp",
-                "tacz:ak47", "tacz:aug", "tacz:db_long",
-                "tacz:fn_fal", "tacz:g36k", "tacz:hk_mp5a5",
-                "tacz:m1014", "tacz:m16a4", "tacz:m249",
-                "tacz:m4a1", "tacz:m870", "tacz:p90",
+                "bf1:chauchat", "bf1:lewis", "bf1:liu", "bf1:m2_2", "bf1:man_m95",
+                "bf1:mg42", "bf1:vg15", "bf1:vp1915", "bf1:zk383",
+                "tacz:aa12", "tacz:ai_awp", "tacz:ak47", "tacz:aug", "tacz:db_long",
+                "tacz:fn_fal", "tacz:g36k", "tacz:hk416d", "tacz:hk_mp5a5",
+                "tacz:kar98", "tacz:m1014", "tacz:m16a4", "tacz:m249",
+                "tacz:m4a1", "tacz:m870", "tacz:mk14", "tacz:p90",
                 "tacz:qbz_191", "tacz:qbz_95", "tacz:scar_l",
                 "tacz:sks_tactical", "tacz:spr15hb", "tacz:springfield1873",
-                "tacz:ump45")),
+                "tacz:ump45", "tacz:vector45")),
         SECONDARY("cs2_secondary_gun", Set.of(
-                "tacz:glock_17", "tacz:m9a4", "tacz:cz75", "tacz:m1911", "tacz:deagle",
+                "tacz:glock_17", "tacz:m9a4", "tacz:cz75", "tacz:m1911", "tacz:p320", "tacz:deagle",
                 "bf1:handgun", "bf1:sw_model3", "bf1:obrez"));
 
         private final String marker;

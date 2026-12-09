@@ -67,19 +67,19 @@
         "count": 1,
         "components": {
           "minecraft:custom_data": {
-            "GunId": "tacz:m1911"
+            "GunId": "tacz:p320"
           }
         }
       },
-      "name": "M1911",
+      "name": "P320",
       "lore": [
         "价格 $400",
         "测试 · 免费"
       ],
       "commands": [
-        "function cs2:test_items/m1911"
+        "function cs2:test_items/p320"
       ],
-      "group": "m1911",
+      "group": "p320",
       "conditions": [
         "if score #testshop cs2_testshop matches 1"
       ]
@@ -146,6 +146,7 @@
       "name": "截断莫辛纳甘",
       "lore": [
         "价格 $800",
+        "初始 5 发子弹",
         "测试 · 免费"
       ],
       "commands": [

@@ -1,4 +1,4 @@
-# M4A1  $3000
+# M4A1  $2600
 scoreboard players set @s cs2_wclass 3
 tag @s add cs2_shop_buying
 scoreboard players set @s cs2_primary 0

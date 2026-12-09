@@ -43,6 +43,31 @@
         "count": 1,
         "components": {
           "minecraft:custom_data": {
+            "GunId": "tacz:kar98"
+          }
+        }
+      },
+      "name": "Kar98k",
+      "lore": [
+        "价格 $2300",
+        "裸枪",
+        "测试 · 免费"
+      ],
+      "commands": [
+        "function cs2:test_items/kar98k"
+      ],
+      "group": "kar98k",
+      "conditions": [
+        "if score #testshop cs2_testshop matches 1"
+      ]
+    },
+    {
+      "slot": 14,
+      "display": {
+        "id": "tacz:modern_kinetic_gun",
+        "count": 1,
+        "components": {
+          "minecraft:custom_data": {
             "GunId": "bf1:man_m95",
             "AttachmentSCOPE": {
               "id": "tacz:attachment",
@@ -70,7 +95,7 @@
       ]
     },
     {
-      "slot": 14,
+      "slot": 16,
       "display": {
         "id": "tacz:modern_kinetic_gun",
         "count": 1,
