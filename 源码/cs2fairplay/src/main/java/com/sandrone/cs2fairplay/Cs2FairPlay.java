@@ -87,6 +87,7 @@ public final class Cs2FairPlay {
         var current = VersionMarker.CURRENT;
         markers.playToServer(INSTALLED.type(), StreamCodec.unit(INSTALLED), (payload, context) -> {});
         markers.playToServer(current.type(), StreamCodec.unit(current), (payload, context) -> {});
+        Taser.registerPayload(markers);
         ProneWire.register(markers);
         TaCZShotClock.register(markers);
         LobbyBook.register(markers);
