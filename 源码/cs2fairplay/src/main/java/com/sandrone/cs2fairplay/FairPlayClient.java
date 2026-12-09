@@ -106,6 +106,8 @@ public final class FairPlayClient {
 
     private static void registerHud(RegisterGuiLayersEvent event) {
         event.registerAbove(VanillaGuiLayers.CROSSHAIR,
+                ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "taser_status"), TaserClient::render);
+        event.registerAbove(VanillaGuiLayers.CROSSHAIR,
                 ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "spectator_crosshair"),
                 FairPlayClient::renderCrosshair);
         event.registerAbove(VanillaGuiLayers.CHAT,
@@ -766,6 +768,7 @@ public final class FairPlayClient {
 
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
+        TaserClient.clear();
         castHighlight = false;
         redrawLeft = 0;
         respawnGraceUntil = 0;

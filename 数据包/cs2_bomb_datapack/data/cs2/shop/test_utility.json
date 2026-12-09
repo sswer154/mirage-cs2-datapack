@@ -520,7 +520,7 @@
     {
       "slot": 30,
       "display": {
-        "id": "minecraft:blaze_rod",
+        "id": "minecraft:iron_ingot",
         "count": 1
       },
       "name": "电击枪",
