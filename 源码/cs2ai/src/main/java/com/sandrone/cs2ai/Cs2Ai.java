@@ -76,8 +76,15 @@ public final class Cs2Ai {
 
     private void broadcastSkin(TrainingBot bot) {
         var payload = new BotSkinWire(bot.getUUID(), bot.skinPng, bot.slimSkin);
-        for (var viewer : botViewers.getOrDefault(bot.getUUID(), Set.of())) {
-            if (viewer.connection != null && NetworkRegistry.hasChannel(viewer.connection, BotSkinWire.TYPE.id())) {
+        var viewers = botViewers.get(bot.getUUID());
+        if (viewers == null || viewers.isEmpty()) return;
+        viewers.removeIf(viewer -> viewer.isRemoved() || viewer.hasDisconnected() || viewer.connection == null);
+        if (viewers.isEmpty()) {
+            botViewers.remove(bot.getUUID());
+            return;
+        }
+        for (var viewer : viewers) {
+            if (viewer.connection.isAcceptingMessages() && NetworkRegistry.hasChannel(viewer.connection, BotSkinWire.TYPE.id())) {
                 PacketDistributor.sendToPlayer(viewer, payload);
             }
         }
@@ -160,9 +167,18 @@ public final class Cs2Ai {
             var viewers = botViewers.get(bot.getUUID());
             if (viewers == null || !viewers.remove(viewer)) return;
             if (viewers.isEmpty()) botViewers.remove(bot.getUUID());
-            if (viewer.connection != null && NetworkRegistry.hasChannel(viewer.connection, BotWire.TYPE.id())) {
+            if (!viewer.hasDisconnected() && viewer.connection != null && viewer.connection.isAcceptingMessages()
+                    && NetworkRegistry.hasChannel(viewer.connection, BotWire.TYPE.id())) {
                 PacketDistributor.sendToPlayer(viewer, new BotWire(bot.getUUID(), 0));
             }
+        });
+        bus.addListener((PlayerEvent.PlayerLoggedOutEvent event) -> {
+            if (!(event.getEntity() instanceof ServerPlayer player)) return;
+            fallback.remove(player.getUUID());
+            botViewers.values().removeIf(viewers -> {
+                viewers.remove(player);
+                return viewers.isEmpty();
+            });
         });
         bus.addListener((com.sandrone.cs2grenade.FlashDetonatedEvent event) -> {
             for (var bot : bots) {
@@ -513,13 +529,17 @@ public final class Cs2Ai {
         if (bots.isEmpty() && projectiles.isEmpty()) return;
         bots.removeIf(bot -> {
             // Remove dead bots from AI immediately. Vanilla owns their death animation and removal.
-            if (!bot.isAlive()) return true;
+            if (!bot.isAlive()) {
+                botViewers.remove(bot.getUUID());
+                return true;
+            }
             if (switch (bot.mode) {
                 case TRAINING -> trainingActive(server);
                 case DEATHMATCH -> deathmatchActive(server);
                 case EXPEDITION -> ExpeditionRun.inPhase(server);
             }) return false;
             bot.discard();
+            botViewers.remove(bot.getUUID());
             return true;
         });
         projectiles.removeIf(projectile -> {
@@ -609,9 +629,17 @@ public final class Cs2Ai {
             bot.lastServerShotTick = level.getServer().getTickCount();
             work.shot();
             audit(level, bot.getId(), "shot");
-            for (var viewer : botViewers.getOrDefault(bot.getUUID(), Set.of())) {
-                if (viewer.connection != null && NetworkRegistry.hasChannel(viewer.connection, BotWire.TYPE.id())) {
-                    PacketDistributor.sendToPlayer(viewer, new BotWire(bot.getUUID(), 2));
+            var viewers = botViewers.get(bot.getUUID());
+            if (viewers != null && !viewers.isEmpty()) {
+                viewers.removeIf(viewer -> viewer.isRemoved() || viewer.hasDisconnected() || viewer.connection == null);
+                if (viewers.isEmpty()) {
+                    botViewers.remove(bot.getUUID());
+                } else {
+                    for (var viewer : viewers) {
+                        if (viewer.connection.isAcceptingMessages() && NetworkRegistry.hasChannel(viewer.connection, BotWire.TYPE.id())) {
+                            PacketDistributor.sendToPlayer(viewer, new BotWire(bot.getUUID(), 2));
+                        }
+                    }
                 }
             }
         }
