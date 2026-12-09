@@ -24,6 +24,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomModelData;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
@@ -51,6 +52,7 @@ final class Taser {
     private static final String READY = "cs2_taser_ready";
     private static final String ROUND = "cs2_taser_round";
     private static final int RECHARGE = 600;
+    private static final CustomModelData MODEL = new CustomModelData(725001);
     private static final double RANGE = 4.0;
     private static final DustParticleOptions ARC = new DustParticleOptions(new Vector3f(.28f, .86f, 1), .65f);
     private static final Map<ServerPlayer, Integer> SENT = new WeakHashMap<>();
@@ -92,7 +94,8 @@ final class Taser {
             var inventory = player.getInventory();
             for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
                 var stack = inventory.getItem(slot);
-                if (legacy(stack)) inventory.setItem(slot, stack.transmuteCopy(Items.IRON_INGOT));
+                var upgraded = withModel(stack);
+                if (upgraded != stack) inventory.setItem(slot, upgraded);
             }
         });
         bus.addListener((PlayerEvent.PlayerLoggedOutEvent event) -> SENT.remove(event.getEntity()));
@@ -116,13 +119,18 @@ final class Taser {
         return data != null && data.copyTag().getBoolean("cs2_taser");
     }
 
-    private static boolean legacy(ItemStack stack) {
-        return stack.is(Items.BLAZE_ROD) && marked(stack);
+    private static ItemStack withModel(ItemStack stack) {
+        if ((!stack.is(Items.IRON_INGOT) && !stack.is(Items.BLAZE_ROD)) || !marked(stack)) return stack;
+        if (stack.is(Items.IRON_INGOT) && MODEL.equals(stack.get(DataComponents.CUSTOM_MODEL_DATA))) return stack;
+        var upgraded = stack.transmuteCopy(Items.IRON_INGOT);
+        upgraded.set(DataComponents.CUSTOM_MODEL_DATA, MODEL);
+        return upgraded;
     }
 
     private static void migrateHeld(ServerPlayer player, InteractionHand hand) {
         var stack = player.getItemInHand(hand);
-        if (legacy(stack)) player.setItemInHand(hand, stack.transmuteCopy(Items.IRON_INGOT));
+        var upgraded = withModel(stack);
+        if (upgraded != stack) player.setItemInHand(hand, upgraded);
     }
 
     private static boolean handle(PlayerInteractEvent event) {

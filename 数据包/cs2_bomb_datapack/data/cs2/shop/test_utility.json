@@ -521,7 +521,10 @@
       "slot": 30,
       "display": {
         "id": "minecraft:iron_ingot",
-        "count": 1
+        "count": 1,
+        "components": {
+          "minecraft:custom_model_data": 725001
+        }
       },
       "name": "电击枪",
       "lore": [

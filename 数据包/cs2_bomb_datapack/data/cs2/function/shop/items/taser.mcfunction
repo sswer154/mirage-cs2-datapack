@@ -6,5 +6,5 @@ execute if items entity @s hotbar.* *[minecraft:custom_data~{cs2_taser:1b}] run 
 execute if items entity @s weapon.offhand *[minecraft:custom_data~{cs2_taser:1b}] run return 0
 execute unless score @s cs2_money matches 200.. run return 0
 scoreboard players remove @s cs2_money 200
-give @s minecraft:iron_ingot[minecraft:custom_data={cs2_taser:1b,cs2_drop_clean:1b},minecraft:item_name='{"text":"电击枪","color":"aqua"}',minecraft:lore=['{"text":"主手右键 · 射程 4 格","color":"gray"}','{"text":"30 点无视护甲伤害 · 30 秒充能","color":"gray"}'],minecraft:max_stack_size=1] 1
+give @s minecraft:iron_ingot[minecraft:custom_model_data=725001,minecraft:custom_data={cs2_taser:1b,cs2_drop_clean:1b},minecraft:item_name='{"text":"电击枪","color":"aqua"}',minecraft:lore=['{"text":"主手右键 · 射程 4 格","color":"gray"}','{"text":"30 点无视护甲伤害 · 30 秒充能","color":"gray"}'],minecraft:max_stack_size=1] 1
 tellraw @s {"text":"已购买电击枪 · $200","color":"green"}
