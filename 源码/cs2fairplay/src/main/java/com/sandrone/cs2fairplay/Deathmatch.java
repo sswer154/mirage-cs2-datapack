@@ -598,6 +598,7 @@ final class Deathmatch {
             if (teams == null) hideSoloName(server.getScoreboard(), entity.getScoreboardName(), null);
             else server.getScoreboard().addPlayerToTeam(entity.getScoreboardName(), teams.team(bot.entry.side));
             setBotRoute(server, source, id, spawn, bot);
+            bot.lastKillerPosition = null;
             return BotSpawn.SPAWNED;
         }
         return bot.pendingSpawn == null ? BotSpawn.FAILED : BotSpawn.WAITING;
@@ -624,7 +625,19 @@ final class Deathmatch {
         String map = server.getCommandStorage().get(MAP).getString("active");
         var stored = server.getCommandStorage().get(BOT_MAP_POINTS).getList(map, net.minecraft.nbt.Tag.TAG_COMPOUND);
         boolean configuredRoute = false;
-        if (!stored.isEmpty() && dispatcher.findNode(List.of("cs2ai", "match_point")) != null) {
+        boolean hasSpawnDestinations = false;
+        if (dispatcher.findNode(List.of("cs2ai", "match_point")) != null) {
+            String matchPoint = "match_point " + id + " ";
+            var killer = bot.lastKillerPosition;
+            if (killer != null && killer.level == spawn.level) {
+                sendBotPoint(source, dispatcher, matchPoint + "last_killer", killer.position);
+            }
+            for (var point : spawns) {
+                if (point.level == spawn.level && point.position.distanceToSqr(spawn.position) > 1) {
+                    hasSpawnDestinations |= sendBotPoint(source, dispatcher, matchPoint + "spawn", point.position);
+                }
+            }
+            if (hasSpawnDestinations) sendBotPoint(source, dispatcher, matchPoint + "spawn", spawn.position);
             int teammate = (int) bots.stream().filter(other -> other.index < bot.index && other.entry.side == side).count();
             boolean hasMain = hasBotRoute(stored, spawn, "bot_route");
             boolean hasAlternate = hasBotRoute(stored, spawn, "bot_route_alt");
@@ -644,7 +657,7 @@ final class Deathmatch {
                         && kind.equals("route")) configuredRoute = true;
             }
         }
-        if (configuredRoute) return;
+        if (configuredRoute || hasSpawnDestinations) return;
         var destinations = spawns.stream().filter(point -> point.level == spawn.level
                 && (side == null || point.side == null || point.side != side)
                 && point.position.distanceToSqr(spawn.position) >= 16
@@ -720,6 +733,9 @@ final class Deathmatch {
         }
         var gunHit = TaczHitAttribution.consume(victim, source);
         Entity killer = gunHit != null ? gunHit.attacker() : attacker(source);
+        var scoring = killer == null ? null : participant(killer);
+        bot.lastKillerPosition = enemyOf(bot.entry, scoring) && killer.level() == victim.level()
+                ? new BotLocation((ServerLevel) killer.level(), killer.position()) : null;
         botEvent(now, "bot_death", bot.entry.name, killer == null ? "" : killer.getName().getString());
         bot.entry.deaths++;
         recordDeath(victim, bot.entry, killer == victim ? null : killer, source, gunHit, now);
@@ -1160,6 +1176,12 @@ final class Deathmatch {
         return running && entry != null && !entry.withdrawn ? entry : null;
     }
 
+    private Participant participant(Entity entity) {
+        if (entity instanceof ServerPlayer player) return participant(player);
+        var bot = liveBots.get(entity.getUUID());
+        return bot == null ? null : bot.entry;
+    }
+
     private static boolean enemyOf(Participant a, Participant b) {
         return b != null && a != b && (a.side == null || a.side != b.side);
     }
@@ -1279,8 +1301,7 @@ final class Deathmatch {
                              DamageSource source, TaczHitAttribution.Hit gunHit, int now) {
         var server = ((ServerLevel) victimPlayer.level()).getServer();
         var botKiller = killer == null ? null : liveBots.get(killer.getUUID());
-        var scoring = killer instanceof ServerPlayer player ? participant(player)
-                : botKiller == null ? null : botKiller.entry;
+        var scoring = killer == null ? null : participant(killer);
         boolean againstBot = victim.bot || scoring != null && scoring.bot;
         var message = KillFeedHandler.deathmatchMessage(source, victimPlayer, scoring == null ? null : killer, gunHit);
         for (var receiver : server.getPlayerList().getPlayers()) {
@@ -1887,12 +1908,15 @@ final class Deathmatch {
         return 0;
     }
 
+    private record BotLocation(ServerLevel level, Vec3 position) {}
+
     private static final class BotSlot {
         final int index;
         final UUID rosterId;
         final Participant entry;
         LivingEntity entity;
         Spawn pendingSpawn;
+        BotLocation lastKillerPosition;
         boolean spawned;
 
         BotSlot(int index, Side side, int tickets, String name, UUID rosterId) {

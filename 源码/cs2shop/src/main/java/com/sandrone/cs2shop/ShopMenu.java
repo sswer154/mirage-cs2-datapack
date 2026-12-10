@@ -18,6 +18,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,6 +33,8 @@ public class ShopMenu extends AbstractContainerMenu {
     private final Container container;
     private final ServerPlayer owner;
     private final int shopSlots;
+    private final int[] lastPurchaseState;
+    private int layoutState;
     /** 实际上屏的位置 -> 条目（重排后 original slot 已经不等于显示位置）。 */
     private final Map<Integer, ShopDefinition.ShopEntry> shown = new LinkedHashMap<>();
     private int page;
@@ -56,6 +59,7 @@ public class ShopMenu extends AbstractContainerMenu {
         this.owner = owner;
         int rows = def.rows();
         this.shopSlots = rows * 9;
+        this.lastPurchaseState = new int[shopSlots];
         this.container = new SimpleContainer(shopSlots);
 
         for (int row = 0; row < rows; row++) {
@@ -312,7 +316,14 @@ public class ShopMenu extends AbstractContainerMenu {
         if (def.balanceSlot() >= 0 && def.balanceSlot() < shopSlots) {
             container.setItem(def.balanceSlot(), balanceIcon());
         }
-        this.broadcastChanges();
+        if (isRegularDeathmatchPage()) {
+            // Publish a new layout revision even when two pages use identical item icons.
+            broadcastFullState();
+            layoutState = getStateId();
+            Arrays.fill(lastPurchaseState, -1);
+        } else {
+            broadcastChanges();
+        }
     }
 
     /** 展示物品统一清掉属性修饰符，避免悬停出现原版攻击力与攻速。 */
@@ -337,19 +348,33 @@ public class ShopMenu extends AbstractContainerMenu {
         if (entry == null || !isDeathmatchPurchase(entry)) return false;
 
         player.resetLastActionTime();
-        // Shop slots are buttons. Consume only the revision the server actually displayed,
-        // and acknowledge it without applying the client's predicted slot changes.
-        Cs2Shop.debug("死斗购买版本 · 槽位 {}，客户端 {}，服务端 {}", slot, packet.getStateId(), getStateId());
-        if (packet.getStateId() == getStateId()) {
+        int requestState = packet.getStateId();
+        int currentState = getStateId();
+        int requestAge = stateAge(currentState, requestState);
+        int layoutAge = stateAge(currentState, layoutState);
+        int previous = lastPurchaseState[slot];
+        // Inventory updates can advance the revision without changing this page's products.
+        // Accept the first click on the displayed layout and reject replays for the same button.
+        if (requestState >= 0 && requestState <= 0x7fff && requestAge < 0x4000 && requestAge <= layoutAge
+                && (previous == -1 || requestAge < stateAge(currentState, previous))) {
+            lastPurchaseState[slot] = requestState;
             clicked(slot, packet.getButtonNum(), packet.getClickType(), player);
         }
         if (player.containerMenu == this) broadcastFullState();
         return true;
     }
 
+    private static int stateAge(int current, int previous) {
+        // AbstractContainerMenu wraps state IDs at 32768.
+        return (current - previous) & 0x7fff;
+    }
+
+    private boolean isRegularDeathmatchPage() {
+        return DeathmatchShop.isPage(def.id()) && !DeathmatchShop.challengePage(def.id());
+    }
+
     private boolean isDeathmatchPurchase(ShopDefinition.ShopEntry entry) {
-        return DeathmatchShop.isPage(def.id()) && !DeathmatchShop.challengePage(def.id())
-                && entry.commands().stream().anyMatch(command -> command.startsWith("function cs2:deathmatch/shop/")
+        return isRegularDeathmatchPage() && entry.commands().stream().anyMatch(command -> command.startsWith("function cs2:deathmatch/shop/")
                         || command.startsWith("function cs2:shop/items/"));
     }
 
