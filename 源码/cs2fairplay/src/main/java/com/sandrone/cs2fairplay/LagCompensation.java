@@ -281,7 +281,14 @@ public final class LagCompensation {
     }
 
     static void targetJoined(Entity entity) {
-        if (!entity.level().isClientSide() && isPracticeTarget(entity)) TARGETS.add(entity);
+        if (!entity.level().isClientSide() && isManagedTarget(entity)) TARGETS.add(entity);
+    }
+
+    private static final String TRAINING_BOT = "com.sandrone.cs2ai.TrainingBot";
+
+    private static boolean isManagedTarget(Entity entity) {
+        return entity instanceof ServerPlayer || isPracticeTarget(entity)
+                || TRAINING_BOT.equals(entity.getClass().getName());
     }
 
     static void targetLeft(Entity entity) {
@@ -348,31 +355,28 @@ public final class LagCompensation {
 
     public static boolean managesHitbox(Entity target, ServerPlayer shooter) {
         return config.enabled() && !shooter.level().isClientSide()
-                && (target instanceof ServerPlayer || isPracticeTarget(target));
+                && isManagedTarget(target);
     }
 
     public static AABB matchBoundingBox(Entity target, ServerPlayer shooter, Vec3 start, Vec3 end, Projectile bullet, AABB fixedBox) {
         PairKey key = new PairKey(shooter.getUUID(), target.getUUID());
         LAST_EVALUATED.remove(key);
-        // TaCZ's fixedBox expands and shifts player boxes by velocity for its own latency fix.
-        // Rewinding that box would make the hit area larger than the model; players use their raw AABB.
-        AABB current = target instanceof ServerPlayer
-                ? target.getBoundingBox()
-                : fixedBox == null ? target.getBoundingBox() : fixedBox;
+        // Use the raw entity box for every managed target. TaCZ's fixedBox expands/shifts by velocity.
+        AABB current = target.getBoundingBox();
         boolean currentHit = current.clip(start, end).isPresent();
         if (currentHit) return current;
-        AABB rewind = compensatedBoundingBox(target, shooter, start, end, bullet, current);
+        AABB rewind = compensatedBoundingBox(target, shooter, start, end, bullet);
         if (rewind == null) return current;
         return rewind;
     }
 
-    private static AABB compensatedBoundingBox(Entity target, ServerPlayer shooter, Vec3 start, Vec3 end, Projectile bullet,
-                                               AABB fixedBox) {
+    private static AABB compensatedBoundingBox(Entity target, ServerPlayer shooter, Vec3 start, Vec3 end, Projectile bullet) {
         Config cfg = config;
         MinecraftServer server = shooter.getServer();
         var scope = combatScope(server, cfg);
         if (target == shooter || shooter.connection == null || target.level() != shooter.level()
                 || !target.isAlive() || !canFight(shooter, scope)
+                || !isManagedTarget(target)
                 || target instanceof ServerPlayer player && !canFight(player, scope)) return null;
 
         int currentTick = server.getTickCount();
@@ -433,7 +437,7 @@ public final class LagCompensation {
         }
         // Keep TaCZ's fixed hitbox shape (practice targets differ from the raw entity AABB), only move it to the historical position.
         Vec3 rewindOffset = snapshot.pos().subtract(target.position());
-        AABB box = fixedBox.move(rewindOffset);
+        AABB box = target.getBoundingBox().move(rewindOffset);
         var hit = box.clip(start, end).orElse(null);
         if (hit == null) return null;
         var eye = shooter.getEyePosition();
@@ -460,7 +464,7 @@ public final class LagCompensation {
     public static void onBulletHitEntity(Projectile bullet, Entity entity) {
         if (bullet == null || bullet.level().isClientSide()
                 || !(bullet.getOwner() instanceof ServerPlayer shooter)
-                || !(entity instanceof ServerPlayer || isPracticeTarget(entity))) {
+                || !isManagedTarget(entity)) {
             return;
         }
         RewindDecision decision = LAST_EVALUATED.get(new PairKey(shooter.getUUID(), entity.getUUID()));
