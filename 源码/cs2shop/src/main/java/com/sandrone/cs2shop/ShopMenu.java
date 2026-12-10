@@ -3,6 +3,7 @@ package com.sandrone.cs2shop;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ServerboundContainerClickPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
@@ -328,6 +329,30 @@ public class ShopMenu extends AbstractContainerMenu {
     }
 
 
+    public boolean handleDeathmatchPurchaseClick(ServerPlayer player, ServerboundContainerClickPacket packet) {
+        if (player != owner || player.isSpectator() || packet.getContainerId() != containerId
+                || packet.getClickType() != ClickType.PICKUP || !stillValid(player)) return false;
+        int slot = packet.getSlotNum();
+        var entry = shown.get(slot);
+        if (entry == null || !isDeathmatchPurchase(entry)) return false;
+
+        player.resetLastActionTime();
+        // Shop slots are buttons. Consume only the revision the server actually displayed,
+        // and acknowledge it without applying the client's predicted slot changes.
+        Cs2Shop.debug("死斗购买版本 · 槽位 {}，客户端 {}，服务端 {}", slot, packet.getStateId(), getStateId());
+        if (packet.getStateId() == getStateId()) {
+            clicked(slot, packet.getButtonNum(), packet.getClickType(), player);
+        }
+        if (player.containerMenu == this) broadcastFullState();
+        return true;
+    }
+
+    private boolean isDeathmatchPurchase(ShopDefinition.ShopEntry entry) {
+        return DeathmatchShop.isPage(def.id()) && !DeathmatchShop.challengePage(def.id())
+                && entry.commands().stream().anyMatch(command -> command.startsWith("function cs2:deathmatch/shop/")
+                        || command.startsWith("function cs2:shop/items/"));
+    }
+
     @Override
     public void clicked(int slotId, int button, ClickType clickType, Player player) {
         if (!stillValid(player)) return;
@@ -361,11 +386,7 @@ public class ShopMenu extends AbstractContainerMenu {
                             return;
                         }
                     }
-                    if (DeathmatchShop.isPage(def.id()) && !DeathmatchShop.challengePage(def.id())
-                            && entry.commands().stream().anyMatch(command -> command.startsWith("function cs2:deathmatch/shop/")
-                                    || command.startsWith("function cs2:shop/items/"))) {
-                        if (!ShopActions.beginDeathmatchPurchase(sp, entry.commands())) return;
-                    }
+                    if (isDeathmatchPurchase(entry) && !ShopActions.beginDeathmatchPurchase(sp, entry.commands())) return;
                     if (button == 1 && slotId == 32 && LobbyMenu.isPage(def.id())
                             && def.title().equals("大厅") && sp.hasPermissions(2)) {
                         LobbyMenu.startFromMenu(sp);

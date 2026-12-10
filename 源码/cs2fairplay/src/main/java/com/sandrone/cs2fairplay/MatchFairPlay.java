@@ -461,6 +461,10 @@ public final class MatchFairPlay {
         else SpectatorFlash.clear(player);
     }
 
+    public static boolean blocksDeathmatchItemDrop(ServerPlayer player) {
+        return Deathmatch.blocksManualDrop(player);
+    }
+
     public static boolean restrictsPlayerInput(ServerPlayer player) {
         return Deathmatch.hasParticipant(player) || formal(player.getServer()) && participant(player);
     }
