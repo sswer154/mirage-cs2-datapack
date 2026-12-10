@@ -354,7 +354,11 @@ public final class LagCompensation {
     public static AABB matchBoundingBox(Entity target, ServerPlayer shooter, Vec3 start, Vec3 end, Projectile bullet, AABB fixedBox) {
         PairKey key = new PairKey(shooter.getUUID(), target.getUUID());
         LAST_EVALUATED.remove(key);
-        AABB current = fixedBox == null ? target.getBoundingBox() : fixedBox;
+        // TaCZ's fixedBox expands and shifts player boxes by velocity for its own latency fix.
+        // Rewinding that box would make the hit area larger than the model; players use their raw AABB.
+        AABB current = target instanceof ServerPlayer
+                ? target.getBoundingBox()
+                : fixedBox == null ? target.getBoundingBox() : fixedBox;
         boolean currentHit = current.clip(start, end).isPresent();
         if (currentHit) return current;
         AABB rewind = compensatedBoundingBox(target, shooter, start, end, bullet, current);
