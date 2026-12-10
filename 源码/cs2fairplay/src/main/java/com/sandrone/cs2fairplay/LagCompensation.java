@@ -52,7 +52,7 @@ public final class LagCompensation {
     private static final int BUFFER_CAPACITY = 20; // 1s headroom (20 server ticks)
     // CS2-style sv_maxunlag: cap the whole rewind, not just the network share.
     // 5 ticks = 250ms at 20 TPS; enough for the 4-tick client interpolation + 1 flight tick.
-    private static final double MAX_TOTAL_REWIND_TICKS = 5.0;
+    private static final double MAX_TOTAL_REWIND_TICKS = 10.0;
     private static final double MAX_TELEPORT_STEP_SQR = 16.0; // >4 blocks/tick invalidates continuity
     private static final int MAX_BULLET_DECISIONS = 256;
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
