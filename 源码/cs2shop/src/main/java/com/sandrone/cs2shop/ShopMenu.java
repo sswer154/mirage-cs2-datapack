@@ -411,7 +411,15 @@ public class ShopMenu extends AbstractContainerMenu {
                             return;
                         }
                     }
-                    if (isDeathmatchPurchase(entry) && !ShopActions.beginDeathmatchPurchase(sp, entry.commands())) return;
+                    if (isDeathmatchPurchase(entry)) {
+                        if (!ShopActions.beginDeathmatchPurchase(sp, entry.commands())) return;
+                        if (def.id().getPath().equals("deathmatch/utility") && sp.getInventory().getFreeSlot() < 0) {
+                            sp.displayClientMessage(Component.literal("背包已满，无法领取投掷物"), true);
+                            return;
+                        }
+                        ShopActions.runDeathmatchPurchase(sp, entry.commands());
+                        return;
+                    }
                     if (button == 1 && slotId == 32 && LobbyMenu.isPage(def.id())
                             && def.title().equals("大厅") && sp.hasPermissions(2)) {
                         LobbyMenu.startFromMenu(sp);

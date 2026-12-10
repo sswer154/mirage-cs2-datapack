@@ -182,13 +182,14 @@ public final class FairPlayClient {
         if (!castHighlight || watchingTeam) return false;
         var mc = Minecraft.getInstance();
         if (mc.player == null || !isCasterClient(mc.player)) return false;
-        if (!(entity instanceof Player target) || target == mc.player || !target.isAlive() || target.isSpectator()) {
-            return false;
-        }
-        var team = target.getTeam();
+        if (entity == mc.player || !entity.isAlive() || entity.isSpectator()) return false;
+        var team = entity.getTeam();
         if (team == null) return false;
         String name = team.getName();
-        return "cs2_t".equals(name) || "cs2_ct".equals(name);
+        if (name.startsWith("cs2dm_t_") || name.startsWith("cs2dm_ct_") || name.startsWith("cs2dm_s_")) {
+            return entity instanceof Player || entity instanceof net.minecraft.world.entity.monster.Vindicator;
+        }
+        return entity instanceof Player && ("cs2_t".equals(name) || "cs2_ct".equals(name));
     }
 
     private static boolean isCasterClient(Player player) {

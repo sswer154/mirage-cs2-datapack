@@ -1364,10 +1364,23 @@ public final class GrenadeManager {
                 ClipContext.Fluid.NONE, CollisionContext.empty())).getType() == HitResult.Type.MISS;
     }
 
+    public static boolean botFireAt(ServerLevel level, Vec3 position) {
+        for (FireZone zone : FIRE_ZONES) {
+            if (zone.level == level && zone.center.distanceToSqr(position) < 18 * 18 && inFire(zone, position)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static boolean inFire(FireZone zone, LivingEntity e) {
-        double ex = e.getX();
-        double ey = e.getY();
-        double ez = e.getZ();
+        return inFire(zone, e.position());
+    }
+
+    private static boolean inFire(FireZone zone, Vec3 position) {
+        double ex = position.x;
+        double ey = position.y;
+        double ez = position.z;
         for (FireNode node : zone.nodes) {
             double dx = ex - node.pos.x;
             double dz = ez - node.pos.z;

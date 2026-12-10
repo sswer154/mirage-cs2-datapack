@@ -25,7 +25,7 @@ final class BotBrain {
     enum SquadOrder { HOLD, RETREAT, RESUME }
     enum SquadRole { ASSAULT, SUPPORT, LEADER, SNIPER }
 
-    private enum State { IDLE, PATROL, ROUTE, SPAWN_SEARCH, INVESTIGATE, AIM, ENGAGE, SEARCH, COVER, EVADE, RESUPPLY }
+    private enum State { IDLE, PATROL, ROUTE, SPAWN_SEARCH, INVESTIGATE, AIM, ENGAGE, SEARCH, COVER, EVADE, FIRE_ESCAPE, RESUPPLY }
 
     private final TrainingBot bot;
     private final ServerLevel level;
@@ -45,13 +45,20 @@ final class BotBrain {
     private final List<Vec3> route = new ArrayList<>();
     private final List<Vec3> cover = new ArrayList<>();
     private final List<Vec3> matchSpawns = new ArrayList<>();
+    private final List<Vec3> enemySpawns = new ArrayList<>();
     private final Map<Vec3, Integer> blockedSpawns = new HashMap<>();
     private Vec3 lastKillerPoint;
     private Vec3 spawnGoal;
     private Vec3 spawnStep;
     private int nextSpawnIndex;
-    private double closestToSpawn;
+    private int nextEnemySpawnIndex;
+    private Vec3 spawnProgress;
     private int spawnProgressAt;
+    private double bestSpawnDistance;
+    private int spawnApproachAt;
+    private int nextSpawnStep;
+    private Vec3 fireExit;
+    private int nextFireSearch;
     private boolean configuredRoute;
     private static final int CLOSE_CONTACT = 12;
     private static final int SUPPRESSION_TICKS = 120;
@@ -60,6 +67,7 @@ final class BotBrain {
     private boolean reachedRoute;
     private State state = State.IDLE;
     private LivingEntity candidate;
+    private LivingEntity rememberedTarget;
     private Vec3 lastSeen;
     private Vec3 observedVelocity = Vec3.ZERO;
     private final List<Vec3> visitedSearchPoints = new ArrayList<>();
@@ -247,6 +255,7 @@ final class BotBrain {
     }
 
     private boolean inArea(Vec3 point) {
+        if (state == State.FIRE_ESCAPE && point.distanceToSqr(bot.position()) <= 12 * 12) return true;
         if (expeditionBounds != null) return expeditionBounds.contains(point);
         if (state == State.SPAWN_SEARCH && spawnGoal != null
                 && (point.distanceToSqr(spawnGoal) <= 8 * 8 || point.distanceToSqr(bot.position()) <= 26 * 26)) return true;
@@ -266,14 +275,15 @@ final class BotBrain {
     }
 
     boolean addMapPoint(String kind, Vec3 point) {
-        if (kind.equals("spawn") || kind.equals("last_killer")) {
+        if (kind.equals("spawn") || kind.equals("enemy_spawn") || kind.equals("last_killer")) {
             if (bot.mode != TrainingBot.Mode.DEATHMATCH
                     || !level.getWorldBorder().isWithinBounds(BlockPos.containing(point))) return false;
             if (kind.equals("last_killer")) {
                 lastKillerPoint = point;
                 return true;
             }
-            return !matchSpawns.contains(point) && matchSpawns.add(point);
+            var points = kind.equals("enemy_spawn") ? enemySpawns : matchSpawns;
+            return !points.contains(point) && points.add(point);
         }
         var points = switch (kind) {
             case "route" -> route;
@@ -349,7 +359,10 @@ final class BotBrain {
         attackerUntil = now + 45;
         nextRetarget = now;
         cancelGrenade(now);
-        if (candidate == null) remember(direction, now);
+        if (candidate == null) {
+            remember(direction, now);
+            rememberedTarget = attacker;
+        }
         alertTeam(direction, now);
         boolean closeThreat = attacker != null && closeContact(attacker);
         int suppression = closeThreat ? Math.max(2, 10 - profile.ordinal() * 3) : 15;
@@ -425,11 +438,13 @@ final class BotBrain {
     }
 
     private void remember(Vec3 point, int now) {
+        rememberedTarget = null;
         observedVelocity = Vec3.ZERO;
         rememberContact(point, now);
     }
 
     private void rememberVisual(LivingEntity target, int now) {
+        rememberedTarget = target;
         Vec3 movement = target.getKnownMovement();
         observedVelocity = new Vec3(movement.x, 0, movement.z);
         rememberContact(target.position(), now);
@@ -508,6 +523,9 @@ final class BotBrain {
     void tick(int now) {
         State previous = state;
         decide(now);
+        boolean moving = !bot.getNavigation().isDone();
+        bot.sprint(moving && (state == State.FIRE_ESCAPE || state == State.EVADE
+                || candidate == null && (state == State.SPAWN_SEARCH || state == State.ROUTE)), now);
         bot.aimWeapon(candidate != null && lastVisualTick == now && !bot.isReloading()
                 && (state == State.AIM || state == State.ENGAGE));
         if (debug.recording() && previous != state) {
@@ -517,6 +535,7 @@ final class BotBrain {
                 case SEARCH -> lastSeen == null ? "search_expired" : "last_known_contact";
                 case INVESTIGATE -> "noise_" + soundKind.name().toLowerCase(Locale.ROOT);
                 case EVADE -> "grenade";
+                case FIRE_ESCAPE -> "fire_zone";
                 case COVER -> retreat == null ? "recovery" : "selected_cover_or_flank";
                 case PATROL -> "map_patrol";
                 case ROUTE -> "route_waypoint";
@@ -531,8 +550,15 @@ final class BotBrain {
     }
 
     private void decide(int now) {
+        clearDeadTargets(now);
         applyAllyContact(now);
         bot.updateMagazine(now);
+        if (escapeFire(now)) {
+            cancelGrenade(now);
+            bot.cancelMedical(now);
+            bot.cancelBackpackUse();
+            return;
+        }
         if (evadeGrenade(now)) {
             bot.cancelMedical(now);
             bot.cancelBackpackUse();
@@ -640,14 +666,8 @@ final class BotBrain {
                 stop();
                 turnToward(lastSeen.add(0, 1.3, 0));
             } else search(now);
-        } else if (soundPoint != null && now < expiresSound) {
-            state = State.INVESTIGATE;
-            if (followsSound(now) || destination != null && destination.equals(soundPoint)) {
-                moveAndWatch(soundPoint, now);
-            } else {
-                stop();
-                turnToward(soundPoint.add(0, 1.2, 0));
-            }
+        } else if (investigateSound(now)) {
+            return;
         } else if (followSpawnGoal(now)) {
             return;
         } else if (!patrol.isEmpty() && (!configuredRoute || reachedRoute || now < routeRetryAt)) {
@@ -760,48 +780,154 @@ final class BotBrain {
         };
     }
 
+    private void clearDeadTargets(int now) {
+        if (candidate != null && (!candidate.isAlive() || candidate.isRemoved())) {
+            visualMemory.remove(candidate.getUUID());
+            candidate = null;
+            trackingAim = false;
+            lastVisibleAim = null;
+            awareness = 0;
+            nextSense = now;
+        }
+        if (rememberedTarget != null && (!rememberedTarget.isAlive() || rememberedTarget.isRemoved())) {
+            visualMemory.remove(rememberedTarget.getUUID());
+            rememberedTarget = null;
+            lastSeen = null;
+            pursuitStep = null;
+            searchPoint = null;
+            holdUntil = 0;
+            stop();
+        }
+    }
+
+    private boolean investigateSound(int now) {
+        if (soundPoint == null || now >= expiresSound) return false;
+        if (bot.mode == TrainingBot.Mode.DEATHMATCH) {
+            if (bot.distanceToSqr(soundPoint) < 4
+                    || rejectedGoal != null && now < retryGoalAt && rejectedGoal.distanceToSqr(soundPoint) < 1) {
+                soundPoint = null;
+                return false;
+            }
+            if (!followsSound(now) && !soundPoint.equals(destination)) return false;
+        }
+        state = State.INVESTIGATE;
+        if (followsSound(now) || soundPoint.equals(destination)) moveAndWatch(soundPoint, now);
+        else {
+            stop();
+            turnToward(soundPoint.add(0, 1.2, 0));
+        }
+        return true;
+    }
+
+    private boolean escapeFire(int now) {
+        if (!BotNavigation.fireDanger(level, bot.position())) {
+            if (state == State.FIRE_ESCAPE) stop();
+            fireExit = null;
+            return false;
+        }
+        if (state != State.FIRE_ESCAPE) {
+            stop();
+            nextFireSearch = now;
+            nextPath = now;
+        }
+        state = State.FIRE_ESCAPE;
+        if (now >= nextFireSearch && (fireExit == null || BotNavigation.fireDanger(level, fireExit)
+                || bot.getNavigation().isDone() || wasRejected(fireExit, now))) {
+            nextFireSearch = now + 3;
+            var nextExit = nearestFireExit(now);
+            if (nextExit != null && !nextExit.equals(fireExit)) nextPath = now;
+            fireExit = nextExit;
+        }
+        if (fireExit == null) stop();
+        else moveAndWatch(fireExit, now);
+        return true;
+    }
+
+    private Vec3 nearestFireExit(int now) {
+        // Prefer a clear route beyond the immediately adjacent cells: Molotov fire spreads.
+        for (int distance : new int[]{9, 6, 3}) {
+            for (int i = 0; i < 8 && work.canPath(); i++) {
+                double angle = ((i + now / 3) & 7) * Math.PI / 4;
+                var point = bot.position().add(Math.cos(angle) * distance, 0, Math.sin(angle) * distance);
+                if (!wasRejected(point, now) && !BotNavigation.fireDanger(level, point) && walkable(point)) return point;
+            }
+        }
+        return null;
+    }
+
     private boolean followSpawnGoal(int now) {
         if (spawnGoal == null) {
             spawnGoal = lastKillerPoint;
-            for (int checked = 0; spawnGoal == null && checked < matchSpawns.size(); checked++) {
-                Vec3 point = matchSpawns.get(nextSpawnIndex);
-                nextSpawnIndex = (nextSpawnIndex + 1) % matchSpawns.size();
-                if (bot.distanceToSqr(point) > 5 && now >= blockedSpawns.getOrDefault(point, 0)) spawnGoal = point;
-            }
+            if (spawnGoal == null) spawnGoal = nextSpawnGoal(now, enemySpawns);
+            if (spawnGoal == null) spawnGoal = nextSpawnGoal(now, matchSpawns);
             if (spawnGoal == null) return false;
-            closestToSpawn = bot.distanceToSqr(spawnGoal);
+            spawnProgress = bot.position();
             spawnProgressAt = now;
+            bestSpawnDistance = bot.distanceToSqr(spawnGoal);
+            spawnApproachAt = now;
+            nextSpawnStep = now;
         }
         if (state != State.SPAWN_SEARCH) {
             // Combat and sound investigations may have taken over the navigation in the meantime.
-            spawnProgressAt = now;
             spawnStep = null;
         }
         state = State.SPAWN_SEARCH;
         double distance = bot.distanceToSqr(spawnGoal);
-        if (distance < closestToSpawn - 1) {
-            closestToSpawn = distance;
+        if (bot.distanceToSqr(spawnProgress) > 1) {
+            spawnProgress = bot.position();
             spawnProgressAt = now;
         }
-        boolean arrived = distance <= 5;
-        if (!arrived && now - spawnProgressAt < 140) {
-            if (spawnStep == null || bot.distanceToSqr(spawnStep) < 2
-                    || rejectedGoal != null && now < retryGoalAt && rejectedGoal.distanceToSqr(spawnStep) < 1) {
-                boolean nearby = distance <= 26 * 26;
-                boolean rejected = rejectedGoal != null && now < retryGoalAt && rejectedGoal.distanceToSqr(spawnGoal) < 1;
-                spawnStep = nearby && !rejected && level.hasChunkAt(BlockPos.containing(spawnGoal))
-                        ? spawnGoal : DefaultRandomPos.getPosTowards(bot, 16, 6, spawnGoal, Math.PI / 3);
+        if (distance < bestSpawnDistance - 2) {
+            bestSpawnDistance = distance;
+            spawnApproachAt = now;
+        }
+        boolean arrived = distance <= 6.25;
+        boolean blockedNearby = distance < 14 * 14 && wasRejected(spawnGoal, now);
+        if (!arrived && !blockedNearby && now - spawnProgressAt < 75
+                && now - spawnApproachAt < 140) {
+            if (spawnStep != null && (bot.distanceToSqr(spawnStep) < 2 || wasRejected(spawnStep, now))) {
+                spawnStep = null;
+            }
+            if (spawnStep == null && now >= nextSpawnStep && work.canPath()) {
+                nextSpawnStep = now + 4;
+                if (distance <= 26 * 26 && !wasRejected(spawnGoal, now)
+                        && level.hasChunkAt(BlockPos.containing(spawnGoal))) spawnStep = spawnGoal;
+                else {
+                    var waypoint = DefaultRandomPos.getPosTowards(bot, 16, 6, spawnGoal, Math.PI / 2);
+                    if (waypoint != null && !wasRejected(waypoint, now) && walkable(waypoint)) spawnStep = waypoint;
+                }
             }
             if (spawnStep != null) moveAndWatch(spawnStep, now);
             else turnToward(spawnGoal.add(0, 1, 0));
             return true;
         }
         if (spawnGoal.equals(lastKillerPoint)) lastKillerPoint = null;
-        else if (!arrived) blockedSpawns.put(spawnGoal, now + 100);
+        else if (!arrived) {
+            blockedSpawns.put(spawnGoal, now + 160);
+            trace(now, "spawn_goal_skipped", "no_reachable_approach", spawnGoal);
+        }
         spawnGoal = null;
         spawnStep = null;
         stop();
         return false;
+    }
+
+    private boolean wasRejected(Vec3 point, int now) {
+        return rejectedGoal != null && now < retryGoalAt && rejectedGoal.distanceToSqr(point) < 1;
+    }
+
+    private Vec3 nextSpawnGoal(int now, List<Vec3> points) {
+        boolean enemy = points == enemySpawns;
+        int index = enemy ? nextEnemySpawnIndex : nextSpawnIndex;
+        for (int checked = 0; checked < points.size(); checked++) {
+            Vec3 point = points.get(index);
+            index = (index + 1) % points.size();
+            if (bot.distanceToSqr(point) <= 6.25 || now < blockedSpawns.getOrDefault(point, 0)) continue;
+            if (enemy) nextEnemySpawnIndex = index;
+            else nextSpawnIndex = index;
+            return point;
+        }
+        return null;
     }
 
     private void followRoute(int now) {
@@ -934,7 +1060,7 @@ final class BotBrain {
         long started = work.measure();
         var path = bot.getNavigation().createPath(BlockPos.containing(point), 0);
         work.path(started);
-        return path != null && path.canReach() ? path : null;
+        return path != null && path.canReach() && BotNavigation.fireSafePath(level, bot.position(), path) ? path : null;
     }
 
     private void sense(int now) {
@@ -1705,6 +1831,13 @@ final class BotBrain {
             nextPath = now + 5;
             return;
         }
+        var runningPath = bot.getNavigation().getPath();
+        if (runningPath != null && now % 5 == Math.floorMod(bot.getId(), 5)
+                && !BotNavigation.fireSafePath(level, bot.position(), runningPath)) {
+            stop();
+            nextPath = now;
+            changed = true;
+        }
         if (now < nextPath || !level.hasChunkAt(BlockPos.containing(point))
                 || !changed && !bot.getNavigation().isDone() || !work.canPath()) return;
         if (!changed && destination != null && bot.distanceToSqr(destination) < 1.35) return;
@@ -1717,7 +1850,8 @@ final class BotBrain {
             if (path != null) trace(now, "navigation_fallback", "goal_snapped", actual);
         }
         if (path != null) {
-            bot.getNavigation().moveTo(path, state == State.EVADE ? 1.25 : setting(BotDifficulty.SPEED, .95));
+            bot.getNavigation().moveTo(path, state == State.EVADE || state == State.FIRE_ESCAPE
+                    ? 1.25 : setting(BotDifficulty.SPEED, .95));
             activePathRequest = point;
             destination = actual;
             pathFailures = 0;

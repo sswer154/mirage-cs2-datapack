@@ -219,7 +219,7 @@ public final class MatchFairPlay {
         SpectatorFlash.clear(viewer);
     }
 
-    private static int returnCast(MinecraftServer server) {
+    static int returnCast(MinecraftServer server) {
         int returned = 0;
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (team(player).equals("cs2_cast")) {

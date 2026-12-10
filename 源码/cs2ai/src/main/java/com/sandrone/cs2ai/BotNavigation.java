@@ -11,6 +11,25 @@ import net.minecraft.world.phys.Vec3;
 final class BotNavigation {
     private BotNavigation() {}
 
+    static boolean fireDanger(ServerLevel level, Vec3 point) {
+        var block = BlockPos.containing(point);
+        return level.hasChunkAt(block) && (level.getBlockState(block).is(net.minecraft.tags.BlockTags.FIRE)
+                || com.sandrone.cs2grenade.GrenadeManager.botFireAt(level, point));
+    }
+
+    static boolean fireSafePath(ServerLevel level, Vec3 start, net.minecraft.world.level.pathfinder.Path path) {
+        if (path.getNodeCount() == 0) return false;
+        if (fireDanger(level, start)) {
+            // A bot already inside needs a path that ends outside, even if it crosses
+            // more than one disconnected patch while getting out.
+            return !fireDanger(level, Vec3.atBottomCenterOf(path.getEndNode().asBlockPos()));
+        }
+        for (int i = path.getNextNodeIndex(); i < path.getNodeCount(); i++) {
+            if (fireDanger(level, Vec3.atBottomCenterOf(path.getNode(i).asBlockPos()))) return false;
+        }
+        return true;
+    }
+
     static boolean standable(TrainingBot bot, Vec3 point) {
         var level = (ServerLevel) bot.level();
         var feet = BlockPos.containing(point);

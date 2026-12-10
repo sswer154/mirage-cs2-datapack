@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.gradle.userdev' version '7.1.39'
 }
 
-version = '0.2.4'
+version = '0.2.5'
 group = 'com.sandrone.cs2shop'
 
 apply from: '../cs2-config-layout.gradle'
