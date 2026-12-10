@@ -41,7 +41,7 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class LagCompensation {
     private static final ResourceLocation PRACTICE_TARGET = ResourceLocation.fromNamespaceAndPath("tacz", "target_minecart");
-    private static final int CONFIG_VERSION = 2;
+    private static final int CONFIG_VERSION = 3;
     private static final int DEATHMATCH_PHASE = 8;
     private static final String CONFIG_FILE = "cs2fairplay-lag-compensation.json";
     private static final Path CONFIG_PATH = Cs2ConfigLayout.prepare(CONFIG_FILE);
@@ -65,10 +65,11 @@ public final class LagCompensation {
             double max_tick_mspt_ms,
             boolean block_when_smoke_occluded,
             int version) {
-        static final Config DEFAULTS = new Config(true, false, 100, 96.0, 50.0, false, CONFIG_VERSION);
+        static final Config DEFAULTS = new Config(true, false, 200, 96.0, 50.0, false, CONFIG_VERSION);
 
         Config sanitized() {
-            int maxRewind = Math.max(0, Math.min(100, max_rewind_ms));
+            int maxRewind = Math.max(0, Math.min(250, max_rewind_ms));
+            if (version < CONFIG_VERSION && maxRewind == 100) maxRewind = 200;
             double range = (Double.isFinite(max_range) && max_range >= 8.0 && max_range <= 256.0) ? max_range : 96.0;
             double mspt = (Double.isFinite(max_tick_mspt_ms) && max_tick_mspt_ms >= 20.0 && max_tick_mspt_ms <= 200.0)
                     ? max_tick_mspt_ms : 50.0;
@@ -428,16 +429,9 @@ public final class LagCompensation {
         if (rewindTicks <= 0) {
             return null;
         }
-        Integer ackTick = RENDER_ACK.get(shooter.getUUID());
-        int targetTick;
-        if (ackTick != null && ackTick <= currentTick && currentTick - ackTick <= 40) {
-            // ack is the client's current render time at impact; go back over the bullet flight,
-            // then the client interpolation, so the hitbox matches the fire-time model.
-            targetTick = ackTick - flightTicks - (int) CLIENT_INTERP_TICKS;
-            targetTick = Math.max(currentTick - (int) MAX_TOTAL_REWIND_TICKS, targetTick);
-        } else {
-            targetTick = currentTick - Math.max(1, (int) Math.round(rewindTicks));
-        }
+        // Use the server RTT path; the client ack path was too sensitive to clock offsets
+        // and is kept only as a fallback signal for diagnostics.
+        int targetTick = currentTick - Math.max(1, (int) Math.round(rewindTicks));
         if (targetTick >= currentTick) return null;
         RingBuffer buffer = HISTORY.get(target.getUUID());
         if (buffer == null) {
