@@ -441,7 +441,7 @@ final class Deathmatch {
         killSequence = 0;
         preset = rules.contains("name") ? rules.getString("name") : "标准比赛";
         standardPreset = !rules.contains("standard") || rules.getBoolean("standard");
-        headshotBonus = !team && standardPreset ? 0 : option(rules, "headshot", 1, 3);
+        headshotBonus = standardPreset ? 0 : option(rules, "headshot", 1, 3);
         lastKiller = wipeLeader = defender = null;
         running = true;
         settled = false;
