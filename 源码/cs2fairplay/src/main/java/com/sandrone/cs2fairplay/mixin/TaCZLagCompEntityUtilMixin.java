@@ -47,13 +47,11 @@ abstract class TaCZLagCompEntityUtilMixin {
     @WrapOperation(method = "getHitResult", at = @At(value = "INVOKE",
             target = "Lcom/tacz/guns/util/HitboxHelper;getFixedBoundingBox(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/entity/Entity;)Lnet/minecraft/world/phys/AABB;"))
     private static AABB cs2fairplay$chooseMatchHitbox(Entity entity, Entity owner, Operation<AABB> original,
-            @Local(argsOnly = true, ordinal = 0) Vec3 start, @Local(argsOnly = true, ordinal = 1) Vec3 end,
-            @Local(argsOnly = true) Projectile bullet) {
-        AABB fixed = original.call(entity, owner);
+            @Local(argsOnly = true, ordinal = 0) Vec3 start, @Local(argsOnly = true, ordinal = 1) Vec3 end) {
         if (!(owner instanceof ServerPlayer shooter) || !LagCompensation.managesHitbox(entity, shooter)) {
-            return fixed;
+            return original.call(entity, owner);
         }
-        return LagCompensation.matchBoundingBox(entity, shooter, start, end, bullet, fixed);
+        return LagCompensation.matchBoundingBox(entity, shooter, start, end);
     }
 
     @Inject(method = "getHitResult", at = @At("RETURN"), require = 0)

@@ -45,13 +45,16 @@ public final class LagCompensation {
     private static final int DEATHMATCH_PHASE = 8;
     private static final String CONFIG_FILE = "cs2fairplay-lag-compensation.json";
     private static final Path CONFIG_PATH = Cs2ConfigLayout.prepare(CONFIG_FILE);
-    // CS2-like: rewind to the fire tick, including client interpolation and bullet flight.
-    private static final double CLIENT_INTERP_TICKS = 4.0; // ~200ms entity interpolation + partial tick
+    private static final double MAX_HISTORY_OFFSET = 0.35;
+    private static final int ENTITY_RENDER_DELAY_TICKS = 1;
+    // Vanilla minecarts interpolate over five client ticks and are updated every three ticks.
+    private static final int MINECART_RENDER_DELAY_TICKS = 4;
+    private static final double MAX_MINECART_HISTORY_OFFSET = 0.80;
+    private static final AABB NO_HIT = new AABB(0, -1024, 0, 0, -1024, 0);
     private static final double MAX_SPEED_PER_TICK = 0.45; // Speed II sprint + margin
     private static final double HITBOX_MARGIN = 0.35;
     private static final int BUFFER_CAPACITY = 20; // 1s headroom (20 server ticks)
     // CS2-style sv_maxunlag: cap the whole rewind, not just the network share.
-    // 5 ticks = 250ms at 20 TPS; enough for the 4-tick client interpolation + 1 flight tick.
     private static final double MAX_TOTAL_REWIND_TICKS = 10.0;
     private static final double MAX_TELEPORT_STEP_SQR = 16.0; // >4 blocks/tick invalidates continuity
     private static final int MAX_BULLET_DECISIONS = 256;
@@ -364,7 +367,7 @@ public final class LagCompensation {
                 || shooter.connection == null || !canFight(shooter, combatScope(shooter.getServer(), cfg))) return original;
         int rtt = shooter.connection.latency();
         if (rtt < 0) return original;
-        return Math.max(original, MAX_SPEED_PER_TICK * (CLIENT_INTERP_TICKS + 2) + HITBOX_MARGIN);
+        return Math.max(original, MAX_MINECART_HISTORY_OFFSET);
     }
 
     public static boolean managesHitbox(Entity target, ServerPlayer shooter) {
@@ -372,24 +375,35 @@ public final class LagCompensation {
                 && isManagedTarget(target);
     }
 
-    private static final AABB NO_HIT = new AABB(0, -1024, 0, 0, -1024, 0);
-
-    public static AABB matchBoundingBox(Entity target, ServerPlayer shooter, Vec3 start, Vec3 end, Projectile bullet, AABB fixedBox) {
+    public static AABB matchBoundingBox(Entity target, ServerPlayer shooter, Vec3 start, Vec3 end) {
         PairKey key = new PairKey(shooter.getUUID(), target.getUUID());
         LAST_EVALUATED.remove(key);
-        // Use the raw entity box for every managed target. TaCZ's fixedBox expands/shifts by velocity.
-        AABB current = target.getBoundingBox();
-        boolean currentHit = current.clip(start, end).isPresent();
-        // Rewind first: the current server box leads the client-rendered model by the interpolation.
-        // Using it first makes shots register on a target the shooter cannot see yet.
-        AABB rewind = compensatedBoundingBox(target, shooter, start, end, bullet);
-        if (rewind != null) return rewind;
-        RewindDecision decision = LAST_EVALUATED.get(key);
-        if (decision != null && "rewound_miss".equals(decision.status())) return NO_HIT;
-        return current;
+        // Select the target box before testing the ray so its leading and trailing edges pair up.
+        AABB history = compensatedBoundingBox(target, shooter, start, end);
+        var current = target.getBoundingBox();
+        if (isPracticeTarget(target)) {
+            var decision = LAST_EVALUATED.get(key);
+            Cs2FairPlay.debug("[lagcomp] target={} status={} rtt={} rewind={} offset={}", target.getId(),
+                    decision == null ? "current" : decision.status(), decision == null ? -1 : decision.rttMillis(),
+                    decision == null ? 0 : decision.rewindTicks(),
+                    history == null || history == NO_HIT ? Vec3.ZERO : history.getCenter().subtract(current.getCenter()));
+        }
+        return history == null ? current : history;
     }
 
-    private static AABB compensatedBoundingBox(Entity target, ServerPlayer shooter, Vec3 start, Vec3 end, Projectile bullet) {
+    static int rewindTicks(int networkTicks, boolean minecart) {
+        // Estimate the target's displayed pose at this segment's time, not at the muzzle's fire time.
+        int interpolation = minecart ? MINECART_RENDER_DELAY_TICKS : ENTITY_RENDER_DELAY_TICKS;
+        return (int) Math.min(MAX_TOTAL_REWIND_TICKS, (long) networkTicks + interpolation);
+    }
+
+    static Vec3 limitHistoryOffset(Vec3 offset, boolean minecart) {
+        double limit = minecart ? MAX_MINECART_HISTORY_OFFSET : MAX_HISTORY_OFFSET;
+        double length = offset.length();
+        return length <= limit ? offset : offset.scale(limit / length);
+    }
+
+    private static AABB compensatedBoundingBox(Entity target, ServerPlayer shooter, Vec3 start, Vec3 end) {
         Config cfg = config;
         MinecraftServer server = shooter.getServer();
         var scope = combatScope(server, cfg);
@@ -423,16 +437,9 @@ public final class LagCompensation {
         }
         double halfRttMs = Math.max(0, rtt * 0.5);
         int networkTicks = Math.max(0, (int) Math.round(Math.min(halfRttMs, cfg.max_rewind_ms()) / 50.0));
-        int flightTicks = bullet == null ? 0 : Math.max(0, bullet.tickCount);
-        // Include the bullet's age so the rewind lands on the fire-time view the shooter actually saw.
-        double rewindTicks = Math.min(MAX_TOTAL_REWIND_TICKS, networkTicks + CLIENT_INTERP_TICKS + flightTicks);
-        if (rewindTicks <= 0) {
-            return null;
-        }
-        // Use the server RTT path; the client ack path was too sensitive to clock offsets
-        // and is kept only as a fallback signal for diagnostics.
-        int targetTick = currentTick - Math.max(1, (int) Math.round(rewindTicks));
-        if (targetTick >= currentTick) return null;
+        boolean minecart = isPracticeTarget(target);
+        int rewindTicks = rewindTicks(networkTicks, minecart);
+        int targetTick = currentTick - rewindTicks;
         RingBuffer buffer = HISTORY.get(target.getUUID());
         if (buffer == null) {
             LAST_EVALUATED.put(key, new RewindDecision(currentTick, currentTick, 0, rtt, "no_history"));
@@ -446,8 +453,8 @@ public final class LagCompensation {
         double displacement = snapshot.pos().distanceToSqr(target.position());
         // A history snapshot must be behind, not ahead of, the target's current motion.
         Vec3 motion = target.getDeltaMovement();
-        if (Math.abs(motion.x) + Math.abs(motion.z) > 1.0e-4
-                && snapshot.pos().subtract(target.position()).dot(motion) > 0.0) {
+        if (!minecart && Math.abs(motion.x) + Math.abs(motion.z) > 1.0e-4
+                && snapshot.pos().subtract(target.position()).multiply(1, 0, 1).dot(motion) > 0.0) {
             LAST_EVALUATED.put(key, new RewindDecision(currentTick, currentTick, 0, rtt, "blocked_rewind_ahead_of_motion"));
             return null;
         }
@@ -459,14 +466,14 @@ public final class LagCompensation {
             LAST_EVALUATED.put(key, new RewindDecision(currentTick, currentTick, 0, rtt, "blocked_displacement"));
             return null;
         }
-        // Keep TaCZ's fixed hitbox shape (practice targets differ from the raw entity AABB), only move it to the historical position.
-        Vec3 rewindOffset = snapshot.pos().subtract(target.position());
+        // Preserve the current box shape and keep the historical fallback near it.
+        Vec3 rewindOffset = limitHistoryOffset(snapshot.pos().subtract(target.position()), minecart);
         AABB box = target.getBoundingBox().move(rewindOffset);
         var hit = box.clip(start, end).orElse(null);
         if (hit == null) {
             LAST_EVALUATED.put(key, new RewindDecision(currentTick, snapshot.gameTick(),
                     (int) Math.round(actualRewind), rtt, "rewound_miss"));
-            return null;
+            return box;
         }
         var eye = shooter.getEyePosition();
         if (blockedByCover(shooter, start, hit)
@@ -474,7 +481,7 @@ public final class LagCompensation {
                 || blockedByCover(shooter, eye, hit.subtract(rewindOffset))
                 || cfg.block_when_smoke_occluded() && SmokeOcclusion.occluded(shooter.serverLevel(), start, hit)) {
             LAST_EVALUATED.put(key, new RewindDecision(currentTick, currentTick, 0, rtt, "blocked_rewind_occlusion"));
-            return null;
+            return NO_HIT;
         }
         LAST_EVALUATED.put(key, new RewindDecision(
                 currentTick, snapshot.gameTick(), (int) Math.round(actualRewind), rtt, "rewound"));
