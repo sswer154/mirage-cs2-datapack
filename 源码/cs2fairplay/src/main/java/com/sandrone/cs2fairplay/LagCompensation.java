@@ -307,7 +307,8 @@ public final class LagCompensation {
     static void acceptAck(ServerPlayer player, int tick) {
         if (player == null || tick <= 0) return;
         int now = gameTime(player.getServer());
-        if (tick <= now + 1 && now - tick <= 100) RENDER_ACK.put(player.getUUID(), tick);
+        // Client game time can run a few ticks ahead of the server's time packet.
+        if (tick <= now + 10 && now - tick <= 100) RENDER_ACK.put(player.getUUID(), Math.min(tick, now));
     }
 
     static void recordTick(MinecraftServer server) {
