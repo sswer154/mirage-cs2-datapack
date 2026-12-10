@@ -242,7 +242,7 @@ public final class FairPlayClient {
     @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
         var level = Minecraft.getInstance().level;
-        if (level != null && ++ackTicks % 5 == 0) {
+        if (level != null) {
             PacketDistributor.sendToServer(new AckWire.Ack((int) level.getGameTime()));
         }
         recoverTaCZClock();
