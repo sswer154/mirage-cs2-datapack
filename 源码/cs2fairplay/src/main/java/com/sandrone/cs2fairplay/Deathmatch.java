@@ -879,6 +879,7 @@ final class Deathmatch {
             setScore(player.getServer(), player, SHOP_SCORE, 1);
             if (initialSpawn) run(player, "function cs2:deathmatch/equip");
             else {
+                reissueFullAmmoGuns(player);
                 giveRespawnShopEntry(player);
                 player.sendSystemMessage(Component.literal("复活选购 · [打开商店]").withStyle(style -> style.withClickEvent(
                         new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/cs2dm shop"))));
@@ -894,6 +895,127 @@ final class Deathmatch {
         ProneTaCZ.recoverUndrawnGun(player);
         if (protectionTicks > 0) player.displayClientMessage(Component.literal(
                 "复活保护 " + protectionTicks / 20 + " 秒 · 攻击会提前解除"), true);
+    }
+
+    private static final ResourceLocation TACZ_GUN = ResourceLocation.fromNamespaceAndPath("tacz", "modern_kinetic_gun");
+
+    private static void reissueFullAmmoGuns(ServerPlayer player) {
+        var inventory = player.getInventory();
+        boolean changed = false;
+        for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
+            if (slot >= net.minecraft.world.entity.player.Inventory.INVENTORY_SIZE
+                    && slot != net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND) {
+                continue;
+            }
+            ItemStack old = inventory.getItem(slot);
+            ItemStack fresh = rebuildFullAmmoGun(old);
+            if (fresh == null) continue;
+            inventory.setItem(slot, ItemStack.EMPTY);
+            inventory.setItem(slot, fresh);
+            changed = true;
+        }
+        if (changed) {
+            inventory.setChanged();
+        }
+    }
+
+    private static ItemStack rebuildFullAmmoGun(ItemStack old) {
+        if (old.isEmpty() || !TACZ_GUN.equals(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(old.getItem()))) {
+            return null;
+        }
+        var oldCustom = old.get(net.minecraft.core.component.DataComponents.CUSTOM_DATA);
+        if (oldCustom == null) return null;
+        CompoundTag oldTag = oldCustom.copyTag();
+        String rawGunId = oldTag.getString("GunId");
+        ResourceLocation gunId = ResourceLocation.tryParse(rawGunId);
+        if (gunId == null) return null;
+
+        ItemStack fresh = new ItemStack(old.getItem(), 1);
+        var customName = old.get(net.minecraft.core.component.DataComponents.CUSTOM_NAME);
+        if (customName != null) fresh.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME, customName);
+        var lore = old.get(net.minecraft.core.component.DataComponents.LORE);
+        if (lore != null) fresh.set(net.minecraft.core.component.DataComponents.LORE, lore);
+
+        CompoundTag clean = new CompoundTag();
+        clean.putString("GunId", rawGunId);
+        if (oldTag.contains("GunFireMode", Tag.TAG_STRING)) clean.putString("GunFireMode", oldTag.getString("GunFireMode"));
+        if (oldTag.contains("GunDisplayId", Tag.TAG_STRING)) clean.putString("GunDisplayId", oldTag.getString("GunDisplayId"));
+        if (oldTag.contains("HasAttachmentLock")) clean.putBoolean("HasAttachmentLock", oldTag.getBoolean("HasAttachmentLock"));
+        if (oldTag.getBoolean("cs2_primary_gun")) clean.putBoolean("cs2_primary_gun", true);
+        if (oldTag.getBoolean("cs2_secondary_gun")) clean.putBoolean("cs2_secondary_gun", true);
+        if (oldTag.contains("UseDummyAmmo")) clean.putBoolean("UseDummyAmmo", oldTag.getBoolean("UseDummyAmmo"));
+        if (oldTag.contains("DummyAmmo", Tag.TAG_INT)) clean.putInt("DummyAmmo", oldTag.getInt("DummyAmmo"));
+        if (oldTag.contains("MaxDummyAmmo", Tag.TAG_INT)) clean.putInt("MaxDummyAmmo", oldTag.getInt("MaxDummyAmmo"));
+
+        for (String key : oldTag.getAllKeys()) {
+            if (!key.startsWith("Attachment") || !oldTag.contains(key, Tag.TAG_COMPOUND)) continue;
+            CompoundTag attachment = oldTag.getCompound(key).copy();
+            if (attachment.contains("components", Tag.TAG_COMPOUND)) {
+                CompoundTag components = attachment.getCompound("components");
+                for (String compKey : Set.copyOf(components.getAllKeys())) {
+                    if (compKey.startsWith("cmagic:")) components.remove(compKey);
+                }
+            }
+            clean.put(key, attachment);
+        }
+
+        // Preserve original ammo/barrel as fallback before querying TaCZ capacity.
+        if (oldTag.contains("GunCurrentAmmoCount", Tag.TAG_INT)) {
+            clean.putInt("GunCurrentAmmoCount", oldTag.getInt("GunCurrentAmmoCount"));
+        }
+        if (oldTag.contains("HasBulletInBarrel")) {
+            clean.putBoolean("HasBulletInBarrel", oldTag.getBoolean("HasBulletInBarrel"));
+        }
+        fresh.set(net.minecraft.core.component.DataComponents.CUSTOM_DATA,
+                net.minecraft.world.item.component.CustomData.of(clean));
+
+        TaCZGunReissue.applyFullAmmo(fresh, gunId, clean);
+        fresh.set(net.minecraft.core.component.DataComponents.CUSTOM_DATA,
+                net.minecraft.world.item.component.CustomData.of(clean));
+        return fresh;
+    }
+
+    private static final class TaCZGunReissue {
+        private static final java.lang.reflect.Method GET_COMMON_GUN_INDEX;
+        private static final java.lang.reflect.Method GET_AMMO_WITH_ATTACHMENT;
+        private static boolean warned;
+
+        static {
+            java.lang.reflect.Method idx = null;
+            java.lang.reflect.Method ammo = null;
+            try {
+                Class<?> api = Class.forName("com.tacz.guns.api.TimelessAPI");
+                idx = api.getMethod("getCommonGunIndex", ResourceLocation.class);
+                Class<?> gunDataClass = Class.forName("com.tacz.guns.resource.pojo.data.gun.GunData");
+                Class<?> attUtils = Class.forName("com.tacz.guns.util.AttachmentDataUtils");
+                ammo = attUtils.getMethod("getAmmoCountWithAttachment", ItemStack.class, gunDataClass);
+            } catch (ReflectiveOperationException | LinkageError ignored) {
+                // TaCZ may not be loaded in isolated environments.
+            }
+            GET_COMMON_GUN_INDEX = idx;
+            GET_AMMO_WITH_ATTACHMENT = ammo;
+        }
+
+        private static void applyFullAmmo(ItemStack fresh, ResourceLocation gunId, CompoundTag clean) {
+            if (GET_COMMON_GUN_INDEX == null || GET_AMMO_WITH_ATTACHMENT == null) return;
+            try {
+                var optional = (java.util.Optional<?>) GET_COMMON_GUN_INDEX.invoke(null, gunId);
+                if (optional == null || optional.isEmpty()) return;
+                Object gunIndex = optional.get();
+                Object gunData = gunIndex.getClass().getMethod("getGunData").invoke(gunIndex);
+                if (gunData == null) return;
+                int capacity = (Integer) GET_AMMO_WITH_ATTACHMENT.invoke(null, fresh, gunData);
+                Object bolt = gunData.getClass().getMethod("getBolt").invoke(gunData);
+                boolean chambered = bolt == null || !"OPEN_BOLT".equals(bolt.toString());
+                clean.putInt("GunCurrentAmmoCount", Math.max(0, capacity));
+                clean.putBoolean("HasBulletInBarrel", chambered);
+            } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+                if (!warned) {
+                    warned = true;
+                    Cs2FairPlay.LOGGER.warn("[cs2fairplay] Failed to refill TaCZ gun {} on deathmatch respawn", gunId, e);
+                }
+            }
+        }
     }
 
     private static void giveRespawnShopEntry(ServerPlayer player) {

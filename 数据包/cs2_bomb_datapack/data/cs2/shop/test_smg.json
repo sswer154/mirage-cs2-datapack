@@ -10,6 +10,40 @@
         "count": 1,
         "components": {
           "minecraft:custom_data": {
+            "GunId": "tacz:hk_mp5a5",
+            "AttachmentEXTENDED_MAG": {
+              "id": "tacz:attachment",
+              "count": 1,
+              "components": {
+                "minecraft:custom_data": {
+                  "AttachmentId": "huanmeng:n7n31_9x19_mag"
+                }
+              }
+            }
+          }
+        }
+      },
+      "name": "MP5A5",
+      "lore": [
+        "价格 $950",
+        "CT 专属",
+        "测试 · 免费"
+      ],
+      "commands": [
+        "function cs2:test_items/mp5"
+      ],
+      "group": "mp5a5",
+      "conditions": [
+        "if score #testshop cs2_testshop matches 1"
+      ]
+    },
+    {
+      "slot": 12,
+      "display": {
+        "id": "tacz:modern_kinetic_gun",
+        "count": 1,
+        "components": {
+          "minecraft:custom_data": {
             "GunId": "tacz:ump45",
             "AttachmentEXTENDED_MAG": {
               "id": "tacz:attachment",
@@ -38,74 +72,100 @@
       ]
     },
     {
-      "slot": 12,
-      "display": {
-        "id": "tacz:modern_kinetic_gun",
-        "count": 1,
-        "components": {
-          "minecraft:custom_data": {
-            "GunId": "tacz:hk_mp5a5",
-            "AttachmentEXTENDED_MAG": {
-              "id": "tacz:attachment",
-              "count": 1,
-              "components": {
-                "minecraft:custom_data": {
-                  "AttachmentId": "huanmeng:n7n31_9x19_mag"
-                }
-              }
-            }
-          }
-        }
-      },
-      "name": "MP5A5",
-      "lore": [
-        "价格 $1050",
-        "CT 专属",
-        "测试 · 免费"
-      ],
-      "commands": [
-        "function cs2:test_items/mp5"
-      ],
-      "group": "mp5a5",
-      "conditions": [
-        "if score #testshop cs2_testshop matches 1"
-      ]
-    },
-    {
       "slot": 14,
       "display": {
         "id": "tacz:modern_kinetic_gun",
         "count": 1,
         "components": {
           "minecraft:custom_data": {
-            "GunId": "tacz:p90",
-            "AttachmentLASER": {
-              "id": "tacz:attachment",
-              "count": 1,
-              "components": {
-                "minecraft:custom_data": {
-                  "AttachmentId": "huanmeng:ss197sr_57_laser"
-                }
-              }
-            }
+            "GunId": "bf1:zk383"
           }
         }
       },
-      "name": "P90（空尖弹）",
+      "name": "ZK-383",
       "lore": [
-        "价格 $1300",
+        "价格 $1150",
+        "CT 专属",
         "测试 · 免费"
       ],
       "commands": [
-        "function cs2:test_items/p90_hp"
+        "function cs2:test_items/zk383"
       ],
-      "group": "p90（空尖弹）",
+      "group": "zk-383",
       "conditions": [
         "if score #testshop cs2_testshop matches 1"
       ]
     },
     {
       "slot": 16,
+      "display": {
+        "id": "tacz:modern_kinetic_gun",
+        "count": 1,
+        "components": {
+          "minecraft:custom_data": {
+            "GunId": "tacz:p90"
+          }
+        }
+      },
+      "name": "P90",
+      "lore": [
+        "价格 $1500",
+        "测试 · 免费"
+      ],
+      "commands": [
+        "function cs2:test_items/p90"
+      ],
+      "group": "p90",
+      "conditions": [
+        "if score #testshop cs2_testshop matches 1"
+      ]
+    },
+    {
+      "slot": 19,
+      "display": {
+        "id": "tacz:modern_kinetic_gun",
+        "count": 1,
+        "components": {
+          "minecraft:custom_data": {
+            "GunId": "tacz:vector45",
+            "AttachmentEXTENDED_MAG": {
+              "id": "tacz:attachment",
+              "count": 1,
+              "components": {
+                "minecraft:custom_data": {
+                  "AttachmentId": "tacz:light_extended_mag_3"
+                }
+              }
+            },
+            "AttachmentSCOPE": {
+              "id": "tacz:attachment",
+              "count": 1,
+              "components": {
+                "minecraft:custom_data": {
+                  "AttachmentId": "tacz:sight_coyote"
+                }
+              }
+            }
+          }
+        }
+      },
+      "name": "Vector",
+      "lore": [
+        "价格 $2000",
+        "CT 专属",
+        "弹鼓 + 红点 · 击杀赏金 $300",
+        "测试 · 免费"
+      ],
+      "commands": [
+        "function cs2:test_items/vector"
+      ],
+      "group": "vector",
+      "conditions": [
+        "if score #testshop cs2_testshop matches 1"
+      ]
+    },
+    {
+      "slot": 21,
       "display": {
         "id": "tacz:modern_kinetic_gun",
         "count": 1,
@@ -124,30 +184,6 @@
         "function cs2:test_items/vp1915"
       ],
       "group": "维拉佩罗萨",
-      "conditions": [
-        "if score #testshop cs2_testshop matches 1"
-      ]
-    },
-    {
-      "slot": 19,
-      "display": {
-        "id": "tacz:modern_kinetic_gun",
-        "count": 1,
-        "components": {
-          "minecraft:custom_data": {
-            "GunId": "tacz:p90"
-          }
-        }
-      },
-      "name": "P90",
-      "lore": [
-        "价格 $2250",
-        "测试 · 免费"
-      ],
-      "commands": [
-        "function cs2:test_items/p90"
-      ],
-      "group": "p90",
       "conditions": [
         "if score #testshop cs2_testshop matches 1"
       ]

@@ -3,6 +3,8 @@ package com.sandrone.cs2shop;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundContainerSetDataPacket;
+import net.minecraft.network.protocol.game.ClientboundSetExperiencePacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.player.Inventory;
@@ -14,17 +16,18 @@ import net.minecraft.world.item.Items;
 import net.neoforged.neoforge.event.ServerChatEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 
 public final class LobbyRename {
     private static final List<String> METHODS = List.of("chat", "anvil", "book");
-    private static final Map<UUID, Request> REQUESTS = new HashMap<>();
+    private static final Map<UUID, Request> REQUESTS = new ConcurrentHashMap<>();
 
-    private record Target(String title, ToIntFunction<String> rename, Runnable reopen) {}
+    private record Target(String title, Predicate<ServerPlayer> allowed, ToIntFunction<String> rename, Runnable reopen) {}
     private record Request(Target target, String method, int expires, UUID token) {}
 
     private LobbyRename() {}
@@ -42,7 +45,7 @@ public final class LobbyRename {
 
     static int open(ServerPlayer player, String preset, String currentName) {
         var mode = LobbyMenu.mode(player.server);
-        return open(player, currentName, new Target("修改预设名称", name -> {
+        return open(player, currentName, new Target("修改预设名称", LobbyRules::editable, name -> {
             if (LobbyMenu.mode(player.server) != mode) {
                 return LobbyMaps.reply(player.createCommandSourceStack(), "模式已切换，请重新打开改名", 0);
             }
@@ -52,7 +55,8 @@ public final class LobbyRename {
     }
 
     static int openMap(ServerPlayer player, String map, String currentName, String returnTo) {
-        return open(player, currentName, new Target("修改地图名称", name -> LobbyMaps.rename(player, map, name),
+        return open(player, currentName, new Target("修改地图名称", LobbyMapEditor::canEdit,
+                name -> LobbyMaps.rename(player, map, name),
                 () -> LobbyMenu.show(player, "edit_map", returnTo)));
     }
 
@@ -86,8 +90,8 @@ public final class LobbyRename {
 
     static void chat(ServerChatEvent event) {
         var player = event.getPlayer();
-        var request = active(player);
-        if (request == null || !request.method.equals("chat")) return;
+        var request = REQUESTS.get(player.getUUID());
+        if (request == null || !request.method.equals("chat") || request.expires <= player.server.getTickCount()) return;
         event.setCanceled(true);
         player.server.execute(() -> {
             if (active(player) != request) return;
@@ -112,13 +116,13 @@ public final class LobbyRename {
     }
 
     public static boolean clickSpectator(ServerPlayer player, net.minecraft.network.protocol.game.ServerboundContainerClickPacket packet) {
-        if (!player.isSpectator() || packet.getContainerId() != player.containerMenu.containerId
-                || packet.getClickType() != ClickType.PICKUP) return false;
+        if (!player.isSpectator() || packet.getContainerId() != player.containerMenu.containerId) return false;
         var menu = player.containerMenu;
+        var click = packet.getClickType();
         int slot = packet.getSlotNum();
-        if (menu instanceof ShopMenu shop && shop.displays(LobbyMaps.id("lobby/menu")) && slot >= 0 && slot < 54
-                || menu instanceof RenameAnvil && slot == 2) {
-            menu.clicked(slot, packet.getButtonNum(), packet.getClickType(), player);
+        if (menu instanceof ShopMenu shop && click == ClickType.PICKUP && shop.displays(LobbyMaps.id("lobby/menu")) && slot >= 0 && slot < 54
+                || menu instanceof RenameAnvil && slot == 2 && RenameAnvil.isConfirmClick(click)) {
+            menu.clicked(slot, packet.getButtonNum(), click, player);
             return true;
         }
         return false;
@@ -126,8 +130,7 @@ public final class LobbyRename {
 
     private static Request active(ServerPlayer player) {
         var request = REQUESTS.get(player.getUUID());
-        if (request != null && (request.expires <= player.server.getTickCount() || !player.hasPermissions(2)
-                || !LobbyMenu.idle(player.server))) {
+        if (request != null && (request.expires <= player.server.getTickCount() || !request.target.allowed.test(player))) {
             forget(player);
             return null;
         }
@@ -155,6 +158,46 @@ public final class LobbyRename {
             input.set(DataComponents.CUSTOM_NAME, Component.literal(title));
             setItemName(title);
             getSlot(0).set(input);
+            createResult();
+        }
+
+        private static boolean isConfirmClick(ClickType click) {
+            return click == ClickType.PICKUP || click == ClickType.QUICK_MOVE || click == ClickType.SWAP;
+        }
+
+        private void syncZeroCost() {
+            if (owner.connection != null) {
+                owner.connection.send(new ClientboundContainerSetDataPacket(containerId, 0, 0));
+            }
+        }
+
+        private void syncExperience() {
+            if (owner.connection != null) {
+                owner.connection.send(new ClientboundSetExperiencePacket(
+                        owner.experienceProgress, owner.totalExperience, owner.experienceLevel));
+            }
+        }
+
+        private void clearSlots() {
+            getSlot(0).set(ItemStack.EMPTY);
+            resultSlots.setItem(0, ItemStack.EMPTY);
+        }
+
+        private void confirmRename() {
+            if (target.rename.applyAsInt(title) != 0) {
+                clearSlots();
+                syncExperience();
+                target.reopen.run();
+            } else {
+                sendAllDataToRemote();
+                syncZeroCost();
+                syncExperience();
+            }
+        }
+
+        @Override
+        public int getCost() {
+            return 0;
         }
 
         @Override
@@ -174,6 +217,14 @@ public final class LobbyRename {
             resultSlots.setItem(0, output);
             setMaximumCost(0);
             broadcastChanges();
+            syncZeroCost();
+        }
+
+        @Override
+        public void broadcastFullState() {
+            setMaximumCost(0);
+            super.broadcastFullState();
+            syncZeroCost();
         }
 
         @Override
@@ -182,9 +233,26 @@ public final class LobbyRename {
         }
 
         @Override
+        protected void onTake(Player player, ItemStack stack) {
+            // Never delegate to vanilla AnvilMenu.onTake, which deducts experience levels.
+            setMaximumCost(0);
+            if (player == owner) {
+                confirmRename();
+            } else {
+                clearSlots();
+            }
+        }
+
+        @Override
         public void clicked(int slot, int button, ClickType click, Player player) {
-            if (player != owner || click != ClickType.PICKUP || slot != 2 || !getSlot(2).hasItem()) return;
-            if (target.rename.applyAsInt(title) != 0) target.reopen.run();
+            if (player != owner) return;
+            if (slot == 2 && isConfirmClick(click) && getSlot(2).hasItem()) {
+                confirmRename();
+                return;
+            }
+            sendAllDataToRemote();
+            syncZeroCost();
+            syncExperience();
         }
 
         @Override
@@ -194,8 +262,9 @@ public final class LobbyRename {
 
         @Override
         public void removed(Player player) {
-            getSlot(0).set(ItemStack.EMPTY);
+            clearSlots();
             super.removed(player);
+            if (player == owner) syncExperience();
         }
     }
 }

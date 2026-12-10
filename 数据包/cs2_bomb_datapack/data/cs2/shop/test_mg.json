@@ -150,6 +150,54 @@
       ]
     },
     {
+      "slot": 16,
+      "display": {
+        "id": "tacz:modern_kinetic_gun",
+        "count": 1,
+        "components": {
+          "minecraft:custom_data": {
+            "GunId": "bf1:chauchat"
+          }
+        }
+      },
+      "name": "邵沙轻机枪",
+      "lore": [
+        "价格 $5500",
+        "测试 · 免费"
+      ],
+      "commands": [
+        "function cs2:test_items/chauchat"
+      ],
+      "group": "邵沙轻机枪",
+      "conditions": [
+        "if score #testshop cs2_testshop matches 1"
+      ]
+    },
+    {
+      "slot": 19,
+      "display": {
+        "id": "tacz:modern_kinetic_gun",
+        "count": 1,
+        "components": {
+          "minecraft:custom_data": {
+            "GunId": "bf1:mg42"
+          }
+        }
+      },
+      "name": "MG42",
+      "lore": [
+        "价格 $6600",
+        "测试 · 免费"
+      ],
+      "commands": [
+        "function cs2:test_items/mg42"
+      ],
+      "group": "mg42",
+      "conditions": [
+        "if score #testshop cs2_testshop matches 1"
+      ]
+    },
+    {
       "slot": 53,
       "display": {
         "id": "minecraft:arrow",

@@ -34,7 +34,7 @@
       },
       "name": "G36K突击步枪",
       "lore": [
-        "价格 $2200",
+        "价格 $1800",
         "T 专属",
         "测试 · 免费"
       ],
@@ -48,6 +48,31 @@
     },
     {
       "slot": 12,
+      "display": {
+        "id": "tacz:modern_kinetic_gun",
+        "count": 1,
+        "components": {
+          "minecraft:custom_data": {
+            "GunId": "bf1:vg15"
+          }
+        }
+      },
+      "name": "VG1-5 人民突击步枪",
+      "lore": [
+        "价格 $1900",
+        "默认全自动",
+        "测试 · 免费"
+      ],
+      "commands": [
+        "function cs2:test_items/vg15"
+      ],
+      "group": "vg1-5",
+      "conditions": [
+        "if score #testshop cs2_testshop matches 1"
+      ]
+    },
+    {
+      "slot": 14,
       "display": {
         "id": "tacz:modern_kinetic_gun",
         "count": 1,
@@ -68,7 +93,7 @@
       },
       "name": "AUG突击步枪",
       "lore": [
-        "价格 $2400",
+        "价格 $1950",
         "CT 专属",
         "测试 · 免费"
       ],
@@ -81,7 +106,7 @@
       ]
     },
     {
-      "slot": 14,
+      "slot": 19,
       "display": {
         "id": "tacz:modern_kinetic_gun",
         "count": 1,
@@ -129,7 +154,7 @@
       },
       "name": "满改 AKM",
       "lore": [
-        "价格 $2900",
+        "价格 $2700",
         "T 专属",
         "测试 · 免费"
       ],
@@ -142,7 +167,7 @@
       ]
     },
     {
-      "slot": 15,
+      "slot": 20,
       "display": {
         "id": "tacz:modern_kinetic_gun",
         "count": 1,
@@ -163,7 +188,7 @@
       },
       "name": "AK-47",
       "lore": [
-        "价格 $2700",
+        "价格 $2400",
         "T 专属",
         "测试 · 免费"
       ],
@@ -171,92 +196,6 @@
         "function cs2:test_items/ak"
       ],
       "group": "ak-47",
-      "conditions": [
-        "if score #testshop cs2_testshop matches 1"
-      ]
-    },
-    {
-      "slot": 19,
-      "display": {
-        "id": "tacz:modern_kinetic_gun",
-        "count": 1,
-        "components": {
-          "minecraft:custom_data": {
-            "GunId": "tacz:scar_l",
-            "AttachmentGRIP": {
-              "id": "tacz:attachment",
-              "count": 1,
-              "components": {
-                "minecraft:custom_data": {
-                  "AttachmentId": "tacz:grip_se_5"
-                }
-              }
-            },
-            "AttachmentMUZZLE": {
-              "id": "tacz:attachment",
-              "count": 1,
-              "components": {
-                "minecraft:custom_data": {
-                  "AttachmentId": "tacz:muzzle_brake_cthulhu"
-                }
-              }
-            },
-            "AttachmentSCOPE": {
-              "id": "tacz:attachment",
-              "count": 1,
-              "components": {
-                "minecraft:custom_data": {
-                  "AttachmentId": "tacz:scope_hamr"
-                }
-              }
-            },
-            "AttachmentSTOCK": {
-              "id": "tacz:attachment",
-              "count": 1,
-              "components": {
-                "minecraft:custom_data": {
-                  "AttachmentId": "tacz:stock_tactical_ar"
-                }
-              }
-            }
-          }
-        }
-      },
-      "name": "满改 SCAR-L",
-      "lore": [
-        "价格 $3200",
-        "T 专属",
-        "测试 · 免费"
-      ],
-      "commands": [
-        "function cs2:test_items/scar_full"
-      ],
-      "group": "scar-l",
-      "conditions": [
-        "if score #testshop cs2_testshop matches 1"
-      ]
-    },
-    {
-      "slot": 20,
-      "display": {
-        "id": "tacz:modern_kinetic_gun",
-        "count": 1,
-        "components": {
-          "minecraft:custom_data": {
-            "GunId": "tacz:scar_l"
-          }
-        }
-      },
-      "name": "SCAR-L",
-      "lore": [
-        "价格 $2800",
-        "T 专属",
-        "测试 · 免费"
-      ],
-      "commands": [
-        "function cs2:test_items/scar"
-      ],
-      "group": "scar-l",
       "conditions": [
         "if score #testshop cs2_testshop matches 1"
       ]
@@ -319,7 +258,7 @@
       },
       "name": "满改 M16A4",
       "lore": [
-        "价格 $3200",
+        "价格 $2800",
         "CT 专属",
         "测试 · 免费"
       ],
@@ -347,14 +286,24 @@
                   "AttachmentId": "huanmeng:m856a1_556_mag"
                 }
               }
+            },
+            "AttachmentSCOPE": {
+              "id": "tacz:attachment",
+              "count": 1,
+              "components": {
+                "minecraft:custom_data": {
+                  "AttachmentId": "tacz:sight_uh1"
+                }
+              }
             }
           }
         }
       },
-      "name": "M16A4",
+      "name": "M16A4（全息）",
       "lore": [
-        "价格 $2800",
+        "价格 $2400",
         "CT 专属",
+        "全息镜 · 方窗",
         "测试 · 免费"
       ],
       "commands": [
@@ -423,7 +372,7 @@
       },
       "name": "满改 M4A1",
       "lore": [
-        "价格 $3400",
+        "价格 $2900",
         "CT 专属",
         "测试 · 免费"
       ],
@@ -457,7 +406,7 @@
       },
       "name": "M4A1",
       "lore": [
-        "价格 $3000",
+        "价格 $2600",
         "CT 专属",
         "测试 · 免费"
       ],
@@ -471,6 +420,163 @@
     },
     {
       "slot": 31,
+      "display": {
+        "id": "tacz:modern_kinetic_gun",
+        "count": 1,
+        "components": {
+          "minecraft:custom_data": {
+            "GunId": "tacz:scar_l",
+            "AttachmentGRIP": {
+              "id": "tacz:attachment",
+              "count": 1,
+              "components": {
+                "minecraft:custom_data": {
+                  "AttachmentId": "tacz:grip_se_5"
+                }
+              }
+            },
+            "AttachmentMUZZLE": {
+              "id": "tacz:attachment",
+              "count": 1,
+              "components": {
+                "minecraft:custom_data": {
+                  "AttachmentId": "tacz:muzzle_brake_cthulhu"
+                }
+              }
+            },
+            "AttachmentSCOPE": {
+              "id": "tacz:attachment",
+              "count": 1,
+              "components": {
+                "minecraft:custom_data": {
+                  "AttachmentId": "tacz:scope_hamr"
+                }
+              }
+            },
+            "AttachmentSTOCK": {
+              "id": "tacz:attachment",
+              "count": 1,
+              "components": {
+                "minecraft:custom_data": {
+                  "AttachmentId": "tacz:stock_tactical_ar"
+                }
+              }
+            }
+          }
+        }
+      },
+      "name": "满改 SCAR-L",
+      "lore": [
+        "价格 $3200",
+        "T 专属",
+        "测试 · 免费"
+      ],
+      "commands": [
+        "function cs2:test_items/scar_full"
+      ],
+      "group": "scar-l",
+      "conditions": [
+        "if score #testshop cs2_testshop matches 1"
+      ]
+    },
+    {
+      "slot": 32,
+      "display": {
+        "id": "tacz:modern_kinetic_gun",
+        "count": 1,
+        "components": {
+          "minecraft:custom_data": {
+            "GunId": "tacz:scar_l"
+          }
+        }
+      },
+      "name": "SCAR-L",
+      "lore": [
+        "价格 $2800",
+        "T 专属",
+        "测试 · 免费"
+      ],
+      "commands": [
+        "function cs2:test_items/scar"
+      ],
+      "group": "scar-l",
+      "conditions": [
+        "if score #testshop cs2_testshop matches 1"
+      ]
+    },
+    {
+      "slot": 37,
+      "display": {
+        "id": "tacz:modern_kinetic_gun",
+        "count": 1,
+        "components": {
+          "minecraft:custom_data": {
+            "GunId": "tacz:hk416d",
+            "AttachmentEXTENDED_MAG": {
+              "id": "tacz:attachment",
+              "count": 1,
+              "components": {
+                "minecraft:custom_data": {
+                  "AttachmentId": "huanmeng:m856a1_556_mag"
+                }
+              }
+            },
+            "AttachmentGRIP": {
+              "id": "tacz:attachment",
+              "count": 1,
+              "components": {
+                "minecraft:custom_data": {
+                  "AttachmentId": "tacz:grip_se_5"
+                }
+              }
+            },
+            "AttachmentMUZZLE": {
+              "id": "tacz:attachment",
+              "count": 1,
+              "components": {
+                "minecraft:custom_data": {
+                  "AttachmentId": "tacz:muzzle_brake_cthulhu"
+                }
+              }
+            },
+            "AttachmentSCOPE": {
+              "id": "tacz:attachment",
+              "count": 1,
+              "components": {
+                "minecraft:custom_data": {
+                  "AttachmentId": "tacz:scope_hamr"
+                }
+              }
+            },
+            "AttachmentSTOCK": {
+              "id": "tacz:attachment",
+              "count": 1,
+              "components": {
+                "minecraft:custom_data": {
+                  "AttachmentId": "tacz:stock_carbon_bone_c5"
+                }
+              }
+            }
+          }
+        }
+      },
+      "name": "HK416",
+      "lore": [
+        "价格 $3400",
+        "CT 专属",
+        "满改配置与 M4A1 一致",
+        "测试 · 免费"
+      ],
+      "commands": [
+        "function cs2:test_items/hk416"
+      ],
+      "group": "hk416",
+      "conditions": [
+        "if score #testshop cs2_testshop matches 1"
+      ]
+    },
+    {
+      "slot": 39,
       "display": {
         "id": "tacz:modern_kinetic_gun",
         "count": 1,
@@ -527,7 +633,7 @@
       },
       "name": "191式突击步枪",
       "lore": [
-        "价格 $3500",
+        "价格 $3900",
         "测试 · 免费"
       ],
       "commands": [
@@ -539,7 +645,7 @@
       ]
     },
     {
-      "slot": 33,
+      "slot": 41,
       "display": {
         "id": "tacz:modern_kinetic_gun",
         "count": 1,
