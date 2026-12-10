@@ -52,6 +52,7 @@ public final class FairPlayClient {
     private static CameraType previous;
     private static float worldFov;
     private static float handsFov;
+    private static int ackTicks;
     private static double lastRenderedWorldFov;
     private static double lastRenderedHandsFov;
     private static SpectatorFov.Sample sentFov;
@@ -240,6 +241,10 @@ public final class FairPlayClient {
 
     @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
+        var level = Minecraft.getInstance().level;
+        if (level != null && ++ackTicks % 5 == 0) {
+            PacketDistributor.sendToServer(new AckWire.Ack((int) level.getGameTime()));
+        }
         recoverTaCZClock();
         if (redrawLeft > 0) {
             var player = Minecraft.getInstance().player;
