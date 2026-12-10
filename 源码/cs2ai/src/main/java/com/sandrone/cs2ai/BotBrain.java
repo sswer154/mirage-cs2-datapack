@@ -825,11 +825,18 @@ final class BotBrain {
             fireExit = null;
             return false;
         }
+        if (state != State.FIRE_ESCAPE) {
+            stop();
+            nextFireSearch = now;
+            nextPath = now;
+        }
         state = State.FIRE_ESCAPE;
         if (now >= nextFireSearch && (fireExit == null || BotNavigation.fireDanger(level, fireExit)
-                || bot.getNavigation().isDone())) {
+                || bot.getNavigation().isDone() || wasRejected(fireExit, now))) {
             nextFireSearch = now + 3;
-            fireExit = nearestFireExit(now);
+            var nextExit = nearestFireExit(now);
+            if (nextExit != null && !nextExit.equals(fireExit)) nextPath = now;
+            fireExit = nextExit;
         }
         if (fireExit == null) stop();
         else moveAndWatch(fireExit, now);
@@ -837,11 +844,12 @@ final class BotBrain {
     }
 
     private Vec3 nearestFireExit(int now) {
-        for (int distance : new int[]{3, 6, 10}) {
+        // Prefer a clear route beyond the immediately adjacent cells: Molotov fire spreads.
+        for (int distance : new int[]{9, 6, 3}) {
             for (int i = 0; i < 8 && work.canPath(); i++) {
                 double angle = ((i + now / 3) & 7) * Math.PI / 4;
                 var point = bot.position().add(Math.cos(angle) * distance, 0, Math.sin(angle) * distance);
-                if (!BotNavigation.fireDanger(level, point) && walkable(point)) return point;
+                if (!wasRejected(point, now) && !BotNavigation.fireDanger(level, point) && walkable(point)) return point;
             }
         }
         return null;

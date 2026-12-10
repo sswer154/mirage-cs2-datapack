@@ -18,13 +18,16 @@ final class BotNavigation {
     }
 
     static boolean fireSafePath(ServerLevel level, Vec3 start, net.minecraft.world.level.pathfinder.Path path) {
-        boolean escaping = fireDanger(level, start);
-        for (int i = path.getNextNodeIndex(); i < path.getNodeCount(); i++) {
-            boolean burning = fireDanger(level, Vec3.atBottomCenterOf(path.getNode(i).asBlockPos()));
-            if (burning && !escaping) return false;
-            escaping = burning;
+        if (path.getNodeCount() == 0) return false;
+        if (fireDanger(level, start)) {
+            // A bot already inside needs a path that ends outside, even if it crosses
+            // more than one disconnected patch while getting out.
+            return !fireDanger(level, Vec3.atBottomCenterOf(path.getEndNode().asBlockPos()));
         }
-        return !escaping;
+        for (int i = path.getNextNodeIndex(); i < path.getNodeCount(); i++) {
+            if (fireDanger(level, Vec3.atBottomCenterOf(path.getNode(i).asBlockPos()))) return false;
+        }
+        return true;
     }
 
     static boolean standable(TrainingBot bot, Vec3 point) {
