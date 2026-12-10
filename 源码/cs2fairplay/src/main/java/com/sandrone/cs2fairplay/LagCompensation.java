@@ -174,6 +174,7 @@ public final class LagCompensation {
 
     private static volatile Config config = Config.DEFAULTS;
     private static final Map<UUID, RingBuffer> HISTORY = new HashMap<>();
+    private static final Map<UUID, Integer> RENDER_ACK = new HashMap<>();
     private static final Map<PairKey, RewindDecision> LAST_EVALUATED = new HashMap<>();
     private static final Map<Integer, RewindDecision> BULLET_DECISIONS = new LinkedHashMap<>();
     private static CombatScope lastScope = CombatScope.NONE;
@@ -299,6 +300,16 @@ public final class LagCompensation {
         return PRACTICE_TARGET.equals(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()));
     }
 
+    private static int gameTime(MinecraftServer server) {
+        return (int) server.overworld().getGameTime();
+    }
+
+    static void acceptAck(ServerPlayer player, int tick) {
+        if (player == null || tick <= 0) return;
+        int now = gameTime(player.getServer());
+        if (tick <= now + 1 && now - tick <= 100) RENDER_ACK.put(player.getUUID(), tick);
+    }
+
     static void recordTick(MinecraftServer server) {
         var scope = combatScope(server, config);
         int round = scope == CombatScope.BOMB ? MatchFairPlay.state(server, "#round", "cs2_round") : -1;
@@ -309,7 +320,7 @@ public final class LagCompensation {
         }
         LAST_EVALUATED.clear();
         if (scope == CombatScope.NONE) return;
-        int tick = server.getTickCount();
+        int tick = gameTime(server);
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (canFight(player, scope)) push(player, tick);
             else HISTORY.remove(player.getUUID());
@@ -333,6 +344,7 @@ public final class LagCompensation {
 
     static void clear() {
         HISTORY.clear();
+        RENDER_ACK.clear();
         LAST_EVALUATED.clear();
         BULLET_DECISIONS.clear();
         TARGETS.clear();
@@ -358,16 +370,21 @@ public final class LagCompensation {
                 && isManagedTarget(target);
     }
 
+    private static final AABB NO_HIT = new AABB(0, -1024, 0, 0, -1024, 0);
+
     public static AABB matchBoundingBox(Entity target, ServerPlayer shooter, Vec3 start, Vec3 end, Projectile bullet, AABB fixedBox) {
         PairKey key = new PairKey(shooter.getUUID(), target.getUUID());
         LAST_EVALUATED.remove(key);
         // Use the raw entity box for every managed target. TaCZ's fixedBox expands/shifts by velocity.
         AABB current = target.getBoundingBox();
         boolean currentHit = current.clip(start, end).isPresent();
-        if (currentHit) return current;
+        // Rewind first: the current server box leads the client-rendered model by the interpolation.
+        // Using it first makes shots register on a target the shooter cannot see yet.
         AABB rewind = compensatedBoundingBox(target, shooter, start, end, bullet);
-        if (rewind == null) return current;
-        return rewind;
+        if (rewind != null) return rewind;
+        RewindDecision decision = LAST_EVALUATED.get(key);
+        if (decision != null && "rewound_miss".equals(decision.status())) return NO_HIT;
+        return current;
     }
 
     private static AABB compensatedBoundingBox(Entity target, ServerPlayer shooter, Vec3 start, Vec3 end, Projectile bullet) {
@@ -379,7 +396,7 @@ public final class LagCompensation {
                 || !isManagedTarget(target)
                 || target instanceof ServerPlayer player && !canFight(player, scope)) return null;
 
-        int currentTick = server.getTickCount();
+        int currentTick = gameTime(server);
         int rtt = shooter.connection.latency();
         PairKey key = new PairKey(shooter.getUUID(), target.getUUID());
 
@@ -410,12 +427,23 @@ public final class LagCompensation {
         if (rewindTicks <= 0) {
             return null;
         }
+        Integer ackTick = RENDER_ACK.get(shooter.getUUID());
+        int targetTick;
+        if (ackTick != null && ackTick <= currentTick && currentTick - ackTick <= 40) {
+            // ack is the client's current render time at impact; go back over the bullet flight,
+            // then the client interpolation, so the hitbox matches the fire-time model.
+            targetTick = ackTick - flightTicks - (int) CLIENT_INTERP_TICKS;
+            targetTick = Math.max(currentTick - (int) MAX_TOTAL_REWIND_TICKS, targetTick);
+        } else {
+            targetTick = currentTick - Math.max(1, (int) Math.round(rewindTicks));
+        }
+        if (targetTick >= currentTick) return null;
         RingBuffer buffer = HISTORY.get(target.getUUID());
         if (buffer == null) {
             LAST_EVALUATED.put(key, new RewindDecision(currentTick, currentTick, 0, rtt, "no_history"));
             return null;
         }
-        Snapshot snapshot = buffer.lookup(currentTick - rewindTicks, currentTick, target.level().dimension());
+        Snapshot snapshot = buffer.lookup(targetTick, currentTick, target.level().dimension());
         if (snapshot == null || snapshot.invisible()) {
             LAST_EVALUATED.put(key, new RewindDecision(currentTick, currentTick, 0, rtt, "history_unavailable"));
             return null;
@@ -429,7 +457,8 @@ public final class LagCompensation {
             return null;
         }
         // Allow the displacement implied by the actual rewind window, but never an arbitrary large value.
-        double allowed = MAX_SPEED_PER_TICK * rewindTicks + HITBOX_MARGIN;
+        double actualRewind = currentTick - targetTick;
+        double allowed = MAX_SPEED_PER_TICK * actualRewind + HITBOX_MARGIN;
         if (displacement > allowed * allowed || snapshot.crouching() != target.isCrouching()
                 || !(target instanceof ServerPlayer) && snapshot.box().equals(target.getBoundingBox())) {
             LAST_EVALUATED.put(key, new RewindDecision(currentTick, currentTick, 0, rtt, "blocked_displacement"));
@@ -439,7 +468,11 @@ public final class LagCompensation {
         Vec3 rewindOffset = snapshot.pos().subtract(target.position());
         AABB box = target.getBoundingBox().move(rewindOffset);
         var hit = box.clip(start, end).orElse(null);
-        if (hit == null) return null;
+        if (hit == null) {
+            LAST_EVALUATED.put(key, new RewindDecision(currentTick, snapshot.gameTick(),
+                    (int) Math.round(actualRewind), rtt, "rewound_miss"));
+            return null;
+        }
         var eye = shooter.getEyePosition();
         if (blockedByCover(shooter, start, hit)
                 || blockedByCover(shooter, eye, hit)
@@ -449,7 +482,7 @@ public final class LagCompensation {
             return null;
         }
         LAST_EVALUATED.put(key, new RewindDecision(
-                currentTick, snapshot.gameTick(), currentTick - snapshot.gameTick(), rtt, "rewound"));
+                currentTick, snapshot.gameTick(), (int) Math.round(actualRewind), rtt, "rewound"));
         return box;
     }
 
