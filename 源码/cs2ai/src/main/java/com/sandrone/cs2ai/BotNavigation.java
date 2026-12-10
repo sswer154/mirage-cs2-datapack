@@ -11,6 +11,22 @@ import net.minecraft.world.phys.Vec3;
 final class BotNavigation {
     private BotNavigation() {}
 
+    static boolean fireDanger(ServerLevel level, Vec3 point) {
+        var block = BlockPos.containing(point);
+        return level.hasChunkAt(block) && (level.getBlockState(block).is(net.minecraft.tags.BlockTags.FIRE)
+                || com.sandrone.cs2grenade.GrenadeManager.botFireAt(level, point));
+    }
+
+    static boolean fireSafePath(ServerLevel level, Vec3 start, net.minecraft.world.level.pathfinder.Path path) {
+        boolean escaping = fireDanger(level, start);
+        for (int i = path.getNextNodeIndex(); i < path.getNodeCount(); i++) {
+            boolean burning = fireDanger(level, Vec3.atBottomCenterOf(path.getNode(i).asBlockPos()));
+            if (burning && !escaping) return false;
+            escaping = burning;
+        }
+        return !escaping;
+    }
+
     static boolean standable(TrainingBot bot, Vec3 point) {
         var level = (ServerLevel) bot.level();
         var feet = BlockPos.containing(point);

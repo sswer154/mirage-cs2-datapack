@@ -286,8 +286,8 @@ final class Deathmatch {
             return fail(player.createCommandSourceStack(), "请先退出当前队伍或观战，再加入死斗。");
         }
         if (running) {
-            if (participants.containsKey(player.getUUID())) {
-                return fail(player.createCommandSourceStack(), "已退出本场死斗，请等待下一场。");
+            if (!canEnter(player)) {
+                return fail(player.createCommandSourceStack(), "本场已经淘汰，无法重新入场。");
             }
             if (finished(player.getServer().getTickCount())) {
                 return fail(player.createCommandSourceStack(), "本场死斗正在结算。");
@@ -344,8 +344,12 @@ final class Deathmatch {
         var source = player.createCommandSourceStack();
         if (!idle(phase) && phase != PHASE) return fail(source, "当前比赛不是死斗。");
         if (!eligible(player)) return fail(source, "请先退出当前队伍或观战。");
-        if (running && (finished(server.getTickCount()) || participants.containsKey(player.getUUID()))) {
+        if (running && (finished(server.getTickCount()) || !canEnter(player))) {
             return fail(source, "当前无法再次加入本场死斗。");
+        }
+        var previous = participants.get(player.getUUID());
+        if (running && previous != null && previous.side != null && (previous.side == Side.T ? 1 : 2) != side) {
+            return fail(source, "请重新加入本场原来的阵营。");
         }
         boolean prepared = lobbyTeam(player);
         if (!prepared && MatchInventory.save(player) != 1) return fail(source, "无法保存入队前的背包。");
@@ -634,7 +638,8 @@ final class Deathmatch {
             }
             for (var point : spawns) {
                 if (point.level == spawn.level && point.position.distanceToSqr(spawn.position) > 1) {
-                    hasSpawnDestinations |= sendBotPoint(source, dispatcher, matchPoint + "spawn", point.position);
+                    String kind = side != null && point.side != side ? "enemy_spawn" : "spawn";
+                    hasSpawnDestinations |= sendBotPoint(source, dispatcher, matchPoint + kind, point.position);
                 }
             }
             if (hasSpawnDestinations) sendBotPoint(source, dispatcher, matchPoint + "spawn", spawn.position);
@@ -772,6 +777,11 @@ final class Deathmatch {
         return rules.contains(name) ? Math.clamp(rules.getInt(name), 0, max) : fallback;
     }
 
+    private boolean canEnter(ServerPlayer player) {
+        var entry = participants.get(player.getUUID());
+        return entry == null || entry.withdrawn && !entry.eliminated;
+    }
+
     private void enter(ServerPlayer player, boolean lateJoin) {
         MatchInventory.save(player);
         CompoundTag original = player.hasData(LOBBY_RETURN) ? player.getData(LOBBY_RETURN).copy() : Spawn.capture(player);
@@ -783,12 +793,19 @@ final class Deathmatch {
         var effects = new ListTag();
         player.getActiveEffects().forEach(effect -> effects.add(effect.save()));
         original.put("previous_effects", effects);
-        var entry = new Participant(player.getScoreboardName());
-        entry.tickets = startingTickets;
-        entry.lateJoin = lateJoin;
+        var entry = participants.get(player.getUUID());
+        if (entry == null) {
+            entry = new Participant(player.getScoreboardName());
+            entry.tickets = startingTickets;
+            entry.lateJoin = lateJoin;
+        }
+        entry.withdrawn = false;
+        entry.respawnSlot = -1;
         if (teams != null) {
             int preferred = MatchFairPlay.score(player.getServer(), player, "cs2_lobby_side");
-            entry.side = preferred == 1 ? Side.T : preferred == 2 ? Side.CT : nextSide(player.getServer());
+            if (entry.side == null) {
+                entry.side = preferred == 1 ? Side.T : preferred == 2 ? Side.CT : nextSide(player.getServer());
+            }
             var temporaryTeam = teams.team(entry.side);
             original.putString("team", temporaryTeam.getName());
             player.getScoreboard().addPlayerToTeam(entry.name, temporaryTeam);
@@ -801,13 +818,13 @@ final class Deathmatch {
         var oldKills = killsObjective == null ? null : board.getPlayerScoreInfo(player, killsObjective);
         if (oldKills != null) original.putInt("kills_before_dm", oldKills.value());
         original.putBoolean("restore_kills", true);
-        setScore(player.getServer(), player, "cs2_kills", 0);
+        setScore(player.getServer(), player, "cs2_kills", entry.kills);
         player.setData(RETURN_STATE, original);
         participants.put(player.getUUID(), entry);
         setScore(player.getServer(), player, "cs2_dm", 1);
         player.getInventory().clearContent();
         player.setGameMode(GameType.ADVENTURE);
-        spawn(player);
+        spawn(player, true);
         String side = entry.side == null ? "" : " · " + entry.side + " 队";
         var joined = Component.literal("已进入" + modeName() + side);
         if (!infiniteGrenades) joined.append(Component.literal(" · [免费选枪]").withStyle(style -> style.withClickEvent(
@@ -868,6 +885,10 @@ final class Deathmatch {
     }
 
     private void spawn(ServerPlayer player) {
+        spawn(player, false);
+    }
+
+    private void spawn(ServerPlayer player, boolean entering) {
         var entry = participants.get(player.getUUID());
         var choices = spawns.stream().filter(point -> point.side == entry.side).toList();
         var point = choices.get(player.getRandom().nextInt(choices.size()));
@@ -876,7 +897,7 @@ final class Deathmatch {
         entry.protectedUntil = now + protectionTicks;
         entry.respawnAt = now;
         entry.aliveSince = now;
-        boolean initialSpawn = entry.respawns++ == 0;
+        boolean initialSpawn = entry.respawns++ == 0 || entering;
         if (entry.respawnSlot >= 0) {
             player.getInventory().selected = entry.respawnSlot;
             player.connection.send(new ClientboundSetCarriedItemPacket(entry.respawnSlot));
@@ -1550,10 +1571,14 @@ final class Deathmatch {
         liveBots.clear();
         botEvents.clear();
         for (var player : server.getPlayerList().getPlayers()) {
-            if (!participants.containsKey(player.getUUID())) continue;
-            player.sendSystemMessage(result);
-            restore(player);
+            if (player.getTeam() != null && "cs2_cast".equals(player.getTeam().getName())) {
+                player.sendSystemMessage(result);
+            } else if (participants.containsKey(player.getUUID())) {
+                player.sendSystemMessage(result);
+                restore(player);
+            }
         }
+        MatchFairPlay.returnCast(server);
         if (teams != null) {
             teams.remove(server.getScoreboard());
             teams = null;

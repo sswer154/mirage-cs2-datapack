@@ -57,6 +57,29 @@ public final class ShopActions {
                 .get() > 0;
     }
 
+    static void runDeathmatchPurchase(ServerPlayer player, List<String> commands) {
+        var objective = ensureObjective(player.server);
+        if (objective == null) {
+            runCommands(player, commands);
+            return;
+        }
+        var result = player.server.getScoreboard().getOrCreatePlayerScore(player, objective);
+        boolean bought = false;
+        for (String raw : commands) {
+            String command = raw.strip();
+            if (command.isEmpty()) continue;
+            if (command.startsWith("/")) command = command.substring(1);
+            result.set(0);
+            run(player, "execute store result score @s " + OBJ + " run " + command);
+            bought |= result.get() > 0;
+        }
+        if (bought && Cs2Shop.PURCHASE_VOLUME.get() > 0) {
+            player.playNotifySound(net.minecraft.sounds.SoundEvents.EXPERIENCE_ORB_PICKUP,
+                    net.minecraft.sounds.SoundSource.PLAYERS,
+                    Cs2Shop.PURCHASE_VOLUME.get().floatValue(), Cs2Shop.PURCHASE_PITCH.get().floatValue());
+        }
+    }
+
     public static void runCommands(ServerPlayer player, List<String> commands) {
         for (String raw : commands) {
             String cmd = raw.trim();

@@ -27,6 +27,8 @@ public class Cs2Shop {
     public static final ModConfigSpec SPEC;
     public static final ModConfigSpec.BooleanValue DEBUG;
     public static final ModConfigSpec.ConfigValue<String> RENAME_INPUT;
+    static final ModConfigSpec.DoubleValue PURCHASE_VOLUME;
+    static final ModConfigSpec.DoubleValue PURCHASE_PITCH;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -36,6 +38,8 @@ public class Cs2Shop {
         RENAME_INPUT = builder.comment("Preset rename input: chat, anvil or book.")
                 .define("lobbyRenameInput", "chat", value -> value instanceof String method
                         && java.util.List.of("chat", "anvil", "book").contains(method));
+        PURCHASE_VOLUME = builder.defineInRange("deathmatchPurchaseVolume", 0.55, 0.0, 1.0);
+        PURCHASE_PITCH = builder.defineInRange("deathmatchPurchasePitch", 1.1, 0.5, 2.0);
         SPEC = builder.build();
     }
 

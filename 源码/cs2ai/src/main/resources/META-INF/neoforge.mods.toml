@@ -4,7 +4,7 @@ license="All Rights Reserved"
 
 [[mods]]
 modId="cs2ai"
-version="0.2.27"
+version="0.2.28"
 displayName="CS2 Training AI"
 description='''Server-side TaCZ training opponents.'''
 displayTest="IGNORE_ALL_VERSION"
@@ -29,6 +29,6 @@ side="SERVER"
 [[dependencies.cs2ai]]
 modId="cs2grenade"
 type="required"
-versionRange="[0.2.2,)"
+versionRange="[0.2.5,)"
 ordering="AFTER"
 side="SERVER"

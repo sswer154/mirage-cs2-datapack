@@ -46,6 +46,7 @@ final class TrainingBot extends Vindicator {
     private int backpackCapacity;
     private final java.util.Map<net.minecraft.resources.ResourceLocation, Integer> expeditionAmmo = new java.util.HashMap<>();
     private ShootResult lastShot;
+    private int sprintStoppedAt = Integer.MIN_VALUE / 2;
     int lastServerShotTick = -1;
     private ItemStack spareGun = ItemStack.EMPTY;
     private java.util.List<ItemStack> utilities = java.util.List.of();
@@ -294,6 +295,9 @@ final class TrainingBot extends Vindicator {
         super(EntityType.VINDICATOR, level);
         var navigation = (GroundPathNavigation) getNavigation();
         getAttribute(Attributes.FOLLOW_RANGE).setBaseValue(28);
+        // TaCZ applies gun weight and stance modifiers to the movement attribute.
+        // Use the player walking baseline instead of the Vindicator's faster base.
+        getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(0.1);
         navigation.setMaxVisitedNodesMultiplier(1.5f);
         navigation.setCanOpenDoors(true);
         navigation.setCanFloat(true);
@@ -342,7 +346,20 @@ final class TrainingBot extends Vindicator {
         reloadReady = 0;
     }
 
+    void sprint(boolean enabled, int now) {
+        if (isSprinting() && !enabled) sprintStoppedAt = now;
+        if (isSprinting() != enabled) setSprinting(enabled);
+    }
+
     boolean shootAt(float pitch, float yaw, int now) {
+        if (isSprinting()) {
+            sprint(false, now);
+            return false;
+        }
+        var index = currentGunIndex();
+        if (index != null && now - sprintStoppedAt < Math.max(1, Math.ceil(index.getGunData().getSprintTime() * 20))) {
+            return false;
+        }
         if (reloadReady != 0) return false;
         ItemStack stack = getMainHandItem();
         IGun gun = IGun.getIGunOrNull(stack);
@@ -357,7 +374,7 @@ final class TrainingBot extends Vindicator {
         }
         lastShot = operator.shoot(() -> pitch, () -> yaw);
         if (lastShot == ShootResult.NEED_BOLT) operator.bolt();
-        else if (lastShot == ShootResult.IS_SPRINTING) setSprinting(false);
+        else if (lastShot == ShootResult.IS_SPRINTING) sprint(false, now);
         else if (lastShot == ShootResult.NOT_DRAW) operator.draw(this::getMainHandItem);
         return lastShot == ShootResult.SUCCESS;
     }
