@@ -61,6 +61,10 @@ final class MatchInventory {
         return player.hasData(SAVED);
     }
 
+    static boolean recoverUnassigned(ServerPlayer player) {
+        return player.getTeam() == null && (!hasSaved(player) || restore(player) == 1);
+    }
+
     static int restore(ServerPlayer player) {
         if (!player.hasData(SAVED)) {
             return 0;

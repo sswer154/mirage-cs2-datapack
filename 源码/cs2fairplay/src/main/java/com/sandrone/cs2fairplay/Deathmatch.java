@@ -282,9 +282,6 @@ final class Deathmatch {
         if (!idle(phase) && phase != PHASE) {
             return fail(player.createCommandSourceStack(), "请等当前比赛结束后加入死斗。");
         }
-        if (!eligible(player)) {
-            return fail(player.createCommandSourceStack(), "请先退出当前队伍或观战，再加入死斗。");
-        }
         if (running) {
             if (!canEnter(player)) {
                 return fail(player.createCommandSourceStack(), "本场已经淘汰，无法重新入场。");
@@ -292,6 +289,9 @@ final class Deathmatch {
             if (finished(player.getServer().getTickCount())) {
                 return fail(player.createCommandSourceStack(), "本场死斗正在结算。");
             }
+        }
+        if (!prepareJoin(player)) return 0;
+        if (running) {
             enter(player, true);
         } else {
             queue.add(player.getUUID());
@@ -343,7 +343,6 @@ final class Deathmatch {
         int phase = phase(server);
         var source = player.createCommandSourceStack();
         if (!idle(phase) && phase != PHASE) return fail(source, "当前比赛不是死斗。");
-        if (!eligible(player)) return fail(source, "请先退出当前队伍或观战。");
         if (running && (finished(server.getTickCount()) || !canEnter(player))) {
             return fail(source, "当前无法再次加入本场死斗。");
         }
@@ -351,6 +350,7 @@ final class Deathmatch {
         if (running && previous != null && previous.side != null && (previous.side == Side.T ? 1 : 2) != side) {
             return fail(source, "请重新加入本场原来的阵营。");
         }
+        if (!prepareJoin(player)) return 0;
         boolean prepared = lobbyTeam(player);
         if (!prepared && MatchInventory.save(player) != 1) return fail(source, "无法保存入队前的背包。");
         String name = side == 1 ? "cs2dm_lobby_t" : "cs2dm_lobby_ct";
@@ -565,20 +565,31 @@ final class Deathmatch {
     private BotSpawn spawnBot(MinecraftServer server, BotSlot bot) {
         var points = new ArrayList<>(spawns.stream()
                 .filter(point -> point.side == bot.entry.side).toList());
+        var allocations = new HashMap<Spawn, Integer>();
+        for (var other : bots) {
+            if (other == bot) continue;
+            var assigned = other.entity == null ? other.pendingSpawn : other.assignedSpawn;
+            if (assigned != null) allocations.merge(assigned, 1, Integer::sum);
+        }
         Collections.shuffle(points);
+        var previous = bot.pendingSpawn;
+        points.sort(java.util.Comparator.<Spawn>comparingInt(point -> allocations.getOrDefault(point, 0))
+                .thenComparing(point -> !point.equals(previous)));
         var dispatcher = server.getCommands().getDispatcher();
         var spawnCommand = "cs2ai match_spawn " + bot.index;
         if (dispatcher.findNode(List.of("cs2ai", "match_spawn", "slot", "difficulty")) != null) {
             spawnCommand += " " + botDifficulty(server, bot.rosterId);
         }
-        var previous = bot.pendingSpawn;
-        if (previous != null && points.remove(previous)) points.addFirst(previous);
         bot.pendingSpawn = null;
+        int loadingAllocation = Integer.MAX_VALUE;
         for (var spawn : points) {
+            int allocation = allocations.getOrDefault(spawn, 0);
+            if (allocation > loadingAllocation) break;
             var position = BlockPos.containing(spawn.position);
             if (spawn.level.isOutsideBuildHeight(position) || !spawn.level.getWorldBorder().isWithinBounds(position)) continue;
             if (!spawn.level.isPositionEntityTicking(position)) {
                 if (bot.pendingSpawn == null) bot.pendingSpawn = spawn;
+                loadingAllocation = allocation;
                 continue;
             }
             var source = server.createCommandSourceStack().withLevel(spawn.level).withPosition(spawn.position)
@@ -589,7 +600,14 @@ final class Deathmatch {
             } catch (com.mojang.brigadier.exceptions.CommandSyntaxException ignored) {
                 return BotSpawn.FAILED;
             }
-            if (!(spawn.level.getEntity(id) instanceof LivingEntity entity) || !entity.getTags().contains("cs2_training_bot")) continue;
+            if (id == -1) {
+                // The AI found a valid landing area that is temporarily occupied.
+                if (bot.pendingSpawn == null) bot.pendingSpawn = spawn;
+                continue;
+            }
+            if (id <= 0 || !(spawn.level.getEntity(id) instanceof LivingEntity entity)
+                    || !entity.getTags().contains("cs2_training_bot")) continue;
+            bot.assignedSpawn = spawn;
             bot.entity = entity;
             applyMovementSpeed(entity);
             bot.pendingSpawn = null;
@@ -1182,6 +1200,27 @@ final class Deathmatch {
         if (position != null) position.teleport(player);
     }
 
+    private boolean prepareJoin(ServerPlayer player) {
+        var source = player.createCommandSourceStack();
+        if (!player.isAlive() || player.isSpectator() || player.getTeam() != null && !lobbyTeam(player)) {
+            fail(source, "请先退出当前队伍或观战。");
+            return false;
+        }
+        if (lobbyTeam(player)) {
+            if (eligible(player)) return true;
+            fail(source, "死斗队伍缺少入队前的背包记录，请联系管理员。");
+            return false;
+        }
+
+        // A previous mode can leave the original inventory saved even after the
+        // lobby role has been cleared. Recover it before taking a new snapshot.
+        if (player.hasData(RETURN_STATE)) {
+            restore(player);
+            if (player.hasData(RETURN_STATE)) return false;
+        }
+        return MatchInventory.recoverUnassigned(player) && eligible(player);
+    }
+
     private static boolean eligible(ServerPlayer player) {
         return player.isAlive() && !player.isSpectator() && (lobbyTeam(player)
                 ? MatchInventory.hasSaved(player) : player.getTeam() == null && !MatchInventory.hasSaved(player));
@@ -1483,6 +1522,7 @@ final class Deathmatch {
                     return;
                 }
                 if (result != BotSpawn.SPAWNED) bot.entry.respawnAt = now + 10;
+                else if (initialSpawnDeadline != 0) initialSpawnDeadline = now + BOT_START_TIMEOUT;
             }
         }
         updateBotChunks();
@@ -1941,6 +1981,7 @@ final class Deathmatch {
         final Participant entry;
         LivingEntity entity;
         Spawn pendingSpawn;
+        Spawn assignedSpawn;
         BotLocation lastKillerPosition;
         boolean spawned;
 
