@@ -172,7 +172,10 @@ final class ChallengeMode {
         if (session != null || !idle(player.getServer())) {
             return error(player.createCommandSourceStack(), "请等当前对局结束后加入挑战。");
         }
-        if (!eligible(player)) return error(player.createCommandSourceStack(), "请先退出当前队伍或观战。");
+        if (!player.isAlive() || player.isSpectator() || player.getTeam() != null || player.hasData(RETURN_STATE)) {
+            return error(player.createCommandSourceStack(), "请先退出当前队伍或观战。");
+        }
+        if (!MatchInventory.recoverUnassigned(player)) return 0;
         if (!queue.contains(player.getUUID()) && queue.size() >= MAX_PLAYERS) {
             queue.removeIf(id -> player.getServer().getPlayerList().getPlayer(id) == null);
             if (queue.size() >= MAX_PLAYERS) return error(player.createCommandSourceStack(), "挑战队列已满。");

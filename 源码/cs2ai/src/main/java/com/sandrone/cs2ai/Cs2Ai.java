@@ -394,7 +394,11 @@ public final class Cs2Ai {
                 source.getRotation().y, weaponSight, this::shareContact, this::botReload, work, debug);
         if (preview == null || matchSlot == -2) {
             var spawn = BotNavigation.spawnPosition(bot, pos);
-            if (spawn == null) return fail(source, "出生点附近没有可站立且无人占用的位置。");
+            if (spawn == null) {
+                // The server's match_spawn command returns -1 for temporary occupancy, 0 for failure.
+                if (matchSlot >= 0 && BotNavigation.hasSpawnGround(bot, pos)) return -1;
+                return fail(source, "出生点附近没有可站立且无人占用的位置。");
+            }
             if (!spawn.equals(pos)) {
                 bot.moveTo(spawn.x, spawn.y, spawn.z, source.getRotation().y, 0);
                 bot.brain.reanchor(spawn, level.getServer().getTickCount());

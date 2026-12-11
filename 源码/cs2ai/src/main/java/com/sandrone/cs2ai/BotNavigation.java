@@ -32,12 +32,23 @@ final class BotNavigation {
 
     static boolean standable(TrainingBot bot, Vec3 point) {
         var level = (ServerLevel) bot.level();
+        return supported(level, point) && level.noCollision(bot, bot.getBoundingBox().move(point.subtract(bot.position())));
+    }
+
+    private static boolean supported(ServerLevel level, Vec3 point) {
         var feet = BlockPos.containing(point);
         var ground = feet.below();
-        if (!level.hasChunkAt(feet) || !level.getWorldBorder().isWithinBounds(feet)
-                || !level.getBlockState(ground).isFaceSturdy(level, ground, Direction.UP)
-                || !level.getFluidState(feet).isEmpty()) return false;
-        return level.noCollision(bot, bot.getBoundingBox().move(point.subtract(bot.position())));
+        return level.hasChunkAt(feet) && level.getWorldBorder().isWithinBounds(feet)
+                && level.getBlockState(ground).isFaceSturdy(level, ground, Direction.UP)
+                && level.getFluidState(feet).isEmpty();
+    }
+
+    static boolean hasSpawnGround(TrainingBot bot, Vec3 requested) {
+        var level = (ServerLevel) bot.level();
+        Predicate<Vec3> fits = point -> supported(level, point)
+                && level.getWorldBorder().isWithinBounds(bot.getBoundingBox().move(point.subtract(bot.position())))
+                && !level.getBlockCollisions(bot, bot.getBoundingBox().move(point.subtract(bot.position()))).iterator().hasNext();
+        return fits.test(requested) || nearby(requested, fits) != null;
     }
 
     static Vec3 spawnPosition(TrainingBot bot, Vec3 requested) {
