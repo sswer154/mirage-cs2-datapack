@@ -6,10 +6,62 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.PathNavigationRegion;
+import net.minecraft.world.level.pathfinder.Path;
+import net.minecraft.world.level.pathfinder.PathFinder;
+import net.minecraft.world.level.pathfinder.WalkNodeEvaluator;
 import net.minecraft.world.phys.Vec3;
 
 final class BotNavigation {
     private BotNavigation() {}
+
+    static final class Ground extends GroundPathNavigation {
+        private boolean lowClearance;
+
+        Ground(Mob mob, Level level) {
+            super(mob, level);
+        }
+
+        @Override
+        protected PathFinder createPathFinder(int limit) {
+            nodeEvaluator = new WalkNodeEvaluator() {
+                @Override
+                public void prepare(PathNavigationRegion region, Mob mob) {
+                    super.prepare(region, mob);
+                    // Path planning must not change the entity's live collision box.
+                    entityHeight = lowClearance ? 1 : 2;
+                }
+            };
+            nodeEvaluator.setCanPassDoors(true);
+            return new PathFinder(nodeEvaluator, limit);
+        }
+
+        Path compactPath(BlockPos target) {
+            lowClearance = true;
+            try {
+                return createPath(target, 0);
+            } finally {
+                lowClearance = false;
+            }
+        }
+    }
+
+    static boolean clears(TrainingBot bot, Pose pose, Vec3 feet) {
+        var level = (ServerLevel) bot.level();
+        var box = bot.getDimensions(pose).makeBoundingBox(feet);
+        return level.hasChunkAt(BlockPos.containing(feet)) && level.getWorldBorder().isWithinBounds(box)
+                && !level.getBlockCollisions(bot, box).iterator().hasNext();
+    }
+
+    static Pose clearance(TrainingBot bot, Vec3 feet) {
+        if (clears(bot, Pose.STANDING, feet)) return Pose.STANDING;
+        if (clears(bot, Pose.CROUCHING, feet)) return Pose.CROUCHING;
+        return Pose.SWIMMING;
+    }
 
     static boolean fireDanger(ServerLevel level, Vec3 point) {
         var block = BlockPos.containing(point);

@@ -67,9 +67,7 @@ public final class KillFeedHandler {
 
         BombMatchTracker.endLife(server, victim);
 
-        // 爆炸伤害把伤害者放在 directEntity（explosion(exploder, cause)），
-        // getEntity() 取的是 causingEntity，这里两者都兼容
-        Entity attackerEntity = source.getEntity() != null ? source.getEntity() : source.getDirectEntity();
+        Entity attackerEntity = sourceAttacker(source);
         if (gunHit != null) {
             attackerEntity = gunHit.attacker();
         }
@@ -158,13 +156,7 @@ public final class KillFeedHandler {
     private static Component buildMessage(DamageSource source, ServerPlayer victim, int victimTeam,
                                           ServerPlayer killer, int killerTeam, boolean selfKill, Component weapon) {
         if (selfKill) {
-            String deathVerb = source.is(FIRE_DAMAGE) ? "烧死了" : "炸死了";
-            MutableComponent result = Component.empty();
-            result.append(victim.getDisplayName())
-                    .append(Component.literal(" 被自己的").withStyle(ChatFormatting.GRAY))
-                    .append(weapon != null ? weapon : Component.literal("投掷物").withStyle(ChatFormatting.GOLD))
-                    .append(Component.literal(deathVerb).withStyle(ChatFormatting.GRAY));
-            return result;
+            return selfUtilityMessage(source, victim);
         }
         if (killer == null) {
             return victim.getCombatTracker().getDeathMessage();
@@ -189,8 +181,26 @@ public final class KillFeedHandler {
         return result;
     }
 
+    static Entity sourceAttacker(DamageSource source) {
+        Entity direct = source.getDirectEntity();
+        if (source.getEntity() != null) return source.getEntity();
+        if (isGrenadeDamage(source) && direct instanceof net.minecraft.world.entity.projectile.Projectile projectile
+                && projectile.getOwner() != null) return projectile.getOwner();
+        // CS2 HE stores the thrower as the direct entity, while fire stores its cause.
+        return direct;
+    }
+
+    private static Component selfUtilityMessage(DamageSource source, LivingEntity victim) {
+        boolean fire = source.is(FIRE_DAMAGE);
+        return Component.empty().append(victim.getDisplayName())
+                .append(Component.literal(" 被自己的").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal(fire ? "燃烧瓶" : "手雷").withStyle(ChatFormatting.GOLD))
+                .append(Component.literal(fire ? "烧死了" : "炸死了").withStyle(ChatFormatting.GRAY));
+    }
+
     static Component deathmatchMessage(DamageSource source, LivingEntity victim, Entity killer,
-                                       TaczHitAttribution.Hit hit) {
+                                       boolean friendly, TaczHitAttribution.Hit hit) {
+        if (isGrenadeDamage(source) && sourceAttacker(source) == victim) return selfUtilityMessage(source, victim);
         if (killer == null) {
             if (victim instanceof ServerPlayer player) return player.getCombatTracker().getDeathMessage();
             return source.getLocalizedDeathMessage(victim);
@@ -198,7 +208,9 @@ public final class KillFeedHandler {
         ItemStack weapon = source.getWeaponItem();
         var gun = hit == null ? lethalGunId(source, weapon) : hit.gunId();
         var label = source.is(Taser.DAMAGE) ? Component.literal("电击枪") : weaponLabel(source, weapon, gun);
-        var result = Component.empty().append(killer.getDisplayName());
+        var result = Component.empty();
+        if (friendly) result.append(Component.literal("[友伤] ").withStyle(ChatFormatting.DARK_RED));
+        result.append(killer.getDisplayName());
         if (label != null) result.append(Component.literal(" [").withStyle(ChatFormatting.GRAY))
                 .append(label).append(Component.literal("]").withStyle(ChatFormatting.GRAY));
         if (hit != null && hit.headshot()) result.append(Component.literal(" [爆头]").withStyle(ChatFormatting.GOLD));
