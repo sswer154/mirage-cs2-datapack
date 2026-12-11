@@ -298,7 +298,7 @@ final class TrainingBot extends Vindicator {
     TrainingBot(ServerLevel level, BotProfile profile, ItemStack weapon, int magazineSize, Bolt bolt,
                 int emptyReloadTicks, int tacticalReloadTicks,
                 Vec3 pos, float yaw, double weaponSight,
-                java.util.function.BiConsumer<TrainingBot, Vec3> reportContact,
+                java.util.function.BiConsumer<TrainingBot, BotBrain.Contact> reportContact,
                 java.util.function.Consumer<TrainingBot> reportReload, BotWork work, BotDebug debug) {
         super(EntityType.VINDICATOR, level);
         var navigation = (GroundPathNavigation) getNavigation();

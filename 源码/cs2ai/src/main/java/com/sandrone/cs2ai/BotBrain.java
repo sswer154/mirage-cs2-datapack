@@ -24,6 +24,7 @@ import net.minecraft.world.phys.Vec3;
 final class BotBrain {
     enum SquadOrder { HOLD, RETREAT, RESUME }
     enum SquadRole { ASSAULT, SUPPORT, LEADER, SNIPER }
+    record Contact(LivingEntity target, Vec3 position) {}
 
     private enum State { IDLE, PATROL, ROUTE, SPAWN_SEARCH, INVESTIGATE, AIM, ENGAGE, SEARCH, COVER, EVADE, FIRE_ESCAPE, RESUPPLY }
 
@@ -33,7 +34,7 @@ final class BotBrain {
     private final BotConfig.Tuning tuning;
     private Vec3 anchor;
     private final double weaponSight;
-    private final java.util.function.BiConsumer<TrainingBot, Vec3> reportContact;
+    private final java.util.function.BiConsumer<TrainingBot, Contact> reportContact;
     private final BotWork work;
     private final BotDebug debug;
     private static final int VISUAL_MEMORY_TICKS = 130;
@@ -85,17 +86,20 @@ final class BotBrain {
     private int burstSize;
     private boolean plannedCombatMove;
     private Vec3 soundPoint;
+    private LivingEntity soundSource;
     private Vec3 soundApproach;
     private int nextSoundApproach;
     private Vec3 destination;
     private double soundConfidence;
     private double soundAlert;
     private Vec3 lastGunshot;
+    private LivingEntity gunshotSource;
     private int alertTick;
     private Cs2Ai.NoiseKind soundKind;
     private double quietAlert;
     private int quietTick;
     private Vec3 lastQuietSound;
+    private LivingEntity quietSource;
     private int routeIndex;
     private Vec3 routeStep;
     private int nextRouteStep;
@@ -151,7 +155,7 @@ final class BotBrain {
     private double awareness;
     private int pressureUntil;
     private int allyContactUntil;
-    private Vec3 pendingAllyContact;
+    private Contact pendingAllyContact;
     private int allyContactAt;
     private boolean advanceOnReport;
     private SquadRole squadRole = SquadRole.ASSAULT;
@@ -204,7 +208,7 @@ final class BotBrain {
     private Cs2Ai.NoiseKind recordedSoundKind;
 
     BotBrain(TrainingBot bot, BotProfile profile, double weaponSight,
-             java.util.function.BiConsumer<TrainingBot, Vec3> reportContact, BotWork work, BotDebug debug) {
+             java.util.function.BiConsumer<TrainingBot, Contact> reportContact, BotWork work, BotDebug debug) {
         this.bot = bot;
         level = (ServerLevel) bot.level();
         this.profile = profile;
@@ -321,7 +325,7 @@ final class BotBrain {
         return Math.max(0, soundAlert - (now - alertTick) * .007);
     }
 
-    void hear(Vec3 origin, double range, Cs2Ai.NoiseKind kind, int now) {
+    void hear(Vec3 origin, double range, Cs2Ai.NoiseKind kind, LivingEntity source, int now) {
         boolean gunshot = kind == Cs2Ai.NoiseKind.SHOT;
         boolean quiet = kind == Cs2Ai.NoiseKind.DOOR || kind == Cs2Ai.NoiseKind.RELOAD;
         Vec3 eye = bot.getEyePosition();
@@ -338,6 +342,7 @@ final class BotBrain {
             if (lastGunshot != null && lastGunshot.distanceToSqr(origin) > 100) soundAlert *= .35;
             soundAlert = Math.min(1, soundAlert + confidence * (blocked ? .44 : .62) * (range < 30 ? .66 : 1));
             lastGunshot = origin;
+            gunshotSource = source;
             alertTick = now;
         }
         if (quiet) {
@@ -345,6 +350,7 @@ final class BotBrain {
                     ? Math.max(0, quietAlert - (now - quietTick) * .01) : 0;
             quietAlert = Math.min(1, quietAlert + confidence * (kind == Cs2Ai.NoiseKind.RELOAD ? .54 : .46));
             lastQuietSound = origin;
+            quietSource = source;
             quietTick = now;
         }
         double priority = quiet ? confidence * .65 : confidence + (gunshot ? .25 : 0);
@@ -358,6 +364,7 @@ final class BotBrain {
             case STEP -> -.8;
         };
         soundPoint = origin.add(Math.cos(angle) * error, height, Math.sin(angle) * error);
+        soundSource = source;
         soundApproach = null;
         nextSoundApproach = now;
         expiresSound = now + (gunshot ? 220 : kind == Cs2Ai.NoiseKind.STEP ? 120 : 45);
@@ -381,10 +388,9 @@ final class BotBrain {
         nextRetarget = now;
         cancelGrenade(now);
         if (candidate == null) {
-            remember(direction, now);
-            rememberedTarget = attacker;
+            remember(direction, attacker, now);
         }
-        alertTeam(direction, now);
+        alertTeam(direction, attacker, now);
         boolean closeThreat = attacker != null && closeContact(attacker);
         int suppression = closeThreat ? Math.max(2, 10 - profile.ordinal() * 3) : 15;
         recoveryEnds = now + suppression;
@@ -421,13 +427,9 @@ final class BotBrain {
         return squadRole;
     }
 
-    void receiveContact(Vec3 point, int now) {
-        receiveContact(point, now, true);
-    }
-
-    void receiveContact(Vec3 point, int now, boolean advance) {
+    void receiveContact(Contact contact, int now, boolean advance) {
         if (pendingAllyContact == null) allyContactAt = now + 8;
-        pendingAllyContact = point;
+        pendingAllyContact = contact;
         advanceOnReport = advance;
     }
 
@@ -440,26 +442,26 @@ final class BotBrain {
 
     private void applyAllyContact(int now) {
         if (pendingAllyContact == null || now < allyContactAt) return;
-        var point = pendingAllyContact;
+        var contact = pendingAllyContact;
         pendingAllyContact = null;
-        if (now - allyContactAt > 45) return;
+        if (now - allyContactAt > 45 || unavailable(contact.target())) return;
         if (advanceOnReport && squadRole == SquadRole.ASSAULT) allyContactUntil = now + 45;
         else supportUntil = now + 24;
         if (candidate == null && lastSeen == null) {
-            remember(point, now);
-            trace(now, "contact", "teammate", point);
+            remember(contact.position(), contact.target(), now);
+            trace(now, "contact", "teammate", contact.position());
         }
     }
 
-    private void alertTeam(Vec3 point, int now) {
+    private void alertTeam(Vec3 point, LivingEntity target, int now) {
         if (now - nextReport < 0) return;
         nextReport = now + (squadRole == SquadRole.LEADER ? 24 : 40);
         if (bot.getTeam() != null || !bot.expeditionGroup.isEmpty()) supportUntil = now + 24;
-        reportContact.accept(bot, point);
+        reportContact.accept(bot, new Contact(target, point));
     }
 
-    private void remember(Vec3 point, int now) {
-        rememberedTarget = null;
+    private void remember(Vec3 point, LivingEntity target, int now) {
+        rememberedTarget = target;
         observedVelocity = Vec3.ZERO;
         rememberContact(point, now);
     }
@@ -646,8 +648,8 @@ final class BotBrain {
                     turnAimToward(point);
                 } else {
                     if (state == State.AIM) trace(now, "confirmed", "visual_threshold", point);
-                    alertTeam(lastSeen, now);
-                    soundPoint = null;
+                    alertTeam(lastSeen, candidate, now);
+                    clearSound();
                     engage(point, now);
                 }
                 return;
@@ -812,39 +814,82 @@ final class BotBrain {
         };
     }
 
+    private boolean unavailable(LivingEntity target) {
+        return target != null && (!target.isAlive() || target.isRemoved() || target.level() != level);
+    }
+
     private void clearDeadTargets(int now) {
-        if (candidate != null && (!candidate.isAlive() || candidate.isRemoved())) {
-            visualMemory.remove(candidate.getUUID());
+        if (unavailable(candidate)) forgetTarget(candidate, now);
+        if (unavailable(rememberedTarget)) forgetTarget(rememberedTarget, now);
+        if (unavailable(soundSource)) forgetTarget(soundSource, now);
+    }
+
+    void forgetTarget(LivingEntity target, int now) {
+        // UUIDs may be reused on respawn. Drop only records that identify this entity instance.
+        var memory = visualMemory.get(target.getUUID());
+        if (memory != null && memory.target() == target) visualMemory.remove(target.getUUID());
+        if (pendingAllyContact != null && pendingAllyContact.target() == target) pendingAllyContact = null;
+        if (soundSource == target) {
+            clearSound();
+            if (state == State.INVESTIGATE) stop();
+        }
+        if (gunshotSource == target) {
+            gunshotSource = null;
+            lastGunshot = null;
+            lastHostileShot = now - 40;
+            soundAlert = 0;
+        }
+        if (quietSource == target) {
+            quietSource = null;
+            lastQuietSound = null;
+            quietAlert = 0;
+        }
+        if (recentAttacker == target) {
+            recentAttacker = null;
+            attackerUntil = pressureUntil = hitPenaltyUntil = recoveryEnds = panicUntil = 0;
+        }
+        boolean acquired = candidate == target;
+        boolean remembered = rememberedTarget == target;
+        if (grenadeWindup != null && (grenadeWindup.target() == target
+                || remembered && grenadeWindup.target() == null)) cancelGrenade(now);
+        if (acquired) {
             candidate = null;
             trackingAim = false;
             lastVisibleAim = null;
-            awareness = 0;
+            lastVisualTick = now - VISUAL_MEMORY_TICKS;
+            suppressPoints = List.of();
+            awareness = shotsInBurst = burstSize = 0;
             nextSense = now;
-        }
-        if (rememberedTarget != null && (!rememberedTarget.isAlive() || rememberedTarget.isRemoved())) {
-            visualMemory.remove(rememberedTarget.getUUID());
-            rememberedTarget = null;
-            lastSeen = null;
-            pursuitStep = null;
-            searchPoint = null;
-            holdUntil = 0;
+            peek = null;
+            bot.aimWeapon(false, now);
             stop();
-            visualMemory.values().stream()
-                    .filter(memory -> now - memory.observedAt() < SEARCH_TICKS
-                            && Cs2Ai.validTarget(bot, memory.target(), level))
-                    .max(Comparator.comparingInt(VisualMemory::observedAt))
-                    .ifPresent(memory -> {
-                        rememberedTarget = memory.target();
-                        observedVelocity = memory.movement();
-                        rememberContact(memory.position(), memory.observedAt());
-                    });
         }
+        if (!remembered) return;
+        rememberedTarget = null;
+        lastSeen = pursuitStep = searchPoint = null;
+        holdUntil = 0;
+        stop();
+        visualMemory.values().stream()
+                .filter(other -> now - other.observedAt() < SEARCH_TICKS
+                        && Cs2Ai.validTarget(bot, other.target(), level))
+                .max(Comparator.comparingInt(VisualMemory::observedAt))
+                .ifPresent(other -> {
+                    rememberedTarget = other.target();
+                    observedVelocity = other.movement();
+                    rememberContact(other.position(), other.observedAt());
+                });
+    }
+
+    private void clearSound() {
+        soundPoint = soundApproach = null;
+        soundSource = null;
+        expiresSound = 0;
     }
 
     private boolean investigateSound(int now) {
-        if (soundPoint == null || now >= expiresSound) return false;
-        if (bot.distanceToSqr(soundPoint) < 4) {
-            soundPoint = soundApproach = null;
+        if (soundPoint == null) return false;
+        if (now >= expiresSound || bot.distanceToSqr(soundPoint) < 4) {
+            clearSound();
             return false;
         }
         if (!followsSound(now) && soundApproach == null && bot.mode == TrainingBot.Mode.DEATHMATCH) return false;
