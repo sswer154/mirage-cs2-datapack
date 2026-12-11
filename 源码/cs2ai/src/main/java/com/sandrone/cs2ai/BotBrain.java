@@ -151,6 +151,8 @@ final class BotBrain {
     private int patrolIndex;
     private int patrolDirection = 1;
     private boolean patrolReturns;
+    private Vec3 patrolStep;
+    private int nextPatrolStep;
     private boolean grenadeUsed;
     private double awareness;
     private int pressureUntil;
@@ -168,6 +170,7 @@ final class BotBrain {
     private int peekRetry;
     private int nextBlindShot;
     private Vec3 pathProgressGoal;
+    private int progressNode = -1;
     private int lastVisualTick = -20;
     private Vec3 lastVisibleAim;
     private int shotsAtTarget;
@@ -241,6 +244,7 @@ final class BotBrain {
     }
 
     private void advancePatrol() {
+        patrolStep = null;
         if (patrol.size() <= 1) return;
         if (patrolReturns) {
             if (patrolIndex == patrol.size() - 1) patrolDirection = -1;
@@ -707,9 +711,7 @@ final class BotBrain {
             return;
         } else if (!patrol.isEmpty() && (!configuredRoute || reachedRoute || now < routeRetryAt)) {
             state = State.PATROL;
-            var waypoint = patrol.get(patrolIndex);
-            if (bot.distanceToSqr(waypoint) < 1.8) advancePatrol();
-            moveAndWatch(patrol.get(patrolIndex), now);
+            followPatrol(now);
         } else if (!route.isEmpty() && now >= routeRetryAt) {
             state = State.ROUTE;
             followRoute(now);
@@ -995,16 +997,26 @@ final class BotBrain {
         boolean blockedNearby = distance < 14 * 14 && wasRejected(spawnGoal, now);
         if (!arrived && !blockedNearby && now - spawnProgressAt < 75
                 && now - spawnApproachAt < 140) {
-            if (spawnStep != null && (bot.distanceToSqr(spawnStep) < 2 || wasRejected(spawnStep, now))) {
+            boolean spawnStepEnded = spawnStep != null && bot.getNavigation().isDone() && destination != null
+                    && reached(destination, 1.5) && now >= nextPath;
+            if (spawnStep != null && (reached(spawnStep, 2.25) || wasRejected(spawnStep, now) || spawnStepEnded)) {
+                Vec3 previous = spawnStep;
                 spawnStep = null;
+                if (spawnStepEnded && previous.equals(spawnGoal)) {
+                    rejectedGoal = spawnGoal;
+                    retryGoalAt = now + 35;
+                }
             }
             if (spawnStep == null && now >= nextSpawnStep && work.canPath()) {
                 nextSpawnStep = now + 4;
                 if (distance <= 26 * 26 && !wasRejected(spawnGoal, now)
                         && level.hasChunkAt(BlockPos.containing(spawnGoal))) spawnStep = spawnGoal;
                 else {
-                    var waypoint = DefaultRandomPos.getPosTowards(bot, 16, 6, spawnGoal, Math.PI / 2);
-                    if (waypoint != null && !wasRejected(waypoint, now) && walkable(waypoint)) spawnStep = waypoint;
+                    for (int attempt = 0; spawnStep == null && attempt < 3 && work.canPath(); attempt++) {
+                        double angle = attempt < 2 ? Math.PI / 2 : Math.PI * 0.75;
+                        var waypoint = DefaultRandomPos.getPosTowards(bot, 16, 6, spawnGoal, angle);
+                        if (waypoint != null && !wasRejected(waypoint, now) && walkable(waypoint)) spawnStep = waypoint;
+                    }
                 }
             }
             if (spawnStep != null) moveAndWatch(spawnStep, now);
@@ -1078,9 +1090,40 @@ final class BotBrain {
         return null;
     }
 
+    private void followPatrol(int now) {
+        var waypoint = patrol.get(patrolIndex);
+        if (reached(waypoint, 2.25) || wasRejected(waypoint, now)) {
+            advancePatrol();
+            waypoint = patrol.get(patrolIndex);
+        }
+        if (bot.distanceToSqr(waypoint) <= 24 * 24) {
+            patrolStep = null;
+            moveAndWatch(waypoint, now);
+            return;
+        }
+        boolean stepReached = patrolStep != null && reached(patrolStep, 2.5);
+        boolean rejected = patrolStep != null && wasRejected(patrolStep, now);
+        boolean endedShort = patrolStep != null && bot.getNavigation().isDone() && destination != null
+                && reached(destination, 1.5) && now >= nextPath;
+        if ((stepReached || rejected || now >= nextPatrolStep && (patrolStep == null || endedShort)) && work.canPath()) {
+            Vec3 previous = patrolStep;
+            patrolStep = rejected || endedShort ? null : approachMemory(waypoint, now);
+            for (int attempt = 0; patrolStep == null && attempt < 3 && work.canPath(); attempt++) {
+                double angle = attempt < 2 ? Math.PI / 2 : Math.PI * 0.75;
+                var step = DefaultRandomPos.getPosTowards(bot, 16, 6, waypoint, angle);
+                if (step != null && (previous == null || step.distanceToSqr(previous) > 2)
+                        && !wasRejected(step, now) && walkable(step)) patrolStep = step;
+            }
+            nextPatrolStep = now + 10;
+            if (patrolStep == null && work.canPath()) advancePatrol();
+        }
+        if (patrolStep != null) moveAndWatch(patrolStep, now);
+        else turnToward(waypoint.add(0, 1, 0));
+    }
+
     private void followRoute(int now) {
         var goal = route.get(routeIndex);
-        if (bot.distanceToSqr(goal) < 5) {
+        if (reached(goal, 5)) {
             routeMisses = 0;
             if (configuredRoute && routeIndex == route.size() - 1 && !patrol.isEmpty()) {
                 reachedRoute = true;
@@ -1099,14 +1142,21 @@ final class BotBrain {
             nextRouteStep = now;
             goal = route.get(routeIndex);
         }
-        boolean stepReached = routeStep != null && bot.distanceToSqr(routeStep) < 3;
+        boolean stepReached = routeStep != null && reached(routeStep, 3);
+        boolean rejected = routeStep != null && wasRejected(routeStep, now);
         boolean endedShort = routeStep != null && bot.getNavigation().isDone() && destination != null
-                && destination.distanceToSqr(routeStep) <= 1 && now >= nextPath;
-        if (stepReached || now >= nextRouteStep && (routeStep == null || endedShort)) {
-            routeStep = !endedShort && bot.distanceToSqr(goal) < 26 * 26 ? approachContact(goal) : null;
-            if (routeStep == null) routeStep = DefaultRandomPos.getPosTowards(bot, 16, 6, goal, Math.PI / 3);
-            nextRouteStep = now + 15;
-            if (routeStep == null) skipRoutePoint(now);
+                && reached(destination, 1.5) && now >= nextPath;
+        if ((stepReached || rejected || now >= nextRouteStep && (routeStep == null || endedShort)) && work.canPath()) {
+            Vec3 previous = routeStep;
+            routeStep = rejected || endedShort ? null : approachMemory(goal, now);
+            for (int attempt = 0; routeStep == null && attempt < 3 && work.canPath(); attempt++) {
+                double angle = attempt < 2 ? Math.PI / 2 : Math.PI * 0.75;
+                var step = DefaultRandomPos.getPosTowards(bot, 16, 6, goal, angle);
+                if (step != null && (previous == null || step.distanceToSqr(previous) > 2)
+                        && !wasRejected(step, now) && walkable(step)) routeStep = step;
+            }
+            nextRouteStep = now + 10;
+            if (routeStep == null && work.canPath()) skipRoutePoint(now);
         }
         if (routeStep != null) moveAndWatch(routeStep, now);
         else turnToward(goal.add(0, 1, 0));
@@ -1931,7 +1981,12 @@ final class BotBrain {
 
     private void moveAndWatch(Vec3 point, int now) {
         navigate(point, now);
-        if (destination != null) turnToward(destination.add(0, 1.1, 0));
+        var path = bot.getNavigation().getPath();
+        if (path != null && !path.isDone()) {
+            turnToward(path.getNextEntityPos(bot).add(0, 1.1, 0));
+        } else if (destination != null) {
+            turnToward(destination.add(0, 1.1, 0));
+        }
     }
 
     private void navigate(Vec3 requested, int now) {
@@ -1941,7 +1996,7 @@ final class BotBrain {
         }
         Vec3 point = escapeStep != null ? escapeStep : inArea(requested) ? requested : anchor;
         if (rejectedGoal != null && now < retryGoalAt && rejectedGoal.distanceToSqr(point) < 1.0) return;
-        if (escapeStep == null && bot.distanceToSqr(point) < 1.35) {
+        if (escapeStep == null && reached(point, 1.35)) {
             stop();
             if (state == State.SEARCH || state == State.INVESTIGATE) {
                 bot.setYRot(bot.getYRot() + 4);
@@ -1949,17 +2004,21 @@ final class BotBrain {
             }
             return;
         }
+        var runningPath = bot.getNavigation().getPath();
+        int nextNode = runningPath == null || runningPath.isDone() ? -1 : runningPath.getNextNodeIndex();
         boolean changed = activePathRequest == null || activePathRequest.distanceToSqr(point) > 1;
-        if (pathProgress == null || changed && !point.equals(pathProgressGoal)
-                || bot.distanceToSqr(pathProgress) > .16) {
-            if (pathProgress != null && bot.distanceToSqr(pathProgress) > .16) {
+        boolean progressed = nextNode > progressNode && progressNode >= 0
+                || pathProgress != null && bot.distanceToSqr(pathProgress) > .16;
+        if (pathProgress == null || changed && !point.equals(pathProgressGoal) || progressed) {
+            if (progressed) {
                 firstStall = 0;
                 pathFailures = 0;
             }
             pathProgressGoal = point;
             pathProgress = bot.position();
+            progressNode = nextNode;
             progressAt = now;
-        } else if (now - progressAt >= (bot.horizontalCollision ? 16 : 30)) {
+        } else if (now - progressAt >= (botBlockedAhead() ? 12 : bot.horizontalCollision ? 16 : 28)) {
             if (firstStall == 0) firstStall = now;
             bot.getNavigation().stop();
             if (escapeStep == null && now >= nextEscape && tryEscape(point, now)) return;
@@ -1993,7 +2052,6 @@ final class BotBrain {
             nextPath = now + 5;
             return;
         }
-        var runningPath = bot.getNavigation().getPath();
         if (runningPath != null && now % 5 == Math.floorMod(bot.getId(), 5)
                 && !BotNavigation.fireSafePath(level, bot.position(), runningPath)) {
             stop();
@@ -2002,7 +2060,18 @@ final class BotBrain {
         }
         if (now < nextPath || !level.hasChunkAt(BlockPos.containing(point))
                 || !changed && !bot.getNavigation().isDone() || !work.canPath()) return;
-        if (!changed && destination != null && bot.distanceToSqr(destination) < 1.35) return;
+        if (!changed && destination != null && reached(destination, 1.35)) {
+            if (destination.distanceToSqr(point) > 1.35 && bot.getNavigation().isDone()) {
+                rejectedGoal = point;
+                retryGoalAt = now + 20;
+                stop();
+                if (state == State.PATROL) advancePatrol();
+                else if (state == State.ROUTE) routeStep = null;
+                else if (state == State.SPAWN_SEARCH) spawnStep = null;
+                nextPath = now + 2;
+            }
+            return;
+        }
         var path = completePath(point);
         Vec3 actual = point;
         if (path == null) {
@@ -2011,9 +2080,10 @@ final class BotBrain {
             if (actual != null) path = completePath(actual);
             if (path != null) trace(now, "navigation_fallback", "goal_snapped", actual);
         }
-        if (path != null) {
-            bot.getNavigation().moveTo(path, state == State.EVADE || state == State.FIRE_ESCAPE
-                    ? 1.25 : setting(BotDifficulty.SPEED, .95));
+        if (path != null && bot.getNavigation().moveTo(path, state == State.EVADE || state == State.FIRE_ESCAPE
+                ? 1.25 : setting(BotDifficulty.SPEED, .95))) {
+            var installed = bot.getNavigation().getPath();
+            progressNode = installed == null ? -1 : installed.getNextNodeIndex();
             activePathRequest = point;
             destination = actual;
             pathFailures = 0;
@@ -2024,6 +2094,10 @@ final class BotBrain {
         if (work.canPath() && ++pathFailures >= 2) {
             rejectedGoal = point;
             retryGoalAt = now + 45;
+            if (state == State.ROUTE) {
+                routeStep = null;
+                nextRouteStep = now + 5;
+            }
         }
         nextPath = now + 14;
     }
@@ -2042,14 +2116,30 @@ final class BotBrain {
         return true;
     }
 
+    private boolean reached(Vec3 point, double horizontalSqr) {
+        double dx = bot.getX() - point.x;
+        double dz = bot.getZ() - point.z;
+        return dx * dx + dz * dz <= horizontalSqr && Math.abs(bot.getY() - point.y) <= 1.5;
+    }
+
+    private boolean botBlockedAhead() {
+        return !level.getEntitiesOfClass(TrainingBot.class, bot.getBoundingBox().inflate(0.9, 0.25, 0.9),
+                other -> other != bot && other.isAlive()).isEmpty();
+    }
+
     private boolean tryEscape(Vec3 blockedGoal, int now) {
-        nextEscape = now + 24;
+        nextEscape = now + 20;
         Vec3 forward = blockedGoal.subtract(bot.position()).multiply(1, 0, 1).normalize();
+        if (forward.lengthSqr() < .01) forward = bot.getLookAngle().multiply(1, 0, 1).normalize();
+        if (forward.lengthSqr() < .01) forward = new Vec3(1, 0, 0);
+        double bias = (bot.getId() & 1) == 0 ? 1 : -1;
         Vec3 back = forward.scale(-2);
-        Vec3 side = new Vec3(-forward.z, 0, forward.x).scale(2);
-        for (var offset : List.of(back, side.add(back.scale(.5)), side.scale(-1).add(back.scale(.5)))) {
+        Vec3 side = new Vec3(-forward.z, 0, forward.x).scale(2 * bias);
+        for (var offset : List.of(side, side.scale(-1), side.add(back.scale(.5)),
+                side.scale(-1).add(back.scale(.5)), back)) {
             Vec3 step = bot.position().add(offset);
-            if (!walkable(step)) continue;
+            if (!inArea(step) || BotNavigation.fireDanger(level, step)
+                    || !BotNavigation.blockStandable(bot, step) || completePath(step) == null) continue;
             escapeStep = step;
             escapeUntil = now + 16;
             nextPath = now;
@@ -2085,6 +2175,7 @@ final class BotBrain {
         destination = null;
         activePathRequest = null;
         pathProgress = null;
+        progressNode = -1;
         escapeStep = null;
     }
 

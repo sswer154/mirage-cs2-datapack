@@ -109,8 +109,12 @@ final class HistoryPage {
         int button = 2;
         for (var option : Mode.values()) entries.add(selector(button++, option.id, option.label, option == mode, icon(option, viewer), 1));
         entries.add(nav(10, Items.BOOK, "参赛场次", "已结算 " + stats.matches() + " 场，点击查看最近比赛", "cs2history page 4"));
-        entries.add(card(12, Items.IRON_SWORD, "击杀与死亡",
-                "击杀 " + stats.kills() + "    AI " + stats.botKills() + "    死亡 " + stats.deaths(), "K/D  " + ratio));
+        entries.add(stats.botKills() > 0
+                ? card(12, Items.IRON_SWORD, "击杀与死亡",
+                        "击杀 " + stats.kills() + "    AI " + stats.botKills() + "    死亡 " + stats.deaths(),
+                        "总击杀 " + (stats.kills() + stats.botKills()) + "    K/D  " + ratio)
+                : card(12, Items.IRON_SWORD, "击杀与死亡",
+                        "击杀 " + stats.kills() + "    AI " + stats.botKills() + "    死亡 " + stats.deaths(), "K/D  " + ratio));
         entries.add(card(14, Items.GOLDEN_HELMET, "1st", "获得 " + stats.topKills() + " 次"));
         if (mode != Mode.DEATHMATCH) {
             entries.add(card(16, Items.PIGLIN_HEAD, "队友杀手", "获得 " + stats.topTk() + " 次"));
@@ -276,8 +280,12 @@ final class HistoryPage {
                 .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
         entries.add(card(4, Items.CLOCK, time, recent.mode().label,
                 "预设 · " + recent.preset() + (recent.standard() ? "（标准）" : "（自定义）")));
-        entries.add(card(10, Items.IRON_SWORD, "击杀与死亡",
-                "击杀 " + t.kills() + "    死亡 " + t.deaths(), "K/D  " + ratio(t)));
+        entries.add(t.botKills() > 0
+                ? card(10, Items.IRON_SWORD, "击杀与死亡",
+                        "击杀 " + t.kills() + "    AI " + t.botKills() + "    死亡 " + t.deaths(),
+                        "总击杀 " + (t.kills() + t.botKills()) + "    K/D  " + ratio(t))
+                : card(10, Items.IRON_SWORD, "击杀与死亡",
+                        "击杀 " + t.kills() + "    AI " + t.botKills() + "    死亡 " + t.deaths(), "K/D  " + ratio(t)));
         entries.add(card(12, Items.IRON_HELMET, "爆头",
                 "爆头 " + t.headshotKills() + "    爆头率 " + percent(t.headshotKills(), Math.max(0, t.kills()))));
         if (recent.mode() != Mode.BOMB) {

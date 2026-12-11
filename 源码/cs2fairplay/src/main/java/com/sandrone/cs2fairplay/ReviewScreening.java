@@ -322,11 +322,12 @@ final class ReviewScreening {
     private static String checkTeammateVisibility(MinecraftServer server, ServerPlayer subject, ServerPlayer target) {
         if (subject.getTeam() == null || subject.serverLevel() != target.serverLevel()) return "unknown";
         String teamName = subject.getTeam().getName();
+        if (teamName.startsWith("cs2dm_s_")) return "no_teammate_los";
         for (ServerPlayer other : server.getPlayerList().getPlayers()) {
             if (other == subject || !other.isAlive() || other.isSpectator()
                     || other.serverLevel() != target.serverLevel()
                     || other.getTeam() == null || !teamName.equals(other.getTeam().getName())
-                    || !MatchFairPlay.participant(other)) {
+                    || !InputAuditServer.auditParticipant(other)) {
                 continue;
             }
             double dist = other.distanceTo(target);
@@ -347,7 +348,7 @@ final class ReviewScreening {
         for (ServerPlayer other : server.getPlayerList().getPlayers()) {
             if (other == subject || !other.isAlive() || other.isSpectator()
                     || other.serverLevel() != subject.serverLevel()
-                    || !MatchFairPlay.participant(other)
+                    || !InputAuditServer.auditParticipant(other)
                     || other.getTeam() == null || team.equals(other.getTeam().getName())) {
                 continue;
             }
