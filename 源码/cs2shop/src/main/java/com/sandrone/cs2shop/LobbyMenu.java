@@ -169,6 +169,30 @@ final class LobbyMenu {
         return 0;
     }
 
+    private static boolean isDeathmatchTeam(String team) {
+        return deathmatchColor(team) > 0 || team.startsWith("cs2dm_s_");
+    }
+
+    private static void clearStaleJoinScores(ServerPlayer player, boolean clearInMatch, boolean clearLobbySide) {
+        var board = player.getScoreboard();
+        for (String trigger : List.of("cs2_join_t", "cs2_join_ct")) {
+            var obj = board.getObjective(trigger);
+            if (obj == null) continue;
+            board.resetSinglePlayerScore(player, obj);
+            board.getOrCreatePlayerScore(player, obj).unlock();
+        }
+        var dm = board.getObjective("cs2_dm");
+        if (dm != null) board.getOrCreatePlayerScore(player, dm).set(0);
+        if (clearLobbySide) {
+            var lobbySide = board.getObjective("cs2_lobby_side");
+            if (lobbySide != null) board.getOrCreatePlayerScore(player, lobbySide).set(0);
+        }
+        if (clearInMatch) {
+            var inMatch = board.getObjective("cs2_inmatch");
+            if (inMatch != null) board.getOrCreatePlayerScore(player, inMatch).set(0);
+        }
+    }
+
     private static boolean ready(ServerPlayer player) {
         var seat = seats(player.server).get(player.getUUID());
         return seat != null && seat.ready && seat.side == side(player) && seat.side > 0;
@@ -803,9 +827,15 @@ final class LobbyMenu {
         int phase = state(server);
         if (side < 0 || side > (mode.hasSides() || mode == Mode.SOLO_DM ? 2 : 1)) return 0;
         if (side == 0) {
-            String command = deathmatchColor(teamName(player)) > 0 && score(player, "cs2_dm") == 0
-                    ? "cs2dm leave" : "function cs2:join/leave";
-            run(quiet(source), command);
+            String currentTeam = teamName(player);
+            if (isDeathmatchTeam(currentTeam) || score(player, "cs2_dm") == 1) {
+                executeLobbyCommand(quiet(source), "cs2dm leave");
+            }
+            if (!teamName(player).isEmpty() || score(player, "cs2_team") > 0
+                    || score(player, "cs2_inmatch") == 1 || score(player, "cs2_queued_team") > 0) {
+                run(quiet(source), "function cs2:join/leave");
+            }
+            clearStaleJoinScores(player, inLobby || score(player, "cs2_inmatch") == 0, true);
             forget(player);
             return page(player, "team", "");
         }
@@ -827,8 +857,12 @@ final class LobbyMenu {
                 player.setGameMode(net.minecraft.world.level.GameType.ADVENTURE);
                 source = player.createCommandSourceStack();
             }
-        } else if (inLobby && !mode.deathmatch() && deathmatchColor(team) > 0) {
-            if (executeLobbyCommand(quiet(source), "cs2dm leave") == 0) return 0;
+        } else if (inLobby && ((!mode.deathmatch() && (isDeathmatchTeam(team) || score(player, "cs2_dm") == 1))
+                || (mode.deathmatch() && team.startsWith("cs2dm_s_")))) {
+            if (executeLobbyCommand(quiet(source), "cs2dm leave") == 0 && !teamName(player).isEmpty()) return 0;
+        }
+        if (inLobby) {
+            clearStaleJoinScores(player, true, !mode.deathmatch());
         }
         if (mode == Mode.BOMB) {
             String suffix = side == 1 ? "t" : "ct";

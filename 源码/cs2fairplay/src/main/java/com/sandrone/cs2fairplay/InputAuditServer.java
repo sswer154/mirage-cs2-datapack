@@ -167,13 +167,35 @@ public final class InputAuditServer {
                                         StringArgumentType.getString(c, "reason"))))));
     }
 
+    static boolean auditSessionActive(MinecraftServer server) {
+        return server != null && (MatchFairPlay.formal(server) || Deathmatch.isAuditActive(server));
+    }
+
+    static boolean auditCombat(MinecraftServer server) {
+        if (server == null) return false;
+        if (MatchFairPlay.formal(server)) return BombMatchTracker.reviewCombat(server);
+        return Deathmatch.isAuditCombat(server);
+    }
+
+    static boolean auditParticipant(ServerPlayer player) {
+        return player != null && (MatchFairPlay.participant(player) || Deathmatch.hasParticipant(player));
+    }
+
+    static boolean hasActiveSession() {
+        return active != null;
+    }
+
+    static boolean hasPendingReview() {
+        return pendingReview != null;
+    }
+
     private static int set(CommandSourceStack source, boolean on) {
         uploadEnabled = on;
         if (active != null && active.upload != on) {
             active.upload = on;
             var message = Component.literal("本场比赛已" + (on ? "开启" : "关闭") + "记录");
             for (var player : source.getServer().getPlayerList().getPlayers()) {
-                if (MatchFairPlay.participant(player)) player.sendSystemMessage(message);
+                if (auditParticipant(player)) player.sendSystemMessage(message);
             }
             sync(source.getServer());
         }
@@ -183,13 +205,13 @@ public final class InputAuditServer {
     private static int status(CommandSourceStack source) {
         String current = active == null ? "当前无正式赛" : "当前比赛客户端记录和上传" + (active.upload ? "开启" : "关闭");
         source.sendSuccess(() -> Component.literal(current + "，下一场客户端记录和上传" + (uploadEnabled ? "开启" : "关闭")
-                + "。正式赛反作弊记录始终开启。"), false);
+                + "。正式赛及死斗模式反作弊记录始终开启。"), false);
         return uploadEnabled ? 1 : 0;
     }
 
-    private static void begin(MinecraftServer server) {
-        if (active != null || !MatchFairPlay.formal(server)
-                || server.getPlayerList().getPlayers().stream().noneMatch(MatchFairPlay::participant)) return;
+    static void begin(MinecraftServer server) {
+        if (active != null || !auditSessionActive(server)
+                || server.getPlayerList().getPlayers().stream().noneMatch(InputAuditServer::auditParticipant)) return;
         pendingReview = null;
         try {
             active = new Match(server);
@@ -198,7 +220,7 @@ public final class InputAuditServer {
             } catch (IOException error) {
                 Cs2FairPlay.LOGGER.warn("Could not open CS2 mod admission journal", error);
             }
-            if (visibilityMode != VisibilityStudy.Mode.OFF) {
+            if (MatchFairPlay.formal(server) && visibilityMode != VisibilityStudy.Mode.OFF) {
                 try {
                     active.visibility = new VisibilityStudy(active.path, visibilityMode);
                 } catch (IOException error) {
@@ -262,7 +284,7 @@ public final class InputAuditServer {
 
     static int setVisibilityStudy(CommandSourceStack source, VisibilityStudy.Mode mode) {
         var server = source.getServer();
-        if (mode != VisibilityStudy.Mode.OFF && (active != null || MatchFairPlay.formal(server))) {
+        if (mode != VisibilityStudy.Mode.OFF && (active != null || auditSessionActive(server))) {
             source.sendFailure(Component.literal("请在比赛之间开启可见性试验。"));
             return 0;
         }
@@ -313,21 +335,21 @@ public final class InputAuditServer {
         var server = event.getServer();
         LagCompensation.recordTick(server);
         if (active == null) {
-            if (MatchFairPlay.formal(server)) begin(server);
+            if (auditSessionActive(server)) begin(server);
             if (active == null) return;
         }
-        if (!MatchFairPlay.formal(server)) {
+        if (!auditSessionActive(server)) {
             finish(server);
             return;
         }
         int tick = active.tick(server);
         int round = round(server);
-        boolean combat = BombMatchTracker.reviewCombat(server);
+        boolean combat = auditCombat(server);
         active.timeline.tick(server.getTickCount());
         if (tick % 40 == 0 || active.lastRound != round || active.lastCombat != combat) sync(server);
         if (active.visibility != null) active.visibility.tick(server, tick, round, combat);
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            if (!MatchFairPlay.participant(player)) continue;
+            if (!auditParticipant(player)) continue;
             var recorded = active.players.get(player.getUUID());
             if (recorded == null || recorded.connection != player) attach(server, player);
             recorded = active.players.get(player.getUUID());
@@ -345,17 +367,17 @@ public final class InputAuditServer {
             if (tick % 40 == 0 && recorded.aimJournal != null) recorded.aimJournal.flush();
             if (recorded.journal == null || player.isSpectator()) continue;
             if (tick % 5 == 0) {
-                recorded.journal.write(tick, round(server), "move", sample(player));
+                recorded.journal.write(tick, round, "move", sample(player));
             }
             int slot = player.getInventory().selected;
             if (recorded.slot != slot) {
                 recorded.slot = slot;
-                recorded.journal.write(tick, round(server), "slot", Integer.toString(slot));
+                recorded.journal.write(tick, round, "slot", Integer.toString(slot));
             }
             if (tick % 40 == 0) recorded.journal.flush();
         }
         for (PlayerLog log : active.players.values()) {
-            if (log.connection != null && !MatchFairPlay.participant(log.connection)) {
+            if (log.connection != null && !auditParticipant(log.connection)) {
                 closePlayer(server, active, log);
             }
         }
@@ -366,6 +388,7 @@ public final class InputAuditServer {
     }
 
     private static int round(MinecraftServer server) {
+        if (Deathmatch.isAuditActive(server)) return 1;
         return MatchFairPlay.state(server, "#round", "cs2_round");
     }
 
@@ -375,9 +398,9 @@ public final class InputAuditServer {
 
     private static void sync(MinecraftServer server) {
         active.lastRound = round(server);
-        active.lastCombat = BombMatchTracker.reviewCombat(server);
+        active.lastCombat = auditCombat(server);
         for (var player : server.getPlayerList().getPlayers()) {
-            if (MatchFairPlay.participant(player)) attach(server, player);
+            if (auditParticipant(player)) attach(server, player);
         }
     }
 
@@ -421,7 +444,7 @@ public final class InputAuditServer {
     }
 
     static void evidence(ServerPlayer player, AuditWire.EvidenceBatch batch) {
-        if (active == null || !MatchFairPlay.participant(player)) return;
+        if (active == null || !auditParticipant(player)) return;
         var log = active.players.get(player.getUUID());
         if (log != null && log.connection == player && log.evidence != null && evidenceChannel(player)) {
             var server = player.getServer();
@@ -484,7 +507,7 @@ public final class InputAuditServer {
         log.slot = -1;
     }
 
-    private static void finish(MinecraftServer server) {
+    static void finish(MinecraftServer server) {
         var match = active;
         if (match == null) return;
         active = null;
@@ -577,8 +600,9 @@ public final class InputAuditServer {
     }
 
     private static boolean activePlayer(ServerPlayer player) {
-        return player.isAlive() && !player.isSpectator()
-                && MatchFairPlay.score(player.getServer(), player, "cs2_alive") == 1;
+        if (!player.isAlive() || player.isSpectator()) return false;
+        if (Deathmatch.hasParticipant(player)) return true;
+        return MatchFairPlay.score(player.getServer(), player, "cs2_alive") == 1;
     }
 
     static void acceptedGunShot(ServerPlayer player, String weapon) {
@@ -595,7 +619,7 @@ public final class InputAuditServer {
                 writeAim(player, log, tick, round, "shot", AIM_JSON.toJson(shot));
             }
         }
-        if (active != null && server != null && MatchFairPlay.participant(player) && !player.isSpectator()) {
+        if (active != null && server != null && auditParticipant(player) && !player.isSpectator()) {
             active.timeline.onAcceptedShotLink(player.getUUID(), player.getScoreboardName(),
                     round(server), active.tick(server), server.getTickCount(), weapon, peak,
                     rtt(player), lastTickDurationMs, avgMsptMs(server));
@@ -604,7 +628,7 @@ public final class InputAuditServer {
 
     public static void onShootRequest(ServerPlayer player) {
         var server = player.getServer();
-        if (active == null || server == null || !MatchFairPlay.participant(player) || player.isSpectator()) return;
+        if (active == null || server == null || !auditParticipant(player) || player.isSpectator()) return;
         active.timeline.onShootRequest(player.getUUID(), player.getScoreboardName(),
                 round(server), active.tick(server), server.getTickCount(),
                 heldGunId(player.getMainHandItem()), rtt(player), lastTickDurationMs, avgMsptMs(server));
@@ -612,7 +636,7 @@ public final class InputAuditServer {
 
     public static void onShootValidation(ServerPlayer player, boolean accepted, String reason) {
         var server = player.getServer();
-        if (active == null || server == null || !MatchFairPlay.participant(player) || player.isSpectator()) return;
+        if (active == null || server == null || !auditParticipant(player) || player.isSpectator()) return;
         active.timeline.onShootValidation(player.getUUID(), player.getScoreboardName(),
                 round(server), active.tick(server), server.getTickCount(),
                 heldGunId(player.getMainHandItem()), accepted, reason,
@@ -621,7 +645,7 @@ public final class InputAuditServer {
 
     static void onShootProjectileSpawned(ServerPlayer shooter, int bulletEntityId, String gunId) {
         var server = shooter.getServer();
-        if (active == null || server == null || !MatchFairPlay.participant(shooter) || shooter.isSpectator()) return;
+        if (active == null || server == null || !auditParticipant(shooter) || shooter.isSpectator()) return;
         active.timeline.onProjectileSpawned(shooter.getUUID(), shooter.getScoreboardName(), bulletEntityId,
                 round(server), active.tick(server), server.getTickCount(), gunId,
                 rtt(shooter), lastTickDurationMs, avgMsptMs(server));
@@ -631,7 +655,7 @@ public final class InputAuditServer {
                                    String gunId, boolean headshot) {
         var server = shooter.getServer();
         var lagComp = LagCompensation.consumeForBullet(bulletEntityId);
-        if (active == null || server == null || !MatchFairPlay.participant(shooter) || shooter.isSpectator()) return;
+        if (active == null || server == null || !auditParticipant(shooter) || shooter.isSpectator()) return;
         active.timeline.onHitObserved(shooter.getUUID(), shooter.getScoreboardName(), victim.getScoreboardName(),
                 bulletEntityId, headshot, round(server), active.tick(server), server.getTickCount(), gunId,
                 rtt(shooter), lastTickDurationMs, avgMsptMs(server), lagComp);
@@ -640,7 +664,7 @@ public final class InputAuditServer {
     static void onShootDamageSettled(ServerPlayer shooter, ServerPlayer victim, int bulletEntityId,
                                      String gunId, float damage, boolean headshot) {
         var server = shooter.getServer();
-        if (active == null || server == null || !MatchFairPlay.participant(shooter) || shooter.isSpectator()) return;
+        if (active == null || server == null || !auditParticipant(shooter) || shooter.isSpectator()) return;
         int auditTick = active.tick(server);
         int gameTick = server.getTickCount();
         int round = round(server);
@@ -648,7 +672,7 @@ public final class InputAuditServer {
         active.timeline.onDamageSettled(shooter.getUUID(), shooter.getScoreboardName(), victim.getScoreboardName(),
                 bulletEntityId, damage, headshot, round, auditTick, gameTick, gunId,
                 rtt(shooter), lastTickDurationMs, avgMspt);
-        if (BombMatchTracker.reviewCombat(server) && active.screenedHitBullets.add(bulletEntityId)) {
+        if (auditCombat(server) && active.screenedHitBullets.add(bulletEntityId)) {
             if (active.screenedHitBullets.size() > 512) active.screenedHitBullets.clear();
             var log = active.players.get(shooter.getUUID());
             List<AimTrace.Frame> frames = log == null ? List.of() : log.aim.recentFrames();
@@ -671,12 +695,12 @@ public final class InputAuditServer {
 
     static int submitReport(CommandSourceStack source, ServerPlayer subject, String reason, boolean maintainer) {
         var server = source.getServer();
-        if (active == null || !MatchFairPlay.formal(server)) {
-            source.sendFailure(Component.literal("当前没有进行中的正式比赛，无法登记复核标记。"));
+        if (active == null || !auditSessionActive(server)) {
+            source.sendFailure(Component.literal("当前没有进行中的正式比赛或死斗，无法登记复核标记。"));
             return 0;
         }
-        if (!MatchFairPlay.participant(subject)) {
-            source.sendFailure(Component.literal("只能标记本场正式赛的参赛玩家。"));
+        if (!auditParticipant(subject)) {
+            source.sendFailure(Component.literal("只能标记本场参赛玩家。"));
             return 0;
         }
         String reporter = source.getTextName();
@@ -705,7 +729,7 @@ public final class InputAuditServer {
     private static int submitPlayerReport(CommandSourceStack source, ServerPlayer subject, String reason) {
         ServerPlayer reporter = source.getPlayer();
         if (reporter == null) return submitReport(source, subject, reason, source.hasPermission(2));
-        if (!MatchFairPlay.participant(reporter) && !source.hasPermission(2)) {
+        if (!auditParticipant(reporter) && !source.hasPermission(2)) {
             source.sendFailure(Component.literal("仅正式赛参赛玩家或维护者可提交举报。"));
             return 0;
         }
@@ -751,8 +775,8 @@ public final class InputAuditServer {
 
     private static PlayerLog aimLog(ServerPlayer player) {
         var server = player.getServer();
-        if (active == null || server == null || !MatchFairPlay.formal(server) || !BombMatchTracker.reviewCombat(server)
-                || !MatchFairPlay.participant(player) || player.isSpectator()) return null;
+        if (active == null || server == null || !auditSessionActive(server) || !auditCombat(server)
+                || !auditParticipant(player) || player.isSpectator()) return null;
         var log = active.players.get(player.getUUID());
         return log == null || log.connection != player ? null : log;
     }
@@ -791,7 +815,7 @@ public final class InputAuditServer {
     }
 
     public static void action(ServerPlayer player, String kind, String data) {
-        if (active == null || !MatchFairPlay.participant(player) || player.isSpectator()) return;
+        if (active == null || !auditParticipant(player) || player.isSpectator()) return;
         if (kind.equals("fire")) {
             int gameTick = player.getServer().getTickCount();
             active.lastGunFire.put(player.getUUID(), gameTick);

@@ -17,6 +17,8 @@ import net.neoforged.neoforge.registries.NeoForgeRegistries;
 
 /** Stores the original inventory in the same player data as the current inventory. */
 final class MatchInventory {
+    enum RestoreResult { RESTORED, NO_SAVED, FAILED }
+
     private static final DeferredRegister<AttachmentType<?>> ATTACHMENTS =
             DeferredRegister.create(NeoForgeRegistries.Keys.ATTACHMENT_TYPES, MatchState.SAVED_NAMESPACE);
     private static final DeferredHolder<AttachmentType<?>, AttachmentType<CompoundTag>> SAVED =
@@ -66,12 +68,17 @@ final class MatchInventory {
     }
 
     static int restore(ServerPlayer player) {
+        return restoreResult(player) == RestoreResult.RESTORED ? 1 : 0;
+    }
+
+    static RestoreResult restoreResult(ServerPlayer player) {
         if (!player.hasData(SAVED)) {
-            return 0;
+            return RestoreResult.NO_SAVED;
         }
         CompoundTag snapshot = player.getData(SAVED);
         if (!(snapshot.get("Items") instanceof ListTag items)) {
-            return invalidSnapshot(player);
+            invalidSnapshot(player);
+            return RestoreResult.FAILED;
         }
         // Decode into a temporary inventory so a missing item or corrupt slot cannot
         // replace the player's current inventory with only part of the snapshot.
@@ -84,7 +91,8 @@ final class MatchInventory {
             }
         }
         if (restoredStacks != items.size()) {
-            return invalidSnapshot(player);
+            invalidSnapshot(player);
+            return RestoreResult.FAILED;
         }
         int selected = snapshot.getInt("Selected");
         restored.selected = selected >= 0 && selected < 9 ? selected : 0;
@@ -97,7 +105,7 @@ final class MatchInventory {
 
         sync(player);
         player.sendSystemMessage(Component.literal("已返还入队前的背包物品。"));
-        return 1;
+        return RestoreResult.RESTORED;
     }
 
     private static int sync(ServerPlayer player) {

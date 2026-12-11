@@ -40,6 +40,21 @@ final class BotNavigation {
             return new PathFinder(nodeEvaluator, limit);
         }
 
+        @Override
+        protected void followThePath() {
+            super.followThePath();
+            if (path == null || path.isDone()) return;
+            var next = path.getNextNodePos();
+            double half = ((int) (mob.getBbWidth() + 1)) / 2.0;
+            double dx = Math.abs(mob.getX() - (next.getX() + half));
+            double dy = Math.abs(mob.getY() - next.getY());
+            double dz = Math.abs(mob.getZ() - (next.getZ() + half));
+            double reach = path.getNextNodeIndex() + 1 < path.getNodeCount() ? 0.68 : 0.55;
+            if (dx <= reach && dz <= reach && dy < 1.25) {
+                path.advance();
+            }
+        }
+
         Path compactPath(BlockPos target) {
             lowClearance = true;
             try {
@@ -85,6 +100,11 @@ final class BotNavigation {
     static boolean standable(TrainingBot bot, Vec3 point) {
         var level = (ServerLevel) bot.level();
         return supported(level, point) && level.noCollision(bot, bot.getBoundingBox().move(point.subtract(bot.position())));
+    }
+
+    static boolean blockStandable(TrainingBot bot, Vec3 point) {
+        var level = (ServerLevel) bot.level();
+        return supported(level, point) && clears(bot, Pose.STANDING, point);
     }
 
     private static boolean supported(ServerLevel level, Vec3 point) {

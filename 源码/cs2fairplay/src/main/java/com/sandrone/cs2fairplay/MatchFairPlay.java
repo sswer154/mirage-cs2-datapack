@@ -47,6 +47,7 @@ public final class MatchFairPlay {
     private static final Set<ServerPlayer> WAITING = Collections.newSetFromMap(new IdentityHashMap<>());
     private static final Map<ServerPlayer, Cs2FairPlay.Policy> SENT = new IdentityHashMap<>();
     private static final Map<ServerPlayer, CastSession> CAST_SESSIONS = new IdentityHashMap<>();
+    private static final Map<MinecraftServer, Integer> LAST_PHASE = new java.util.WeakHashMap<>();
     private static boolean internalCameraUpdate;
 
     private static final class CastSession {
@@ -255,7 +256,17 @@ public final class MatchFairPlay {
             String reason = admissionRestriction(player);
             if (reason != null) blocked.put(player, reason);
         }
-        if (blocked.isEmpty()) return 1;
+        if (blocked.isEmpty()) {
+            // Clean up any stale deathmatch/pause/join flags before starting a new bomb match,
+            // without touching an already-saved MatchInventory snapshot.
+            Deathmatch.resetPauseScores(source.getServer());
+            for (var player : online) {
+                if (onTeam(player)) {
+                    Deathmatch.clearTransientStateForBombStart(player);
+                }
+            }
+            return 1;
+        }
         var starter = source.getEntity();
         var recipients = online.stream().filter(player -> onTeam(player) || isCaster(player)
                 || player == starter || (!(starter instanceof ServerPlayer) && player.hasPermissions(2))).toList();
@@ -367,7 +378,24 @@ public final class MatchFairPlay {
 
     @SubscribeEvent
     public static void tick(ServerTickEvent.Post event) {
-        BombMatchTracker.sampleReview(event.getServer());
+        var server = event.getServer();
+        int currentPhase = score(server, STATE, "cs2_state");
+        Integer previousPhase = LAST_PHASE.put(server, currentPhase);
+        if (previousPhase != null && previousPhase >= 1 && previousPhase <= 6
+                && (currentPhase == 0 || currentPhase == 7)) {
+            Deathmatch.resetPauseScores(server);
+            for (var p : server.getPlayerList().getPlayers()) {
+                resetJoinTriggers(server, p);
+                var board = server.getScoreboard();
+                if (!onTeam(p)) {
+                    setIfPresent(board, p, "cs2_inmatch", 0);
+                    setIfPresent(board, p, "cs2_lobby_side", 0);
+                    setIfPresent(board, p, "cs2_dm", 0);
+                }
+            }
+        }
+        BombMatchTracker.sampleReview(server);
+        Deathmatch.sampleReview(server);
         processRebinds(event);
         var playerList = event.getServer().getPlayerList();
         WAITING.removeIf(player -> playerList.getPlayer(player.getUUID()) != player);
@@ -626,6 +654,45 @@ public final class MatchFairPlay {
     }
 
     @SubscribeEvent
+    public static void login(PlayerEvent.PlayerLoggedInEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        var server = player.getServer();
+        int phase = score(server, STATE, "cs2_state");
+        if (phase == 0 || phase == 7) {
+            resetJoinTriggers(server, player);
+            Deathmatch.cleanupIdlePlayer(player);
+            if (!onTeam(player) && (player.getTeam() == null || !Deathmatch.isDeathmatchTeam(player.getTeam().getName()))) {
+                var board = server.getScoreboard();
+                setIfPresent(board, player, "cs2_inmatch", 0);
+                setIfPresent(board, player, "cs2_dm", 0);
+                setIfPresent(board, player, "cs2_lobby_side", 0);
+                if (player.isAlive() && MatchInventory.hasSaved(player)) {
+                    MatchInventory.restoreResult(player);
+                }
+            }
+        }
+    }
+
+    static void resetJoinTriggers(MinecraftServer server, ServerPlayer player) {
+        var board = server.getScoreboard();
+        for (String name : List.of("cs2_join_t", "cs2_join_ct")) {
+            var objective = board.getObjective(name);
+            if (objective == null) continue;
+            var info = board.getPlayerScoreInfo(player, objective);
+            if (info != null && info.value() != 0) {
+                board.resetSinglePlayerScore(player, objective);
+                board.getOrCreatePlayerScore(player, objective).unlock();
+            }
+        }
+    }
+
+    private static void setIfPresent(net.minecraft.world.scores.Scoreboard board, ServerPlayer player,
+                                     String objectiveName, int value) {
+        var objective = board.getObjective(objectiveName);
+        if (objective != null) board.getOrCreatePlayerScore(player, objective).set(value);
+    }
+
+    @SubscribeEvent
     public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             WAITING.remove(player);
@@ -643,6 +710,7 @@ public final class MatchFairPlay {
         WAITING.clear();
         SENT.clear();
         CAST_SESSIONS.clear();
+        LAST_PHASE.remove(event.getServer());
         BombSpectator.stop();
         SpectatorFov.stop();
         SpectatorFlash.stop();

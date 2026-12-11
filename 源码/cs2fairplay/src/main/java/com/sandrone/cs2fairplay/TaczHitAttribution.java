@@ -106,6 +106,7 @@ final class TaczHitAttribution {
         private final DamageSource armorPiercing;
         private final boolean headshot;
         private boolean counted;
+        private boolean auditConfirmed;
 
         Hit(Entity bullet, LivingEntity attacker, ResourceLocation gunId,
             DamageSource normal, DamageSource armorPiercing, boolean headshot) {
@@ -127,6 +128,12 @@ final class TaczHitAttribution {
         boolean countForStats() {
             if (counted) return false;
             counted = true;
+            return true;
+        }
+
+        boolean countForAudit() {
+            if (auditConfirmed) return false;
+            auditConfirmed = true;
             return true;
         }
     }

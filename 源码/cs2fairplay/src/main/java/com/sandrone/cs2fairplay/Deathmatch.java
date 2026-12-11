@@ -124,6 +124,7 @@ final class Deathmatch {
     private boolean standardPreset;
     private boolean running;
     private boolean settled;
+    private MatchReview.Config reviewConfig;
     private TeamMatch teams;
 
     static void register(IEventBus modBus) {
@@ -151,15 +152,19 @@ final class Deathmatch {
         });
         bus.addListener((PlayerEvent.PlayerRespawnEvent event) -> {
             if (event.getEntity() instanceof ServerPlayer player) {
-                restoreRespawnInventory(player);
-                game(player.getServer()).respawn(player);
+                var deathmatch = game(player.getServer());
+                var entry = deathmatch.participant(player);
+                if (entry != null && !deathmatch.settled) {
+                    restoreRespawnInventory(player);
+                }
+                deathmatch.respawn(player);
             }
         });
         bus.addListener((PlayerEvent.PlayerLoggedInEvent event) -> {
             if (event.getEntity() instanceof ServerPlayer player) {
                 var deathmatch = game(player.getServer());
                 var entry = deathmatch.participant(player);
-                if (entry == null) restore(player);
+                if (entry == null) deathmatch.cleanupDetachedPlayer(player);
                 else closeShop(player, entry);
             }
         });
@@ -301,40 +306,39 @@ final class Deathmatch {
     }
 
     private int leave(ServerPlayer player) {
+        var server = player.getServer();
+        queue.remove(player.getUUID());
         if (lobbyTeam(player) && !player.hasData(RETURN_STATE)) {
-            if (MatchInventory.restore(player) != 1) return 0;
-            player.getScoreboard().removePlayerFromTeam(player.getScoreboardName(), player.getTeam());
-            setScore(player.getServer(), player, "cs2_lobby_side", 0);
-            queue.remove(player.getUUID());
-            setScore(player.getServer(), player, "cs2_dm", 0);
-            setScore(player.getServer(), player, "cs2_lobby_side", 0);
-            if (player.hasData(LOBBY_RETURN)) {
-                var saved = player.getData(LOBBY_RETURN);
-                player.removeData(LOBBY_RETURN);
-                player.setGameMode(GameType.byId(saved.getInt("mode")));
-                var original = Spawn.read(player.getServer(), saved);
-                if (original != null) original.teleport(player);
-            }
+            if (MatchInventory.restoreResult(player) == MatchInventory.RestoreResult.FAILED) return 0;
+            leaveAnyDeathmatchTeam(player);
+            restoreLobbyReturn(player);
+            clearDeathmatchScores(server, player);
             player.sendSystemMessage(Component.literal("已离开死斗队伍。"));
             return 1;
         }
-        if (queue.remove(player.getUUID())) {
-            setScore(player.getServer(), player, "cs2_dm", 0);
-            setScore(player.getServer(), player, "cs2_lobby_side", 0);
-            player.sendSystemMessage(Component.literal("已离开死斗队列。"));
+        var entry = participant(player);
+        if (entry != null) {
+            entry.withdrawn = true;
+            entry.endLife(server.getTickCount());
+            if (player.isAlive()) restore(player);
+            else clearDeathmatchScores(server, player);
             return 1;
         }
-        var entry = participant(player);
-        if (entry == null) {
-            if (!player.hasData(RETURN_STATE)) return 0;
+        if (player.hasData(RETURN_STATE)) {
             restore(player);
             return 1;
         }
-        entry.withdrawn = true;
-        entry.endLife(player.getServer().getTickCount());
-        if (player.isAlive()) restore(player);
-        setScore(player.getServer(), player, "cs2_dm", 0);
-        setScore(player.getServer(), player, "cs2_lobby_side", 0);
+        boolean hadStale = isDeathmatchTeam(player.getTeam() == null ? "" : player.getTeam().getName())
+                || player.hasData(LOBBY_RETURN)
+                || MatchFairPlay.score(server, player, "cs2_dm") != 0
+                || MatchFairPlay.score(server, player, "cs2_lobby_side") != 0;
+        if (!hadStale) return 0;
+        if (player.isAlive() && !MatchFairPlay.onTeam(player)
+                && MatchInventory.restoreResult(player) == MatchInventory.RestoreResult.FAILED) return 0;
+        leaveAnyDeathmatchTeam(player);
+        restoreLobbyReturn(player);
+        clearDeathmatchScores(server, player);
+        player.sendSystemMessage(Component.literal("已离开死斗队列。"));
         return 1;
     }
 
@@ -420,6 +424,11 @@ final class Deathmatch {
             Collections.shuffle(ready);
             assignUnselectedTeams(server, ready, totalBots > 0 ? lobbyBots : List.of());
         }
+        resetPauseScores(server);
+        participants.clear();
+        for (var online : server.getPlayerList().getPlayers()) {
+            if (online.hasData(RETURN_STATE)) restore(online);
+        }
         queue.clear();
         spawns = points;
         limit = killTarget;
@@ -449,12 +458,14 @@ final class Deathmatch {
         lastKiller = wipeLeader = defender = null;
         running = true;
         settled = false;
+        reviewConfig = null;
         teams = team ? new TeamMatch(server.getScoreboard(), startingTickets, friendlyFirePercent > 0) : null;
         setScore(server, STATE, "cs2_state", PHASE);
         var bombBar = server.getCustomBossEvents().get(ResourceLocation.fromNamespaceAndPath("cs2", "bomb"));
         if (bombBar != null) bombBar.removeAllPlayers();
         LobbyModeGate.consume(source);
         ready.forEach(player -> enter(player, false));
+        InputAuditServer.begin(server);
         for (int index = 0; index < totalBots; index++) {
             Side side;
             String name;
@@ -807,15 +818,21 @@ final class Deathmatch {
 
     private void enter(ServerPlayer player, boolean lateJoin) {
         MatchInventory.save(player);
-        CompoundTag original = player.hasData(LOBBY_RETURN) ? player.getData(LOBBY_RETURN).copy() : Spawn.capture(player);
+        boolean hadReturn = player.hasData(RETURN_STATE);
+        CompoundTag original = hadReturn ? player.getData(RETURN_STATE).copy()
+                : player.hasData(LOBBY_RETURN) ? player.getData(LOBBY_RETURN).copy() : Spawn.capture(player);
+        original.remove("respawn_inventory");
+        original.remove("shop_displaced");
         player.removeData(LOBBY_RETURN);
-        if (!original.contains("mode")) original.putInt("mode", player.gameMode.getGameModeForPlayer().getId());
-        original.putFloat("health", player.getHealth());
-        original.putInt("food", player.getFoodData().getFoodLevel());
-        original.putFloat("saturation", player.getFoodData().getSaturationLevel());
-        var effects = new ListTag();
-        player.getActiveEffects().forEach(effect -> effects.add(effect.save()));
-        original.put("previous_effects", effects);
+        if (!hadReturn) {
+            if (!original.contains("mode")) original.putInt("mode", player.gameMode.getGameModeForPlayer().getId());
+            original.putFloat("health", player.getHealth());
+            original.putInt("food", player.getFoodData().getFoodLevel());
+            original.putFloat("saturation", player.getFoodData().getSaturationLevel());
+            var effects = new ListTag();
+            player.getActiveEffects().forEach(effect -> effects.add(effect.save()));
+            original.put("previous_effects", effects);
+        }
         var entry = participants.get(player.getUUID());
         if (entry == null) {
             entry = new Participant(player.getScoreboardName());
@@ -836,11 +853,13 @@ final class Deathmatch {
             original.putString("team", hideSoloName(player.getScoreboard(), entry.name,
                     lobbyTeam(player) ? player.getTeam() : null).getName());
         }
-        var board = player.getScoreboard();
-        var killsObjective = board.getObjective("cs2_kills");
-        var oldKills = killsObjective == null ? null : board.getPlayerScoreInfo(player, killsObjective);
-        if (oldKills != null) original.putInt("kills_before_dm", oldKills.value());
-        original.putBoolean("restore_kills", true);
+        if (!hadReturn) {
+            var board = player.getScoreboard();
+            var killsObjective = board.getObjective("cs2_kills");
+            var oldKills = killsObjective == null ? null : board.getPlayerScoreInfo(player, killsObjective);
+            if (oldKills != null) original.putInt("kills_before_dm", oldKills.value());
+            original.putBoolean("restore_kills", true);
+        }
         setScore(player.getServer(), player, "cs2_kills", entry.kills);
         player.setData(RETURN_STATE, original);
         participants.put(player.getUUID(), entry);
@@ -1164,12 +1183,20 @@ final class Deathmatch {
 
     private static void restore(ServerPlayer player) {
         if (!player.hasData(RETURN_STATE)) return;
+        var server = player.getServer();
         player.closeContainer();
         var speed = player.getAttribute(Attributes.MOVEMENT_SPEED);
         if (speed != null) speed.removeModifier(SPEED_BONUS);
-        setScore(player.getServer(), player, "cs2_dm", 0);
-        setScore(player.getServer(), player, SHOP_SCORE, 0);
-        if (!player.isAlive() || MatchInventory.restore(player) != 1) return;
+        setScore(server, player, "cs2_dm", 0);
+        setScore(server, player, SHOP_SCORE, 0);
+        if (!player.isAlive()) return;
+        var inventoryResult = MatchInventory.restoreResult(player);
+        if (inventoryResult == MatchInventory.RestoreResult.FAILED) return;
+        if (inventoryResult == MatchInventory.RestoreResult.NO_SAVED) {
+            // Original inventory was already restored once; do not leak match loadout or deadlock RETURN_STATE.
+            player.getInventory().clearContent();
+            player.inventoryMenu.broadcastFullState();
+        }
         var original = player.getData(RETURN_STATE);
         if (original.contains("previous_effects", Tag.TAG_LIST)) {
             player.removeAllEffects();
@@ -1180,15 +1207,15 @@ final class Deathmatch {
             }
         }
         var team = player.getTeam();
-        if (team != null && team.getName().equals(original.getString("team"))) {
+        if (team != null && (team.getName().equals(original.getString("team")) || isDeathmatchTeam(team.getName()))) {
             var board = player.getScoreboard();
             board.removePlayerFromTeam(player.getScoreboardName(), team);
             if (team.getPlayers().isEmpty() && (team.getName().startsWith("cs2dm_s_")
-                    || phase(player.getServer()) != PHASE)) board.removePlayerTeam(team);
+                    || phase(server) != PHASE)) board.removePlayerTeam(team);
         }
         if (original.getBoolean("restore_kills")) {
             if (original.contains("kills_before_dm")) {
-                setScore(player.getServer(), player, "cs2_kills", original.getInt("kills_before_dm"));
+                setScore(server, player, "cs2_kills", original.getInt("kills_before_dm"));
             } else {
                 var board = player.getScoreboard();
                 var objective = board.getObjective("cs2_kills");
@@ -1196,25 +1223,127 @@ final class Deathmatch {
             }
         }
         player.removeData(RETURN_STATE);
-        setScore(player.getServer(), player, "cs2_lobby_side", 0);
+        player.removeData(LOBBY_RETURN);
+        clearDeathmatchScores(server, player);
         player.setGameMode(GameType.byId(original.getInt("mode")));
-        player.setHealth(original.getFloat("health"));
+        float health = original.getFloat("health");
+        player.setHealth(health > 0 ? Math.min(health, player.getMaxHealth()) : player.getMaxHealth());
         player.getFoodData().setFoodLevel(original.getInt("food"));
         player.getFoodData().setSaturation(original.getFloat("saturation"));
-        var position = Spawn.read(player.getServer(), original);
+        var position = Spawn.read(server, original);
         if (position != null) position.teleport(player);
+    }
+
+    private void cleanupDetachedPlayer(ServerPlayer player) {
+        if (player.hasData(RETURN_STATE)) {
+            restore(player);
+            return;
+        }
+        if (running) return;
+        var server = player.getServer();
+        var team = player.getTeam();
+        boolean staleDmTeam = team != null && isDeathmatchTeam(team.getName()) && !lobbyTeam(player);
+        boolean staleLobby = !lobbyTeam(player) && (player.hasData(LOBBY_RETURN)
+                || MatchFairPlay.score(server, player, "cs2_dm") != 0);
+        if (staleDmTeam || staleLobby) {
+            if (player.isAlive() && !MatchFairPlay.onTeam(player)) {
+                MatchInventory.restoreResult(player);
+            }
+            leaveAnyDeathmatchTeam(player);
+            restoreLobbyReturn(player);
+            clearDeathmatchScores(server, player);
+        }
+    }
+
+    static void clearTransientStateForBombStart(ServerPlayer player) {
+        var server = player.getServer();
+        game(server).queue.remove(player.getUUID());
+        player.removeData(RETURN_STATE);
+        player.removeData(LOBBY_RETURN);
+        var speed = player.getAttribute(Attributes.MOVEMENT_SPEED);
+        if (speed != null) speed.removeModifier(SPEED_BONUS);
+        setScore(server, player, "cs2_dm", 0);
+        setScore(server, player, SHOP_SCORE, 0);
+        setScore(server, player, "cs2_lobby_side", 0);
+        MatchFairPlay.resetJoinTriggers(server, player);
+    }
+
+    static void cleanupIdlePlayer(ServerPlayer player) {
+        var match = GAMES.get(player.getServer());
+        if (match != null && match.running) return;
+        if (player.hasData(RETURN_STATE)) {
+            restore(player);
+            return;
+        }
+        var team = player.getTeam();
+        if (team != null && isDeathmatchTeam(team.getName()) && !lobbyTeam(player)) {
+            if (player.isAlive()) MatchInventory.restoreResult(player);
+            leaveAnyDeathmatchTeam(player);
+            restoreLobbyReturn(player);
+            clearDeathmatchScores(player.getServer(), player);
+        }
+    }
+
+    private static void restoreLobbyReturn(ServerPlayer player) {
+        if (!player.hasData(LOBBY_RETURN)) return;
+        var saved = player.getData(LOBBY_RETURN);
+        player.removeData(LOBBY_RETURN);
+        player.setGameMode(GameType.byId(saved.getInt("mode")));
+        var original = Spawn.read(player.getServer(), saved);
+        if (original != null) original.teleport(player);
+    }
+
+    private static void leaveAnyDeathmatchTeam(ServerPlayer player) {
+        var team = player.getTeam();
+        if (team == null || !isDeathmatchTeam(team.getName())) return;
+        var board = player.getScoreboard();
+        board.removePlayerFromTeam(player.getScoreboardName(), team);
+        if (team.getPlayers().isEmpty() && !lobbyTeamName(team.getName())
+                && (team.getName().startsWith("cs2dm_s_") || phase(player.getServer()) != PHASE)) {
+            board.removePlayerTeam(team);
+        }
+    }
+
+    private static void clearDeathmatchScores(MinecraftServer server, ServerPlayer player) {
+        setScore(server, player, "cs2_dm", 0);
+        setScore(server, player, SHOP_SCORE, 0);
+        setScore(server, player, "cs2_lobby_side", 0);
+        if (!MatchFairPlay.active(server)) {
+            setScore(server, player, "cs2_inmatch", 0);
+        }
+        MatchFairPlay.resetJoinTriggers(server, player);
+    }
+
+    static void resetPauseScores(MinecraftServer server) {
+        var board = server.getScoreboard();
+        var counts = board.getObjective("cs2_counts");
+        if (counts == null) return;
+        for (String holder : List.of("#paused", "#pause_kind", "#pause_timer", "#pause_state", "#mpause_t", "#mpause_c")) {
+            board.getOrCreatePlayerScore(ScoreHolder.forNameOnly(holder), counts).set(0);
+        }
     }
 
     private boolean prepareJoin(ServerPlayer player) {
         var source = player.createCommandSourceStack();
+        if (player.hasData(RETURN_STATE) && !running) {
+            restore(player);
+            if (player.hasData(RETURN_STATE)) return false;
+        }
+        if (!running && player.getTeam() != null && isDeathmatchTeam(player.getTeam().getName()) && !lobbyTeam(player)) {
+            leaveAnyDeathmatchTeam(player);
+            clearDeathmatchScores(player.getServer(), player);
+        }
         if (!player.isAlive() || player.isSpectator() || player.getTeam() != null && !lobbyTeam(player)) {
             fail(source, "请先退出当前队伍或观战。");
             return false;
         }
         if (lobbyTeam(player)) {
             if (eligible(player)) return true;
-            fail(source, "死斗队伍缺少入队前的背包记录，请联系管理员。");
-            return false;
+            // Stale lobby team without inventory backup: leave cleanly so player can re-join.
+            leaveAnyDeathmatchTeam(player);
+            restoreLobbyReturn(player);
+            clearDeathmatchScores(player.getServer(), player);
+            return MatchInventory.recoverUnassigned(player) && eligible(player);
         }
 
         // A previous mode can leave the original inventory saved even after the
@@ -1233,7 +1362,16 @@ final class Deathmatch {
 
     private static boolean lobbyTeam(ServerPlayer player) {
         var team = player.getTeam();
-        return team != null && (team.getName().equals("cs2dm_lobby_t") || team.getName().equals("cs2dm_lobby_ct"));
+        return team != null && lobbyTeamName(team.getName());
+    }
+
+    private static boolean lobbyTeamName(String name) {
+        return name.equals("cs2dm_lobby_t") || name.equals("cs2dm_lobby_ct");
+    }
+
+    static boolean isDeathmatchTeam(String name) {
+        return lobbyTeamName(name) || name.startsWith("cs2dm_t_")
+                || name.startsWith("cs2dm_ct_") || name.startsWith("cs2dm_s_");
     }
 
     private Participant participant(ServerPlayer player) {
@@ -1324,6 +1462,13 @@ final class Deathmatch {
         if (enemyOf(target, shooter) && !game.finished(victim.getServer().getTickCount())) {
             shooter.weapons.hit(source, hit, damage);
             shooter.damage += damage;
+            if (hit != null) {
+                InputAuditServer.onShootDamageSettled(attacker, victim, hit.bullet().getId(),
+                        hit.gunId().toString(), damage, hit.headshot());
+                if (hit.countForAudit()) {
+                    InputAuditServer.confirmedGunHit(attacker, victim, damage);
+                }
+            }
         }
         return true;
     }
@@ -1384,13 +1529,21 @@ final class Deathmatch {
                 teams.deduct(victim.side, points + (scoring != null && !enemyKill ? tkPenalty : 0));
             }
         }
+        if (victimPlayer instanceof ServerPlayer deadPlayer) {
+            InputAuditServer.action(deadPlayer, "death", scoring == null ? "environment" : scoring.name);
+        }
         if (enemyKill) {
-            if (firstKill.isEmpty()) firstKill = scoring.name;
+            if (!againstBot && firstKill.isEmpty()) firstKill = scoring.name;
             scoring.kills++;
             if (killer instanceof ServerPlayer player) {
                 setScore(server, player, "cs2_kills", scoring.kills);
-                scoring.weapons.kill(source, gunHit);
-                if (gunHit != null && gunHit.headshot()) scoring.headshots++;
+                InputAuditServer.action(player, "kill", victim.name + (victim.bot ? ",bot" : ",player"));
+                if (victim.bot) {
+                    scoring.botKills++;
+                } else {
+                    scoring.weapons.kill(source, gunHit);
+                    if (gunHit != null && gunHit.headshot()) scoring.headshots++;
+                }
             }
             if (!againstBot) lastKiller = killer.getUUID();
             if (!againstBot && (KillFeedHandler.isHighExplosiveDamage(source) || KillFeedHandler.isFireDamage(source))) {
@@ -1401,7 +1554,6 @@ final class Deathmatch {
             if (!againstBot && killer.level() == victimPlayer.level()) {
                 scoring.longestKill = Math.max(scoring.longestKill, killer.distanceTo(victimPlayer));
             }
-            if (againstBot && killer instanceof ServerPlayer && scoring != null) scoring.botKills++;
             scoring.score += points;
             scoring.lastScoreAt = ++killSequence;
             if (!againstBot) {
@@ -1444,6 +1596,75 @@ final class Deathmatch {
     static boolean inProgress(MinecraftServer server) {
         var match = GAMES.get(server);
         return match != null && match.running;
+    }
+
+    static boolean isAuditActive(MinecraftServer server) {
+        var match = GAMES.get(server);
+        return match != null && match.running;
+    }
+
+    static boolean isAuditCombat(MinecraftServer server) {
+        var match = GAMES.get(server);
+        return match != null && match.running && !match.finished(server.getTickCount()) && !paused(server);
+    }
+
+    static void sampleReview(MinecraftServer server) {
+        int tick = server.getTickCount();
+        if (tick % OccludedTracking.INTERVAL != 0 || !isAuditCombat(server)) return;
+        var match = GAMES.get(server);
+        if (match == null) return;
+        var config = match.reviewConfig();
+        if (!config.enabled()) return;
+        var activePlayers = server.getPlayerList().getPlayers().stream()
+                .filter(player -> match.participant(player) != null && player.isAlive() && !player.isSpectator())
+                .toList();
+        for (var player : activePlayers) {
+            var entry = match.participant(player);
+            if (entry == null) continue;
+            var episode = entry.occludedTracking.sample(player, activePlayers, tick, config);
+            if (episode != null) {
+                if (entry.occludedEvidence.size() < OccludedTracking.MAX_EVIDENCE) {
+                    entry.occludedEvidence.add(episode);
+                }
+                var target = server.getPlayerList().getPlayer(episode.target());
+                if (target != null) {
+                    InputAuditServer.onOccludedEpisode(server, player, target, episode, config);
+                }
+            }
+        }
+    }
+
+    private MatchReview.Config reviewConfig() {
+        if (reviewConfig == null) reviewConfig = MatchReview.loadConfig();
+        return reviewConfig;
+    }
+
+    private void writeReview(MinecraftServer server) {
+        try {
+            var match = InputAuditServer.takeReviewMatch(server);
+            var config = reviewConfig();
+            var findings = new ArrayList<MatchReview.Subject>();
+            for (var item : participants.entrySet()) {
+                var id = item.getKey();
+                var entry = item.getValue();
+                if (!config.enabled() || entry.occludedEvidence.size() < config.minEpisodes()) continue;
+                var files = new ArrayList<String>();
+                String playerId = AuditCompare.filePlayerId(entry.name);
+                for (String suffix : List.of(".server.tsv", ".client.tsv", ".review.txt")) {
+                    var path = AuditCompare.file(match.path, id, playerId, suffix);
+                    if (java.nio.file.Files.isRegularFile(path) || (match.upload && !suffix.equals(".server.tsv"))) {
+                        files.add(path.getFileName().toString());
+                    }
+                }
+                findings.add(new MatchReview.Subject(id, entry.name, "occluded_target_tracking",
+                        List.copyOf(entry.occludedEvidence), List.copyOf(files)));
+            }
+            MatchReview.write(match.path, match.start, config, findings, match.evidenceFiles());
+            match.timeline.write(match.path, match.start);
+            match.screening.write(match.path, match.start, config);
+        } catch (java.io.IOException error) {
+            Cs2FairPlay.LOGGER.warn("Could not prepare CS2 deathmatch review directory", error);
+        }
     }
 
     static boolean blocksManualDrop(ServerPlayer player) {
@@ -1584,6 +1805,8 @@ final class Deathmatch {
             var winners = winningPlayers();
             Side teamWinner = teams == null ? null : teams.winner(ticketEnding);
             var ranks = rankPlayers();
+            int mostPvpKills = participants.values().stream().filter(entry -> !entry.withdrawn)
+                    .mapToInt(Participant::pvpKills).max().orElse(0);
             if (!botEvents.isEmpty()) saveBotAudit(server);
             int now = server.getTickCount();
             participants.forEach((id, entry) -> {
@@ -1593,9 +1816,15 @@ final class Deathmatch {
                 entry.multikill();
                 int rank = ranks.getOrDefault(entry, 0);
                 var details = details(entry, now, rank, winners, teamWinner);
-                MatchStats.recordResult(server, mode, id, entry.kills, entry.deaths, rank == 1, entry.weapons, details);
+                boolean topKills = !entry.withdrawn && mostPvpKills >= MatchAward.KILLS.minimum
+                        && entry.pvpKills() == mostPvpKills;
+                MatchStats.recordResult(server, mode, id, entry.pvpKills(), entry.deaths, topKills, entry.weapons, details);
             });
             announceAwards(server, winners);
+        }
+        if (InputAuditServer.hasActiveSession() || InputAuditServer.hasPendingReview()) {
+            InputAuditServer.finish(server);
+            writeReview(server);
         }
         running = false;
         RoundBloodDecals.endDeathmatch(server);
@@ -1616,12 +1845,28 @@ final class Deathmatch {
         generatedBotRoster = false;
         liveBots.clear();
         botEvents.clear();
+        resetPauseScores(server);
         for (var player : server.getPlayerList().getPlayers()) {
             if (player.getTeam() != null && "cs2_cast".equals(player.getTeam().getName())) {
                 player.sendSystemMessage(result);
             } else if (participants.containsKey(player.getUUID())) {
                 player.sendSystemMessage(result);
                 restore(player);
+                clearDeathmatchScores(server, player);
+                run(player, "cs2lobby clear_seat");
+            } else if (player.hasData(RETURN_STATE)) {
+                restore(player);
+                run(player, "cs2lobby clear_seat");
+            } else if (player.getTeam() != null && isDeathmatchTeam(player.getTeam().getName())
+                    || player.hasData(LOBBY_RETURN)
+                    || MatchFairPlay.score(server, player, "cs2_dm") != 0) {
+                if (player.isAlive() && !MatchFairPlay.onTeam(player)) {
+                    MatchInventory.restoreResult(player);
+                }
+                leaveAnyDeathmatchTeam(player);
+                restoreLobbyReturn(player);
+                clearDeathmatchScores(server, player);
+                run(player, "cs2lobby clear_seat");
             }
         }
         MatchFairPlay.returnCast(server);
@@ -1631,6 +1876,7 @@ final class Deathmatch {
         }
         setScore(server, STATE, "cs2_state", 0);
         participants.clear();
+        queue.clear();
         spawns = List.of();
     }
 
@@ -1681,8 +1927,10 @@ final class Deathmatch {
         details.putString("Reason", ticketEnding ? "票数制" : settled ? "目标击杀" : "倒计时");
         details.putInt("Players", participants.size());
         details.putInt("Bots", bots.size());
-        details.putInt("Kills", entry.kills);
+        details.putBoolean("SeparateKills", true);
+        details.putInt("Kills", entry.pvpKills());
         details.putInt("BotKills", entry.botKills);
+        details.putInt("TotalKills", entry.kills);
         details.putInt("Deaths", entry.deaths);
         details.putInt("HeadshotKills", entry.headshots);
         details.putInt("GrenadeKills", entry.grenadeKills);
@@ -1758,7 +2006,7 @@ final class Deathmatch {
 
     private void announceAwards(MinecraftServer server, List<Participant> winners) {
         var eligible = participants.values().stream().filter(entry -> !entry.withdrawn).toList();
-        announceAward(server, eligible, MatchAward.KILLS, entry -> entry.kills);
+        announceAward(server, eligible, MatchAward.KILLS, Participant::pvpKills);
         announceAward(server, eligible, MatchAward.GRENADE, entry -> entry.grenadeKills);
         announceAward(server, eligible, MatchAward.MELEE, entry -> entry.meleeKills);
         announceAward(server, eligible, MatchAward.HEADSHOT, entry -> entry.headshots);
@@ -2004,6 +2252,8 @@ final class Deathmatch {
 
     private static final class Participant {
         final WeaponStats weapons = new WeaponStats();
+        final OccludedTracking occludedTracking = new OccludedTracking();
+        final List<OccludedTracking.Episode> occludedEvidence = new ArrayList<>();
         final String name;
         Side side;
         int kills;
@@ -2025,6 +2275,10 @@ final class Deathmatch {
         int multi5k;
         int teamKills;
         int botKills;
+
+        int pvpKills() {
+            return kills - botKills;
+        }
         int headshots;
         int grenadeKills;
         int meleeKills;

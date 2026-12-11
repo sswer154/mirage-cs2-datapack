@@ -127,6 +127,7 @@ final class MatchHistory extends SavedData {
         for (String key : List.of("HeadshotKills", "GrenadeKills", "MeleeKills", "TeamKills", "TotalDamage", "BotKills")) {
             if (details.contains(key)) row.put(key, details.get(key).copy());
         }
+        if (mode.isDeathmatch()) row.putBoolean("SeparateKills", details.getBoolean("SeparateKills"));
         switch (details.getString("Outcome")) {
             case "win" -> row.putLong("MatchWins", 1);
             case "loss" -> row.putLong("MatchLosses", 1);
@@ -482,6 +483,10 @@ final class MatchHistory extends SavedData {
             this.label = label;
         }
 
+        boolean isDeathmatch() {
+            return this == TEAM_DEATHMATCH || this == DEATHMATCH;
+        }
+
         static Mode read(String id) {
             for (var mode : values()) {
                 if (mode.id.equals(id)) return mode;
@@ -557,8 +562,14 @@ final class MatchHistory extends SavedData {
         }
 
         static Totals load(CompoundTag row) {
+            long kills = row.getLong("Kills");
+            Mode mode = Mode.read(row.getString("Mode"));
+            // Older deathmatch rows counted BotKills in Kills on both per-match and aggregate records.
+            if (mode != null && mode.isDeathmatch() && !row.getBoolean("SeparateKills")) {
+                kills = Math.max(0, kills - row.getLong("BotKills"));
+            }
             return new Totals(
-                    row.getLong("Matches"), row.getLong("Kills"), row.getLong("Deaths"),
+                    row.getLong("Matches"), kills, row.getLong("Deaths"),
                     row.getLong("RoundWins"), row.getLong("RoundLosses"), row.getLong("TopKills"),
                     row.getLong("GrenadeKills"), row.getLong("MeleeKills"), row.getLong("HeadshotKills"),
                     row.getLong("FirstKills"), row.getLong("FirstDeaths"),
@@ -581,6 +592,7 @@ final class MatchHistory extends SavedData {
             var row = new CompoundTag();
             row.putUUID("Player", player);
             row.putString("Mode", mode.id);
+            if (mode.isDeathmatch()) row.putBoolean("SeparateKills", true);
             row.putLong("Matches", matches);
             row.putLong("Kills", kills);
             row.putLong("Deaths", deaths);

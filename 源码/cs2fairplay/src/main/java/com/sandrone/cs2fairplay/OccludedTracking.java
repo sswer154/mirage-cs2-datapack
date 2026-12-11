@@ -99,14 +99,9 @@ final class OccludedTracking {
     private static Player alignedTarget(Player viewer, List<? extends Player> players, Vec3 eye, Vec3 end) {
         Player closest = null;
         double distance = eye.distanceToSqr(end);
-        var opponent = viewer.getTeam() == null ? "" : switch (viewer.getTeam().getName()) {
-            case "cs2_t" -> "cs2_ct";
-            case "cs2_ct" -> "cs2_t";
-            default -> "";
-        };
-        if (opponent.isEmpty()) return null;
+        if (viewer.getTeam() == null) return null;
         for (var other : players) {
-            if (other.getTeam() == null || !opponent.equals(other.getTeam().getName())
+            if (!isOpponent(viewer, other)
                     || other.level() != viewer.level() || !other.isAlive() || other.isSpectator()) continue;
             var hit = other.getBoundingBox().clip(eye, end);
             if (hit.isEmpty()) continue;
@@ -117,6 +112,18 @@ final class OccludedTracking {
             }
         }
         return closest;
+    }
+
+    private static boolean isOpponent(Player viewer, Player other) {
+        if (other == viewer || viewer.getTeam() == null || other.getTeam() == null) return false;
+        String a = viewer.getTeam().getName();
+        String b = other.getTeam().getName();
+        if (a.equals("cs2_t")) return b.equals("cs2_ct");
+        if (a.equals("cs2_ct")) return b.equals("cs2_t");
+        if (a.startsWith("cs2dm_t_")) return b.startsWith("cs2dm_ct_");
+        if (a.startsWith("cs2dm_ct_")) return b.startsWith("cs2dm_t_");
+        if (a.startsWith("cs2dm_s_")) return b.startsWith("cs2dm_s_") && !a.equals(b);
+        return false;
     }
 
     private static boolean occluded(Player viewer, Player target, Vec3 eye) {

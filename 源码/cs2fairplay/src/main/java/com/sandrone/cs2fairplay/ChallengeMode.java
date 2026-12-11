@@ -289,7 +289,12 @@ final class ChallengeMode {
         if (!player.hasData(RETURN_STATE)) return;
         setScore(player.getServer(), player, "cs2_pve", 0);
         setScore(player.getServer(), player, "cs2_pve_credit", 0);
-        if (!player.isAlive() || MatchInventory.restore(player) != 1) return;
+        if (!player.isAlive()) return;
+        var inventoryResult = MatchInventory.restoreResult(player);
+        if (inventoryResult == MatchInventory.RestoreResult.FAILED) return;
+        if (inventoryResult == MatchInventory.RestoreResult.NO_SAVED) {
+            player.getInventory().clearContent();
+        }
         var previous = player.getData(RETURN_STATE);
         player.removeData(RETURN_STATE);
         player.setGameMode(GameType.byId(previous.getInt("mode")));
