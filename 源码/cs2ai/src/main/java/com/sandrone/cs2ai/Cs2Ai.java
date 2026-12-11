@@ -144,6 +144,7 @@ public final class Cs2Ai {
         bus.addListener(EventPriority.LOWEST, this::trackProjectile);
         bus.addListener(EventPriority.LOWEST, this::damage);
         bus.addListener(EventPriority.LOWEST, this::hurt);
+        bus.addListener(EventPriority.LOWEST, this::botDeath);
         bus.addListener(EventPriority.LOWEST, this::gunshot);
         bus.addListener(EventPriority.LOWEST, this::reload);
         bus.addListener(EventPriority.LOWEST, this::door);
@@ -525,6 +526,17 @@ public final class Cs2Ai {
     private static int fail(CommandSourceStack source, String message) {
         source.sendFailure(Component.literal(message));
         return 0;
+    }
+
+    private void botDeath(net.neoforged.neoforge.event.entity.living.LivingDeathEvent event) {
+        if (!(event.getEntity() instanceof TrainingBot dead) || dead.mode != TrainingBot.Mode.DEATHMATCH
+                || !(dead.level() instanceof ServerLevel level) || !deathmatchActive(level.getServer())) return;
+        for (TrainingBot bot : bots) {
+            if (bot != dead && bot.mode == TrainingBot.Mode.DEATHMATCH && bot.level() == level
+                    && bot.isAlive() && bot.distanceToSqr(dead) <= 32 * 32) {
+                bot.brain.hearBotDeath(dead.position());
+            }
+        }
     }
 
     private void tick(ServerTickEvent.Post event) {

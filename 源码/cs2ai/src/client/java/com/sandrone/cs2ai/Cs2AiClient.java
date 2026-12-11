@@ -1,6 +1,7 @@
 package com.sandrone.cs2ai;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.math.Axis;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -12,6 +13,7 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.HumanoidMobRenderer;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.monster.Vindicator;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
@@ -198,9 +200,19 @@ public final class Cs2AiClient {
 
         @Override
         public void render(Vindicator bot, float yaw, float partial, PoseStack pose, MultiBufferSource buffers, int light) {
+            getModel().crouching = bot.isCrouching();
             getModel().rightArmPose = bot.getMainHandItem().isEmpty() ? HumanoidModel.ArmPose.EMPTY
-                    : HumanoidModel.ArmPose.ITEM;
+                    : bot.isAggressive() ? HumanoidModel.ArmPose.BOW_AND_ARROW : HumanoidModel.ArmPose.ITEM;
             super.render(bot, yaw, partial, pose, buffers, light);
+        }
+
+        @Override
+        protected void setupRotations(Vindicator bot, PoseStack pose, float age, float yaw, float partial, float scale) {
+            super.setupRotations(bot, pose, age, yaw, partial, scale);
+            if (bot.getPose() == Pose.SWIMMING) {
+                pose.mulPose(Axis.XP.rotationDegrees(-90));
+                pose.translate(0, -.9, .28);
+            }
         }
 
         @Override

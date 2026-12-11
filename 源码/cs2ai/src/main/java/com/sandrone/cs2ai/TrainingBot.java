@@ -17,6 +17,10 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EntityDimensions;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.ai.navigation.PathNavigation;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.monster.Vindicator;
 import net.minecraft.world.entity.ai.goal.OpenDoorGoal;
@@ -46,7 +50,11 @@ final class TrainingBot extends Vindicator {
     private int backpackCapacity;
     private final java.util.Map<net.minecraft.resources.ResourceLocation, Integer> expeditionAmmo = new java.util.HashMap<>();
     private ShootResult lastShot;
+    private static final EntityDimensions CROUCH_DIMENSIONS = EntityDimensions.scalable(.6f, 1.5f).withEyeHeight(1.27f);
+    private static final EntityDimensions PRONE_DIMENSIONS = EntityDimensions.scalable(.6f, .6f).withEyeHeight(.4f);
     private int sprintStoppedAt = Integer.MIN_VALUE / 2;
+    private int postureReadyAt;
+    private int lastProneShot = Integer.MIN_VALUE / 2;
     int lastServerShotTick = -1;
     private ItemStack spareGun = ItemStack.EMPTY;
     private java.util.List<ItemStack> utilities = java.util.List.of();
@@ -312,11 +320,86 @@ final class TrainingBot extends Vindicator {
         brain = new BotBrain(this, profile, weaponSight, reportContact, work, debug);
         setCustomName(Component.literal("训练 Bot · " + profile.name()));
         setCustomNameVisible(true);
-        setAggressive(true);
+        setAggressive(false);
         addTag("cs2_training_bot");
         setCanPickUpLoot(false);
         setItemSlot(EquipmentSlot.MAINHAND, weapon);
         setDropChance(EquipmentSlot.MAINHAND, 0);
+    }
+
+    @Override
+    protected PathNavigation createNavigation(Level level) {
+        return new BotNavigation.Ground(this, level);
+    }
+
+    @Override
+    protected EntityDimensions getDefaultDimensions(Pose pose) {
+        return switch (pose) {
+            case CROUCHING -> CROUCH_DIMENSIONS;
+            case SWIMMING -> PRONE_DIMENSIONS;
+            default -> super.getDefaultDimensions(pose);
+        };
+    }
+
+    void updatePosture(int now) {
+        Pose required = BotNavigation.clearance(this, position());
+        var path = getNavigation().getPath();
+        if (path != null && !path.isDone()) {
+            Vec3 next = Vec3.atBottomCenterOf(path.getNextNodePos());
+            if (distanceToSqr(next) <= 1.7 * 1.7 && Math.abs(next.y - getY()) <= .4) {
+                Pose ahead = BotNavigation.clearance(this, next);
+                if (ahead == Pose.SWIMMING || required == Pose.STANDING) required = ahead;
+            }
+        }
+        if (required == getPose() || now < postureReadyAt) return;
+        if (required == Pose.SWIMMING) {
+            if (!onGround() || !BotNavigation.clears(this, Pose.SWIMMING, position())) return;
+            if (isSprinting()) {
+                sprint(false, now);
+                return;
+            }
+            if (now == sprintStoppedAt) return;
+            postureReadyAt = now + 10;
+        } else if (isProne()) {
+            postureReadyAt = now + 14;
+        }
+        boolean wasProne = isProne();
+        setPose(required);
+        setShiftKeyDown(required == Pose.CROUCHING);
+        if (wasProne != isProne()) IGunOperator.fromLivingEntity(this).crawl(isProne());
+    }
+
+    boolean isProne() {
+        return getPose() == Pose.SWIMMING;
+    }
+
+    double postureMovement(int now) {
+        if (now < postureReadyAt || isProne() && now - lastProneShot < 6) return 0;
+        if (isProne()) return .46;
+        return getPose() == Pose.CROUCHING ? .30 : 1;
+    }
+
+    @Override
+    public void setSpeed(float speed) {
+        super.setSpeed(speed);
+        // Mob.setSpeed also copies the speed into its forward input. Ground travel
+        // then multiplies that input by the speed again, unlike player travel.
+        if (speed > 0 && onGround() && !isInLiquid()) setZza(1);
+    }
+
+    @Override
+    public void travel(Vec3 input) {
+        int now = serverLevel.getServer().getTickCount();
+        if (postureMovement(now) == 0) {
+            setDeltaMovement(0, getDeltaMovement().y, 0);
+            input = new Vec3(0, input.y, 0);
+        }
+        super.travel(input);
+    }
+
+    private boolean blocksHands(int now) {
+        return now < postureReadyAt || isProne() && (!getNavigation().isDone()
+                || getDeltaMovement().horizontalDistanceSqr() > 1.0e-6);
     }
 
     void draw() {
@@ -325,9 +408,11 @@ final class TrainingBot extends Vindicator {
         operator.draw(this::getMainHandItem);
     }
 
-    void aimWeapon(boolean aiming) {
+    void aimWeapon(boolean aiming, int now) {
+        aiming &= !isSprinting() && !blocksHands(now);
         var operator = IGunOperator.fromLivingEntity(this);
         if (operator.getDataHolder().isAiming != aiming) operator.aim(aiming);
+        if (isAggressive() != aiming) setAggressive(aiming);
     }
 
     void updateMagazine(int now) {
@@ -347,6 +432,7 @@ final class TrainingBot extends Vindicator {
     }
 
     void sprint(boolean enabled, int now) {
+        enabled &= getPose() == Pose.STANDING && now >= postureReadyAt && now > sprintStoppedAt;
         if (isSprinting() && !enabled) sprintStoppedAt = now;
         if (isSprinting() != enabled) setSprinting(enabled);
     }
@@ -356,6 +442,7 @@ final class TrainingBot extends Vindicator {
             sprint(false, now);
             return false;
         }
+        if (blocksHands(now)) return false;
         var index = currentGunIndex();
         if (index != null && now - sprintStoppedAt < Math.max(1, Math.ceil(index.getGunData().getSprintTime() * 20))) {
             return false;
@@ -376,6 +463,7 @@ final class TrainingBot extends Vindicator {
         if (lastShot == ShootResult.NEED_BOLT) operator.bolt();
         else if (lastShot == ShootResult.IS_SPRINTING) sprint(false, now);
         else if (lastShot == ShootResult.NOT_DRAW) operator.draw(this::getMainHandItem);
+        if (lastShot == ShootResult.SUCCESS && isProne()) lastProneShot = now;
         return lastShot == ShootResult.SUCCESS;
     }
 
