@@ -90,7 +90,7 @@ public final class MatchFairPlay {
                 .then(Commands.literal("stop").executes(context -> {
                     var viewer = context.getSource().getPlayerOrException();
                     if (!isCaster(viewer)) return 0;
-                    stopCast(viewer);
+                    exitFollow(viewer);
                     return 1;
                 }))
                 .then(Commands.argument("player", EntityArgument.player()).executes(context ->
@@ -723,9 +723,9 @@ public final class MatchFairPlay {
     }
 
     static void exitFollow(ServerPlayer viewer) {
-        if (isCaster(viewer) && CAST_SESSIONS.containsKey(viewer)) {
-            stopCast(viewer);
-        }
+        if (!isCaster(viewer) || !CAST_SESSIONS.containsKey(viewer)) return;
+        stopCast(viewer);
+        if (Deathmatch.inProgress(viewer.getServer())) sendToLobby(viewer);
     }
 
     public static boolean handleCasterTeleport(ServerPlayer viewer, ServerboundTeleportToEntityPacket packet) {
@@ -735,20 +735,8 @@ public final class MatchFairPlay {
             targetEntity = packet.getEntity(level);
             if (targetEntity != null) break;
         }
-        if (targetEntity instanceof ServerPlayer target && participant(target)) {
-            if (!Cs2FairPlay.ready(viewer)) {
-                viewer.displayClientMessage(Component.literal("附身需要使用与服务端同版的公平模组。"), true);
-                return true;
-            }
-            if (!followPhase(viewer.getServer())) {
-                viewer.displayClientMessage(Component.literal("当前不在比赛进行阶段。"), true);
-                return true;
-            }
-            if (livingCastParticipant(target)) {
-                attachCast(viewer, target);
-            } else {
-                skipDeadAndAttach(viewer, target, true);
-            }
+        if (targetEntity instanceof ServerPlayer target && castParticipant(target)) {
+            startCast(viewer, target);
             return true;
         }
         return CAST_SESSIONS.containsKey(viewer);

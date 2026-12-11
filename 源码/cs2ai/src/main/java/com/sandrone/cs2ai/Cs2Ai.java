@@ -67,6 +67,8 @@ public final class Cs2Ai {
     private final List<Projectile> projectiles = new ArrayList<>();
     private final Map<UUID, StepSample> previousSteps = new HashMap<>();
     private final List<Noise> noises = new ArrayList<>();
+    private final java.util.Set<LivingEntity> endedLives =
+            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     private int stepSample;
     private final BotWork work = new BotWork();
     private final BotDebug debug = new BotDebug();
@@ -144,7 +146,12 @@ public final class Cs2Ai {
         bus.addListener(EventPriority.LOWEST, this::trackProjectile);
         bus.addListener(EventPriority.LOWEST, this::damage);
         bus.addListener(EventPriority.LOWEST, this::hurt);
-        bus.addListener(EventPriority.LOWEST, this::botDeath);
+        bus.addListener(EventPriority.LOWEST, this::targetDeath);
+        bus.addListener((net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent event) -> {
+            if (event.getLevel() instanceof ServerLevel && event.getEntity() instanceof ServerPlayer player) {
+                endedLives.add(player);
+            }
+        });
         bus.addListener(EventPriority.LOWEST, this::gunshot);
         bus.addListener(EventPriority.LOWEST, this::reload);
         bus.addListener(EventPriority.LOWEST, this::door);
@@ -528,8 +535,10 @@ public final class Cs2Ai {
         return 0;
     }
 
-    private void botDeath(net.neoforged.neoforge.event.entity.living.LivingDeathEvent event) {
-        if (!(event.getEntity() instanceof TrainingBot dead) || dead.mode != TrainingBot.Mode.DEATHMATCH
+    private void targetDeath(net.neoforged.neoforge.event.entity.living.LivingDeathEvent event) {
+        var target = event.getEntity();
+        if (target instanceof ServerPlayer || target instanceof TrainingBot) endedLives.add(target);
+        if (!(target instanceof TrainingBot dead) || dead.mode != TrainingBot.Mode.DEATHMATCH
                 || !(dead.level() instanceof ServerLevel level) || !deathmatchActive(level.getServer())) return;
         for (TrainingBot bot : bots) {
             if (bot != dead && bot.mode == TrainingBot.Mode.DEATHMATCH && bot.level() == level
@@ -542,6 +551,15 @@ public final class Cs2Ai {
     private void tick(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();
         debug.tick(server, bots);
+        int now = server.getTickCount();
+        if (!endedLives.isEmpty()) {
+            noises.removeIf(noise -> endedLives.contains(noise.source()));
+            for (var target : endedLives) {
+                previousSteps.remove(target.getUUID());
+                for (var bot : bots) bot.brain.forgetTarget(target, now);
+            }
+            endedLives.clear();
+        }
         if (bots.isEmpty() && projectiles.isEmpty()) return;
         bots.removeIf(bot -> {
             // Remove dead bots from AI immediately. Vanilla owns their death animation and removal.
@@ -570,7 +588,6 @@ public final class Cs2Ai {
             previousSteps.clear();
             return;
         }
-        int now = server.getTickCount();
         long startedWork = work.startTick();
         sampleSteps(server, now);
         for (int count = 0; count < 12 && !noises.isEmpty() && now >= noises.getFirst().readyTick(); count++) {
@@ -578,7 +595,8 @@ public final class Cs2Ai {
             for (TrainingBot bot : bots) {
                 if (bot.level() != noise.level() || !noise.level().isPositionEntityTicking(bot.blockPosition())) continue;
                 if (noise.source() != null && (bot == noise.source() || bot.isAlliedTo(noise.source()))) continue;
-                bot.brain.hear(noise.origin(), noise.range(), noise.kind(), now);
+                if (noise.source() != null && (!noise.source().isAlive() || noise.source().isRemoved())) continue;
+                bot.brain.hear(noise.origin(), noise.range(), noise.kind(), noise.source(), now);
             }
         }
         int first = Math.floorMod(nextBot++, bots.size());
@@ -764,7 +782,8 @@ public final class Cs2Ai {
         bot.brain.hit(level.getServer().getTickCount(), signal, enemy);
     }
 
-    private void shareContact(TrainingBot sender, Vec3 position) {
+    private void shareContact(TrainingBot sender, BotBrain.Contact contact) {
+        var position = contact.position();
         var team = sender.getTeam();
         if (!(sender.level() instanceof ServerLevel level)) return;
         if (!sender.expeditionGroup.isEmpty()) {
@@ -777,7 +796,7 @@ public final class Cs2Ai {
             boolean assigned = false;
             for (var ally : group) {
                 boolean advances = !assigned && ally.brain.squadRole() == BotBrain.SquadRole.ASSAULT;
-                ally.brain.receiveContact(position, now, advances);
+                ally.brain.receiveContact(contact, now, advances);
                 assigned |= advances;
             }
             return;
@@ -787,7 +806,7 @@ public final class Cs2Ai {
         for (var ally : bots) {
             if (ally == sender || !ally.isAlive() || ally.level() != level || ally.getTeam() != team
                     || ally.distanceToSqr(sender) > ally.brain.sightRangeSquared()) continue;
-            ally.brain.receiveContact(position, now);
+            ally.brain.receiveContact(contact, now, true);
         }
     }
 
@@ -811,6 +830,7 @@ public final class Cs2Ai {
         previousSteps.clear();
         noises.clear();
         botViewers.clear();
+        endedLives.clear();
         fallback.clear();
         stepSample = 0;
     }
