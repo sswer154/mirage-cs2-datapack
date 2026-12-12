@@ -13,7 +13,8 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 public final class Acoustics {
     private static final double LISTENER_SHARE = .15;
     private record Key(BlockPos ear, BlockPos source) {}
-    private record Result(long tick, double wall, double room) {}
+    private record Room(double amount, double size) {}
+    private record Result(long tick, double wall, double room, double roomSize) {}
     private static final Map<Key, Result> CACHE = new HashMap<>();
     private static ClientLevel world;
     private static long budgetTick = Long.MIN_VALUE;
@@ -21,7 +22,11 @@ public final class Acoustics {
 
     private Acoustics() {}
 
-    public record Mix(double direct, double cutoff, double reflections) {}
+    public record Mix(double direct, double cutoff, double reflections, double roomSize) {
+        public Mix(double direct, double cutoff, double reflections) {
+            this(direct, cutoff, reflections, reflections > 0 ? 0.55 : 0.0);
+        }
+    }
 
     public static void clear() {
         CACHE.clear();
@@ -46,10 +51,14 @@ public final class Acoustics {
         var key = new Key(BlockPos.containing(ear), source);
         var cached = CACHE.get(key);
         if (cached == null || tick - cached.tick > 3) {
-            // The source supplies the main reflections. Only a small part belongs to the camera's room.
-            double room = room(level, source);
-            if (!source.equals(key.ear)) {
-                room += LISTENER_SHARE * (room(level, key.ear) - room);
+            // The source supplies the main reflections. Outdoor sources stay dry (#1016 / #1070).
+            Room sourceRoom = roomProfile(level, source);
+            double room = sourceRoom.amount();
+            double roomSize = sourceRoom.size();
+            if (room > 0 && !source.equals(key.ear)) {
+                Room earRoom = roomProfile(level, key.ear);
+                room += LISTENER_SHARE * (earRoom.amount() - room);
+                if (earRoom.size() > 0) roomSize += LISTENER_SHARE * (earRoom.size() - roomSize);
             }
             if (budget > 0 && level.hasChunkAt(key.ear) && level.hasChunkAt(source)) {
                 budget--;
@@ -73,15 +82,16 @@ public final class Acoustics {
                     }
                     wall = blocked / 5.0;
                 }
-                cached = new Result(tick, wall, room);
+                cached = new Result(tick, wall, room, roomSize);
                 if (CACHE.size() < 128 || CACHE.containsKey(key)) CACHE.put(key, cached);
             } else {
                 // Reuse only the last wall estimate. Retry the rays on the next tick.
-                cached = new Result(tick, cached == null ? 0 : cached.wall, room);
+                cached = new Result(tick, cached == null ? 0 : cached.wall, room, roomSize);
             }
         }
-        // 部分遮挡只做轻微低通与音量损失，完全遮挡才接近隔墙；室内混响按遮挡比例叠加。
-        return new Mix(1 - .3 * cached.wall, 20000 - 14000 * cached.wall * cached.wall, cached.room * (.3 + .7 * cached.wall));
+        // 部分遮挡只做轻微低通与音量损失，完全遮挡才接近隔墙；同室无遮挡即保留清晰房间感，室外保持干燥。
+        double reflections = cached.room * (.68 + .32 * cached.wall);
+        return new Mix(1 - .3 * cached.wall, 20000 - 14000 * cached.wall * cached.wall, reflections, cached.roomSize);
     }
 
     public static boolean nearHardSurface(ClientLevel level, Vec3 origin) {
@@ -97,12 +107,43 @@ public final class Acoustics {
         return false;
     }
 
-    private static double room(ClientLevel level, BlockPos position) {
-        if (!level.hasChunkAt(position) || level.canSeeSky(position)) return 0;
+    private static Room roomProfile(ClientLevel level, BlockPos position) {
+        if (!level.hasChunkAt(position) || level.canSeeSky(position)) return new Room(0, 0);
+        int ceiling = 0;
         for (int h = 1; h <= 8; h++) {
             var above = position.above(h);
-            if (level.getBlockState(above).isSolidRender(level, above)) return h <= 3 ? .2 : .28;
+            if (level.getBlockState(above).isSolidRender(level, above)) {
+                ceiling = h;
+                break;
+            }
         }
-        return .08;
+        if (ceiling == 0) return new Room(.14, .30);
+        BlockPos probe = position.above();
+        int n = wallDistance(level, probe, 0, -1);
+        int s = wallDistance(level, probe, 0, 1);
+        int e = wallDistance(level, probe, 1, 0);
+        int w = wallDistance(level, probe, -1, 0);
+        int closed = (n > 0 ? 1 : 0) + (s > 0 ? 1 : 0) + (e > 0 ? 1 : 0) + (w > 0 ? 1 : 0);
+        boolean corridor = (n > 0 && s > 0 && n + s <= 5 && (e == 0 || w == 0 || e + w >= 8))
+                || (e > 0 && w > 0 && e + w <= 5 && (n == 0 || s == 0 || n + s >= 8));
+        double avgDist = closed == 0 ? 6.0
+                : ((n > 0 ? n : 0) + (s > 0 ? s : 0) + (e > 0 ? e : 0) + (w > 0 ? w : 0)) / (double) closed;
+        if (ceiling >= 4) {
+            double amount = closed >= 2 ? .46 : .40;
+            double size = Math.clamp(.68 + (ceiling - 4) * .06 + (avgDist >= 4 ? .08 : 0), .68, 1.0);
+            return new Room(amount, size);
+        }
+        if (corridor) return new Room(.36, .52);
+        if (closed >= 3 && avgDist <= 3.5) return new Room(.30, .32);
+        return new Room(.34, .44);
+    }
+
+    private static int wallDistance(ClientLevel level, BlockPos origin, int dx, int dz) {
+        for (int step = 1; step <= 6; step++) {
+            var pos = origin.offset(dx * step, 0, dz * step);
+            if (!level.hasChunkAt(pos)) return 0;
+            if (level.getBlockState(pos).isSolidRender(level, pos)) return step;
+        }
+        return 0;
     }
 }

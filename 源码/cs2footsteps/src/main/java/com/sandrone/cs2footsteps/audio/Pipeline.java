@@ -41,7 +41,7 @@ public final class Pipeline {
     public record Layer(ResourceLocation clip, float gain) {}
     private record Task(ResourceLocation event, SoundSource category, ResourceLocation clip, float baseGain, java.util.List<Layer> additions,
                         Vec3 position, boolean relative,
-                        float gain, float pitch, double cutoff, double direct, double reflections, int priority, Runnable fallback,
+                        float gain, float pitch, double cutoff, double direct, double reflections, double roomSize, int priority, Runnable fallback,
                         float maxDistance) {}
     private record Voice(int source, int buffer, Task task) {}
 
@@ -73,8 +73,13 @@ public final class Pipeline {
 
     public boolean play(ResourceLocation event, SoundSource source, ResourceLocation clip, Vec3 position, boolean relative,
                         float gain, float pitch, double cutoff, double direct, double reflections, int priority, Runnable fallback) {
-        return playLayers(event, source, clip, java.util.List.of(), position, relative, gain, pitch,
-                cutoff, direct, reflections, priority, fallback);
+        return play(event, source, clip, position, relative, gain, pitch, cutoff, direct, reflections, 0.55, priority, fallback);
+    }
+
+    public boolean play(ResourceLocation event, SoundSource source, ResourceLocation clip, Vec3 position, boolean relative,
+                        float gain, float pitch, double cutoff, double direct, double reflections, double roomSize, int priority, Runnable fallback) {
+        return playLayers(event, source, clip, 1, java.util.List.of(), position, relative, gain, pitch,
+                cutoff, direct, reflections, roomSize, priority, fallback, 0);
     }
 
     public boolean playLayers(ResourceLocation event, SoundSource source, ResourceLocation clip, java.util.List<Layer> additions,
@@ -87,19 +92,21 @@ public final class Pipeline {
     public boolean playLayers(ResourceLocation event, SoundSource source, ResourceLocation clip, float baseGain,
                               java.util.List<Layer> additions, Vec3 position, boolean relative, float gain, float pitch,
                               double cutoff, double direct, double reflections, int priority, Runnable fallback) {
-        synchronized (pending) {
-            if (!ready || !enabled || paused || pending.size() >= MAX_PENDING) {
-                diagnostic("fallback", event, clip, "unavailable, paused or queue full");
-                return false;
-            }
-            pending.add(new Task(event, source, clip, baseGain, java.util.List.copyOf(additions), position, relative, gain, pitch, cutoff, direct, reflections, priority, fallback, 0));
-            return true;
-        }
+        return playLayers(event, source, clip, baseGain, additions, position, relative, gain, pitch,
+                cutoff, direct, reflections, 0.55, priority, fallback, 0);
     }
 
     public boolean playLayers(ResourceLocation event, SoundSource source, ResourceLocation clip, float baseGain,
                               java.util.List<Layer> additions, Vec3 position, boolean relative, float gain, float pitch,
                               double cutoff, double direct, double reflections, int priority, Runnable fallback,
+                              float maxDistance) {
+        return playLayers(event, source, clip, baseGain, additions, position, relative, gain, pitch,
+                cutoff, direct, reflections, 0.55, priority, fallback, maxDistance);
+    }
+
+    public boolean playLayers(ResourceLocation event, SoundSource source, ResourceLocation clip, float baseGain,
+                              java.util.List<Layer> additions, Vec3 position, boolean relative, float gain, float pitch,
+                              double cutoff, double direct, double reflections, double roomSize, int priority, Runnable fallback,
                               float maxDistance) {
         synchronized (pending) {
             if (!ready || !enabled || paused || pending.size() >= MAX_PENDING) {
@@ -107,7 +114,7 @@ public final class Pipeline {
                 return false;
             }
             pending.add(new Task(event, source, clip, baseGain, java.util.List.copyOf(additions), position, relative,
-                    gain, pitch, cutoff, direct, reflections, priority, fallback, maxDistance));
+                    gain, pitch, cutoff, direct, reflections, roomSize, priority, fallback, maxDistance));
             return true;
         }
     }
@@ -265,7 +272,7 @@ public final class Pipeline {
             }
             if (layers.size() > 1) pcm = mixLayers(layers, gains);
         }
-        var prepared = process(pcm, task.relative, task.cutoff, task.direct, task.reflections);
+        var prepared = process(pcm, task.relative, task.cutoff, task.direct, task.reflections, task.roomSize);
         if (index >= 0) release(index);
         int buffer = 0;
         int source = 0;
@@ -365,7 +372,7 @@ public final class Pipeline {
         }
     }
 
-    private static Pcm process(Pcm pcm, boolean relative, double cutoff, double direct, double reflections) {
+    private static Pcm process(Pcm pcm, boolean relative, double cutoff, double direct, double reflections, double roomSize) {
         int channels = relative ? pcm.channels : 1;
         int stride = Math.max(1, (int)Math.ceil(pcm.rate / 48000.0));
         int rate = pcm.rate / stride;
@@ -388,8 +395,10 @@ public final class Pipeline {
             }
             if (reflected == null) data[channel] = mono;
             else {
-                var mixed = Reverb.apply(reflected, rate, reflections);
-                for (int frame = 0; frame < frames; frame++) mixed[frame] += mono[frame] - reflected[frame];
+                var mixed = Reverb.apply(reflected, rate, reflections, roomSize);
+                double wetGain = Math.clamp(reflections, 0.0, 0.85);
+                float dryComp = (float) (1.0 / Math.sqrt(1.0 + wetGain * wetGain * 0.35));
+                for (int frame = 0; frame < frames; frame++) mixed[frame] += (mono[frame] - reflected[frame]) * dryComp;
                 data[channel] = mixed;
             }
         }

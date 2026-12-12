@@ -35,7 +35,10 @@ final class TrainingBot extends Vindicator {
     private static final ResourceLocation LIU = ResourceLocation.fromNamespaceAndPath("bf1", "liu");
     private static final net.minecraft.server.level.TicketType<java.util.UUID> EDITOR_TICKET =
             net.minecraft.server.level.TicketType.create("cs2ai_editor", java.util.UUID::compareTo);
+    private static final net.minecraft.server.level.TicketType<java.util.UUID> PVP_TICKET =
+            net.minecraft.server.level.TicketType.create("cs2ai_pvp_bot", java.util.UUID::compareTo);
     private net.minecraft.world.level.ChunkPos editorChunk;
+    private net.minecraft.world.level.ChunkPos pvpChunk;
     enum Mode { TRAINING, DEATHMATCH, EXPEDITION }
 
     final BotBrain brain;
@@ -365,13 +368,22 @@ final class TrainingBot extends Vindicator {
     }
 
     void updatePosture(int now) {
-        Pose required = BotNavigation.clearance(this, position());
+        Pose current = BotNavigation.clearance(this, position());
+        Pose required = current != null ? current : getPose();
         var path = getNavigation().getPath();
         if (path != null && !path.isDone()) {
-            Vec3 next = Vec3.atBottomCenterOf(path.getNextNodePos());
+            BlockPos nextPos = path.getNextNodePos();
+            Vec3 next = Vec3.atBottomCenterOf(nextPos);
             if (distanceToSqr(next) <= 1.7 * 1.7 && Math.abs(next.y - getY()) <= .4) {
                 Pose ahead = BotNavigation.clearance(this, next);
-                if (ahead == Pose.SWIMMING || required == Pose.STANDING) required = ahead;
+                if (ahead == null) {
+                    // Completely blocked node is not a low-clearance passage; trigger replan instead of going prone.
+                    if (!net.minecraft.world.level.block.DoorBlock.isWoodenDoor(level(), nextPos)) {
+                        getNavigation().stop();
+                    }
+                } else if (ahead == Pose.SWIMMING || required == Pose.STANDING) {
+                    required = ahead;
+                }
             }
         }
         if (required == getPose() || now < postureReadyAt) return;
@@ -608,12 +620,31 @@ final class TrainingBot extends Vindicator {
         editorChunk = null;
     }
 
+    void keepPvpChunk() {
+        if (mode != Mode.DEATHMATCH || !isAlive() || isRemoved() || released) {
+            releasePvpChunk();
+            return;
+        }
+        var current = chunkPosition();
+        if (current.equals(pvpChunk)) return;
+        serverLevel.getChunkSource().addRegionTicket(PVP_TICKET, current, 2, getUUID(), true);
+        releasePvpChunk();
+        pvpChunk = current;
+    }
+
+    void releasePvpChunk() {
+        if (pvpChunk == null) return;
+        serverLevel.getChunkSource().removeRegionTicket(PVP_TICKET, pvpChunk, 2, getUUID(), true);
+        pvpChunk = null;
+    }
+
     private boolean released;
 
     void releaseResources() {
         if (released) return;
         released = true;
         releaseEditorChunk();
+        releasePvpChunk();
         brain.release();
         expeditionGroup = "";
         escort = null;
@@ -621,6 +652,12 @@ final class TrainingBot extends Vindicator {
         supplyContainers = java.util.List::of;
         treatment = null;
         backpackAction = null;
+    }
+
+    @Override
+    public void die(DamageSource source) {
+        releasePvpChunk();
+        super.die(source);
     }
 
     @Override public void remove(RemovalReason reason) {

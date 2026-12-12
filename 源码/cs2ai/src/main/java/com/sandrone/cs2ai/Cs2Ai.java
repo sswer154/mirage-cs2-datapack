@@ -475,6 +475,7 @@ public final class Cs2Ai {
         }
         bot.mode = matchSlot >= 0 ? TrainingBot.Mode.DEATHMATCH
                 : matchSlot == -2 ? TrainingBot.Mode.EXPEDITION : TrainingBot.Mode.TRAINING;
+        if (bot.mode == TrainingBot.Mode.DEATHMATCH) bot.keepPvpChunk();
         bots.add(bot);
         bot.draw();
         bot.brain.recordSetup(level.getServer().getTickCount());
@@ -606,6 +607,19 @@ public final class Cs2Ai {
             return;
         }
         long startedWork = work.startTick();
+        boolean pvpPaused = deathmatchPaused(server);
+        Map<net.minecraft.world.scores.Team, List<TrainingBot>> pvpTeams = new HashMap<>();
+        for (var unit : bots) {
+            if (unit.mode == TrainingBot.Mode.DEATHMATCH) {
+                unit.keepPvpChunk();
+                var team = unit.getTeam();
+                if (team != null) pvpTeams.computeIfAbsent(team, ignored -> new ArrayList<>()).add(unit);
+            }
+        }
+        for (var unit : bots) {
+            var team = unit.mode == TrainingBot.Mode.DEATHMATCH ? unit.getTeam() : null;
+            unit.brain.setTeamPeers(team == null ? List.of() : pvpTeams.getOrDefault(team, List.of()));
+        }
         sampleSteps(server, now);
         noises.dispatch(now, bots, work);
         BotCoordination.dispatch(bots, now);
@@ -620,6 +634,10 @@ public final class Cs2Ai {
         int first = Math.floorMod(nextBot++, bots.size());
         for (int i = 0; i < bots.size(); i++) {
             TrainingBot bot = bots.get((first + i) % bots.size());
+            if (bot.mode == TrainingBot.Mode.DEATHMATCH && (pvpPaused || bot.isNoAi())) {
+                if (!bot.getNavigation().isDone()) bot.getNavigation().stop();
+                continue;
+            }
             if (bot.level() instanceof ServerLevel level && level.isPositionEntityTicking(bot.blockPosition())) {
                 bot.brain.tick(now);
             } else bot.brain.reportInactiveChunk(now);
@@ -819,10 +837,21 @@ public final class Cs2Ai {
         }
         if (team == null) return;
         int now = level.getServer().getTickCount();
-        for (var ally : bots) {
-            if (ally == sender || !ally.isAlive() || ally.level() != level || ally.getTeam() != team
-                    || ally.distanceToSqr(sender) > ally.brain.sightRangeSquared()) continue;
-            ally.brain.receiveContact(contact, now, true);
+        var eligible = bots.stream()
+                .filter(ally -> ally != sender && ally.isAlive() && ally.level() == level && ally.getTeam() == team
+                        && ally.distanceToSqr(sender) <= ally.brain.sightRangeSquared())
+                .sorted(java.util.Comparator.comparingDouble((TrainingBot ally) -> ally.distanceToSqr(position))
+                        .thenComparingInt(TrainingBot::getId))
+                .toList();
+        boolean teamDm = sender.mode == TrainingBot.Mode.DEATHMATCH;
+        int maxFlankers = teamDm ? Math.min(2, Math.max(1, eligible.size() / 2)) : 0;
+        int flankStart = eligible.size() >= 2 ? 1 : 0;
+        int assignedFlankers = 0;
+        for (int i = 0; i < eligible.size(); i++) {
+            var ally = eligible.get(i);
+            boolean flank = teamDm && i >= flankStart && assignedFlankers < maxFlankers;
+            if (flank) assignedFlankers++;
+            ally.brain.receiveContact(contact, now, true, flank, sender.position());
         }
     }
 
@@ -871,6 +900,10 @@ public final class Cs2Ai {
 
     private static boolean deathmatchActive(MinecraftServer server) {
         return score(server, ScoreHolder.forNameOnly("#state"), "cs2_state") == 8;
+    }
+
+    private static boolean deathmatchPaused(MinecraftServer server) {
+        return score(server, ScoreHolder.forNameOnly("#paused"), "cs2_counts") == 1;
     }
 
     private static boolean trainingActive(MinecraftServer server) {

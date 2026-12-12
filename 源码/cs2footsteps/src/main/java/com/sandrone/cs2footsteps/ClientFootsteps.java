@@ -426,7 +426,7 @@ public final class ClientFootsteps {
             pipeline.updateListener(camera);
             if (pipeline.play(sound.getLocation(), net.minecraft.sounds.SoundSource.PLAYERS,
                     ResourceLocation.fromNamespaceAndPath(Cs2Footsteps.MODID, clip), origin, ownStep,
-                    Mth.clamp(heard, 0, 1), pitch, mix.cutoff(), ownStep ? 1 : mix.direct(), mix.reflections(), 0,
+                    Mth.clamp(heard, 0, 1), pitch, mix.cutoff(), ownStep ? 1 : mix.direct(), mix.reflections(), mix.roomSize(), 0,
                     () -> { if (mc.level == level) pending.add(original); })) return;
         }
         pending.add(original);
