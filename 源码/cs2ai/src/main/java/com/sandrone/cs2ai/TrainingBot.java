@@ -3,10 +3,12 @@ package com.sandrone.cs2ai;
 import com.tacz.guns.api.entity.IGunOperator;
 import com.tacz.guns.api.entity.ShootResult;
 import com.tacz.guns.api.item.IGun;
+import com.tacz.guns.api.item.gun.FireMode;
 import com.tacz.guns.network.NetworkHandler;
 import com.tacz.guns.network.message.event.ServerMessageGunReload;
 import com.tacz.guns.resource.pojo.data.gun.Bolt;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.effect.MobEffects;
@@ -30,6 +32,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 
 final class TrainingBot extends Vindicator {
+    private static final ResourceLocation LIU = ResourceLocation.fromNamespaceAndPath("bf1", "liu");
     private static final net.minecraft.server.level.TicketType<java.util.UUID> EDITOR_TICKET =
             net.minecraft.server.level.TicketType.create("cs2ai_editor", java.util.UUID::compareTo);
     private net.minecraft.world.level.ChunkPos editorChunk;
@@ -68,7 +71,16 @@ final class TrainingBot extends Vindicator {
 
     private record BackpackUse(int slot, int finishAt) {}
 
+    private static void initializeLiuMode(ItemStack stack) {
+        var gun = IGun.getIGunOrNull(stack);
+        if (gun != null && LIU.equals(gun.getGunId(stack))) {
+            // Apocalypse maps the Liu's self-loading, one-shot-per-click action to BURST.
+            gun.setFireMode(stack, FireMode.BURST);
+        }
+    }
+
     void secondary(ItemStack stack) {
+        initializeLiuMode(stack);
         spareGun = stack;
     }
 
@@ -323,6 +335,7 @@ final class TrainingBot extends Vindicator {
         setAggressive(false);
         addTag("cs2_training_bot");
         setCanPickUpLoot(false);
+        initializeLiuMode(weapon);
         setItemSlot(EquipmentSlot.MAINHAND, weapon);
         setDropChance(EquipmentSlot.MAINHAND, 0);
     }
