@@ -45,11 +45,11 @@ public final class LagCompensation {
     private static final int DEATHMATCH_PHASE = 8;
     private static final String CONFIG_FILE = "cs2fairplay-lag-compensation.json";
     private static final Path CONFIG_PATH = Cs2ConfigLayout.prepare(CONFIG_FILE);
-    private static final double MAX_HISTORY_OFFSET = 0.35;
+    private static final double MAX_HISTORY_OFFSET = 2.50;
     private static final int ENTITY_RENDER_DELAY_TICKS = 1;
     // Vanilla minecarts interpolate over five client ticks and are updated every three ticks.
     private static final int MINECART_RENDER_DELAY_TICKS = 4;
-    private static final double MAX_MINECART_HISTORY_OFFSET = 0.80;
+    private static final double MAX_MINECART_HISTORY_OFFSET = 3.50;
     private static final AABB NO_HIT = new AABB(0, -1024, 0, 0, -1024, 0);
     private static final double MAX_SPEED_PER_TICK = 0.45; // Speed II sprint + margin
     private static final double HITBOX_MARGIN = 0.35;
@@ -177,6 +177,8 @@ public final class LagCompensation {
     private record PairKey(UUID shooter, UUID target) {}
 
     private static volatile Config config = Config.DEFAULTS;
+    private static final ThreadLocal<Entity> ACTIVE_REWIND_TARGET = new ThreadLocal<>();
+    private static final ThreadLocal<Vec3> ACTIVE_REWIND_ORIGIN = new ThreadLocal<>();
     private static final Map<UUID, RingBuffer> HISTORY = new HashMap<>();
     private static final Map<UUID, Integer> RENDER_ACK = new HashMap<>();
     private static final Map<PairKey, RewindDecision> LAST_EVALUATED = new HashMap<>();
@@ -235,8 +237,9 @@ public final class LagCompensation {
     private static int status(CommandSourceStack source) {
         Config cfg = config;
         source.sendSuccess(() -> Component.literal(String.format(Locale.ROOT,
-                "TaCZ 服务端延迟补偿 · %s · 仅正式赛=%s · 最大回滚=%dms · 最大距离=%.0fm · MSPT保护=%.0fms · 已缓存实体=%d",
-                cfg.enabled() ? "开启" : "关闭", cfg.formal_only(), cfg.max_rewind_ms(),
+                "TaCZ 延迟补偿 · %s · 仅正式赛=%s · 最大回滚=%dms · 最大距离=%.0fm · MSPT保护=%.0fms · 已缓存实体=%d",
+                cfg.enabled() ? "开启（客户端上报+服务端校验）" : "关闭（使用当前服务端原生判定箱）",
+                cfg.formal_only(), cfg.max_rewind_ms(),
                 cfg.max_range(), cfg.max_tick_mspt_ms(), HISTORY.size())), false);
         return cfg.enabled() ? 1 : 0;
     }
@@ -249,6 +252,7 @@ public final class LagCompensation {
             HISTORY.clear();
             LAST_EVALUATED.clear();
         }
+        HitClaim.broadcast(source.getServer(), enabled);
         return status(source);
     }
 
@@ -291,9 +295,30 @@ public final class LagCompensation {
 
     private static final String TRAINING_BOT = "com.sandrone.cs2ai.TrainingBot";
 
-    private static boolean isManagedTarget(Entity entity) {
+    public static boolean enabled() {
+        return config.enabled();
+    }
+
+    public static boolean isManagedTarget(Entity entity) {
         return entity instanceof ServerPlayer || isPracticeTarget(entity)
                 || TRAINING_BOT.equals(entity.getClass().getName());
+    }
+
+    public static AABB uncompensatedBoundingBox(Entity target) {
+        AABB box = target.getBoundingBox();
+        if (target instanceof net.minecraft.world.entity.player.Player && !target.isCrouching()) {
+            return box.expandTowards(0, 0.0625, 0);
+        }
+        return box;
+    }
+
+    public static Vec3 activeRewindOrigin(Entity target) {
+        return ACTIVE_REWIND_TARGET.get() == target ? ACTIVE_REWIND_ORIGIN.get() : null;
+    }
+
+    public static void clearActiveOrigin() {
+        ACTIVE_REWIND_TARGET.remove();
+        ACTIVE_REWIND_ORIGIN.remove();
     }
 
     static void targetLeft(Entity entity) {
@@ -363,25 +388,33 @@ public final class LagCompensation {
      */
     public static double broadphaseInflate(Projectile bullet, double original) {
         Config cfg = config;
-        if (bullet == null || bullet.level().isClientSide() || !(bullet.getOwner() instanceof ServerPlayer shooter)
+        if (!cfg.enabled() || bullet == null || bullet.level().isClientSide()
+                || !(bullet.getOwner() instanceof ServerPlayer shooter)
                 || shooter.connection == null || !canFight(shooter, combatScope(shooter.getServer(), cfg))) return original;
         int rtt = shooter.connection.latency();
         if (rtt < 0) return original;
-        if (bullet instanceof HitClaim.Carrier c && c.cs2fairplay$claim().verified()) return Math.max(original, 3);
-        return Math.max(original, MAX_MINECART_HISTORY_OFFSET);
+        if (bullet instanceof HitClaim.Carrier c && c.cs2fairplay$claim().verified()) return Math.max(original, 5.0);
+        return Math.max(original, 3.0);
     }
 
     public static boolean managesHitbox(Entity target, ServerPlayer shooter) {
-        return config.enabled() && !shooter.level().isClientSide()
-                && isManagedTarget(target);
+        return !shooter.level().isClientSide() && isManagedTarget(target);
     }
 
     public static AABB matchBoundingBox(Entity target, ServerPlayer shooter, Vec3 start, Vec3 end) {
+        return matchBoundingBox(target, shooter, start, end, 0);
+    }
+
+    public static AABB matchBoundingBox(Entity target, ServerPlayer shooter, Vec3 start, Vec3 end, int pausedTicks) {
+        clearActiveOrigin();
+        if (!config.enabled()) {
+            return uncompensatedBoundingBox(target);
+        }
         PairKey key = new PairKey(shooter.getUUID(), target.getUUID());
         LAST_EVALUATED.remove(key);
         // Select the target box before testing the ray so its leading and trailing edges pair up.
-        AABB history = compensatedBoundingBox(target, shooter, start, end);
-        var current = target.getBoundingBox();
+        AABB history = compensatedBoundingBox(target, shooter, start, end, pausedTicks);
+        var current = uncompensatedBoundingBox(target);
         if (isPracticeTarget(target)) {
             var decision = LAST_EVALUATED.get(key);
             Cs2FairPlay.debug("[lagcomp] target={} status={} rtt={} rewind={} offset={}", target.getId(),
@@ -404,7 +437,7 @@ public final class LagCompensation {
         return length <= limit ? offset : offset.scale(limit / length);
     }
 
-    private static AABB compensatedBoundingBox(Entity target, ServerPlayer shooter, Vec3 start, Vec3 end) {
+    private static AABB compensatedBoundingBox(Entity target, ServerPlayer shooter, Vec3 start, Vec3 end, int pausedTicks) {
         Config cfg = config;
         MinecraftServer server = shooter.getServer();
         var scope = combatScope(server, cfg);
@@ -439,7 +472,7 @@ public final class LagCompensation {
         double halfRttMs = Math.max(0, rtt * 0.5);
         int networkTicks = Math.max(0, (int) Math.round(Math.min(halfRttMs, cfg.max_rewind_ms()) / 50.0));
         boolean minecart = isPracticeTarget(target);
-        int rewindTicks = rewindTicks(networkTicks, minecart);
+        int rewindTicks = Math.min(BUFFER_CAPACITY - 1, rewindTicks(networkTicks, minecart) + Math.max(0, pausedTicks));
         int targetTick = currentTick - rewindTicks;
         RingBuffer buffer = HISTORY.get(target.getUUID());
         if (buffer == null) {
@@ -460,16 +493,18 @@ public final class LagCompensation {
             return null;
         }
         // Allow the displacement implied by the actual rewind window, but never an arbitrary large value.
-        double actualRewind = currentTick - targetTick;
+        double actualRewind = currentTick - snapshot.gameTick();
         double allowed = MAX_SPEED_PER_TICK * actualRewind + HITBOX_MARGIN;
-        if (displacement > allowed * allowed || snapshot.crouching() != target.isCrouching()
+        if (displacement > allowed * allowed
                 || !(target instanceof ServerPlayer) && snapshot.box().equals(target.getBoundingBox())) {
             LAST_EVALUATED.put(key, new RewindDecision(currentTick, currentTick, 0, rtt, "blocked_displacement"));
             return null;
         }
-        // Preserve the current box shape and keep the historical fallback near it.
         Vec3 rewindOffset = limitHistoryOffset(snapshot.pos().subtract(target.position()), minecart);
-        AABB box = target.getBoundingBox().move(rewindOffset);
+        AABB box = snapshot.box().move(rewindOffset.subtract(snapshot.pos().subtract(target.position())));
+        if (target instanceof net.minecraft.world.entity.player.Player && !snapshot.crouching()) {
+            box = box.expandTowards(0, 0.0625, 0);
+        }
         var hit = box.clip(start, end).orElse(null);
         if (hit == null) {
             LAST_EVALUATED.put(key, new RewindDecision(currentTick, snapshot.gameTick(),
@@ -479,11 +514,12 @@ public final class LagCompensation {
         var eye = shooter.getEyePosition();
         if (blockedByCover(shooter, start, hit)
                 || blockedByCover(shooter, eye, hit)
-                || blockedByCover(shooter, eye, hit.subtract(rewindOffset))
                 || cfg.block_when_smoke_occluded() && SmokeOcclusion.occluded(shooter.serverLevel(), start, hit)) {
             LAST_EVALUATED.put(key, new RewindDecision(currentTick, currentTick, 0, rtt, "blocked_rewind_occlusion"));
             return NO_HIT;
         }
+        ACTIVE_REWIND_TARGET.set(target);
+        ACTIVE_REWIND_ORIGIN.set(target.position().add(rewindOffset));
         LAST_EVALUATED.put(key, new RewindDecision(
                 currentTick, snapshot.gameTick(), (int) Math.round(actualRewind), rtt, "rewound"));
         return box;
@@ -496,8 +532,8 @@ public final class LagCompensation {
     }
 
     static int waitBudget(ServerPlayer shooter) {
-        return Math.min((config.max_rewind_ms() + 49) / 50,
-                1 + (Math.max(0, shooter.connection.latency()) + 49) / 50);
+        int maxTicks = Math.max(2, (config.max_rewind_ms() + 49) / 50 + 2);
+        return Math.min(maxTicks, 2 + (Math.max(0, shooter.connection.latency()) + 49) / 50);
     }
 
     static boolean candidate(Entity target, ServerPlayer shooter) {
@@ -507,41 +543,71 @@ public final class LagCompensation {
     }
 
     // Reconstruct the displayed box only along a continuous, server-observed movement interval.
-    static AABB verifyClaim(ServerPlayer shooter, Entity target, HitClaim claim, Vec3 start, Vec3 end) {
+    static AABB verifyClaim(ServerPlayer shooter, Entity target, HitClaim claim, Vec3 start, Vec3 end, int pausedTicks) {
         if (claim.target() != target.getId() || !supportsClaims(shooter) || !candidate(target, shooter)
                 || target instanceof ServerPlayer player && (!canFight(player, combatScope(shooter.getServer(), config))
                 || InputAuditServer.blockVisibility(shooter, player))) return null;
         int now = gameTime(shooter.getServer());
-        int window = Math.min(config.max_rewind_ms() / 50,
-                rewindTicks(waitBudget(shooter), isPracticeTarget(target)));
+        boolean minecart = isPracticeTarget(target);
+        int maxNetworkTicks = (config.max_rewind_ms() + 49) / 50;
+        int interpTicks = minecart ? MINECART_RENDER_DELAY_TICKS + 2 : 3;
+        int window = Math.min(BUFFER_CAPACITY - 1, maxNetworkTicks + Math.max(0, pausedTicks) + interpTicks);
+        double feetTol = minecart ? 0.35 : 0.28;
+        double feetTolSqr = feetTol * feetTol;
+        double maxSnapShift = minecart ? 0.25 : 0.18;
+
         var history = HISTORY.get(target.getUUID());
-        Vec3 newer = target.position();
+        Vec3 newerPos = target.position();
+        AABB newerBox = target.getBoundingBox();
+        boolean newerCrouch = target.isCrouching();
+
         for (int age = 0; age <= window; age++) {
-            Vec3 older = newer;
+            Vec3 olderPos = newerPos;
+            AABB olderBox = newerBox;
+            boolean olderCrouch = newerCrouch;
             if (age > 0) {
                 Snapshot sample = history == null ? null : history.lookup(now - age, now, target.level().dimension());
-                if (sample == null || sample.gameTick() != now - age || sample.invisible()
-                        || sample.crouching() != target.isCrouching()
-                        || sample.pos().distanceToSqr(newer) > 1.0
-                        || Math.abs(sample.box().getYsize() - target.getBbHeight()) > .01) break;
-                older = sample.pos();
+                if (sample == null || Math.abs(sample.gameTick() - (now - age)) > 1 || sample.invisible()
+                        || sample.pos().distanceToSqr(newerPos) > MAX_TELEPORT_STEP_SQR) break;
+                olderPos = sample.pos();
+                olderBox = sample.box();
+                olderCrouch = sample.crouching();
             }
-            Vec3 delta = older.subtract(newer);
-            double fraction = delta.lengthSqr() < 1e-8 ? 0
-                    : Mth.clamp(claim.feet().subtract(newer).dot(delta) / delta.lengthSqr(), 0, 1);
-            Vec3 pose = newer.lerp(older, fraction);
-            newer = older;
-            if (pose.distanceToSqr(claim.feet()) > .01
-                    || pose.distanceToSqr(target.position()) > Math.pow(MAX_SPEED_PER_TICK * age + HITBOX_MARGIN, 2)) continue;
-            Vec3 offset = pose.subtract(target.position());
-            AABB box = target.getBoundingBox().move(offset);
+            Vec3 delta = olderPos.subtract(newerPos);
+            double fraction = delta.lengthSqr() < 1e-8 ? 0.0
+                    : Mth.clamp(claim.feet().subtract(newerPos).dot(delta) / delta.lengthSqr(), 0.0, 1.0);
+            Vec3 pose = newerPos.lerp(olderPos, fraction);
+            AABB interpBox = new AABB(
+                    Mth.lerp(fraction, newerBox.minX, olderBox.minX),
+                    Mth.lerp(fraction, newerBox.minY, olderBox.minY),
+                    Mth.lerp(fraction, newerBox.minZ, olderBox.minZ),
+                    Mth.lerp(fraction, newerBox.maxX, olderBox.maxX),
+                    Mth.lerp(fraction, newerBox.maxY, olderBox.maxY),
+                    Mth.lerp(fraction, newerBox.maxZ, olderBox.maxZ));
+            boolean crouching = fraction < 0.5 ? newerCrouch : olderCrouch;
+            newerPos = olderPos;
+            newerBox = olderBox;
+            newerCrouch = olderCrouch;
+
+            if (pose.distanceToSqr(claim.feet()) > feetTolSqr) continue;
+            double maxDisp = MAX_SPEED_PER_TICK * (age + 1) + HITBOX_MARGIN + feetTol;
+            if (pose.distanceToSqr(target.position()) > maxDisp * maxDisp) continue;
+
+            // Allow a bounded micro-alignment toward the client's interpolated feet position.
+            Vec3 snap = claim.feet().subtract(pose);
+            double snapLen = snap.length();
+            if (snapLen > maxSnapShift) snap = snap.scale(maxSnapShift / snapLen);
+            AABB box = interpBox.move(snap);
+            if (target instanceof net.minecraft.world.entity.player.Player && !crouching) {
+                box = box.expandTowards(0, 0.0625, 0);
+            }
             Vec3 hit = box.clip(start, end).orElse(null);
-            if (hit == null || hit.distanceToSqr(claim.point()) > .01) continue;
+            if (hit == null || hit.distanceToSqr(claim.point()) > 0.45 * 0.45) continue;
+
             Vec3 eye = shooter.getEyePosition();
             if (blockedByCover(shooter, start, hit) || blockedByCover(shooter, eye, hit)
-                    || blockedByCover(shooter, eye, hit.subtract(offset))
                     || config.block_when_smoke_occluded() && (SmokeOcclusion.occluded(shooter.serverLevel(), start, hit)
-                    || SmokeOcclusion.occluded(shooter.serverLevel(), eye, target.getEyePosition()))) return null;
+                    || SmokeOcclusion.occluded(shooter.serverLevel(), eye, hit))) return null;
             LAST_EVALUATED.put(new PairKey(shooter.getUUID(), target.getUUID()),
                     new RewindDecision(now, now - age, age, shooter.connection.latency(), "client_verified"));
             return box;

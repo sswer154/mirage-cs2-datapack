@@ -469,6 +469,9 @@ public final class InputAuditServer {
 
     @SubscribeEvent
     public static void login(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof ServerPlayer loggedIn) {
+            HitClaim.sync(loggedIn);
+        }
         if (event.getEntity() instanceof ServerPlayer player && channel(player, AuditWire.Finish.TYPE)) {
             for (var match : FINISHED.values()) {
                 var log = match.players.get(player.getUUID());
