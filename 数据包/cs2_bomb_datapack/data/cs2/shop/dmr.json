@@ -10,6 +10,28 @@
         "count": 1,
         "components": {
           "minecraft:custom_data": {
+            "GunId": "bf1:liu",
+            "GunFireMode": "BURST"
+          }
+        }
+      },
+      "name": "刘将军步枪",
+      "lore": [
+        "价格 $3000",
+        "裸枪 · 默认半自动"
+      ],
+      "commands": [
+        "function cs2:shop/items/liu"
+      ],
+      "group": "刘将军步枪"
+    },
+    {
+      "slot": 12,
+      "display": {
+        "id": "tacz:modern_kinetic_gun",
+        "count": 1,
+        "components": {
+          "minecraft:custom_data": {
             "GunId": "tacz:sks_tactical",
             "AttachmentEXTENDED_MAG": {
               "id": "tacz:attachment",
@@ -28,16 +50,13 @@
                   "AttachmentId": "tacz:scope_elcan_4x"
                 }
               }
-            },
-            "GunCurrentAmmoCount": 20,
-            "GunFireMode": "SEMI",
-            "HasBulletInBarrel": true
+            }
           }
         }
       },
       "name": "SKS",
       "lore": [
-        "价格 $5000",
+        "价格 $3600",
         "T 专属"
       ],
       "commands": [
@@ -47,13 +66,22 @@
       "requires_team": 1
     },
     {
-      "slot": 12,
+      "slot": 14,
       "display": {
         "id": "tacz:modern_kinetic_gun",
         "count": 1,
         "components": {
           "minecraft:custom_data": {
             "GunId": "tacz:spr15hb",
+            "AttachmentEXTENDED_MAG": {
+              "id": "tacz:attachment",
+              "count": 1,
+              "components": {
+                "minecraft:custom_data": {
+                  "AttachmentId": "huanmeng:m856a1_556_mag"
+                }
+              }
+            },
             "AttachmentSCOPE": {
               "id": "tacz:attachment",
               "count": 1,
@@ -68,13 +96,46 @@
       },
       "name": "SPR-15 HB",
       "lore": [
-        "价格 $5000",
-        "CT 专属"
+        "价格 $3600",
+        "CT 专属",
+        "M856A1 弹药"
       ],
       "commands": [
         "function cs2:shop/items/spr15"
       ],
       "group": "spr-15 hb",
+      "requires_team": 2
+    },
+    {
+      "slot": 16,
+      "display": {
+        "id": "tacz:modern_kinetic_gun",
+        "count": 1,
+        "components": {
+          "minecraft:custom_data": {
+            "GunId": "tacz:mk14",
+            "AttachmentSCOPE": {
+              "id": "tacz:attachment",
+              "count": 1,
+              "components": {
+                "minecraft:custom_data": {
+                  "AttachmentId": "tacz:scope_elcan_4x"
+                }
+              }
+            }
+          }
+        }
+      },
+      "name": "MK14 EBR",
+      "lore": [
+        "价格 $5200",
+        "CT 专属",
+        "配瞄准镜"
+      ],
+      "commands": [
+        "function cs2:shop/items/mk14"
+      ],
+      "group": "mk14 ebr",
       "requires_team": 2
     },
     {

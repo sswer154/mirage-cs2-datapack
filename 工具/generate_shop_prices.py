@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Generate shop lore and purchase-function price literals from prices.json.
+"""Generate shop lore and purchase-function price literals from shop_prices.json.
 
 One price table is the source of truth:
-  data/cs2/shop/prices.json
+  data/cs2/shop_prices.json
 
 The script rewrites:
-  - the first "价格 ..." lore line of every shop entry whose name matches
+  - the first "价格 ..." lore line of bomb shop entries matched by purchase function
   - the money check, deduction and message amounts in shop/items/<function>.mcfunction
 
 Usage (from repo root):
@@ -33,6 +33,10 @@ def price_lore(entry: dict) -> str:
 def rewrite_standard(text: str, price: int) -> str:
     out = []
     for line in text.splitlines():
+        # Challenge credits are independent of bomb-mode prices.
+        if line.startswith("execute if score #state cs2_state matches 9 run return run cs2shop buy_gun "):
+            out.append(line)
+            continue
         line = re.sub(r"(matches \.\.)\d+", rf"\g<1>{price - 1}", line)
         line = re.sub(r"(remove @s cs2_money )\d+", rf"\g<1>{price}", line)
         line = re.sub(r"(cs2shop buy_gun (?:primary|secondary) )\d+", rf"\g<1>{price}", line)
@@ -106,7 +110,11 @@ def update_lore(obj: dict, prices: dict[str, dict]) -> bool:
     for item in items:
         if not isinstance(item, dict):
             continue
-        name = item.get("name")
+        commands = item.get("commands", [])
+        prefix = "function cs2:shop/items/"
+        if len(commands) != 1 or not commands[0].startswith(prefix):
+            continue
+        name = commands[0][len(prefix):]
         if name not in prices:
             continue
         wanted = price_lore(prices[name])
@@ -147,12 +155,12 @@ def main() -> int:
     for entry in sources:
         if not isinstance(entry, dict) or "name" not in entry or "price" not in entry:
             continue
-        entries[entry["name"]] = entry
+        entries[entry["function"]] = entry
 
     stale = []
     shop_dir = root / "data/cs2/shop"
     for path in sorted(shop_dir.glob("*.json")):
-        if path.name == "prices.json":
+        if path.name == "prices.json" or path.stem.startswith("test"):
             continue
         obj = json.loads(path.read_text(encoding="utf-8"))
         if update_lore(obj, entries):
