@@ -72,7 +72,10 @@ final class BotDebug {
     }
 
     private static void send(ServerPlayer viewer, String text) {
-        if (supports(viewer)) PacketDistributor.sendToPlayer(viewer, new BotDebugWire(text));
+        if (!supports(viewer)) return;
+        int end = Math.min(8192, text.length());
+        if (end > 0 && Character.isHighSurrogate(text.charAt(end - 1))) end--;
+        PacketDistributor.sendToPlayer(viewer, new BotDebugWire(text.substring(0, end)));
     }
 
     int start(CommandSourceStack source, String scenario, List<TrainingBot> bots) {

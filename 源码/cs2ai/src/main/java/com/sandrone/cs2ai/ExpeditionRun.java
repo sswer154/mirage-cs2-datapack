@@ -86,7 +86,7 @@ final class ExpeditionRun {
 
     private record DoorPosition(ServerLevel level, BlockPos pos) {}
 
-    private record Pending(CompoundTag member, int at, int failures) {}
+    private record Pending(int slot, int at, int failures, boolean reinforcement) {}
 
     private static final class Encounter {
         final String name;
@@ -96,7 +96,57 @@ final class ExpeditionRun {
         final Area chaseArea;
         final ExpeditionPlan.Reinforcements policy;
         final List<CompoundTag> members;
-        final Map<TrainingBot, CompoundTag> live = new LinkedHashMap<>();
+        final boolean succession;
+        int leader = -1;
+        boolean appointed;
+        String organizedPhase;
+        boolean rosterChanged = true;
+
+        BotBrain.SquadRole role(int slot) {
+            String fixed = members.get(slot).getCompound("policy").getString("role");
+            for (var value : BotBrain.SquadRole.values()) if (value.name().equals(fixed)) return value;
+            if (slot == 0 && members.stream().noneMatch(m ->
+                    m.getCompound("policy").getString("role").equals("LEADER"))) return BotBrain.SquadRole.LEADER;
+            return switch (slot % 4) {
+                case 2 -> BotBrain.SquadRole.SUPPORT;
+                case 3 -> BotBrain.SquadRole.SNIPER;
+                default -> BotBrain.SquadRole.ASSAULT;
+            };
+        }
+
+        void organize(String phase) {
+            if (!rosterChanged && phase.equals(organizedPhase)) return;
+            organizedPhase = phase;
+            rosterChanged = false;
+            if (!live.containsValue(leader)) {
+                leader = live.values().stream().filter(i -> role(i) == BotBrain.SquadRole.LEADER)
+                        .findFirst().orElse(-1);
+                if (leader < 0 && appointed && succession && !live.isEmpty())
+                    leader = live.values().stream().min(Integer::compare).orElseThrow();
+            }
+            if (leader >= 0) appointed = true;
+            for (var entry : live.entrySet()) {
+                var unit = entry.getKey();
+                int slot = entry.getValue();
+                var preferred = role(slot);
+                unit.brain.setSquadRole(slot == leader ? BotBrain.SquadRole.LEADER
+                        : preferred == BotBrain.SquadRole.LEADER ? BotBrain.SquadRole.ASSAULT : preferred);
+                unit.expeditionPhase = phase;
+                unit.escort = null;
+                var policy = unit.expeditionPolicy;
+                if (!policy.enabled(phase) || !policy.task().equals("escort") && policy.guard().isEmpty()
+                        && !policy.identity().equals("guard")) continue;
+                for (var peer : live.entrySet()) {
+                    if (peer.getKey() == unit) continue;
+                    boolean match = !policy.guard().isEmpty()
+                            ? policy.guard().equals(members.get(peer.getValue()).getString("placement_id"))
+                            : policy.identity().equals("guard") ? peer.getKey().expeditionPolicy.identity().equals("boss")
+                            : peer.getValue() == leader;
+                    if (match) { unit.escort = peer.getKey(); break; }
+                }
+            }
+        }
+        final Map<TrainingBot, Integer> live = new LinkedHashMap<>();
         final ArrayDeque<Pending> pending = new ArrayDeque<>();
         boolean activated;
         int replacements;
@@ -109,13 +159,14 @@ final class ExpeditionRun {
             name = settings.getString("name");
             policy = ExpeditionPlan.Reinforcements.read(settings);
             this.members = members;
+            succession = !settings.getString("succession").equals("off");
             replacements = policy.replacements();
         }
 
         void activate(int now) {
             if (activated) return;
             activated = true;
-            for (var member : members) pending.add(new Pending(member, now, 0));
+            for (int i = 0; i < members.size(); i++) pending.add(new Pending(i, now, 0, false));
         }
 
         boolean cleared() {
@@ -124,7 +175,7 @@ final class ExpeditionRun {
 
         void stopReplacements() {
             replacements = 0;
-            pending.removeIf(p -> p.member.getBoolean("reinforcement"));
+            pending.removeIf(Pending::reinforcement);
         }
     }
 
@@ -176,20 +227,34 @@ final class ExpeditionRun {
         return 1;
     }
 
+    private String addEncounter(String map, String group, CompoundTag groups, CompoundTag placements, CompoundTag regions) {
+        if (!map.equals(groups.getCompound(group).getString("map"))) return "所选小队不属于当前地图";
+        var settings = groups.getCompound(group);
+        var members = placements.getAllKeys().stream().sorted().filter(id -> {
+            var p = placements.getCompound(id);
+            return map.equals(p.getString("map")) && group.equals(p.getString("group"));
+        }).map(id -> {
+            var member = placements.getCompound(id).copy();
+            member.putString("placement_id", id);
+            member.put("policy", settings.getCompound("members").getCompound(id).copy());
+            return member;
+        }).toList();
+        if (List.of("spawn_area", "patrol_area", "chase_area").stream().map(settings::getString)
+                .anyMatch(area -> !area.isEmpty() && !regions.contains(area))) return "小队区域引用失效：" + settings.getString("name");
+        var encounter = new Encounter(group, settings, regions, members);
+        if (members.isEmpty() || members.size() > 64 || !encounter.policy.valid()) return "小队成员或补员参数无效：" + encounter.name;
+        encounters.put(group, encounter);
+        return "";
+    }
+
     private String addTrigger(String map, String id, CompoundTag row, CompoundTag groups, CompoundTag placements, CompoundTag regions) {
         String group = row.getString("group");
         String action = row.getString("action");
         if (action.equals("activate_group") || action.equals("stop_group")) {
             if (!map.equals(groups.getCompound(group).getString("map"))) return "小队引用失效：" + row.getString("name");
             if (action.equals("activate_group") && !encounters.containsKey(group)) {
-                var members = placements.getAllKeys().stream().sorted().map(placements::getCompound)
-                        .filter(p -> map.equals(p.getString("map")) && group.equals(p.getString("group"))).map(CompoundTag::copy).toList();
-                var settings = groups.getCompound(group);
-                if (List.of("spawn_area", "patrol_area", "chase_area").stream().map(settings::getString)
-                        .anyMatch(area -> !area.isEmpty() && !regions.contains(area))) return "小队区域引用失效：" + settings.getString("name");
-                var encounter = new Encounter(group, settings, regions, members);
-                if (members.isEmpty() || members.size() > 64 || !encounter.policy.valid()) return "小队成员或补员参数无效：" + encounter.name;
-                encounters.put(group, encounter);
+                String error = addEncounter(map, group, groups, placements, regions);
+                if (!error.isEmpty()) return error;
             }
         } else if (!Set.of("evacuate", "update_task", "open_door", "unlock_container").contains(action)) return "未知交互动作：" + action;
         var region = row.contains("region") ? regions.getCompound(row.getString("region")) : null;
@@ -349,11 +414,10 @@ final class ExpeditionRun {
                 var entry = iterator.next();
                 if (entry.getKey().isAlive()) continue;
                 if (encounter.replacements > 0) {
-                    var member = entry.getValue().copy();
-                    member.putBoolean("reinforcement", true);
-                    encounter.pending.add(new Pending(member, now + encounter.policy.delay(), 0));
+                    encounter.pending.add(new Pending(entry.getValue(), now + encounter.policy.delay(), 0, true));
                     encounter.replacements--;
                 }
+                encounter.rosterChanged = true;
                 iterator.remove();
             }
         }
@@ -363,18 +427,20 @@ final class ExpeditionRun {
             var next = encounter.pending.stream().filter(item -> item.at <= now).findFirst().orElse(null);
             if (next == null) continue;
             encounter.pending.remove(next);
-            var bot = spawn(server, encounter, next.member);
+            var bot = spawn(server, encounter, next.slot);
             if (bot == null) {
                 if (next.failures + 1 >= SPAWN_RETRY_LIMIT) {
                     finish(server, "failed", "小队「" + encounter.name + "」的生成点均不可用");
                     return false;
                 }
-                encounter.pending.addLast(new Pending(next.member, now + 20, next.failures + 1));
+                encounter.pending.addLast(new Pending(next.slot, now + 20, next.failures + 1, next.reinforcement));
             } else {
-                encounter.live.put(bot, next.member);
+                encounter.live.put(bot, next.slot);
+                encounter.rosterChanged = true;
                 remaining--;
             }
         }
+        for (var group : encounters.values()) group.organize(phase);
         return true;
     }
 
@@ -385,43 +451,67 @@ final class ExpeditionRun {
                 box.getDouble("endX"), box.getDouble("endY"), box.getDouble("endZ")));
     }
 
-    private TrainingBot spawn(MinecraftServer server, Encounter encounter, CompoundTag member) {
+    private TrainingBot spawn(MinecraftServer server, Encounter encounter, int index) {
+        var member = encounter.members.get(index);
         for (var value : member.getList("spawns", Tag.TAG_COMPOUND)) {
             var point = (CompoundTag) value;
             var dimension = ResourceLocation.tryParse(point.getString("dimension"));
             if (dimension == null) continue;
             var level = server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension));
             var pos = BlockPos.of(point.getLong("pos"));
-            if (level == null || !level.isPositionEntityTicking(pos)) continue;
+            if (level == null || !level.isPositionEntityTicking(pos)
+                    || observer != null && level != observer.serverLevel()) {
+                skipped("跳过未激活或异维度生成点 " + pos.toShortString());
+                continue;
+            }
             var center = Vec3.atBottomCenterOf(pos);
             if (encounter.spawnArea != null && !encounter.spawnArea.contains(level, center)
-                    || encounter.chaseArea != null && !encounter.chaseArea.contains(level, center)) continue;
+                    || encounter.chaseArea != null && !encounter.chaseArea.contains(level, center)) {
+                skipped("生成点超出生成区或追击区 " + pos.toShortString());
+                continue;
+            }
             if (encounters.values().stream().flatMap(group -> group.live.keySet().stream())
-                    .anyMatch(bot -> bot.level() == level && bot.distanceToSqr(center) < 1)) continue;
+                    .anyMatch(bot -> bot.level() == level && bot.distanceToSqr(center) < 1)) {
+                skipped("生成点已占用 " + pos.toShortString());
+                continue;
+            }
             var source = server.createCommandSourceStack().withLevel(level)
                     .withRotation(new Vec2(0, point.getFloat("yaw"))).withSuppressedOutput();
             var bot = spawner.make(source, center, BotAuthoring.Setup.read(member.getCompound("setup")));
-            if (bot == null) continue;
+            if (bot == null) {
+                skipped("生成失败，检查空间和装备 " + pos.toShortString());
+                continue;
+            }
+            if (encounter.spawnArea != null && !encounter.spawnArea.contains(level, bot.position())
+                    || encounter.chaseArea != null && !encounter.chaseArea.contains(level, bot.position())) {
+                skipped("避让后超出生成区或追击区 " + pos.toShortString());
+                bot.discard();
+                continue;
+            }
+            if (observer != null) {
+                bot.mode = TrainingBot.Mode.EXPEDITION;
+                bot.brain.setTrialSeed(previewSeed ^ ((long) encounter.id.hashCode() << 32) ^ index, server.getTickCount());
+                bot.setNoAi(false);
+            }
             bot.expeditionGroup = encounter.id;
             bot.supplyContainers = () -> triggers.stream()
                     .filter(trigger -> trigger.used && trigger.action.equals("unlock_container")
                             && trigger.point != null && dimension.toString().equals(trigger.dimension))
                     .map(trigger -> trigger.point).distinct().toList();
-            int index = encounter.members.indexOf(member);
-            var role = switch (Math.floorMod(index, 4)) {
-                case 0 -> BotBrain.SquadRole.LEADER;
-                case 1 -> BotBrain.SquadRole.ASSAULT;
-                case 2 -> BotBrain.SquadRole.SUPPORT;
-                default -> BotBrain.SquadRole.SNIPER;
-            };
+            bot.expeditionPolicy = BotPolicy.read(member.getCompound("policy"));
+            var role = encounter.role(index);
             bot.brain.setSquadRole(role);
+            if (observer != null) RegionEditor.say(observer, encounter.name + " #" + bot.getId() + " · " + role);
             bot.brain.setPatrolReturns(member.getBoolean("patrol_return"));
             if (encounter.chaseArea != null) bot.brain.setExpeditionBounds(encounter.chaseArea.bounds);
             for (var raw : member.getList("path", Tag.TAG_COMPOUND)) {
                 var row = (CompoundTag) raw;
                 if (dimension.toString().equals(row.getString("dimension"))) {
                     var patrol = Vec3.atBottomCenterOf(BlockPos.of(row.getLong("pos")));
-                    if (encounter.patrolArea == null || encounter.patrolArea.contains(level, patrol)) bot.brain.addPoint(patrol, false);
+                    if ((encounter.patrolArea != null && !encounter.patrolArea.contains(level, patrol))
+                            || !bot.brain.addPoint(patrol, false)) skipped("巡逻点超出区域或不可用 " + patrol);
+                } else {
+                    skipped("跳过异维度巡逻点 " + BlockPos.of(row.getLong("pos")).toShortString());
                 }
             }
             return bot;
@@ -471,7 +561,153 @@ final class ExpeditionRun {
         return info == null ? 0 : info.value();
     }
 
+    // An editor simulation owns its queues and entities. Never write the live expedition status.
+    private ServerPlayer observer;
+    private long previewSeed;
+    private String previewMap;
+
+    String previewMap() { return previewMap; }
+    private final Set<String> notices = new HashSet<>();
+
+    private void skipped(String reason) {
+        if (observer != null && notices.add(reason)) RegionEditor.say(observer, reason);
+    }
+
+    private TrialClock clock = new TrialClock();
+    private String initialPhase;
+    private Set<String> initialGroups;
+    private CompoundTag scenario;
+    private CompoundTag previewRegions;
+
+    String simulate(ServerPlayer player, String map, Set<String> ids, long seed, String selectedPhase) {
+        observer = player;
+        previewSeed = seed;
+        previewMap = map;
+        scenario = player.server.getCommandStorage().get(BotAuthoring.STORAGE).copy();
+        previewRegions = runtimeRegions(player.server, map);
+        if (previewRegions == null) return "缺少探索区域配置。";
+        previewRegions = previewRegions.copy();
+        var defined = ExpeditionPlan.phases(scenario, map);
+        if (!selectedPhase.isEmpty() && !defined.contains(selectedPhase)) return "阶段已失效";
+        initialPhase = selectedPhase.isEmpty() ? ExpeditionPlan.initialPhase(defined) : selectedPhase;
+        initialGroups = Set.copyOf(ids);
+        return resetPreview();
+    }
+
+    private String resetPreview() {
+        clean();
+        notices.clear();
+        clock = new TrialClock();
+        phase = initialPhase;
+        phases = ExpeditionPlan.phases(scenario, previewMap);
+        var rows = ExpeditionPlan.interactions(scenario, previewMap, false);
+        for (String id : rows.getAllKeys().stream().sorted().toList()) {
+            var row = rows.getCompound(id);
+            if (!previewMap.equals(row.getString("map"))) continue;
+            String error = addTrigger(previewMap, id, row, scenario.getCompound("groups"),
+                    scenario.getCompound("placements"), previewRegions);
+            if (!error.isEmpty()) return error;
+        }
+        for (String id : initialGroups.stream().sorted().toList()) {
+            String error = activatePreview(id);
+            if (!error.isEmpty()) return error;
+        }
+        return "";
+    }
+
+    private String activatePreview(String id) {
+        if (!encounters.containsKey(id)) {
+            String error = addEncounter(previewMap, id, scenario.getCompound("groups"),
+                    scenario.getCompound("placements"), previewRegions);
+            if (!error.isEmpty()) return error;
+        }
+        encounters.get(id).activate(clock.tick);
+        return "";
+    }
+
+    // Simulate logical effects only. No world edits, rewards or live match commands.
+    private void applyPreview(Trigger t) {
+        if (!eligible(t) || t.action.equals("evacuate")) return;
+        if (t.action.equals("activate_group")) encounters.get(t.group).activate(clock.tick);
+        if (t.action.equals("stop_group") && encounters.containsKey(t.group)) encounters.get(t.group).stopReplacements();
+        if (!t.rule.sets().isEmpty()) flags.add(t.rule.sets());
+        if (!t.rule.next().isEmpty()) phase = t.rule.next();
+        t.used = true;
+    }
+
+    String control(String op, String id) {
+        switch (op) {
+            case "pause" -> clock.pause(true);
+            case "resume" -> clock.pause(false);
+            case "step" -> clock.single();
+            case "skip" -> {
+                int deadline = encounters.values().stream().flatMap(e -> e.pending.stream())
+                        .mapToInt(Pending::at).filter(at -> at > clock.tick).min().orElse(Integer.MAX_VALUE);
+                if (triggers.stream().anyMatch(t -> t.rule.event().equals("auto") && eligible(t)))
+                    deadline = Math.min(deadline, clock.tick + 20 - clock.tick % 20);
+                if (deadline == Integer.MAX_VALUE) return "没有待处理的等待事件";
+                clock.skip(deadline);
+            }
+            case "reset" -> {
+                String error = resetPreview();
+                if (!error.isEmpty()) return error;
+            }
+            case "group" -> {
+                String error = activatePreview(id);
+                if (!error.isEmpty()) return error;
+            }
+            case "trigger" -> {
+                var t = triggers.stream().filter(row -> row.id.equals(id)).findFirst().orElse(null);
+                if (t == null || !eligible(t) || t.action.equals("evacuate")) return "交互不可用或已经触发";
+                applyPreview(t);
+            }
+            case "inspect" -> {
+                RegionEditor.say(observer, "任务标记 " + flags);
+                for (var t : triggers) if (t.action.equals("evacuate"))
+                    RegionEditor.say(observer, t.name + " 前置满足=" + eligible(t) + " 阶段=" + t.rule.phase()
+                            + " 标记=" + t.rule.requires() + " 清除=" + t.rule.cleared() + " 人数=" + t.rule.players()
+                            + " 等待=" + (t.rule.hold() > 0 ? t.rule.hold() : 100) + "t");
+            }
+            default -> { return "未知模拟操作"; }
+        }
+        return previewStatus();
+    }
+
+    String previewStatus() {
+        return (clock.paused ? "暂停" : "运行") + " " + clock.tick + "t · " + phases.getCompound(phase).getString("name")
+                + " · 标记 " + flags.size();
+    }
+
+    boolean previewTick(int now) {
+        if (!RegionEditor.canEdit(observer) || inPhase(observer.server)) return false;
+        boolean advance = clock.advance();
+        if (advance) {
+            if (clock.tick % 20 == 0) for (var t : triggers)
+                if (t.rule.event().equals("auto")) applyPreview(t);
+            if (!updateEncounters(observer.server, clock.tick)) return false;
+        }
+        for (var encounter : encounters.values()) {
+            for (var bot : encounter.live.keySet()) {
+                bot.keepEditorChunk();
+                bot.setNoAi(!advance);
+                bot.setNoGravity(!advance);
+                if (advance) bot.brain.simulatePatrol(clock.tick);
+                else bot.setDeltaMovement(Vec3.ZERO);
+            }
+        }
+        return true;
+    }
+
+    void endPreview() {
+        if (observer != null) clean();
+        observer = null;
+    }
+
     private void finish(MinecraftServer server, String outcome, String reason) {
+        if (observer != null) {
+            RegionEditor.say(observer, "模拟停止：" + reason);
+            return;
+        }
         var result = new CompoundTag();
         result.putString("result", outcome);
         if (!reason.isEmpty()) result.putString("reason", reason);

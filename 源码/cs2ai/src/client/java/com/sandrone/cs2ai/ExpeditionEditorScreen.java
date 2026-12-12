@@ -30,6 +30,67 @@ final class ExpeditionEditorScreen extends FittedEditorScreen {
     private int page;
     private int selected;
     private Button rowPicker;
+    private String member = "";
+    private boolean controls;
+
+    private void simulationPanel() {
+        String[] titles = {"暂停", "继续", "单步 1 tick", "跳过等待", "重置模拟", "查看撤离条件"};
+        String[] ops = {"pause", "resume", "step", "skip", "reset", "inspect"};
+        for (int i = 0; i < ops.length; i++) {
+            String op = ops[i];
+            button(titles[i], 14 + i % 2 * 145, 55 + i / 2 * 24, 141, () -> send("sim_" + op));
+        }
+        if (page == 1) button("手动激活选中小队", 14, 133, 141, () -> send("sim_group"));
+        if (page == 2) button("模拟选中交互", 14, 133, 141, () -> send("sim_trigger"));
+        if (page == 0) button("从选中阶段开始", 14, 133, 141, () -> send("simulate"));
+        button("停止并清理", 159, 133, 141, this::confirmStopTrial);
+        button("返回", 14, 208, 90, () -> { controls = false; rebuildWidgets(); });
+    }
+
+    private void editMembers() {
+        var rows = entries("members").stream().filter(row -> row.getString("group").equals(form.getString("id"))).toList();
+        if (rows.isEmpty()) { message = "请先为小队添加成员"; member = ""; return; }
+        if (rows.stream().noneMatch(row -> row.getString("id").equals(member))) member = rows.getFirst().getString("id");
+        var current = rows.stream().filter(row -> row.getString("id").equals(member)).findFirst().orElseThrow();
+        button(font.plainSubstrByWidth("切换成员 · " + current.getString("name"), 182), 14, 50, 190, () -> {
+            int i = rows.indexOf(current);
+            member = rows.get((i + 1) % rows.size()).getString("id");
+            rebuildWidgets();
+        });
+        button("返回小队", 209, 50, 91, () -> { member = ""; rebuildWidgets(); });
+        var options = form.getCompound("members");
+        var unit = options.getCompound(member);
+        memberChoice("身份", "identity", 14, 77, unit, List.of("", "scav", "raider", "pmc", "boss", "guard"),
+                List.of("兼容", "Scav", "Raider", "PMC", "Boss", "护卫"));
+        memberChoice("职责", "role", 159, 77, unit, List.of("", "LEADER", "ASSAULT", "SUPPORT", "SNIPER"),
+                List.of("自动", "队长", "突击", "支援", "狙击"));
+        for (String key : List.of("patrol","collect")) memberChoice(key.equals("patrol") ? "巡逻" : "搜集", key,
+                key.equals("patrol") ? 14 : 159, 101, unit, List.of("", "on", "off"), List.of("默认", "开", "关"));
+        memberChoice("任务", "task", 14, 125, unit, List.of("", "hold", "escort", "patrol"), List.of("默认", "驻守", "跟随", "巡逻"));
+        memberReference("生效阶段", "phase", 159, 125, unit, entries("phases"));
+        memberReference("保护", "guard", 14, 149, unit, rows.stream().filter(r -> r != current).toList());
+        choice("succession", "自动继任", 159, 149, 141, List.of("on","off"), Map.of("", "开","on","开","off","关"));
+        button("保存小队和成员", 14, 208, 140, () -> send("save"));
+    }
+
+    private void memberReference(String label, String key, int left, int top, CompoundTag unit, List<CompoundTag> rows) {
+        var ids = new ArrayList<>(List.of(""));
+        var names = new ArrayList<>(List.of("默认"));
+        for (var row : rows) { ids.add(row.getString("id")); names.add(row.getString("name")); }
+        memberChoice(label, key, left, top, unit, ids, names);
+    }
+
+    private void memberChoice(String label, String key, int left, int top, CompoundTag unit, List<String> ids, List<String> names) {
+        int index = ids.indexOf(unit.getString(key));
+        button(font.plainSubstrByWidth(label + " · " + (index < 0 ? "失效" : names.get(index)), 133), left, top, 141, () -> {
+            var rows = form.getCompound("members");
+            var updated = rows.getCompound(member);
+            updated.putString(key, ids.get((index + 1) % ids.size()));
+            rows.put(member, updated);
+            form.put("members", rows);
+            rebuildWidgets();
+        });
+    }
     private int x;
     private int y;
     private String message;
@@ -48,6 +109,8 @@ final class ExpeditionEditorScreen extends FittedEditorScreen {
     }
 
     void resumeDraft(ExpeditionEditorScreen previous) {
+        if (previous.controls && page == previous.page && data.getString("map").equals(previous.data.getString("map")))
+            controls = true;
         if (!data.getBoolean("retry") || previous.submitted == null || page != previous.page
                 || !data.getString("map").equals(previous.data.getString("map"))
                 || !data.getString("plan").equals(previous.data.getString("plan"))) return;
@@ -70,6 +133,8 @@ final class ExpeditionEditorScreen extends FittedEditorScreen {
         x = (editorWidth - WIDTH) / 2;
         y = (editorHeight - HEIGHT) / 2;
         fields.clear();
+        if (controls) { simulationPanel(); return; }
+        if (!member.isEmpty()) { editMembers(); if (!member.isEmpty()) return; }
         String[] titles = {"阶段", "小队与补员", "交互条件", "方案"};
         for (int i = 0; i < titles.length; i++) {
             int tab = i;
@@ -104,6 +169,11 @@ final class ExpeditionEditorScreen extends FittedEditorScreen {
             field("delay", "补员间隔刻", 208, 117, 92, 5, "100");
             reference("spawn_area", "出生区域", 14, 144, "regions");
             reference("patrol_area", "巡逻区域", 159, 144, "regions");
+            button("成员身份、职责与继任", 159, 168, 141, () -> {
+                captureFields();
+                member = "first";
+                rebuildWidgets();
+            });
             reference("chase_area", "追击边界", 14, 168, "regions");
         } else if (page == 2 && !entries.isEmpty()) {
             choice("action", "动作", 14, 75, 141, List.of("", "activate_group", "stop_group", "evacuate", "open_door", "unlock_container", "update_task"), ACTIONS);
@@ -121,13 +191,17 @@ final class ExpeditionEditorScreen extends FittedEditorScreen {
         var save = button("保存", 14, 208, 38, () -> send("save"));
         save.active = page == 0 || !entries.isEmpty();
         if (!save.active) save.setTooltip(Tooltip.create(Component.literal("请先布置并选择可编辑的项目")));
-        button("撤销", 56, 208, 56, this::undo)
+        button("撤销", 56, 208, 32, this::undo)
                 .setTooltip(Tooltip.create(Component.literal("撤销草稿，或撤回当前方案的上一次保存")));
-        button("检查流程", 116, 208, 58, () -> discardThen(() -> send("check")));
-        var trial = button("试跑", 178, 208, 36, () -> discardThen(() -> send("trial")));
+        button("检查流程", 90, 208, 48, () -> discardThen(() -> send("check")));
+        var trial = button("路线", 140, 208, 34, () -> discardThen(() -> send("trial")));
         trial.active = form.contains("id");
+        var simulate = button("模拟", 176, 208, 38, () -> discardThen(() -> send("simulate")));
+        simulate.active = trial.active;
+        simulate.setTooltip(Tooltip.create(Component.literal("按副本规则模拟生成、职责、巡逻和补员，不结算")));
+        trial.setTooltip(Tooltip.create(Component.literal("简易路线检查，不应用副本规则")));
         if (!trial.active) trial.setTooltip(Tooltip.create(Component.literal("试跑需要先保存并选择项目")));
-        button("清理试跑", 218, 208, 48, () -> discardThen(this::confirmStopTrial));
+        button("调试", 218, 208, 48, () -> discardThen(() -> { controls = true; rebuildWidgets(); }));
         button("关闭", 270, 208, 30, this::onClose);
     }
 
@@ -300,6 +374,12 @@ final class ExpeditionEditorScreen extends FittedEditorScreen {
 
     private void send(String op, String planId) {
         var request = form.copy();
+        if (!member.isEmpty()) for (var k : List.of("simultaneous","replacements","delay")) {
+            if (form.contains(k, Tag.TAG_STRING)) {
+                try { request.putInt(k, Integer.parseInt(form.getString(k))); }
+                catch (NumberFormatException invalid) { message = "补员参数必须是整数"; return; }
+            }
+        }
         request.putString("op", op);
         request.putString("plan_id", planId);
         request.putString("page", PAGES.get(page));
@@ -338,7 +418,8 @@ final class ExpeditionEditorScreen extends FittedEditorScreen {
             graphics.drawString(font, label, x + WIDTH - 14 - font.width(label), y + 9, 0xFFC2D0D8);
         }
         if (page == 3) graphics.drawString(font, "切换方案会决定此地图下一次开赛的关卡。", x + 14, y + 144, 0xFFC2D0D8);
-        if (page == 1 && !rows().isEmpty()) {
+        if (controls) graphics.drawString(font, font.plainSubstrByWidth(data.getString("simulation"), 285), x + 14, y + 32, 0xFFAAEECC);
+        if (!controls && page == 1 && member.isEmpty() && !rows().isEmpty()) {
             graphics.drawString(font, "同时存活上限", x + 14, y + 103, 0xFFC2D0D8);
             graphics.drawString(font, "补员总数", x + 111, y + 103, 0xFFC2D0D8);
             graphics.drawString(font, "补员间隔（刻）", x + 208, y + 103, 0xFFC2D0D8);

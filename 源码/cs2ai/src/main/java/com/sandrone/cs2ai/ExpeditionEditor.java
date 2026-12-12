@@ -73,6 +73,7 @@ final class ExpeditionEditor {
             return;
         }
         var layout = player.server.getCommandStorage().get(BotAuthoring.STORAGE).copy();
+        authoring.changeTrialMap(player, map);
         var phases = ExpeditionPlan.phases(layout, map);
         int token = player.getRandom().nextInt(1, Integer.MAX_VALUE);
         sessions.put(player.getUUID(), new Session(map, token, layout));
@@ -82,6 +83,7 @@ final class ExpeditionEditor {
         data.putString("page", page);
         data.putString("selected", selected);
         data.putString("message", message);
+        data.putString("simulation", authoring.previewControl(player, map, "status", ""));
         data.putBoolean("retry", retry);
         var last = undo.get(player);
         data.putBoolean("can_undo", last != null && last.map.equals(map) && last.plan.equals(ExpeditionPlan.selected(layout, map)));
@@ -89,6 +91,18 @@ final class ExpeditionEditor {
         data.put("plans", ExpeditionPlan.listPlans(layout, map));
         data.put("phases", ExpeditionPlan.records(phases, ""));
         data.put("groups", ExpeditionPlan.records(layout.getCompound("groups"), map));
+        var members = new net.minecraft.nbt.ListTag();
+        var placements = layout.getCompound("placements");
+        for (String id : placements.getAllKeys().stream().sorted().toList()) {
+            var p = placements.getCompound(id);
+            if (!map.equals(p.getString("map")) || p.getString("group").isEmpty()) continue;
+            var row = new CompoundTag();
+            row.putString("id", id);
+            row.putString("group", p.getString("group"));
+            row.putString("name", p.getCompound("setup").getString("name") + " · " + id.substring(0, Math.min(6, id.length())));
+            members.add(row);
+        }
+        data.put("members", members);
         data.put("regions", ExpeditionPlan.records(regions, ""));
         data.put("interactions", ExpeditionPlan.records(ExpeditionPlan.interactions(layout, map, true), map));
         PacketDistributor.sendToPlayer(player, new ExpeditionEditorWire.Open(data));
@@ -119,8 +133,16 @@ final class ExpeditionEditor {
         if (Set.of("select_plan", "new_plan", "copy_plan", "rename_plan").contains(operation)) {
             String result = ExpeditionPlan.editPlan(root, session.map, operation, request.getString("plan_id"),
                     request.getString("plan_name").strip());
-            if (result.isEmpty()) storage.set(BotAuthoring.STORAGE, root);
+            if (result.isEmpty()) {
+                authoring.clearGroup(player.getUUID());
+                storage.set(BotAuthoring.STORAGE, root);
+            }
             open(player, session.map, page, "", result.isEmpty() ? "已保存并选用方案。" : result, !result.isEmpty());
+            return;
+        }
+        if (operation.startsWith("sim_")) {
+            String result = authoring.previewControl(player, session.map, operation.substring(4), selected);
+            open(player, session.map, page, selected, result);
             return;
         }
         if (operation.equals("undo")) {
@@ -138,14 +160,14 @@ final class ExpeditionEditor {
             open(player, session.map, last.page, last.selected, "已撤回上次保存。");
             return;
         }
-        if (page.equals("plans") || !Set.of("save", "trial", "stop_trial", "check").contains(operation)) return;
+        if (page.equals("plans") || !Set.of("save", "trial", "simulate", "stop_trial", "check").contains(operation)) return;
         String message;
         if (operation.equals("check")) message = diagnose(root, session.map);
         else if (operation.equals("stop_trial")) {
             authoring.clearGroup(player.getUUID());
             message = "已清理试跑 Bot。";
-        } else if (operation.equals("trial")) {
-            message = trial(player, root, session.map, page, selected);
+        } else if (operation.equals("trial") || operation.equals("simulate")) {
+            message = trial(player, root, session.map, page, selected, operation.equals("simulate"));
         } else {
             if (!section(session.layout, session.map, page).getCompound(selected)
                     .equals(section(root, session.map, page).getCompound(selected))) {
@@ -187,8 +209,8 @@ final class ExpeditionEditor {
         open(player, session.map, page, selected, message);
     }
 
-    private String trial(ServerPlayer player, CompoundTag layout, String map, String page, String selected) {
-        if (page.equals("groups")) return authoring.tryGroupPreview(player, map, Set.of(selected));
+    private String trial(ServerPlayer player, CompoundTag layout, String map, String page, String selected, boolean simulate) {
+        if (page.equals("groups")) return simulate ? authoring.simulateGroup(player, map, Set.of(selected), "") : authoring.tryGroupPreview(player, map, Set.of(selected));
         var rows = ExpeditionPlan.interactions(layout, map, false);
         var ids = new java.util.LinkedHashSet<String>();
         if (page.equals("phases") && !ExpeditionPlan.phases(layout, map).contains(selected)) return "请先选择已保存阶段。";
@@ -201,8 +223,9 @@ final class ExpeditionEditor {
             matched++;
             if (row.getString("action").equals("activate_group")) ids.add(row.getString("group"));
         }
+        if (simulate && page.equals("phases")) return authoring.simulateGroup(player, map, Set.of(), selected);
         if (ids.isEmpty()) return "匹配交互 " + matched + " 项，当前试跑范围没有要生成的小队。";
-        return authoring.tryGroupPreview(player, map, ids);
+        return simulate ? authoring.simulateGroup(player, map, ids, "") : authoring.tryGroupPreview(player, map, ids);
     }
 
     private static CompoundTag section(CompoundTag layout, String map, String page) {
@@ -245,6 +268,34 @@ final class ExpeditionEditor {
         if (!map.equals(group.getString("map")) || !validText(name, 48) || !policy.valid()) return "小队名称或补员参数无效。";
         if (groups.getAllKeys().stream().filter(other -> !id.equals(other)).map(groups::getCompound)
                 .anyMatch(other -> map.equals(other.getString("map")) && name.equals(other.getString("name")))) return "小队名称重复。";
+        var options = input.getCompound("members");
+        var normalized = new CompoundTag();
+        int leaders = 0;
+        if (options.size() > 64) return "成员数量超过上限";
+        for (String key : options.getAllKeys()) {
+            var placement = root.getCompound("placements").getCompound(key);
+            if (!map.equals(placement.getString("map")) || !id.equals(placement.getString("group"))) continue;
+            var row = options.getCompound(key);
+            String guard = row.getString("guard");
+            if (!guard.isEmpty() && (guard.equals(key) || !id.equals(root.getCompound("placements").getCompound(guard).getString("group"))))
+                return "护卫目标必须是其他小队成员";
+            String phase = row.getString("phase");
+            if (!phase.isEmpty() && !ExpeditionPlan.phases(root, map).contains(phase)) return "指定阶段不存在";
+            if (!Set.of("", "ASSAULT", "SUPPORT", "SNIPER", "LEADER").contains(row.getString("role"))
+                    || !BotPolicy.IDENTITIES.contains(row.getString("identity"))
+                    || !Set.of("", "hold", "escort", "patrol").contains(row.getString("task"))) return "无效成员配置";
+            if (row.getString("role").equals("LEADER") && ++leaders > 1) return "一个小队只能指定一名队长";
+            var clean = new CompoundTag();
+            for (String k : java.util.List.of("guard", "role", "identity", "phase", "task", "patrol", "collect")) {
+                var v = row.getString(k);
+                if (v.length() > 36 || ((k.equals("collect") || k.equals("patrol")) && !Set.of("", "on", "off").contains(v)))
+                    return "无效成员选项";
+                if (!v.isEmpty()) clean.putString(k, v);
+            }
+            normalized.put(key, clean);
+        }
+        group.put("members", normalized);
+        group.putString("succession", input.getString("succession").equals("off") ? "off" : "on");
         group.putString("name", name);
         group.putInt("simultaneous", policy.simultaneous());
         group.putInt("replacements", policy.replacements());

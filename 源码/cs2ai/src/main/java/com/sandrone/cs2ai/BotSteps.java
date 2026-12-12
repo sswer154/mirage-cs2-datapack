@@ -146,7 +146,8 @@ final class BotSteps {
         if (++steps >= interval + jitter) {
             steps = 0;
             // Match the cadence distribution without advancing the entity's gameplay RNG.
-            jitter = java.util.concurrent.ThreadLocalRandom.current().nextInt(4) == 0 ? 1 : 0;
+            jitter = (entity instanceof TrainingBot bot ? bot.brain.stepJitter()
+                    : java.util.concurrent.ThreadLocalRandom.current().nextInt(4)) == 0 ? 1 : 0;
             emit.accept(action);
         }
     }

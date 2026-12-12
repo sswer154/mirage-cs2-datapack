@@ -123,7 +123,14 @@ final class BotAuthoring {
     private final Spawner spawner;
     private final java.util.function.Consumer<TrainingBot> skinChanged;
 
-    BotAuthoring(Spawner spawner, java.util.function.Consumer<TrainingBot> skinChanged) {
+    private final Map<UUID, ExpeditionRun> simulations = new HashMap<>();
+    private final Spawner previewSpawner;
+    private final BotWork previewWork;
+
+    BotAuthoring(Spawner spawner, java.util.function.Consumer<TrainingBot> skinChanged,
+                 Spawner previewSpawner, BotWork previewWork) {
+        this.previewSpawner = previewSpawner;
+        this.previewWork = previewWork;
         this.spawner = spawner;
         this.skinChanged = skinChanged;
     }
@@ -142,6 +149,8 @@ final class BotAuthoring {
             sessions.clear();
             groupTrials.values().forEach(group -> group.forEach(BotAuthoring::clear));
             groupTrials.clear();
+            simulations.values().forEach(ExpeditionRun::endPreview);
+            simulations.clear();
             groupReplays.clear();
         });
     }
@@ -295,12 +304,19 @@ final class BotAuthoring {
             return;
         }
         if (!session.map.equals(request.map())) {
+            clearGroup(player.getUUID());
+            groupReplays.remove(player.getUUID());
+            session.replay = null;
+            session.trialRoute.clear();
             session.map = request.map();
             session.placement = null;
             session.pointsPage = false;
             session.pointEdit = null;
             session.running = false;
-            if (session.preview != null) session.preview.getNavigation().stop();
+            if (session.preview != null) {
+                session.preview.getNavigation().stop();
+                session.preview.setNoAi(true);
+            }
         }
         switch (request.action()) {
             case 0, 1, 5, 12 -> apply(player, session, request);
@@ -975,15 +991,49 @@ final class BotAuthoring {
         return "试跑已生成 " + previews.size() + "/" + members.size() + " 名 Bot" + (details.isEmpty() ? "。" : " · " + details);
     }
 
+    void changeTrialMap(ServerPlayer player, String map) {
+        var current = simulations.get(player.getUUID());
+        if (current != null && !current.previewMap().equals(map)) clearGroup(player.getUUID());
+    }
+
+    String previewControl(ServerPlayer player, String map, String op, String id) {
+        var sim = simulations.get(player.getUUID());
+        if (sim == null || !sim.previewMap().equals(map) || !RegionEditor.canEdit(player)
+                || ExpeditionRun.inPhase(player.server)) return "请先启动本地图的模拟";
+        return op.equals("status") ? sim.previewStatus() : sim.control(op, id);
+    }
+
+    String simulateGroup(ServerPlayer player, String map, java.util.Set<String> ids, String phase) {
+        if (!RegionEditor.canEdit(player) || map.isEmpty() || ids.isEmpty() && phase.isEmpty() || ExpeditionRun.inPhase(player.server))
+            return "当前无法模拟。";
+        var simulation = new ExpeditionRun(previewSpawner);
+        String error = simulation.simulate(player, map, ids, player.getRandom().nextLong(), phase);
+        if (!error.isEmpty()) return error;
+        clearGroup(player.getUUID());
+        groupReplays.remove(player.getUUID());
+        simulations.put(player.getUUID(), simulation);
+        return "开始模拟小队生成、职责、巡逻与补员。点击清理试跑结束。";
+    }
+
     void clearGroup(UUID owner) {
+        var simulation = simulations.remove(owner);
+        if (simulation != null) simulation.endPreview();
         var previous = groupTrials.remove(owner);
         if (previous != null) previous.forEach(BotAuthoring::clear);
     }
 
     private void tick(ServerTickEvent.Post event) {
+        if (!simulations.isEmpty()) {
+            previewWork.startTick();
+            simulations.values().removeIf(simulation -> {
+                if (simulation.previewTick(event.getServer().getTickCount())) return false;
+                simulation.endPreview();
+                return true;
+            });
+        }
         groupTrials.entrySet().removeIf(entry -> {
             var player = event.getServer().getPlayerList().getPlayer(entry.getKey());
-            if (player != null) {
+            if (player != null && RegionEditor.canEdit(player)) {
                 for (var trial : entry.getValue()) tickPreview(player, trial);
                 return false;
             }
@@ -994,7 +1044,7 @@ final class BotAuthoring {
             var session = entry.getValue();
             if (session.preview == null) continue;
             var player = event.getServer().getPlayerList().getPlayer(entry.getKey());
-            if (player == null) clear(session);
+            if (player == null || !RegionEditor.canEdit(player)) clear(session);
             else tickPreview(player, session);
         }
     }
@@ -1013,6 +1063,7 @@ final class BotAuthoring {
     private static void advanceTrial(ServerPlayer player, Session session) {
         if (!session.running || !session.preview.isAlive()) return;
         int now = player.server.getTickCount();
+        session.preview.brain.sampleTrialSteps(now);
         if (session.pathDeadline != 0 && !session.preview.getNavigation().isDone() && now < session.pathDeadline) return;
         var route = session.trialRoute;
         if (session.pathDeadline != 0 && (now >= session.pathDeadline
