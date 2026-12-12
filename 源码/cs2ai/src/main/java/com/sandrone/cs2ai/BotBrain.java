@@ -58,8 +58,8 @@ final class BotBrain {
     private SpawnGoal spawnGoalKind;
     private Vec3 spawnGoal;
     private Vec3 spawnStep;
-    private int nextSpawnIndex;
-    private int nextEnemySpawnIndex;
+    private int nextSpawnIndex = -1;
+    private int nextEnemySpawnIndex = -1;
     private Vec3 spawnProgress;
     private int spawnProgressAt;
     private double bestSpawnDistance;
@@ -980,8 +980,10 @@ final class BotBrain {
             }
         }
         if (state != State.SPAWN_SEARCH) {
-            // Combat and sound investigations may have taken over the navigation in the meantime.
+            // Only time spent advancing counts toward the no-progress timeout.
             spawnStep = null;
+            selectSpawnGoal(spawnGoalKind, spawnGoal, now);
+            nextPath = now;
         }
         state = State.SPAWN_SEARCH;
         double distance = bot.distanceToSqr(spawnGoal);
@@ -997,7 +999,7 @@ final class BotBrain {
         boolean blockedNearby = distance < 14 * 14 && wasRejected(spawnGoal, now);
         if (!arrived && !blockedNearby && now - spawnProgressAt < 75
                 && now - spawnApproachAt < 140) {
-            boolean spawnStepEnded = spawnStep != null && bot.getNavigation().isDone() && destination != null
+            boolean spawnStepEnded = spawnStep != null && spawnStep.equals(activePathRequest) && bot.getNavigation().isDone() && destination != null
                     && reached(destination, 1.5) && now >= nextPath;
             if (spawnStep != null && (reached(spawnStep, 2.25) || wasRejected(spawnStep, now) || spawnStepEnded)) {
                 Vec3 previous = spawnStep;
@@ -1012,6 +1014,7 @@ final class BotBrain {
                 if (distance <= 26 * 26 && !wasRejected(spawnGoal, now)
                         && level.hasChunkAt(BlockPos.containing(spawnGoal))) spawnStep = spawnGoal;
                 else {
+                    spawnStep = pathSegment(spawnGoal, now);
                     for (int attempt = 0; spawnStep == null && attempt < 3 && work.canPath(); attempt++) {
                         double angle = attempt < 2 ? Math.PI / 2 : Math.PI * 0.75;
                         var waypoint = DefaultRandomPos.getPosTowards(bot, 16, 6, spawnGoal, angle);
@@ -1057,9 +1060,15 @@ final class BotBrain {
     private Vec3 findSpawnExit(int now) {
         Vec3 position = bot.position();
         Vec3 offset = position.subtract(anchor);
-        double angle = offset.horizontalDistanceSqr() < 1 ? random().nextDouble() * Math.TAU
-                : Math.atan2(offset.z, offset.x);
-        double distance = Math.clamp(52 - offset.horizontalDistance(), 10, 20);
+        Vec3 heading = new Vec3(offset.x, 0, offset.z).normalize();
+        for (var other : level.getEntitiesOfClass(TrainingBot.class, bot.getBoundingBox().inflate(6),
+                other -> other != bot && other.isAlive())) {
+            Vec3 away = position.subtract(other.position());
+            heading = heading.add(new Vec3(away.x, 0, away.z).scale(2 / Math.max(.25, away.horizontalDistanceSqr())));
+        }
+        double angle = heading.horizontalDistanceSqr() < .01 ? bot.getId() * (Math.PI * (3 - Math.sqrt(5)))
+                : Math.atan2(heading.z, heading.x);
+        double distance = Math.clamp(52 - offset.horizontalDistance(), 8, 14);
         for (int attempt = 0; attempt < 8 && work.canPath(); attempt++) {
             double direction = angle + ((attempt + 1) / 2) * (attempt % 2 == 0 ? -1 : 1) * Math.PI / 4;
             Vec3 guess = position.add(Math.cos(direction) * distance, 0, Math.sin(direction) * distance);
@@ -1068,6 +1077,9 @@ final class BotBrain {
                     && candidate.distanceToSqr(anchor) > position.distanceToSqr(anchor) + 4
                     && BotNavigation.standable(bot, candidate));
             if (point != null && completePath(point) != null) return point;
+            Vec3 step = pathSegment(guess, now);
+            if (step != null && step.distanceToSqr(anchor) > position.distanceToSqr(anchor) + 4
+                    && now >= blockedSpawns.getOrDefault(step, 0)) return step;
         }
         return null;
     }
@@ -1078,7 +1090,9 @@ final class BotBrain {
 
     private Vec3 nextSpawnGoal(int now, List<Vec3> points) {
         boolean enemy = points == enemySpawns;
+        if (points.isEmpty()) return null;
         int index = enemy ? nextEnemySpawnIndex : nextSpawnIndex;
+        if (index < 0) index = Math.floorMod(bot.getId(), points.size());
         for (int checked = 0; checked < points.size(); checked++) {
             Vec3 point = points.get(index);
             index = (index + 1) % points.size();
@@ -1233,10 +1247,31 @@ final class BotBrain {
         else turnToward(lastSeen.add(0, 1, 0));
     }
 
+    private Vec3 pathSegment(Vec3 goal, int now) {
+        Vec3 origin = bot.position();
+        Vec3 direction = goal.subtract(origin);
+        if (direction.lengthSqr() < 4) return null;
+        Vec3 aim = origin.add(direction.scale(Math.min(1, 18 / direction.length())));
+        var target = BlockPos.containing(aim);
+        if (!level.hasChunkAt(target) || !level.getWorldBorder().isWithinBounds(target) || !work.path()) return null;
+        long started = work.measure();
+        var path = bot.getNavigation().createPath(target, 0);
+        work.path(started);
+        if (path == null || path.getEndNode() == null || !BotNavigation.fireSafePath(level, origin, path)) return null;
+        // Even an incomplete path can lead around a wall or up stairs to a useful intermediate node.
+        Vec3 end = Vec3.atBottomCenterOf(path.getEndNode().asBlockPos());
+        return origin.distanceToSqr(end) > 4 && end.distanceToSqr(goal) + 1 < origin.distanceToSqr(goal)
+                && inArea(end) && !wasRejected(end, now) ? end : null;
+    }
+
     private Vec3 approachMemory(Vec3 point, int now) {
         if (bot.distanceToSqr(point) <= 26 * 26 && !wasRejected(point, now)) {
             var approach = approachContact(point);
             if (approach != null && !wasRejected(approach, now)) return approach;
+        }
+        if (bot.mode == TrainingBot.Mode.DEATHMATCH) {
+            Vec3 segment = pathSegment(point, now);
+            if (segment != null) return segment;
         }
         var step = DefaultRandomPos.getPosTowards(bot, 16, 6, point, Math.PI / 3);
         return step != null && !wasRejected(step, now) && walkable(step) ? step : null;

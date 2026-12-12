@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'com.sandrone.cs2ai'
-version = '0.2.32'
+version = '0.2.33'
 base { archivesName = 'cs2ai' }
 
 apply from: '../cs2-config-layout.gradle'
