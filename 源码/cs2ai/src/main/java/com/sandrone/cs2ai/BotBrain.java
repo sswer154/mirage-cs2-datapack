@@ -72,6 +72,8 @@ final class BotBrain {
     private int nextFireSearch;
     private boolean configuredRoute;
     private static final int CLOSE_CONTACT = 12;
+    private static final int SOUND_REDIRECT_TICKS = 40;
+    private static final double SOUND_REDIRECT_CONFIDENCE = .65;
     private static final int SUPPRESSION_TICKS = 120;
     private static final int MAX_SUPPRESSION_SHOTS = 6;
     private net.minecraft.world.phys.AABB expeditionBounds;
@@ -160,9 +162,8 @@ final class BotBrain {
     private double awareness;
     private int pressureUntil;
     private int allyContactUntil;
-    private Contact pendingAllyContact;
-    private int allyContactAt;
-    private boolean advanceOnReport;
+    private record PendingReport(Contact contact, int due, boolean advance) {}
+    private final List<PendingReport> reports = new ArrayList<>();
     private SquadRole squadRole = SquadRole.ASSAULT;
     private SquadOrder squadOrder = SquadOrder.RESUME;
     private Vec3 orderDestination;
@@ -173,6 +174,7 @@ final class BotBrain {
     private int peekRetry;
     private int nextBlindShot;
     private int lastMoveRequest = -100;
+    private LivingEntity lastVisualTarget;
     private int lastVisualTick = -20;
     private Vec3 lastVisibleAim;
     private int shotsAtTarget;
@@ -344,6 +346,7 @@ final class BotBrain {
 
     void hear(Vec3 origin, double range, Cs2Ai.NoiseKind kind, LivingEntity source, int now,
               int emitted, Vec3 eye, double distance) {
+        if (alreadySeen(source, emitted)) return;
         boolean gunshot = kind == Cs2Ai.NoiseKind.SHOT;
         boolean quiet = kind == Cs2Ai.NoiseKind.DOOR || kind == Cs2Ai.NoiseKind.RELOAD;
         boolean blast = kind == Cs2Ai.NoiseKind.EXPLOSION || kind == Cs2Ai.NoiseKind.VANILLA_EXPLOSION;
@@ -354,7 +357,6 @@ final class BotBrain {
         double error = .8 + distance * (blocked ? .16 : .09);
         double angle = random().nextDouble() * Math.TAU;
         Vec3 estimate = origin.add(Math.cos(angle) * error, kind == Cs2Ai.NoiseKind.STEP ? -.12 : 0, Math.sin(angle) * error);
-        if (emitted < lastVisualTick) return;
         if (gunshot && (lastGunshot == null || emitted >= lastHostileShot)) {
             lastHostileShot = emitted;
             soundAlert = alertAt(now);
@@ -373,7 +375,7 @@ final class BotBrain {
             quietTick = emitted;
         }
         double priority = quiet ? confidence * .65 : confidence + (gunshot ? .25 : 0);
-        if (emitted == lastVisualTick || emitted < soundAt) return;
+        if (soundPoint != null && emitted < soundAt) return;
         if (now < expiresSound && priority + .12 < soundConfidence * (expiresSound - now) / (expiresSound - soundAt)) return;
         soundPoint = estimate;
         soundAt = emitted;
@@ -441,11 +443,16 @@ final class BotBrain {
     }
 
     void receiveContact(Contact contact, int now, boolean advance) {
-        // Do not postpone delivery under continuous reports.
-        if (pendingAllyContact != null) return;
-        allyContactAt = now + 8;
-        pendingAllyContact = contact;
-        advanceOnReport = advance;
+        // Coalesce only the same life. Keep the first deadline so repeated reports cannot starve delivery.
+        for (int i = 0; i < reports.size(); i++) {
+            var prior = reports.get(i);
+            if (prior.contact().target() != contact.target()) continue;
+            if (contact.observedAt() >= prior.contact().observedAt()) {
+                reports.set(i, new PendingReport(contact, prior.due(), advance));
+            }
+            return;
+        }
+        reports.add(new PendingReport(contact, now + 8, advance));
     }
 
     void setSquadOrder(SquadOrder order, int now) {
@@ -456,11 +463,18 @@ final class BotBrain {
     }
 
     private void applyAllyContact(int now) {
-        if (pendingAllyContact == null || now < allyContactAt) return;
-        var contact = pendingAllyContact;
-        pendingAllyContact = null;
-        if (now - contact.observedAt() >= 120 || unavailable(contact.target())
-                || contact.observedAt() <= lastVisualTick) return;
+        // One active investigation slot. Leave simultaneous reports queued for the next decision.
+        while (!reports.isEmpty() && reports.getFirst().due() <= now) {
+            var due = reports.removeFirst();
+            var contact = due.contact();
+            if (now - contact.observedAt() >= 120 || unavailable(contact.target())
+                    || alreadySeen(contact.target(), contact.observedAt())) continue;
+            acceptReport(contact, now, due.advance());
+            return;
+        }
+    }
+
+    private void acceptReport(Contact contact, int now, boolean advanceOnReport) {
         Vec3 approximate = contact.position().add(random().nextDouble() - .5, 0, random().nextDouble() - .5);
         teamClue = new Contact(contact.target(), approximate, contact.observedAt());
         teamApproach = null;
@@ -507,7 +521,21 @@ final class BotBrain {
         rememberContact(point, now);
     }
 
+    private boolean alreadySeen(LivingEntity source, int emitted) {
+        if (source == null) return false;
+        if (source == lastVisualTarget && emitted <= lastVisualTick) return true;
+        var memory = visualMemory.get(source.getUUID());
+        return memory != null && memory.target() == source && emitted <= memory.observedAt();
+    }
+
     private void rememberVisual(LivingEntity target, int now) {
+        lastVisualTarget = target;
+        lastVisualTick = now;
+        if (soundSource == target) clearSound();
+        if (teamClue != null && teamClue.target() == target) {
+            teamClue = null;
+            teamApproach = null;
+        }
         rememberedTarget = target;
         Vec3 movement = target.getKnownMovement();
         observedVelocity = new Vec3(movement.x, 0, movement.z);
@@ -691,10 +719,7 @@ final class BotBrain {
                     confirmAt = Math.max(confirmAt, now + reactionDelay(confirmationTicks(candidate, now), retained));
                     awareness = retained;
                 }
-                teamClue = null;
-                teamApproach = null;
                 supportUntil = 0;
-                lastVisualTick = now;
                 lastVisibleAim = point;
                 rememberVisual(candidate, now);
                 awareness = Math.min(1, awareness + visibility(candidate) * (closeContact(candidate) ? .60 : .35));
@@ -705,7 +730,6 @@ final class BotBrain {
                 } else {
                     if (state == State.AIM) trace(now, "confirmed", "visual_threshold", point);
                     alertTeam(lastSeen, candidate, now);
-                    clearSound();
                     engage(point, now);
                 }
                 return;
@@ -713,6 +737,7 @@ final class BotBrain {
             if (valid && lastSeen != null && lastVisibleAim != null && now - lastVisualTick < VISUAL_MEMORY_TICKS) {
                 awareness = Math.max(0, awareness - .006);
                 if (state == State.COVER && holdOrPeek(now)) return;
+                if (interruptSearch(now)) return;
                 if (!bot.reloadIfNeeded(now, now - lastVisualTick >= 10) && now - lastVisualTick >= 4) {
                     suppress(now);
                 }
@@ -752,6 +777,7 @@ final class BotBrain {
         if (lastSeen == null && (lastDeathPoint != null || nearbyDeathPoint != null || lastKillerPoint != null)
                 && followSpawnGoal(now)) return;
         if (lastSeen != null) {
+            if (interruptSearch(now)) return;
             state = State.SEARCH;
             if (now < holdUntil) {
                 stop();
@@ -886,7 +912,8 @@ final class BotBrain {
             teamClue = null;
             teamApproach = null;
         }
-        if (pendingAllyContact != null && pendingAllyContact.target() == target) pendingAllyContact = null;
+        reports.removeIf(report -> report.contact().target() == target);
+        if (lastVisualTarget == target) lastVisualTarget = null;
         if (soundSource == target) {
             clearSound();
             if (state == State.INVESTIGATE) stop();
@@ -942,6 +969,15 @@ final class BotBrain {
         soundPoint = soundApproach = null;
         soundSource = null;
         expiresSound = 0;
+    }
+
+    // A fresh, reliable sound can redirect a search without discarding the last visual contact.
+    private boolean interruptSearch(int now) {
+        if (squadOrder != SquadOrder.RESUME || now < holdUntil || soundPoint == null
+                || soundAt <= contactAt || now - soundAt > SOUND_REDIRECT_TICKS
+                || soundConfidence < SOUND_REDIRECT_CONFIDENCE
+                || !followsSound(now)) return false;
+        return investigateSound(now);
     }
 
     private boolean investigateSound(int now) {
@@ -1480,9 +1516,13 @@ final class BotBrain {
         return target == recentAttacker && now < attackerUntil || memoryOf(target, now) != null;
     }
 
-    private void retarget(int now) {
+    private void scheduleRetarget(int now) {
         nextRetarget = now + (recentAttacker != null && now < attackerUntil ? 4
                 : closeContact(candidate) ? 8 : 14) + Math.floorMod(bot.getId(), 4);
+    }
+
+    private void retarget(int now) {
+        scheduleRetarget(now);
         double oldScore = threatScore(candidate, now) + (now - lastVisualTick > 6 ? 12 : 0);
         var alternatives = nearbyTargets()
                 .filter(target -> target != candidate && bot.distanceToSqr(target) < sightRangeSquared()
@@ -1500,7 +1540,7 @@ final class BotBrain {
             lastVisibleAim = null;
             awareness = visibility(target);
             confirmAt = now + confirmationTicks(target, now);
-            nextRetarget = now + 24;
+            scheduleRetarget(now);
             shotsInBurst = 0;
             burstSize = 0;
             trace(now, "retarget", target == recentAttacker ? "attacker" : "threat", target.position());

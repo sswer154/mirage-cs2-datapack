@@ -604,25 +604,25 @@ public final class Cs2Ai {
         work.finishTick(startedWork);
     }
 
-    private static boolean audiblePlayer(ServerPlayer player, ServerLevel level) {
+    static boolean audiblePlayer(ServerPlayer player, ServerLevel level) {
         return validTarget(player, level) || ExpeditionRun.inPhase(level.getServer()) && ExpeditionRun.participating(player);
     }
 
     private void sampleSteps(MinecraftServer server, int now) {
         previousSteps.values().removeIf(step -> step.entity.isRemoved() || !step.entity.isAlive()
-                || step.entity.level() != step.level || step.entity instanceof ServerPlayer player
-                && !audiblePlayer(player, player.serverLevel()));
+                || step.entity.level() != step.level);
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            if (audiblePlayer(player, player.serverLevel())) sampleStep(player, player.serverLevel(), now);
+            sampleStep(player, player.serverLevel(), now);
         }
         for (TrainingBot bot : bots) {
-            if (bot.isAlive() && bot.level() instanceof ServerLevel level && level.isPositionEntityTicking(bot.blockPosition())
-                    && !bot.getTags().contains("cs2_editor_bot")) sampleStep(bot, level, now);
+            if (bot.level() instanceof ServerLevel level && level.isPositionEntityTicking(bot.blockPosition()))
+                sampleStep(bot, level, now);
+            else previousSteps.remove(bot.getUUID());
         }
     }
 
     private void sampleStep(LivingEntity source, ServerLevel level, int now) {
-        if (source.isSilent()) {
+        if (!BotSteps.eligible(source)) {
             previousSteps.remove(source.getUUID());
             return;
         }

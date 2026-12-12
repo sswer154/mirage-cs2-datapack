@@ -29,6 +29,36 @@ final class BotSteps {
     }
 
     private static Method lookup = serverLookup();
+    private static final Method ELIGIBILITY = sourceLookup();
+    private static boolean policyWarning;
+
+    private static Method sourceLookup() {
+        try {
+            return Class.forName("com.sandrone.cs2fairplay.ServerFootsteps")
+                    .getMethod("stepSource", net.minecraft.world.entity.Entity.class);
+        } catch (ReflectiveOperationException unavailable) {
+            if (lookup != null) com.mojang.logging.LogUtils.getLogger().warn("FairPlay stepSource unavailable, using match eligibility");
+            return null;
+        }
+    }
+
+    static boolean eligible(LivingEntity source) {
+        if (!source.isAlive() || source.isRemoved() || source.isSilent() || source.isSpectator()) return false;
+        if (ELIGIBILITY != null) {
+            try {
+                return (boolean) ELIGIBILITY.invoke(null, source);
+            } catch (ReflectiveOperationException failure) {
+                if (!policyWarning) {
+                    policyWarning = true;
+                    com.mojang.logging.LogUtils.getLogger().warn("FairPlay stepSource failed, skipping unverified source", failure);
+                }
+                return false;
+            }
+        }
+        return source instanceof net.minecraft.server.level.ServerPlayer player
+                ? Cs2Ai.audiblePlayer(player, player.serverLevel())
+                : source instanceof TrainingBot && !source.getTags().contains("cs2_editor_bot");
+    }
 
     private static Method serverLookup() {
         try {

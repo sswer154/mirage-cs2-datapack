@@ -118,6 +118,12 @@ public final class ServerFootsteps {
         return policy != null && policy.dimension().equals(dimension) && policy.sources().contains(sourceId);
     }
 
+    /** Same source policy for Bot listeners and the compatible client, before listener-specific filters. */
+    public static boolean stepSource(Entity entity) {
+        if (entity.isRemoved() || entity.isSilent() || entity.isSpectator()) return false;
+        return entity instanceof ServerPlayer player ? customSource(player) : botSource(entity);
+    }
+
     private static boolean botSource(Entity entity) {
         return entity instanceof Vindicator && entity.isAlive() && !entity.isSilent()
                 && entity.getTags().contains("cs2_training_bot") && !entity.getTags().contains("cs2_editor_bot");
