@@ -11,6 +11,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
 public final class Acoustics {
+    private static final double LISTENER_SHARE = .15;
     private record Key(BlockPos ear, BlockPos source) {}
     private record Result(long tick, double wall, double room) {}
     private static final Map<Key, Result> CACHE = new HashMap<>();
@@ -45,7 +46,11 @@ public final class Acoustics {
         var key = new Key(BlockPos.containing(ear), source);
         var cached = CACHE.get(key);
         if (cached == null || tick - cached.tick > 3) {
-            double room = room(level, key.ear);
+            // The source supplies the main reflections. Only a small part belongs to the camera's room.
+            double room = room(level, source);
+            if (!source.equals(key.ear)) {
+                room += LISTENER_SHARE * (room(level, key.ear) - room);
+            }
             if (budget > 0 && level.hasChunkAt(key.ear) && level.hasChunkAt(source)) {
                 budget--;
                 var direction = pos.subtract(ear);
@@ -70,7 +75,10 @@ public final class Acoustics {
                 }
                 cached = new Result(tick, wall, room);
                 if (CACHE.size() < 128 || CACHE.containsKey(key)) CACHE.put(key, cached);
-            } else if (cached == null) cached = new Result(tick, 0, room);
+            } else {
+                // Reuse only the last wall estimate. Retry the rays on the next tick.
+                cached = new Result(tick, cached == null ? 0 : cached.wall, room);
+            }
         }
         // 部分遮挡只做轻微低通与音量损失，完全遮挡才接近隔墙；室内混响按遮挡比例叠加。
         return new Mix(1 - .3 * cached.wall, 20000 - 14000 * cached.wall * cached.wall, cached.room * (.3 + .7 * cached.wall));
@@ -89,10 +97,10 @@ public final class Acoustics {
         return false;
     }
 
-    private static double room(ClientLevel level, BlockPos ear) {
-        if (!level.hasChunkAt(ear) || level.canSeeSky(ear)) return 0;
+    private static double room(ClientLevel level, BlockPos position) {
+        if (!level.hasChunkAt(position) || level.canSeeSky(position)) return 0;
         for (int h = 1; h <= 8; h++) {
-            var above = ear.above(h);
+            var above = position.above(h);
             if (level.getBlockState(above).isSolidRender(level, above)) return h <= 3 ? .2 : .28;
         }
         return .08;

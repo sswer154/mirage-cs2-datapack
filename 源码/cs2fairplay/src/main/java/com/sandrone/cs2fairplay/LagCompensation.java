@@ -367,6 +367,7 @@ public final class LagCompensation {
                 || shooter.connection == null || !canFight(shooter, combatScope(shooter.getServer(), cfg))) return original;
         int rtt = shooter.connection.latency();
         if (rtt < 0) return original;
+        if (bullet instanceof HitClaim.Carrier c && c.cs2fairplay$claim().verified()) return Math.max(original, 3);
         return Math.max(original, MAX_MINECART_HISTORY_OFFSET);
     }
 
@@ -486,6 +487,66 @@ public final class LagCompensation {
         LAST_EVALUATED.put(key, new RewindDecision(
                 currentTick, snapshot.gameTick(), (int) Math.round(actualRewind), rtt, "rewound"));
         return box;
+    }
+
+    static boolean supportsClaims(ServerPlayer shooter) {
+        return config.enabled() && config.max_rewind_ms() > 0 && shooter.connection != null
+                && canFight(shooter, combatScope(shooter.getServer(), config))
+                && shooter.getServer().getAverageTickTimeNanos() / 1_000_000.0 < config.max_tick_mspt_ms();
+    }
+
+    static int waitBudget(ServerPlayer shooter) {
+        return Math.min((config.max_rewind_ms() + 49) / 50,
+                1 + (Math.max(0, shooter.connection.latency()) + 49) / 50);
+    }
+
+    static boolean candidate(Entity target, ServerPlayer shooter) {
+        return target != shooter && target.isAlive() && target.isPickable() && !target.isSpectator()
+                && isManagedTarget(target) && !target.isInvisible() && target.level() == shooter.level()
+                && shooter.distanceToSqr(target) <= config.max_range() * config.max_range();
+    }
+
+    // Reconstruct the displayed box only along a continuous, server-observed movement interval.
+    static AABB verifyClaim(ServerPlayer shooter, Entity target, HitClaim claim, Vec3 start, Vec3 end) {
+        if (claim.target() != target.getId() || !supportsClaims(shooter) || !candidate(target, shooter)
+                || target instanceof ServerPlayer player && (!canFight(player, combatScope(shooter.getServer(), config))
+                || InputAuditServer.blockVisibility(shooter, player))) return null;
+        int now = gameTime(shooter.getServer());
+        int window = Math.min(config.max_rewind_ms() / 50,
+                rewindTicks(waitBudget(shooter), isPracticeTarget(target)));
+        var history = HISTORY.get(target.getUUID());
+        Vec3 newer = target.position();
+        for (int age = 0; age <= window; age++) {
+            Vec3 older = newer;
+            if (age > 0) {
+                Snapshot sample = history == null ? null : history.lookup(now - age, now, target.level().dimension());
+                if (sample == null || sample.gameTick() != now - age || sample.invisible()
+                        || sample.crouching() != target.isCrouching()
+                        || sample.pos().distanceToSqr(newer) > 1.0
+                        || Math.abs(sample.box().getYsize() - target.getBbHeight()) > .01) break;
+                older = sample.pos();
+            }
+            Vec3 delta = older.subtract(newer);
+            double fraction = delta.lengthSqr() < 1e-8 ? 0
+                    : Mth.clamp(claim.feet().subtract(newer).dot(delta) / delta.lengthSqr(), 0, 1);
+            Vec3 pose = newer.lerp(older, fraction);
+            newer = older;
+            if (pose.distanceToSqr(claim.feet()) > .01
+                    || pose.distanceToSqr(target.position()) > Math.pow(MAX_SPEED_PER_TICK * age + HITBOX_MARGIN, 2)) continue;
+            Vec3 offset = pose.subtract(target.position());
+            AABB box = target.getBoundingBox().move(offset);
+            Vec3 hit = box.clip(start, end).orElse(null);
+            if (hit == null || hit.distanceToSqr(claim.point()) > .01) continue;
+            Vec3 eye = shooter.getEyePosition();
+            if (blockedByCover(shooter, start, hit) || blockedByCover(shooter, eye, hit)
+                    || blockedByCover(shooter, eye, hit.subtract(offset))
+                    || config.block_when_smoke_occluded() && (SmokeOcclusion.occluded(shooter.serverLevel(), start, hit)
+                    || SmokeOcclusion.occluded(shooter.serverLevel(), eye, target.getEyePosition()))) return null;
+            LAST_EVALUATED.put(new PairKey(shooter.getUUID(), target.getUUID()),
+                    new RewindDecision(now, now - age, age, shooter.connection.latency(), "client_verified"));
+            return box;
+        }
+        return null;
     }
 
     private static boolean blockedByCover(ServerPlayer shooter, Vec3 from, Vec3 to) {

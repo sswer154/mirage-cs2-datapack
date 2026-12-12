@@ -1,5 +1,6 @@
 package com.sandrone.cs2fairplay.mixin;
 
+import com.sandrone.cs2fairplay.HitClaim;
 import com.sandrone.cs2fairplay.LagCompensation;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -51,7 +52,23 @@ abstract class TaCZLagCompEntityUtilMixin {
         if (!(owner instanceof ServerPlayer shooter) || !LagCompensation.managesHitbox(entity, shooter)) {
             return original.call(entity, owner);
         }
+        var bullet = CS2_ACTIVE_BULLET.get();
+        if (bullet instanceof HitClaim.Carrier carrier) {
+            AABB verified = carrier.cs2fairplay$claim().boxFor(entity);
+            if (verified != null) return verified;
+        }
         return LagCompensation.matchBoundingBox(entity, shooter, start, end);
+    }
+
+    // TaCZ tests the head in entity-local coordinates. Use the same pose as the body.
+    @WrapOperation(method = "getHitResult", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/world/entity/Entity;position()Lnet/minecraft/world/phys/Vec3;"), require = 0)
+    private static Vec3 cs2fairplay$claimOrigin(Entity entity, Operation<Vec3> original) {
+        if (CS2_ACTIVE_BULLET.get() instanceof HitClaim.Carrier carrier
+                && carrier.cs2fairplay$claim().boxFor(entity) != null) {
+            return carrier.cs2fairplay$claim().relativeOrigin(entity);
+        }
+        return original.call(entity);
     }
 
     @Inject(method = "getHitResult", at = @At("RETURN"), require = 0)

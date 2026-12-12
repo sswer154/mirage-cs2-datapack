@@ -26,6 +26,10 @@ final class FootstepDistanceConfig {
     private static final FootstepWire.Ranges DEFAULTS = new FootstepWire.Ranges(Map.of());
     private static FootstepWire.Ranges current = DEFAULTS;
 
+    static int distance(FootstepWire.Kind kind) {
+        return current.distance(kind);
+    }
+
     private FootstepDistanceConfig() {}
 
     @SubscribeEvent
