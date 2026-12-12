@@ -66,6 +66,7 @@ public final class Cs2Ai {
     private com.sandrone.cs2grenade.GrenadeImpactEvent impact;
     private int impactTick;
     private final BotWork work = new BotWork();
+    private final BotWork previewWork = new BotWork();
     private final BotDebug debug = new BotDebug();
     private int nextBot;
     private final Map<UUID, Set<ServerPlayer>> botViewers = new HashMap<>();
@@ -94,7 +95,10 @@ public final class Cs2Ai {
         var authoring = new BotAuthoring((source, pos, setup) -> {
             int id = spawn(source, pos, setup.profile(), -1, setup);
             return source.getLevel().getEntity(id) instanceof TrainingBot bot ? bot : null;
-        }, this::broadcastSkin);
+        }, this::broadcastSkin, (source, pos, setup) -> {
+            int id = spawn(source, pos, setup.profile(), -3, setup);
+            return id > 0 && source.getLevel().getEntity(id) instanceof TrainingBot bot ? bot : null;
+        }, previewWork);
         authoring.register();
         new ExpeditionRun((source, pos, setup) -> {
             int id = spawn(source, pos, setup.profile(), -2, setup);
@@ -247,6 +251,7 @@ public final class Cs2Ai {
                                                 return fail(source, "固定种子只适用于编辑器试跑或爆破训练 Bot。");
                                             }
                                             long seed = com.mojang.brigadier.arguments.LongArgumentType.getLong(ctx, "seed");
+                                            previousSteps.remove(bot.getUUID());
                                             bot.brain.setTrialSeed(seed, source.getServer().getTickCount());
                                             source.sendSuccess(() -> Component.literal("Bot #" + bot.getId() + " 决策种子 " + seed), false);
                                             return 1;
@@ -397,8 +402,8 @@ public final class Cs2Ai {
         if (stack.isEmpty()) return fail(source, "无法创建训练枪械。");
         double weaponSight = category == 3 ? 1.2 : category == 6 || weapon.equals(TEST_GUN) ? .9 : 1;
         var bot = new TrainingBot(level, profile, stack, magazine, bolt, emptyReloadTicks, tacticalReloadTicks, pos,
-                source.getRotation().y, weaponSight, this::shareContact, work, debug);
-        if (preview == null || matchSlot == -2) {
+                source.getRotation().y, weaponSight, this::shareContact, matchSlot == -3 ? previewWork : work, debug);
+        if (preview == null || matchSlot == -2 || matchSlot == -3) {
             var spawn = BotNavigation.spawnPosition(bot, pos);
             if (spawn == null) {
                 // The server's match_spawn command returns -1 for temporary occupancy, 0 for failure.
@@ -536,6 +541,14 @@ public final class Cs2Ai {
     private void targetDeath(net.neoforged.neoforge.event.entity.living.LivingDeathEvent event) {
         var target = event.getEntity();
         if (target instanceof ServerPlayer || target instanceof TrainingBot) endedLives.add(target);
+        if (target instanceof TrainingBot victim && victim.mode != TrainingBot.Mode.TRAINING && bots.contains(victim)) {
+            boolean pve = victim.mode == TrainingBot.Mode.EXPEDITION;
+            int range = (pve ? BotConfig.PVE_RANGE : BotConfig.PVP_RANGE).get();
+            int ttl = (pve ? BotConfig.PVE_TTL : BotConfig.PVP_TTL).get();
+            for (var ally : bots) if (range > 0 && ally != victim && ally.isAlive()
+                    && BotCoordination.allies(victim, ally) && ally.distanceToSqr(victim) <= range * range)
+                ally.brain.danger.lost(victim.position(), victim.getServer().getTickCount(), ttl);
+        }
         if (!(target instanceof TrainingBot dead) || dead.mode != TrainingBot.Mode.DEATHMATCH
                 || !(dead.level() instanceof ServerLevel level) || !deathmatchActive(level.getServer())) return;
         for (TrainingBot bot : bots) {
@@ -567,6 +580,7 @@ public final class Cs2Ai {
         bots.removeIf(bot -> {
             // Remove dead bots from AI immediately. Vanilla owns their death animation and removal.
             if (!bot.isAlive()) {
+                bot.releaseResources();
                 botViewers.remove(bot.getUUID());
                 return true;
             }
@@ -594,6 +608,15 @@ public final class Cs2Ai {
         long startedWork = work.startTick();
         sampleSteps(server, now);
         noises.dispatch(now, bots, work);
+        BotCoordination.dispatch(bots, now);
+        for (var unit : bots) {
+            if (unit.mode == TrainingBot.Mode.TRAINING) continue;
+            for (var peer : bots) if (peer != unit && peer.level() == unit.level()
+                    && !BotCoordination.allies(unit, peer) && unit.distanceToSqr(peer) <= 12 * 12) {
+                unit.brain.wakeNear(now);
+                break;
+            }
+        }
         int first = Math.floorMod(nextBot++, bots.size());
         for (int i = 0; i < bots.size(); i++) {
             TrainingBot bot = bots.get((first + i) % bots.size());

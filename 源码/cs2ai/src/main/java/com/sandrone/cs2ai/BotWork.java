@@ -15,6 +15,10 @@ final class BotWork {
     private int extraRays;
     private long rays, deferred;
 
+    String remaining() {
+        return "预算 路" + remainingPaths + " 视" + remainingAcquisitions + " 听" + remainingAcoustic + " 射线" + extraRays;
+    }
+
     boolean extraRay() {
         if (extraRays == 0) {
             if (measuring) deferred++;

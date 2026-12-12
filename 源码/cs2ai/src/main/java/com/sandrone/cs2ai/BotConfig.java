@@ -8,10 +8,15 @@ import net.neoforged.neoforge.common.ModConfigSpec;
 public final class BotConfig {
     static final ModConfigSpec SPEC;
     private static final ModConfigSpec.BooleanValue DEBUG;
+    static final ModConfigSpec.IntValue PVE_RANGE, PVE_TTL, PVP_RANGE, PVP_TTL;
     private static final Map<BotProfile, Tuning> PROFILES = new EnumMap<>(BotProfile.class);
 
     static {
         var config = new ModConfigSpec.Builder();
+        PVE_RANGE = config.defineInRange("pveDangerRange", 36, 0, 128);
+        PVE_TTL = config.defineInRange("pveDangerTicks", 400, 1, 2400);
+        PVP_RANGE = config.defineInRange("pvpDangerRange", 24, 0, 128);
+        PVP_TTL = config.defineInRange("pvpDangerTicks", 160, 1, 2400);
         DEBUG = config.comment("Log CS2 AI diagnostics and named Bot deaths in the server console.")
                 .define("debug", false);
         for (var profile : BotProfile.values()) {

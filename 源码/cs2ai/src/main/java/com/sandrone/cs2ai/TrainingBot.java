@@ -41,6 +41,9 @@ final class TrainingBot extends Vindicator {
     final BotBrain brain;
     Mode mode = Mode.TRAINING;
     String expeditionGroup = "";
+    BotPolicy expeditionPolicy = BotPolicy.DEFAULT;
+    TrainingBot escort;
+    String expeditionPhase = "";
     byte[] skinPng = new byte[0];
     boolean slimSkin;
     private int magazineSize;
@@ -133,8 +136,13 @@ final class TrainingBot extends Vindicator {
 
     boolean takeSupply(net.minecraft.world.entity.item.ItemEntity entity) {
         if (!wantsSupply(entity) || distanceToSqr(entity) > 2.25) return false;
+        var end = entity.getBoundingBox().getCenter();
+        if (entity.level() != level() || level().clip(new net.minecraft.world.level.ClipContext(
+                getEyePosition(), end, net.minecraft.world.level.ClipContext.Block.COLLIDER,
+                net.minecraft.world.level.ClipContext.Fluid.NONE, this)).getType()
+                != net.minecraft.world.phys.HitResult.Type.MISS) return false;
         var item = entity.getItem();
-        takeSupply(item);
+        if (!takeSupply(item)) return false;
         if (item.isEmpty()) entity.discard();
         else entity.setItem(item);
         return true;
@@ -184,6 +192,10 @@ final class TrainingBot extends Vindicator {
             if (fallback.isEmpty()) fallback = item;
         }
         return fallback;
+    }
+
+    boolean committedTreatment() {
+        return treatment != null && treatment.finishAt() != 0;
     }
 
     boolean tryMedical(int now, boolean safe) {
@@ -596,8 +608,23 @@ final class TrainingBot extends Vindicator {
         editorChunk = null;
     }
 
-    @Override public void remove(RemovalReason reason) {
+    private boolean released;
+
+    void releaseResources() {
+        if (released) return;
+        released = true;
         releaseEditorChunk();
+        brain.release();
+        expeditionGroup = "";
+        escort = null;
+        expeditionPolicy = BotPolicy.DEFAULT;
+        supplyContainers = java.util.List::of;
+        treatment = null;
+        backpackAction = null;
+    }
+
+    @Override public void remove(RemovalReason reason) {
+        releaseResources();
         super.remove(reason);
     }
 

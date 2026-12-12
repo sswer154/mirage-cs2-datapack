@@ -190,9 +190,16 @@ final class ExpeditionPlan {
             var row = entry.getValue();
             return new Step(entry.getKey(), row.getString("action"), row.getString("group"), Rule.read(row));
         }).toList();
-        var initial = settle(new State(start, Set.of(), Set.of(), Set.of()), steps);
+        // Ignore side effects that cannot change reachability (e.g. decorative interactions).
+        var requiredFlags = new HashSet<String>();
+        var requiredGroups = new HashSet<String>();
+        for (var step : steps) {
+            requiredFlags.add(step.rule.requires);
+            requiredGroups.add(step.rule.cleared);
+        }
+        var initial = new State(start, Set.of(), Set.of(), Set.of());
         var queue = new ArrayDeque<State>();
-        var visited = new HashSet<State>();
+        var visited = new java.util.LinkedHashSet<State>();
         var reversed = new HashMap<State, Set<State>>();
         var reached = new HashSet<String>();
         var exits = new HashSet<State>();
@@ -204,14 +211,18 @@ final class ExpeditionPlan {
             for (var step : steps) {
                 if (!reachable(step.rule, previous.phase, previous.flags, previous.groups)) continue;
                 if (step.action.equals("evacuate")) exits.add(previous);
-                if (step.rule.next.isEmpty() || step.rule.next.equals(previous.phase)
-                        || previous.usedTransitions.contains(step.id)) continue;
+                if (previous.usedTransitions.contains(step.id)) continue;
+                // A player may leave before completing any optional task in this phase.
                 var flags = new HashSet<>(previous.flags);
                 var groups = new HashSet<>(previous.groups);
                 var used = new HashSet<>(previous.usedTransitions);
-                apply(step, flags, groups);
-                used.add(step.id);
-                var next = settle(new State(step.rule.next, Set.copyOf(flags), Set.copyOf(groups), Set.copyOf(used)), steps);
+                boolean changed = !step.rule.sets.isEmpty() && requiredFlags.contains(step.rule.sets)
+                        && flags.add(step.rule.sets);
+                if (step.action.equals("activate_group") && requiredGroups.contains(step.group)) changed |= groups.add(step.group);
+                String destination = step.rule.next.isEmpty() ? previous.phase : step.rule.next;
+                if (!step.rule.next.isEmpty()) used.add(step.id);
+                if (!changed && destination.equals(previous.phase) && step.rule.next.isEmpty()) continue;
+                var next = new State(destination, Set.copyOf(flags), Set.copyOf(groups), Set.copyOf(used));
                 reversed.computeIfAbsent(next, key -> new HashSet<>()).add(previous);
                 if (visited.add(next)) {
                     if (visited.size() > 2048) return "阶段分支过多，请拆分或简化任务条件";
@@ -228,29 +239,17 @@ final class ExpeditionPlan {
                 if (exits.add(preceding)) queue.add(preceding);
             }
         }
-        if (!exits.containsAll(visited)) return "有阶段分支或任务条件无法到达撤离";
+        for (var blocked : visited) {
+            if (exits.contains(blocked)) continue;
+            var missing = steps.stream().map(Step::rule)
+                    .filter(r -> r.phase.isEmpty() || r.phase.equals(blocked.phase))
+                    .map(Rule::requires).filter(f -> !f.isEmpty() && !blocked.flags.contains(f))
+                    .distinct().sorted().toList();
+            var incoming = steps.stream().filter(t -> blocked.usedTransitions.contains(t.id)
+                    && t.rule.next.equals(blocked.phase)).map(Step::id).sorted().toList();
+            return "无法到达撤离，阶段 " + blocked.phase + "，转移 " + incoming + "，缺少标记 " + missing;
+        }
         return "";
-    }
-
-    private static State settle(State current, java.util.List<Step> steps) {
-        var flags = new HashSet<>(current.flags);
-        var groups = new HashSet<>(current.groups);
-        boolean changed;
-        do {
-            changed = false;
-            for (var step : steps) {
-                if (!step.rule.next.isEmpty() && !step.rule.next.equals(current.phase)) continue;
-                if (current.usedTransitions.contains(step.id)) continue;
-                if (reachable(step.rule, current.phase, flags, groups)) changed |= apply(step, flags, groups);
-            }
-        } while (changed);
-        return new State(current.phase, Set.copyOf(flags), Set.copyOf(groups), current.usedTransitions);
-    }
-
-    private static boolean apply(Step step, Set<String> flags, Set<String> groups) {
-        boolean changed = !step.rule.sets.isEmpty() && flags.add(step.rule.sets);
-        if (step.action.equals("activate_group")) changed |= groups.add(step.group);
-        return changed;
     }
 
     private static boolean reachable(Rule rule, String phase, Set<String> flags, Set<String> groups) {

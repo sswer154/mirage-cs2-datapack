@@ -1,0 +1,67 @@
+package com.sandrone.cs2ai;
+
+import java.util.*;
+import net.minecraft.world.phys.Vec3;
+
+final class BotCoordination {
+    private record Risk(Vec3 point, int at, int ttl) {}
+    private final ArrayDeque<Risk> risks = new ArrayDeque<>();
+    void lost(Vec3 point, int now, int ttl) {
+        if (risks.size() == 16) risks.removeFirst();
+        risks.addLast(new Risk(point, now, ttl));
+    }
+    double cost(Vec3 from, Vec3 to, int now) {
+        risks.removeIf(r -> now - r.at >= r.ttl);
+        if (risks.isEmpty()) return 0;
+        Vec3 delta = to.subtract(from);
+        double total = 0;
+        for (var r : risks) {
+            double t = Math.clamp(r.point.subtract(from).dot(delta) / Math.max(.01, delta.lengthSqr()), 0, 1);
+            double d = from.add(delta.scale(t)).distanceTo(r.point);
+            total += Math.max(0, 8 - d) * (1 - (now - r.at) / (double)r.ttl);
+        }
+        return Math.min(24, total);
+    }
+    void clear() { risks.clear(); }
+
+    static boolean allies(TrainingBot a, TrainingBot b) {
+        if (a.mode != b.mode || a.level() != b.level()) return false;
+        return switch (a.mode) {
+            case EXPEDITION -> !a.expeditionGroup.isEmpty() && a.expeditionGroup.equals(b.expeditionGroup);
+            case DEATHMATCH -> a.getTeam() != null && a.getTeam() == b.getTeam();
+            case TRAINING -> false;
+        };
+    }
+
+    // Elect investigators only among bots that actually received the sound.
+    static void dispatch(List<TrainingBot> bots, int now) {
+        // Complete the team's copy before electing a replacement. Keep newer sounds intact.
+        for (var b : bots) {
+            if (!b.brain.assigned) continue;
+            var point = b.brain.inquiry(now);
+            if (point == null || b.distanceToSqr(point) >= 4) continue;
+            for (var peer : bots) if (peer != b && allies(b, peer)) peer.brain.completedInquiry(b.brain, now);
+            b.brain.completedInquiry(b.brain, now);
+        }
+        var pending = new LinkedHashMap<TrainingBot, Vec3>();
+        for (var b : bots) {
+            var point = b.brain.inquiry(now);
+            b.brain.assigned = false;
+            if (point != null) pending.put(b, point);
+        }
+        while (!pending.isEmpty()) {
+            var first = pending.pollFirstEntry();
+            var b = first.getKey();
+            var point = first.getValue();
+            TrainingBot nearest = b;
+            for (var it = pending.entrySet().iterator(); it.hasNext();) {
+                var row = it.next();
+                var peer = row.getKey();
+                if (!allies(b, peer) || row.getValue().distanceToSqr(point) > 36) continue;
+                if (peer.distanceToSqr(point) < nearest.distanceToSqr(point)) nearest = peer;
+                it.remove();
+            }
+            nearest.brain.assigned = true;
+        }
+    }
+}
