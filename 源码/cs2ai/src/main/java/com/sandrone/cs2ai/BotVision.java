@@ -2,6 +2,12 @@ package com.sandrone.cs2ai;
 
 /** Unmeasured parts decay with time, never treated as a fresh positive observation. */
 final class BotVision {
+    enum Visibility { UNKNOWN, NONE, PARTIAL, FULL }
+    static Visibility classify(int seen, int tested) {
+        if ((seen & tested) == 31) return Visibility.FULL;
+        if ((seen & tested) != 0) return Visibility.PARTIAL;
+        return tested == 31 ? Visibility.NONE : Visibility.UNKNOWN;
+    }
     private final double[] progress = new double[5];
     private final int[] observed = new int[5];
     private int last;
