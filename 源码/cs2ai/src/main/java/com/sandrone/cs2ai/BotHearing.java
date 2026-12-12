@@ -11,7 +11,12 @@ import net.minecraft.world.phys.Vec3;
 
 /** Snapshot recipients at emission. Budget delays must not admit new listeners. */
 final class BotHearing {
-    private record Ear(TrainingBot bot, Vec3 eye, double distance, int due) {}
+    static double facing(Vec3 look, Vec3 toSource) {
+        if (toSource.horizontalDistanceSqr() < 1) return 1;
+        Vec3 forward = look.multiply(1, 0, 1).normalize();
+        return .85 + .15 * forward.dot(toSource.multiply(1, 0, 1).normalize());
+    }
+    private record Ear(TrainingBot bot, Vec3 eye, double distance, int due, double facing) {}
     private record Noise(ServerLevel level, Vec3 origin, LivingEntity source, NoiseKind kind,
                          double range, int emitted, List<Ear> pending) {
         int rank() { return emitted - priority(kind) * 3; }
@@ -47,7 +52,8 @@ final class BotHearing {
             };
             double distance = listener.distanceTo(origin);
             if (distance >= range) continue;
-            pending.add(new Ear(bot, eye, distance, now + bot.brain.hearingDelay(priority(kind))));
+            pending.add(new Ear(bot, eye, distance, now + bot.brain.hearingDelay(priority(kind)),
+                    kind == NoiseKind.STEP ? facing(bot.getLookAngle(), origin.subtract(eye)) : 1));
         }
         if (pending.isEmpty()) return;
         var noise = new Noise(level, origin, source, kind, range, now, pending);
@@ -84,7 +90,7 @@ final class BotHearing {
                 used = true;
                 if (now > ear.due) delayed++;
                 work.acoustic();
-                bot.brain.hear(n.origin, n.range, n.kind, n.source, now, n.emitted, ear.eye, ear.distance);
+                bot.brain.hear(n.origin, n.range, n.kind, n.source, now, n.emitted, ear.eye, ear.distance, ear.facing);
                 delivered++;
             }
             if (used) events++;

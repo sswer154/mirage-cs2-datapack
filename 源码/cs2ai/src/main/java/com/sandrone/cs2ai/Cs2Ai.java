@@ -800,8 +800,13 @@ public final class Cs2Ai {
     }
 
     private void hurt(net.neoforged.neoforge.event.entity.living.LivingDamageEvent.Post event) {
-        if (event.getNewDamage() > 0 && event.getSource().getDirectEntity() instanceof Projectile
-                && botAttacker(event.getSource()) != null) work.hit(event.getNewDamage());
+        if (event.getNewDamage() > 0 && event.getSource().getDirectEntity() instanceof Projectile) {
+            var shooter = botAttacker(event.getSource());
+            if (shooter != null) {
+                work.hit(event.getNewDamage());
+                shooter.brain.aimState.confirmed(event.getEntity());
+            }
+        }
         if (event.getNewDamage() <= 0 || !(event.getEntity() instanceof TrainingBot bot)
                 || !(bot.level() instanceof ServerLevel level)) return;
         var source = event.getSource();
@@ -844,14 +849,11 @@ public final class Cs2Ai {
                         .thenComparingInt(TrainingBot::getId))
                 .toList();
         boolean teamDm = sender.mode == TrainingBot.Mode.DEATHMATCH;
-        int maxFlankers = teamDm ? Math.min(2, Math.max(1, eligible.size() / 2)) : 0;
-        int flankStart = eligible.size() >= 2 ? 1 : 0;
-        int assignedFlankers = 0;
         for (int i = 0; i < eligible.size(); i++) {
             var ally = eligible.get(i);
-            boolean flank = teamDm && i >= flankStart && assignedFlankers < maxFlankers;
-            if (flank) assignedFlankers++;
-            ally.brain.receiveContact(contact, now, true, flank, sender.position());
+            var duty = teamDm ? BotCoordination.duty(i, eligible.size()) : BotCoordination.Duty.ENTRY;
+            ally.brain.receiveContact(contact, now, duty == BotCoordination.Duty.ENTRY,
+                    duty == BotCoordination.Duty.FLANK, sender.position(), duty);
         }
     }
 

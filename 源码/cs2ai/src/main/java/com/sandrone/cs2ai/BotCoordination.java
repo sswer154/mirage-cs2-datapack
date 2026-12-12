@@ -4,6 +4,13 @@ import java.util.*;
 import net.minecraft.world.phys.Vec3;
 
 final class BotCoordination {
+    enum Duty { ENTRY, SUPPORT, FLANK, ANCHOR }
+    static Duty duty(int index, int count) {
+        if (index == 0) return Duty.ENTRY;
+        if (index == 1 || count >= 6 && index == 3) return Duty.FLANK;
+        if (count >= 4 && index == count - 1) return Duty.ANCHOR;
+        return Duty.SUPPORT;
+    }
     private record Risk(Vec3 point, int at, int ttl) {}
     private final ArrayDeque<Risk> risks = new ArrayDeque<>();
     void lost(Vec3 point, int now, int ttl) {
