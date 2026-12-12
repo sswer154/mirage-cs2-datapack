@@ -59,18 +59,18 @@
         "count": 1,
         "components": {
           "minecraft:custom_data": {
-            "GunId": "tacz:m1911"
+            "GunId": "tacz:p320"
           }
         }
       },
-      "name": "M1911",
+      "name": "P320",
       "lore": [
         "价格 $400"
       ],
       "commands": [
-        "function cs2:shop/items/m1911"
+        "function cs2:shop/items/p320"
       ],
-      "group": "m1911"
+      "group": "p320"
     },
     {
       "slot": 16,
@@ -125,7 +125,8 @@
       },
       "name": "截断莫辛纳甘",
       "lore": [
-        "价格 $800"
+        "价格 $800",
+        "初始 5 发子弹"
       ],
       "commands": [
         "function cs2:shop/items/obrez"

@@ -16,7 +16,7 @@
       },
       "name": "DB-4",
       "lore": [
-        "价格 $1200"
+        "价格 $1100"
       ],
       "commands": [
         "function cs2:shop/items/db4"
@@ -36,7 +36,7 @@
       },
       "name": "M870",
       "lore": [
-        "价格 $1500"
+        "价格 $1400"
       ],
       "commands": [
         "function cs2:shop/items/m870"

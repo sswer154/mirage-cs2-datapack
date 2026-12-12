@@ -58,11 +58,10 @@ final class DeathmatchShop {
     }
 
     private static ShopDefinition sourceMenu(boolean challenge, String page) {
-        if (!challenge) {
-            var testMenu = ShopLoader.get(ResourceLocation.fromNamespaceAndPath("cs2", "test_" + page));
-            if (testMenu != null) return testMenu;
-        }
-        return ShopLoader.get(ResourceLocation.fromNamespaceAndPath("cs2", page));
+        // Challenge keeps its own catalogue and prices. Older packs only have the shared pages.
+        String prefix = challenge ? CHALLENGE : "test_";
+        var menu = ShopLoader.get(ResourceLocation.fromNamespaceAndPath("cs2", prefix + page));
+        return menu != null ? menu : ShopLoader.get(ResourceLocation.fromNamespaceAndPath("cs2", page));
     }
 
     private static String normalizeSwitchTarget(String rawTarget) {

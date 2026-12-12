@@ -1,4 +1,4 @@
-# 金星万金油  $850
+# 金星万金油  $500
 execute unless score #state cs2_state matches 2 run return 0
 execute unless score @s cs2_team matches 1..2 run return 0
 function cs2:shop/count_util
@@ -12,10 +12,10 @@ execute if score grenade_limit cs2_cfg matches 1 if score #util_used cs2_counts 
 execute if score grenade_limit cs2_cfg matches 1 if score #util_used cs2_counts matches 5.. run return 0
 execute if score grenade_limit cs2_cfg matches 1 if score #util_total cs2_counts matches 5.. run tellraw @s "身上道具已达 5 份上限。"
 execute if score grenade_limit cs2_cfg matches 1 if score #util_total cs2_counts matches 5.. run return 0
-execute if score @s cs2_money matches ..849 run tellraw @s "资金不足：金星万金油需要 $850。"
-execute if score @s cs2_money matches ..849 run return 0
-scoreboard players remove @s cs2_money 850
+execute if score @s cs2_money matches ..499 run tellraw @s "资金不足：金星万金油需要 $500。"
+execute if score @s cs2_money matches ..499 run return 0
+scoreboard players remove @s cs2_money 500
 function cs2:util/give_golden_star
-tellraw @s [{"text":"已购买 ","color":"green"},{"text":"金星万金油","color":"yellow"},{"text":"  -$850  余额 $","color":"gray"},{"score":{"name":"@s","objective":"cs2_money"},"color":"gold"}]
+tellraw @s [{"text":"已购买 ","color":"green"},{"text":"金星万金油","color":"yellow"},{"text":"  -$500  余额 $","color":"gray"},{"score":{"name":"@s","objective":"cs2_money"},"color":"gold"}]
 scoreboard players set @s cs2_util_golden 1
 scoreboard players add @s cs2_item_count 1
