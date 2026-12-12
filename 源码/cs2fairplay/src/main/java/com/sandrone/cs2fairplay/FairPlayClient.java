@@ -242,6 +242,7 @@ public final class FairPlayClient {
 
     @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
+        ClientHitTrace.tickClient();
         var level = Minecraft.getInstance().level;
         if (level != null) {
             PacketDistributor.sendToServer(new AckWire.Ack((int) level.getGameTime()));
@@ -774,6 +775,7 @@ public final class FairPlayClient {
 
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
+        ClientHitTrace.clear();
         TaserClient.clear();
         castHighlight = false;
         redrawLeft = 0;

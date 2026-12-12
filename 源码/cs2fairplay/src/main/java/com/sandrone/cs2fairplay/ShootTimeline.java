@@ -353,9 +353,10 @@ final class ShootTimeline {
             shot.lagCompActualTick = lagComp.actualTick();
             shot.lagCompRewoundTick = lagComp.rewoundTick();
             shot.lagCompRewindTicks = lagComp.rewindTicks();
-            if ("rewound".equals(lagComp.status())) {
+            if ("rewound".equals(lagComp.status()) || "client_verified".equals(lagComp.status())) {
                 st.lagCompHits++;
-                st.noteContext(auditTick, round, "lag_comp_hit",
+                st.noteContext(auditTick, round,
+                        "client_verified".equals(lagComp.status()) ? "client_claim_hit" : "lag_comp_hit",
                         "rewind=" + lagComp.rewindTicks() + "t(" + lagComp.rewoundTick() + "<-" + lagComp.actualTick() + ")");
             } else if ("capped_fallback".equals(lagComp.status())) {
                 st.lagCompCappedFallbacks++;
@@ -383,8 +384,10 @@ final class ShootTimeline {
         st.noteContext(auditTick, round, "damage_settled",
                 victimId + ":" + String.format(Locale.ROOT, "%.1f", damage));
         if (!shot.finalized && (shot.rttMillis >= HIGH_RTT_MILLIS || shot.tickDurationMs >= TICK_SPIKE_MS
-                || "rewound".equals(shot.lagCompStatus) || "capped_fallback".equals(shot.lagCompStatus))) {
-            String kind = "rewound".equals(shot.lagCompStatus) ? "lag_comp_hit"
+                || "rewound".equals(shot.lagCompStatus) || "client_verified".equals(shot.lagCompStatus)
+                || "capped_fallback".equals(shot.lagCompStatus))) {
+            String kind = "client_verified".equals(shot.lagCompStatus) ? "client_claim_hit"
+                    : "rewound".equals(shot.lagCompStatus) ? "lag_comp_hit"
                     : "capped_fallback".equals(shot.lagCompStatus) ? "lag_comp_capped_hit"
                     : shot.tickDurationMs >= TICK_SPIKE_MS ? "tick_spike_hit" : "high_rtt_hit";
             st.recordAnomaly(shot, kind);

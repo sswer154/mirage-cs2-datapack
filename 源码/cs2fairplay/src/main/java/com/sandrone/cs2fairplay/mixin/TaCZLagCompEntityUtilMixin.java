@@ -34,6 +34,7 @@ abstract class TaCZLagCompEntityUtilMixin {
     private static void cs2fairplay$exitPath(Projectile bulletEntity, Vec3 startVec, Vec3 endVec,
                                              CallbackInfoReturnable<?> cir) {
         CS2_ACTIVE_BULLET.remove();
+        LagCompensation.clearActiveOrigin();
     }
 
     @ModifyArg(
@@ -52,12 +53,19 @@ abstract class TaCZLagCompEntityUtilMixin {
         if (!(owner instanceof ServerPlayer shooter) || !LagCompensation.managesHitbox(entity, shooter)) {
             return original.call(entity, owner);
         }
+        if (!LagCompensation.enabled()) {
+            LagCompensation.clearActiveOrigin();
+            return LagCompensation.uncompensatedBoundingBox(entity);
+        }
         var bullet = CS2_ACTIVE_BULLET.get();
+        int pausedTicks = 0;
         if (bullet instanceof HitClaim.Carrier carrier) {
-            AABB verified = carrier.cs2fairplay$claim().boxFor(entity);
+            var flight = carrier.cs2fairplay$claim();
+            pausedTicks = flight.pausedTicks();
+            AABB verified = flight.boxFor(entity);
             if (verified != null) return verified;
         }
-        return LagCompensation.matchBoundingBox(entity, shooter, start, end);
+        return LagCompensation.matchBoundingBox(entity, shooter, start, end, pausedTicks);
     }
 
     // TaCZ tests the head in entity-local coordinates. Use the same pose as the body.
@@ -67,6 +75,10 @@ abstract class TaCZLagCompEntityUtilMixin {
         if (CS2_ACTIVE_BULLET.get() instanceof HitClaim.Carrier carrier
                 && carrier.cs2fairplay$claim().boxFor(entity) != null) {
             return carrier.cs2fairplay$claim().relativeOrigin(entity);
+        }
+        Vec3 rewoundOrigin = LagCompensation.activeRewindOrigin(entity);
+        if (rewoundOrigin != null) {
+            return rewoundOrigin;
         }
         return original.call(entity);
     }
