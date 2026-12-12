@@ -42,17 +42,63 @@ final class BotNavigation {
 
         @Override
         protected void followThePath() {
-            super.followThePath();
-            if (path == null || path.isDone()) return;
-            var next = path.getNextNodePos();
+            Vec3 mobPos = getTempMobPos();
+            maxDistanceToWaypoint = mob.getBbWidth() > 0.75F ? mob.getBbWidth() / 2.0F : 0.75F - mob.getBbWidth() / 2.0F;
+            BlockPos next = path.getNextNodePos();
             double half = ((int) (mob.getBbWidth() + 1)) / 2.0;
             double dx = Math.abs(mob.getX() - (next.getX() + half));
             double dy = Math.abs(mob.getY() - next.getY());
             double dz = Math.abs(mob.getZ() - (next.getZ() + half));
-            double reach = path.getNextNodeIndex() + 1 < path.getNodeCount() ? 0.68 : 0.55;
-            if (dx <= reach && dz <= reach && dy < 1.25) {
-                path.advance();
+            boolean hasFollowing = path.getNextNodeIndex() + 1 < path.getNodeCount();
+            if (!hasFollowing) {
+                if (dx <= 0.55 && dz <= 0.55 && dy < 1.25) {
+                    path.advance();
+                }
+            } else {
+                // Only advance early when the direct sweep to the following node clears door frames and wall corners.
+                Vec3 after = Vec3.atBottomCenterOf(path.getNodePos(path.getNextNodeIndex() + 1));
+                boolean centered = dx <= 0.16 && dz <= 0.16 && dy < 1.0;
+                boolean withinReach = dx <= 0.68 && dz <= 0.68 && dy < 1.25;
+                if (centered || (withinReach && segmentClear(mob.position(), after))) {
+                    path.advance();
+                }
             }
+            doStuckDetection(mobPos);
+        }
+
+        private boolean segmentClear(Vec3 from, Vec3 to) {
+            if (!(level instanceof ServerLevel serverLevel)) return true;
+            var dimensions = mob.getDimensions(mob.getPose());
+            double dy = to.y - from.y;
+            boolean flat = Math.abs(dy) <= 0.05;
+            for (int step = 1; step <= 5; step++) {
+                double t = step / 5.0;
+                double x = from.x + (to.x - from.x) * t;
+                double z = from.z + (to.z - from.z) * t;
+                if (flat) {
+                    if (!boxClear(serverLevel, dimensions, x, from.y, z)) return false;
+                } else if (dy > 0) {
+                    double primaryY = t < 0.45 ? from.y : to.y;
+                    boolean ok = boxClear(serverLevel, dimensions, x, primaryY, z);
+                    if (!ok && dy <= 1.05 && t >= 0.35 && t <= 0.65) {
+                        ok = boxClear(serverLevel, dimensions, x, to.y, z);
+                    }
+                    if (!ok) return false;
+                } else {
+                    double primaryY = t > 0.55 ? to.y : from.y;
+                    if (!boxClear(serverLevel, dimensions, x, primaryY, z)) return false;
+                }
+            }
+            return true;
+        }
+
+        private boolean boxClear(ServerLevel serverLevel, net.minecraft.world.entity.EntityDimensions dimensions,
+                                 double x, double y, double z) {
+            BlockPos pos = BlockPos.containing(x, y, z);
+            if (!serverLevel.hasChunkAt(pos)) return false;
+            var box = dimensions.makeBoundingBox(x, y, z).deflate(0.01, 0.0, 0.01);
+            return serverLevel.getWorldBorder().isWithinBounds(box)
+                    && !serverLevel.getBlockCollisions(mob, box).iterator().hasNext();
         }
 
         Path compactPath(BlockPos target) {
@@ -75,7 +121,8 @@ final class BotNavigation {
     static Pose clearance(TrainingBot bot, Vec3 feet) {
         if (clears(bot, Pose.STANDING, feet)) return Pose.STANDING;
         if (clears(bot, Pose.CROUCHING, feet)) return Pose.CROUCHING;
-        return Pose.SWIMMING;
+        if (clears(bot, Pose.SWIMMING, feet)) return Pose.SWIMMING;
+        return null;
     }
 
     static boolean fireDanger(ServerLevel level, Vec3 point) {

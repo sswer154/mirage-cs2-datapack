@@ -64,4 +64,46 @@ final class BotCoordination {
             nearest.brain.assigned = true;
         }
     }
+
+    static List<Vec3> activeAllyWaypoints(TrainingBot self, List<TrainingBot> peers, int now) {
+        if (peers == null || peers.isEmpty()) return List.of();
+        List<Vec3> points = new ArrayList<>();
+        for (var peer : peers) {
+            if (peer == self || !peer.isAlive() || peer.level() != self.level() || !allies(self, peer)) continue;
+            Vec3 flank = peer.brain.activeFlankWaypoint(now);
+            if (flank != null) {
+                points.add(flank);
+                continue;
+            }
+            Vec3 lane = peer.brain.activeLaneWaypoint(now);
+            if (lane != null) {
+                points.add(lane);
+                continue;
+            }
+            points.add(peer.position());
+        }
+        return points;
+    }
+
+    static int activeFlankers(TrainingBot self, List<TrainingBot> peers, int now) {
+        if (peers == null || peers.isEmpty()) return 0;
+        int count = 0;
+        for (var peer : peers) {
+            if (peer != self && peer.isAlive() && peer.level() == self.level()
+                    && allies(self, peer) && peer.brain.isFlanking(now)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    static double minDistanceTo(Vec3 candidate, List<Vec3> points) {
+        if (points.isEmpty()) return 24.0;
+        double minSqr = Double.POSITIVE_INFINITY;
+        for (Vec3 point : points) {
+            double d = candidate.distanceToSqr(point);
+            if (d < minSqr) minSqr = d;
+        }
+        return Math.sqrt(minSqr);
+    }
 }
