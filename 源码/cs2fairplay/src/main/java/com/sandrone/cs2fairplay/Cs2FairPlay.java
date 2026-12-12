@@ -146,7 +146,9 @@ public final class Cs2FairPlay {
     }
 
     static boolean supportsFootsteps(ServerPlayer player) {
-        return hasChannel(player, FootstepWire.Policy.TYPE.id());
+        // Fake players may have a listener but no underlying Netty channel.
+        return player.connection != null && player.connection.getConnection().channel() != null
+                && hasChannel(player, FootstepWire.Policy.TYPE.id());
     }
 
     static boolean installed(ServerPlayer player) {
