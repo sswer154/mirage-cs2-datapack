@@ -20,6 +20,11 @@ public final class FootstepWire {
 
     private FootstepWire() {}
 
+    /** Server-side lookup, including changes since the last config reload. */
+    public static int serverDistance(String action) {
+        return FootstepDistanceConfig.distance(Kind.valueOf(action));
+    }
+
     static void register(PayloadRegistrar registrar) {
         registrar.playToClient(Policy.TYPE, Policy.CODEC, (message, context) ->
                 local = new ClientPolicy(message.dimension(), new HashSet<>(message.sources())));

@@ -10,13 +10,9 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import com.tacz.guns.api.TimelessAPI;
 import com.tacz.guns.api.event.common.GunFireEvent;
-import com.tacz.guns.api.event.common.GunReloadEvent;
 import com.tacz.guns.api.item.builder.GunItemBuilder;
 import com.tacz.guns.api.item.gun.FireMode;
-import com.tacz.guns.api.entity.IGunOperator;
-import com.tacz.guns.resource.modifier.custom.SilenceModifier;
 import com.tacz.guns.resource.pojo.data.gun.Bolt;
-import it.unimi.dsi.fastutil.Pair;
 import net.neoforged.fml.LogicalSide;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -49,9 +45,6 @@ import net.neoforged.bus.api.EventPriority;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
-import net.neoforged.neoforge.event.VanillaGameEvent;
-import net.minecraft.world.level.block.DoorBlock;
-import net.minecraft.world.level.gameevent.GameEvent;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.level.ExplosionEvent;
@@ -65,11 +58,13 @@ public final class Cs2Ai {
     private static final int MAX_PROJECTILES = 128;
     private final List<TrainingBot> bots = new ArrayList<>();
     private final List<Projectile> projectiles = new ArrayList<>();
-    private final Map<UUID, StepSample> previousSteps = new HashMap<>();
-    private final List<Noise> noises = new ArrayList<>();
+    private final Map<UUID, BotSteps> previousSteps = new HashMap<>();
+    private final BotHearing noises = new BotHearing();
     private final java.util.Set<LivingEntity> endedLives =
             java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
-    private int stepSample;
+    private static Cs2Ai instance;
+    private com.sandrone.cs2grenade.GrenadeImpactEvent impact;
+    private int impactTick;
     private final BotWork work = new BotWork();
     private final BotDebug debug = new BotDebug();
     private int nextBot;
@@ -93,6 +88,7 @@ public final class Cs2Ai {
     }
 
     public Cs2Ai(IEventBus modBus, ModContainer container) {
+        instance = this;
         container.registerConfig(ModConfig.Type.COMMON, BotConfig.SPEC,
                 Cs2ConfigLayout.relativePath("cs2ai-common.toml"));
         var authoring = new BotAuthoring((source, pos, setup) -> {
@@ -153,11 +149,12 @@ public final class Cs2Ai {
             }
         });
         bus.addListener(EventPriority.LOWEST, this::gunshot);
-        bus.addListener(EventPriority.LOWEST, this::reload);
         bus.addListener(EventPriority.LOWEST, this::door);
         bus.addListener(this::explosion);
-        bus.addListener((com.sandrone.cs2grenade.GrenadeImpactEvent event) ->
-                queueNoise(event.level, event.position, event.heavy ? 16 : 9, event.thrower, NoiseKind.GRENADE_IMPACT));
+        bus.addListener((com.sandrone.cs2grenade.GrenadeImpactEvent event) -> {
+            impact = event;
+            impactTick = event.level.getServer().getTickCount();
+        });
         bus.addListener((PlayerEvent.StartTracking event) -> {
             if (!(event.getEntity() instanceof ServerPlayer viewer) || !(event.getTarget() instanceof TrainingBot bot)) return;
             if (viewer.connection != null && NetworkRegistry.hasChannel(viewer.connection, BotWire.TYPE.id())) {
@@ -277,6 +274,7 @@ public final class Cs2Ai {
                         .executes(ctx -> perf(ctx.getSource()))
                         .then(Commands.literal("on").executes(ctx -> {
                             work.start();
+                            noises.resetMetrics();
                             return perf(ctx.getSource());
                         }))
                         .then(Commands.literal("off").executes(ctx -> {
@@ -399,7 +397,7 @@ public final class Cs2Ai {
         if (stack.isEmpty()) return fail(source, "无法创建训练枪械。");
         double weaponSight = category == 3 ? 1.2 : category == 6 || weapon.equals(TEST_GUN) ? .9 : 1;
         var bot = new TrainingBot(level, profile, stack, magazine, bolt, emptyReloadTicks, tacticalReloadTicks, pos,
-                source.getRotation().y, weaponSight, this::shareContact, this::botReload, work, debug);
+                source.getRotation().y, weaponSight, this::shareContact, work, debug);
         if (preview == null || matchSlot == -2) {
             var spawn = BotNavigation.spawnPosition(bot, pos);
             if (spawn == null) {
@@ -488,7 +486,7 @@ public final class Cs2Ai {
     }
 
     private int perf(CommandSourceStack source) {
-        source.sendSuccess(() -> Component.literal(work.status(source.getServer().getTickTimesNanos())), false);
+        source.sendSuccess(() -> Component.literal(work.status(source.getServer().getTickTimesNanos()) + noises.status()), false);
         return 1;
     }
 
@@ -553,14 +551,19 @@ public final class Cs2Ai {
         debug.tick(server, bots);
         int now = server.getTickCount();
         if (!endedLives.isEmpty()) {
-            noises.removeIf(noise -> endedLives.contains(noise.source()));
+            noises.forget(endedLives);
             for (var target : endedLives) {
                 previousSteps.remove(target.getUUID());
                 for (var bot : bots) bot.brain.forgetTarget(target, now);
             }
             endedLives.clear();
         }
-        if (bots.isEmpty() && projectiles.isEmpty()) return;
+        if (impactTick != now) impact = null;
+        if (bots.isEmpty() && projectiles.isEmpty()) {
+            noises.clear();
+            previousSteps.clear();
+            return;
+        }
         bots.removeIf(bot -> {
             // Remove dead bots from AI immediately. Vanilla owns their death animation and removal.
             if (!bot.isAlive()) {
@@ -590,15 +593,7 @@ public final class Cs2Ai {
         }
         long startedWork = work.startTick();
         sampleSteps(server, now);
-        for (int count = 0; count < 12 && !noises.isEmpty() && now >= noises.getFirst().readyTick(); count++) {
-            var noise = noises.removeFirst();
-            for (TrainingBot bot : bots) {
-                if (bot.level() != noise.level() || !noise.level().isPositionEntityTicking(bot.blockPosition())) continue;
-                if (noise.source() != null && (bot == noise.source() || bot.isAlliedTo(noise.source()))) continue;
-                if (noise.source() != null && (!noise.source().isAlive() || noise.source().isRemoved())) continue;
-                bot.brain.hear(noise.origin(), noise.range(), noise.kind(), noise.source(), now);
-            }
-        }
+        noises.dispatch(now, bots, work);
         int first = Math.floorMod(nextBot++, bots.size());
         for (int i = 0; i < bots.size(); i++) {
             TrainingBot bot = bots.get((first + i) % bots.size());
@@ -609,36 +604,34 @@ public final class Cs2Ai {
         work.finishTick(startedWork);
     }
 
-    private record StepSample(ServerLevel level, Vec3 position) {}
-
-    private void sampleSteps(MinecraftServer server, int now) {
-        if (now < stepSample) return;
-        stepSample = now + 5;
-        Map<UUID, StepSample> samples = new HashMap<>();
-        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            if (validTarget(player, player.serverLevel())) sampleStep(player, player.serverLevel(), samples);
-        }
-        if (deathmatchActive(server)) {
-            for (TrainingBot bot : bots) {
-                if (bot.isAlive() && bot.mode == TrainingBot.Mode.DEATHMATCH && bot.level() instanceof ServerLevel level) {
-                    sampleStep(bot, level, samples);
-                }
-            }
-        }
-        previousSteps.clear();
-        previousSteps.putAll(samples);
+    private static boolean audiblePlayer(ServerPlayer player, ServerLevel level) {
+        return validTarget(player, level) || ExpeditionRun.inPhase(level.getServer()) && ExpeditionRun.participating(player);
     }
 
-    private void sampleStep(LivingEntity source, ServerLevel level, Map<UUID, StepSample> samples) {
-        Vec3 pos = source.position();
-        samples.put(source.getUUID(), new StepSample(level, pos));
-        var previous = previousSteps.get(source.getUUID());
-        if (previous == null || previous.level() != level || !source.onGround() || source.isSilent()
-                || source.isShiftKeyDown() || source.isCrouching()) return;
-        Vec3 movement = pos.subtract(previous.position());
-        double horizontal = movement.horizontalDistanceSqr();
-        if (horizontal < .09 || horizontal > 9 || Math.abs(movement.y) > 1.5) return;
-        queueNoise(level, pos.add(0, 0.8, 0), source.isSprinting() ? 13 : 8, source, NoiseKind.STEP);
+    private void sampleSteps(MinecraftServer server, int now) {
+        previousSteps.values().removeIf(step -> step.entity.isRemoved() || !step.entity.isAlive()
+                || step.entity.level() != step.level || step.entity instanceof ServerPlayer player
+                && !audiblePlayer(player, player.serverLevel()));
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (audiblePlayer(player, player.serverLevel())) sampleStep(player, player.serverLevel(), now);
+        }
+        for (TrainingBot bot : bots) {
+            if (bot.isAlive() && bot.level() instanceof ServerLevel level && level.isPositionEntityTicking(bot.blockPosition())
+                    && !bot.getTags().contains("cs2_editor_bot")) sampleStep(bot, level, now);
+        }
+    }
+
+    private void sampleStep(LivingEntity source, ServerLevel level, int now) {
+        if (source.isSilent()) {
+            previousSteps.remove(source.getUUID());
+            return;
+        }
+        BotSteps step = previousSteps.get(source.getUUID());
+        if (step == null || step.entity != source || step.level != level) {
+            step = new BotSteps(source);
+            previousSteps.put(source.getUUID(), step);
+        }
+        step.sample(now, action -> queueNoise(level, source.position().add(0, .12, 0), action.range(), source, NoiseKind.STEP));
     }
 
     private void gunshot(GunFireEvent event) {
@@ -649,15 +642,6 @@ public final class Cs2Ai {
             event.setCanceled(true);
             work.blockShot();
             return;
-        }
-        if (shooter instanceof TrainingBot || shooter instanceof ServerPlayer player && validTarget(player, level)) {
-            var properties = IGunOperator.fromLivingEntity(shooter).getCacheProperty();
-            Pair<?, ?> silence = properties == null ? null : properties.getCache(SilenceModifier.ID);
-            double range = 44;
-            if (silence != null && Boolean.TRUE.equals(silence.right())) {
-                range = silence.left() instanceof Number radius ? Math.clamp(radius.doubleValue(), 6, 26) : 22;
-            }
-            queueNoise(level, shooter.getEyePosition(), range, shooter, NoiseKind.SHOT);
         }
         if (shooter instanceof TrainingBot bot) {
             bot.lastServerShotTick = level.getServer().getTickCount();
@@ -679,46 +663,55 @@ public final class Cs2Ai {
         }
     }
 
-    private void reload(GunReloadEvent event) {
-        if (event.getLogicalSide() == LogicalSide.SERVER && !event.isCanceled()
-                && event.getEntity() instanceof ServerPlayer player && validTarget(player, player.serverLevel())) {
-            queueNoise(player.serverLevel(), player.getEyePosition(), 10, player, NoiseKind.RELOAD);
+    public static void weaponSound(LivingEntity source, int radius, String sound) {
+        if (instance == null || !(source.level() instanceof ServerLevel level)
+                || !level.getServer().isSameThread() || instance.bots.isEmpty()
+                || !(source instanceof TrainingBot || source instanceof ServerPlayer player && audiblePlayer(player, level))) return;
+        NoiseKind kind = switch (sound) {
+            case "shoot", "shoot_3p", "silence", "silence_3p" -> NoiseKind.SHOT;
+            case "reload_tactical", "reload_empty" -> NoiseKind.RELOAD;
+            default -> null;
+        };
+        if (kind != null) instance.queueNoise(level, Vec3.atLowerCornerOf(source.blockPosition()), radius, source, kind);
+    }
+
+    public static void grenadeSound(ServerLevel level, Vec3 origin, float radius, String event) {
+        if (instance == null || !level.getServer().isSameThread() || instance.bots.isEmpty()) return;
+        LivingEntity source = null;
+        if (event != null) {
+            if (event.startsWith("grenade.collide_") || event.startsWith("grenade.impact_")) {
+                var impact = instance.impact;
+                if (impact != null && impact.level == level && instance.impactTick == level.getServer().getTickCount()
+                        && impact.position.equals(origin)) source = impact.thrower;
+                instance.impact = null;
+            } else if (event.startsWith("grenade.")) {
+                // Draw, pin and fuse originate at the holder's feet.
+                for (var player : level.players()) if (player.position().equals(origin)) { source = player; break; }
+            }
         }
+        instance.queueNoise(level, origin, radius, source, event == null ? NoiseKind.EXPLOSION : NoiseKind.GRENADE_IMPACT);
     }
 
-    private void botReload(TrainingBot bot) {
-        if (bot.level() instanceof ServerLevel level) queueNoise(level, bot.getEyePosition(), 10, bot, NoiseKind.RELOAD);
-    }
-
-    private void door(VanillaGameEvent event) {
-        if (event.isCanceled() || event.getVanillaEvent() != GameEvent.BLOCK_OPEN
-                || !(event.getLevel() instanceof ServerLevel level)) return;
-        Vec3 position = event.getEventPosition();
-        if (!(level.getBlockState(BlockPos.containing(position)).getBlock() instanceof DoorBlock)) return;
-        var source = event.getCause() instanceof LivingEntity living ? living : null;
-        queueNoise(level, position, 14, source, NoiseKind.DOOR);
+    private void door(net.neoforged.neoforge.event.PlayLevelSoundEvent.AtPosition event) {
+        if (!(event.getLevel() instanceof ServerLevel level) || event.isCanceled() || event.getSound() == null
+                || event.getNewVolume() <= 0) return;
+        if (bots.isEmpty()) return;
+        var sound = event.getSound().value();
+        String path = sound.getLocation().getPath();
+        if (path.endsWith("_door.open") || path.endsWith("_door.close")) {
+            queueNoise(level, event.getPosition(), sound.getRange(event.getNewVolume()), null, NoiseKind.DOOR);
+        }
     }
 
     private void explosion(ExplosionEvent.Detonate event) {
-        if (event.getLevel() instanceof ServerLevel level) {
-            queueNoise(level, event.getExplosion().center(), 40, null, NoiseKind.EXPLOSION);
-        }
+        // Vanilla ClientboundExplodePacket is sent within 64 blocks.
+        if (event.getLevel() instanceof ServerLevel level)
+            queueNoise(level, event.getExplosion().center(), 64, null, NoiseKind.VANILLA_EXPLOSION);
     }
 
     private void queueNoise(ServerLevel level, Vec3 origin, double range, LivingEntity source, NoiseKind kind) {
-        if (bots.isEmpty()) return;
-        int ready = level.getServer().getTickCount() + 3;
-        if (kind != NoiseKind.EXPLOSION && noises.stream().anyMatch(noise -> noise.kind() == kind && noise.level() == level
-                && noise.readyTick() == ready && ((kind == NoiseKind.DOOR || kind == NoiseKind.GRENADE_IMPACT)
-                        ? noise.origin().equals(origin) : noise.source() == source))) return;
-        if (noises.size() >= 64) {
-            if (kind != NoiseKind.SHOT) return;
-            int other = 0;
-            while (other < noises.size() && noises.get(other).kind() == NoiseKind.SHOT) other++;
-            if (other == noises.size()) return;
-            noises.remove(other);
-        }
-        noises.add(new Noise(level, origin, range, source, kind, ready));
+        if (!level.getServer().isSameThread() || bots.isEmpty()) return;
+        noises.offer(level, origin, range, source, kind, level.getServer().getTickCount(), bots);
     }
 
     private void trackProjectile(EntityJoinLevelEvent event) {
@@ -832,7 +825,7 @@ public final class Cs2Ai {
         botViewers.clear();
         endedLives.clear();
         fallback.clear();
-        stepSample = 0;
+        impact = null;
     }
 
     static boolean validTarget(TrainingBot bot, LivingEntity target, ServerLevel level) {
@@ -871,7 +864,6 @@ public final class Cs2Ai {
         return score == null ? 0 : score.value();
     }
 
-    enum NoiseKind { SHOT, STEP, EXPLOSION, DOOR, RELOAD, GRENADE_IMPACT }
+    enum NoiseKind { SHOT, STEP, EXPLOSION, VANILLA_EXPLOSION, DOOR, RELOAD, GRENADE_IMPACT }
 
-    private record Noise(ServerLevel level, Vec3 origin, double range, LivingEntity source, NoiseKind kind, int readyTick) {}
 }

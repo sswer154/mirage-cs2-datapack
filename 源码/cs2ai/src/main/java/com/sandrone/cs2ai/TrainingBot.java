@@ -48,7 +48,6 @@ final class TrainingBot extends Vindicator {
     private int emptyReloadTicks;
     private int tacticalReloadTicks;
     private final ServerLevel serverLevel;
-    private final java.util.function.Consumer<TrainingBot> reportReload;
     private int reloadReady;
     private int backpackCapacity;
     private final java.util.Map<net.minecraft.resources.ResourceLocation, Integer> expeditionAmmo = new java.util.HashMap<>();
@@ -311,7 +310,7 @@ final class TrainingBot extends Vindicator {
                 int emptyReloadTicks, int tacticalReloadTicks,
                 Vec3 pos, float yaw, double weaponSight,
                 java.util.function.BiConsumer<TrainingBot, BotBrain.Contact> reportContact,
-                java.util.function.Consumer<TrainingBot> reportReload, BotWork work, BotDebug debug) {
+                BotWork work, BotDebug debug) {
         super(EntityType.VINDICATOR, level);
         var navigation = (GroundPathNavigation) getNavigation();
         getAttribute(Attributes.FOLLOW_RANGE).setBaseValue(28);
@@ -325,7 +324,6 @@ final class TrainingBot extends Vindicator {
         this.bolt = bolt;
         this.emptyReloadTicks = emptyReloadTicks;
         this.tacticalReloadTicks = tacticalReloadTicks;
-        this.reportReload = reportReload;
         this.serverLevel = level;
         moveTo(pos.x, pos.y, pos.z, yaw, 0);
         setYHeadRot(yaw);
@@ -559,7 +557,6 @@ final class TrainingBot extends Vindicator {
         var sound = empty ? com.tacz.guns.sound.SoundManager.RELOAD_EMPTY_SOUND
                 : com.tacz.guns.sound.SoundManager.RELOAD_TACTICAL_SOUND;
         com.tacz.guns.sound.SoundManager.sendSoundToNearby(this, 16, gun.getGunId(stack), gun.getGunDisplayId(stack), sound, .8f, 1f);
-        reportReload.accept(this);
     }
 
     String weaponStatus() {

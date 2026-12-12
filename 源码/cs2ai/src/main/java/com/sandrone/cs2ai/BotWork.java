@@ -12,6 +12,19 @@ final class BotWork {
     private int remainingAcquisitions;
     private int remainingPaths;
     private int remainingAcoustic;
+    private int extraRays;
+    private long rays, deferred;
+
+    boolean extraRay() {
+        if (extraRays == 0) {
+            if (measuring) deferred++;
+            return false;
+        }
+        extraRays--;
+        return true;
+    }
+
+    void ray() { if (measuring) rays++; }
     private boolean measuring;
     private int ticks;
     private long sightChecks;
@@ -30,6 +43,7 @@ final class BotWork {
         remainingAcquisitions = ACQUISITIONS_PER_TICK;
         remainingPaths = PATHS_PER_TICK;
         remainingAcoustic = 32;
+        extraRays = 48;
         tickSightChecks = 0;
         return measuring ? System.nanoTime() : 0;
     }
@@ -39,6 +53,8 @@ final class BotWork {
         remainingAcquisitions--;
         return true;
     }
+
+    boolean canHear() { return remainingAcoustic > 0; }
 
     boolean acoustic() {
         if (remainingAcoustic <= 0) return false;
@@ -91,6 +107,7 @@ final class BotWork {
     void start() {
         measuring = true;
         ticks = 0;
+        rays = deferred = 0;
         sightChecks = sightTime = tickSightChecks = peakSightChecks = paths = pathTime = 0;
         shots = hits = blockedShots = cancelledProjectiles = 0;
         damage = 0;
@@ -108,7 +125,8 @@ final class BotWork {
                         + " · 开火拦截 %d · 弹体取消 %d",
                 measuring ? "开启" : "停止", ticks, percentile(samples, .50), percentile(samples, .95),
                 percentile(samples, .99), server.length, percentile(server, .50), percentile(server, .95), percentile(server, .99),
-                sightChecks, sightTime / 1e6, peakSightChecks, paths, pathTime / 1e6, shots, hits, damage, blockedShots, cancelledProjectiles);
+                sightChecks, sightTime / 1e6, peakSightChecks, paths, pathTime / 1e6, shots, hits, damage, blockedShots, cancelledProjectiles)
+                + " · 视觉采样 " + rays + " · 额外采样受限 " + deferred;
     }
 
     private static double percentile(long[] samples, double p) {

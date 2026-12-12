@@ -4,5 +4,6 @@
   "package": "com.sandrone.cs2ai.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": ["BotDeathLogMixin"],
+  "server": ["TaCZSoundMixin", "GrenadeProfileAccess", "GrenadeSoundMixin"],
   "injectors": {"defaultRequire": 1}
 }
