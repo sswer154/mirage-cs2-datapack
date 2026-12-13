@@ -1,6 +1,7 @@
 {
   "replace": false,
   "values": [
-    "cs2:fire"
+    "cs2:fire",
+    "cs2:c4"
   ]
 }
