@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'com.sandrone.cs2ai'
-version = '0.3.2'
+version = '0.3.3'
 base { archivesName = 'cs2ai' }
 
 apply from: '../cs2-config-layout.gradle'
@@ -50,3 +50,10 @@ sourceSets {
 tasks.named('jar') {
     from sourceSets.client.output
 }
+
+def navigationRegression = tasks.register('navigationRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2ai.BotNavigationRegression'
+}
+tasks.named('check') { dependsOn navigationRegression }

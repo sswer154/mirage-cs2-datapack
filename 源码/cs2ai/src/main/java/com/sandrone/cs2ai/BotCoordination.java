@@ -31,6 +31,12 @@ final class BotCoordination {
     }
     void clear() { risks.clear(); }
 
+    static double exitCrowding(Vec3 axis, Vec3 offset) {
+        if (offset.horizontalDistanceSqr() < .04) return 0;
+        double alignment = axis.dot(offset.multiply(1, 0, 1).normalize());
+        return Math.max(0, (alignment - .80) * 18);
+    }
+
     static boolean allies(TrainingBot a, TrainingBot b) {
         if (a.mode != b.mode || a.level() != b.level()) return false;
         return switch (a.mode) {
@@ -40,8 +46,36 @@ final class BotCoordination {
         };
     }
 
+    // Elect from actual recipients only. Prefer the incumbent while it can keep moving.
+    private static void assignDeaths(List<TrainingBot> bots, int now) {
+        var eligible = new LinkedHashMap<TrainingBot, Vec3>();
+        for (var bot : bots) {
+            Vec3 point = bot.brain.deathInquiry(now);
+            if (point == null) bot.brain.deathAssigned = false;
+            else eligible.put(bot, point);
+        }
+        while (!eligible.isEmpty()) {
+            var first = eligible.pollFirstEntry();
+            var owner = first.getKey();
+            Vec3 point = first.getValue();
+            for (var it = eligible.entrySet().iterator(); it.hasNext();) {
+                var row = it.next();
+                var peer = row.getKey();
+                if (!allies(first.getKey(), peer) || row.getValue().distanceToSqr(point) > 16) continue;
+                if (peer.brain.deathAssigned || !owner.brain.deathAssigned
+                        && peer.distanceToSqr(point) < owner.distanceToSqr(point)) {
+                    owner.brain.deathAssigned = false;
+                    owner = peer;
+                } else peer.brain.deathAssigned = false;
+                it.remove();
+            }
+            owner.brain.deathAssigned = true;
+        }
+    }
+
     // Elect investigators only among bots that actually received the sound.
     static void dispatch(List<TrainingBot> bots, int now) {
+        assignDeaths(bots, now);
         // Complete the team's copy before electing a replacement. Keep newer sounds intact.
         for (var b : bots) {
             if (!b.brain.assigned) continue;
