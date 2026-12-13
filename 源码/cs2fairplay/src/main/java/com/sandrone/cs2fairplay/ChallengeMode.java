@@ -257,6 +257,7 @@ final class ChallengeMode {
     private int enemyCount;
     private int spawned;
     private int teamSize;
+    private int teamKills;
     private Zombie boss;
     private Vec3 bossStrike;
     private int bossStrikeTick;
@@ -328,6 +329,10 @@ final class ChallengeMode {
                                 "pick", IntegerArgumentType.getInteger(c, "choice")))))
                 .then(Commands.literal("revive").executes(c -> game(c.getSource().getServer())
                         .action(c.getSource().getPlayerOrException(), "revive", 0)))
+                .then(Commands.literal("heal").executes(c -> game(c.getSource().getServer())
+                        .action(c.getSource().getPlayerOrException(), "heal", 0)))
+                .then(Commands.literal("barrier").executes(c -> game(c.getSource().getServer())
+                        .action(c.getSource().getPlayerOrException(), "barrier", 0)))
                 .then(Commands.literal("freeze").executes(c -> game(c.getSource().getServer())
                         .action(c.getSource().getPlayerOrException(), "freeze", 0)))
                 .then(Commands.literal("shop").executes(ctx -> {
@@ -447,6 +452,7 @@ final class ChallengeMode {
         session = UUID.randomUUID();
         random = new java.util.Random(mode == Mode.WEEKLY ? weeklySeed : session.getLeastSignificantBits());
         teamSize = ready.size();
+        teamKills = 0;
         queue.clear();
         wave = 0;
         spawned = 0;
@@ -568,7 +574,7 @@ final class ChallengeMode {
         if (row == null || !row.alive || run.expedition || run.nextWave >= 0
                 || event.getSource().is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) return;
         var state = row.coop;
-        if (state.down() || (!state.last && state.downs >= 2)) return;
+        if (state.down() || (!state.last && state.downs >= (state.has(Perk.GRIT) ? 3 : 2))) return;
         event.setCanceled(true);
         p.setHealth(1);
         if (state.last) {
@@ -596,7 +602,23 @@ final class ChallengeMode {
             s.recover(p, now);
             return 1;
         }
-        if (key.equals("freeze") && !s.down() && nextWave < 0 && s.freeze) {
+        if (nextWave >= 0 || !standing(p)) return error(p.createCommandSourceStack(), "请在波次中使用。");
+        if (key.equals("heal") && s.medkit) {
+            if (p.getHealth() >= p.getMaxHealth()) return error(p.createCommandSourceStack(), "生命已满，急救次数已保留。");
+            p.heal(6);
+            s.medkit = false;
+            return 1;
+        }
+        if (key.equals("barrier") && s.barrier) {
+            s.barrier = false;
+            for (var ally : online(p.server)) {
+                if (!standing(ally)) continue;
+                players.get(ally.getUUID()).coop.shield += 4;
+                ally.sendSystemMessage(Component.literal("§b集体屏障 · 护盾 +4"));
+            }
+            return 1;
+        }
+        if (key.equals("freeze") && s.freeze) {
             s.freeze = false;
             freezeUntil = now + 100;
             announce(p.server, "§b时间冻结 · 5 秒");
@@ -617,6 +639,7 @@ final class ChallengeMode {
             var s = row.coop;
             if (!row.alive || !p.isAlive()) continue;
             if (!s.down()) {
+                s.recharge(now);
                 if (now % 20 == 0 && s.has(Perk.REGEN) && now - s.hurtAt >= 120) p.heal(1);
                 if (now % 60 == 0 && s.has(Perk.AURA))
                     for (var ally : online)
@@ -645,6 +668,7 @@ final class ChallengeMode {
                 int required = other.has(Perk.MEDIC) ? 50 : 100;
                 if (++s.progress >= required) {
                     other.saves++;
+                    if (other.has(Perk.RESCUE)) other.shield += 6;
                     s.recover(p, now);
                     announce(p.server, helper.getScoreboardName() + " 救起了 " + row.name);
                     continue;
@@ -767,8 +791,11 @@ final class ChallengeMode {
         int reward = rules.at(wave).reward() * ("双倍积分".equals(eventName) ? 2 : 1);
         for (var entry : players.values()) {
             var holder = ScoreHolder.forNameOnly(entry.name);
-            int grant = entry.coop.has(Perk.BONUS) ? reward * 6 / 5 : reward;
             int balance = score(server, holder, "cs2_pve_credit");
+            int grant = entry.coop.reward(reward, balance);
+            var p = server.getPlayerList().getPlayerByName(entry.name);
+            if (p != null && grant > reward)
+                p.sendSystemMessage(Component.literal("§6强化额外积分 +" + (grant - reward)));
             setScore(server, holder, "cs2_pve_credit", (int) Math.min(Integer.MAX_VALUE, (long) balance + grant));
         }
         for (var player : online) {
@@ -777,7 +804,7 @@ final class ChallengeMode {
         for (var p : online) {
             var s = players.get(p.getUUID()).coop;
             if (s.down()) s.recover(p, now);
-            if (wave % 2 == 0) s.offer(p, mode == Mode.WEEKLY ? new java.util.Random(weeklySeed + wave) : random);
+            if (wave % 2 == 0) s.offer(p, mode == Mode.WEEKLY ? new java.util.Random(weeklySeed + wave) : random, teamSize == 1);
         }
         announce(server, "第 " + wave + " 波已清除 · 全员 +" + reward + " 补给积分 · /cs2challenge shop");
     }
@@ -978,6 +1005,10 @@ final class ChallengeMode {
             var entry = mode.players.get(killer.getUUID());
             if (entry != null) {
                 entry.kills++;
+                if (++mode.teamKills % 5 == 0) {
+                    for (var ally : mode.online(server))
+                        if (mode.standing(ally) && mode.players.get(ally.getUUID()).coop.has(Perk.VITALITY)) ally.heal(2);
+                }
                 entry.weapons.kill(event.getSource(), null);
             }
             var players = mode.contributors.remove(entity.getUUID());
@@ -1018,6 +1049,8 @@ final class ChallengeMode {
         if (event.getSource().is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) return false;
         if (s.down() || s.protectedUntil > now || nextWave >= 0) return true;
         s.hurtAt = now;
+        if (s.has(Perk.LANDING) && event.getSource().is(net.minecraft.tags.DamageTypeTags.IS_FALL))
+            event.setAmount(event.getAmount() * 0.5f);
         float absorbed = Math.min(event.getAmount(), s.shield);
         s.shield -= absorbed;
         event.setAmount(event.getAmount() - absorbed);

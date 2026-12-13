@@ -11,7 +11,49 @@ public final class ChallengeRegression {
     private static void check(boolean condition, String name) {
         if (!condition) throw new AssertionError(name);
     }
+    private static void verifyPerks() {
+        var state = new ChallengePerks();
+        var rng = new java.util.Random(1091);
+        for (boolean solo : List.of(true, false)) {
+            var seen = java.util.EnumSet.noneOf(ChallengePerks.Perk.class);
+            for (int i = 0; i < 1000; i++) {
+                var offer = state.draw(rng, solo);
+                check(offer.size() == 3 && offer.stream().distinct().count() == 3, "distinct offers");
+                seen.addAll(offer);
+            }
+            check(seen.size() == (solo ? 20 : 24), "all eligible perks reachable");
+            if (solo) for (var excluded : List.of(ChallengePerks.Perk.MEDIC, ChallengePerks.Perk.RESCUE,
+                    ChallengePerks.Perk.GRIT, ChallengePerks.Perk.AURA))
+                check(!seen.contains(excluded), "no team-only perk in solo");
+            for (int i = seen.size(); i > 2; i--) {
+                var picks = state.draw(rng, solo);
+                check(picks.size() == 3 && picks.stream().noneMatch(state.perks::contains), "exclude owned");
+                state.perks.add(picks.getFirst());
+            }
+            check(state.draw(rng, solo).isEmpty(), "exhausted pool");
+            state.perks.clear();
+        }
+        check(state.draw(new java.util.Random(7), false).equals(state.draw(new java.util.Random(7), false)),
+                "repeatable weekly offers");
+        check(state.reward(520, 900) == 520, "no extra credits");
+        state.perks.addAll(List.of(ChallengePerks.Perk.STIPEND, ChallengePerks.Perk.INTEREST,
+                ChallengePerks.Perk.BONUS, ChallengePerks.Perk.RECHARGE));
+        check(state.reward(520, 900) == 914 && state.reward(520, 5000) == 1024, "income and cap");
+        state.shield = 3.5f;
+        state.recharge(100);
+        check(state.shield == 4, "shield limit");
+        state.shield = 0;
+        state.recharge(199);
+        check(state.shield == 0, "recharge timing");
+        state.recharge(200);
+        check(state.shield == 1, "shield recovery");
+        state.shield = 9;
+        state.recharge(300);
+        check(state.shield == 9, "large shield retained");
+    }
+
     public static void main(String[] args) throws Exception {
+        verifyPerks();
         var legacy = ChallengeRules.legacy().checked();
         check(legacy.waves().size() == 10 && legacy.restTicks() == 300, "legacy pacing");
         check(legacy.at(5).kind(0).equals("elite") && legacy.at(10).kind(0).equals("boss"), "leaders");
