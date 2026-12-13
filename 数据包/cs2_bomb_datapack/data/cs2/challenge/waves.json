@@ -1,0 +1,214 @@
+{
+  "restSeconds": 15,
+  "credits": 1200,
+  "spawnInterval": 12,
+  "baseLimit": 5,
+  "limitPerPlayer": 3,
+  "growthPerPlayer": 3,
+  "enemies": {
+    "normal": {
+      "health": 18,
+      "perWave": 1,
+      "perPlayer": 0,
+      "speed": 0.24,
+      "damage": 3
+    },
+    "quick": {
+      "health": 14,
+      "perWave": 1,
+      "perPlayer": 0,
+      "speed": 0.33,
+      "damage": 3
+    },
+    "heavy": {
+      "health": 34,
+      "perWave": 1,
+      "perPlayer": 0,
+      "speed": 0.19,
+      "damage": 5
+    },
+    "elite": {
+      "health": 42,
+      "perWave": 0,
+      "perPlayer": 12,
+      "speed": 0.24,
+      "damage": 7
+    },
+    "boss": {
+      "health": 140,
+      "perWave": 0,
+      "perPlayer": 45,
+      "speed": 0.24,
+      "damage": 7
+    },
+    "shade": {
+      "health": 16,
+      "perWave": 1,
+      "perPlayer": 0,
+      "speed": 0.29,
+      "damage": 3
+    },
+    "screamer": {
+      "health": 20,
+      "perWave": 1,
+      "perPlayer": 0,
+      "speed": 0.21,
+      "damage": 2
+    },
+    "healer": {
+      "health": 23,
+      "perWave": 1,
+      "perPlayer": 0,
+      "speed": 0.22,
+      "damage": 3
+    },
+    "splitter": {
+      "health": 24,
+      "perWave": 1,
+      "perPlayer": 0,
+      "speed": 0.23,
+      "damage": 3
+    }
+  },
+  "waves": [
+    {
+      "count": 6,
+      "reward": 520,
+      "leader": "",
+      "rotation": [
+        "normal"
+      ]
+    },
+    {
+      "count": 8,
+      "reward": 590,
+      "leader": "",
+      "rotation": [
+        "normal",
+        "quick",
+        "normal",
+        "normal"
+      ]
+    },
+    {
+      "count": 10,
+      "reward": 660,
+      "leader": "",
+      "rotation": [
+        "normal",
+        "quick",
+        "heavy",
+        "normal",
+        "normal",
+        "quick",
+        "normal",
+        "heavy"
+      ]
+    },
+    {
+      "count": 12,
+      "reward": 730,
+      "leader": "",
+      "rotation": [
+        "normal",
+        "quick",
+        "heavy",
+        "splitter",
+        "normal",
+        "quick",
+        "normal",
+        "heavy"
+      ]
+    },
+    {
+      "count": 14,
+      "reward": 800,
+      "leader": "elite",
+      "rotation": [
+        "normal",
+        "quick",
+        "heavy",
+        "shade",
+        "normal",
+        "quick",
+        "normal",
+        "heavy"
+      ]
+    },
+    {
+      "count": 16,
+      "reward": 870,
+      "leader": "",
+      "rotation": [
+        "normal",
+        "quick",
+        "heavy",
+        "screamer",
+        "normal",
+        "quick",
+        "normal",
+        "heavy"
+      ]
+    },
+    {
+      "count": 18,
+      "reward": 940,
+      "leader": "",
+      "rotation": [
+        "normal",
+        "quick",
+        "heavy",
+        "healer",
+        "normal",
+        "quick",
+        "shade",
+        "heavy"
+      ]
+    },
+    {
+      "count": 20,
+      "reward": 1010,
+      "leader": "",
+      "rotation": [
+        "normal",
+        "quick",
+        "heavy",
+        "splitter",
+        "normal",
+        "quick",
+        "screamer",
+        "heavy"
+      ]
+    },
+    {
+      "count": 22,
+      "reward": 1080,
+      "leader": "",
+      "rotation": [
+        "normal",
+        "quick",
+        "heavy",
+        "shade",
+        "normal",
+        "quick",
+        "healer",
+        "heavy"
+      ]
+    },
+    {
+      "count": 24,
+      "reward": 1150,
+      "leader": "boss",
+      "rotation": [
+        "normal",
+        "quick",
+        "heavy",
+        "screamer",
+        "normal",
+        "quick",
+        "splitter",
+        "heavy"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,91 @@
+package com.sandrone.cs2fairplay;
+
+import com.google.gson.Gson;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.ResourceManager;
+
+record ChallengeRules(int restSeconds, int credits, int spawnInterval, int baseLimit, int limitPerPlayer,
+                      int growthPerPlayer, Map<String, Enemy> enemies, List<Wave> waves) {
+    private static final ResourceLocation FILE = ResourceLocation.fromNamespaceAndPath("cs2", "challenge/waves.json");
+    private static final Gson JSON = new Gson();
+    private static volatile ChallengeRules current = legacy();
+    static ChallengeRules current() { return current; }
+
+    record Enemy(int health, int perWave, int perPlayer, double speed, int damage) {
+        int hp(int wave, int team) { return Math.min(1024, health + perWave * Math.min(wave, 100) + perPlayer * team); }
+    }
+    record Wave(int count, int reward, String leader, List<String> rotation) {
+        String kind(int index) {
+            return index == 0 && !leader.isEmpty() ? leader : rotation.get(index % rotation.size());
+        }
+    }
+
+    static ChallengeRules legacy() {
+        var waves = new ArrayList<Wave>();
+        for (int n = 1; n <= 10; n++) {
+            var types = new ArrayList<String>();
+            for (int i = 0; i < 20; i++)
+                types.add(n >= 3 && i % 5 == 2 ? "heavy" : n >= 2 && i % 4 == 1 ? "quick" : "normal");
+            waves.add(new Wave(4 + 2*n, 450 + n*70, n == 10 ? "boss" : n == 5 ? "elite" : "", types));
+        }
+        return new ChallengeRules(15, 1200, 12, 5, 3, 3, Map.of(
+                "normal", new Enemy(18,1,0,0.24,3), "quick", new Enemy(14,1,0,0.33,3),
+                "heavy", new Enemy(34,1,0,0.19,5), "elite", new Enemy(42,0,12,0.24,7),
+                "boss", new Enemy(140,0,45,0.24,7)), waves);
+    }
+
+    static void reload(ResourceManager resources) {
+        try {
+            var file = resources.getResource(FILE);
+            if (file.isEmpty()) { current = legacy(); return; }
+            try (var reader = file.get().openAsReader()) {
+                current = JSON.fromJson(reader, ChallengeRules.class).checked();
+            }
+        } catch (Exception e) {
+            Cs2FairPlay.LOGGER.error("Invalid {}. Keeping previous challenge rules.", FILE, e);
+        }
+    }
+
+    ChallengeRules checked() {
+        range(restSeconds, 5, 120);
+        range(credits, 0, 100000);
+        range(spawnInterval, 2, 200);
+        range(baseLimit, 1, 64);
+        range(limitPerPlayer, 0, 16);
+        range(growthPerPlayer, 0, 32);
+        range(waves.size(), 1, 100);
+        for (var entry : enemies.entrySet()) {
+            var enemy = entry.getValue();
+            if (!List.of("normal","quick","heavy","elite","boss","healer","screamer","splitter","shade")
+                    .contains(entry.getKey())) throw new IllegalArgumentException(entry.getKey());
+            range(enemy.health, 1, 1024);
+            range(enemy.perWave, 0, 50);
+            range(enemy.perPlayer, 0, 200);
+            range(enemy.damage, 1, 100);
+            if (!(enemy.speed > 0 && enemy.speed <= 0.6)) throw new IllegalArgumentException("speed");
+        }
+        if (!enemies.containsKey("normal")) throw new IllegalArgumentException("normal");
+        for (var wave : waves) {
+            range(wave.count, 1, 256);
+            range(wave.reward, 0, 100000);
+            range(wave.rotation.size(), 1, 256);
+            if (!List.of("", "elite", "boss").contains(wave.leader)
+                    || !wave.leader.isEmpty() && !enemies.containsKey(wave.leader)
+                    || wave.rotation.stream().anyMatch(t -> !enemies.containsKey(t) || t.equals("boss") || t.equals("elite")))
+                throw new IllegalArgumentException("invalid wave leader or rotation");
+        }
+        return this;
+    }
+
+    private static void range(int n, int min, int max) {
+        if (n < min || n > max) throw new IllegalArgumentException("out of range: " + n);
+    }
+
+    Wave at(int wave) { return waves.get((wave - 1) % waves.size()); }
+    int count(int wave, int team) { return at(wave).count + growthPerPlayer * (team - 1); }
+    int limit(int team) { return Math.min(64, baseLimit + team * limitPerPlayer); }
+    int restTicks() { return restSeconds * 20; }
+}
