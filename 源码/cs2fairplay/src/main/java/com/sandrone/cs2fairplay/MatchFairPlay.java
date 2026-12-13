@@ -15,6 +15,8 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.phys.Vec3;
@@ -220,11 +222,26 @@ public final class MatchFairPlay {
         SpectatorFlash.clear(viewer);
     }
 
+    private static void finishViewing(ServerPlayer player) {
+        WAITING.remove(player);
+        BombSpectator.discard(player);
+        stopCast(player);
+        SENT.remove(player);
+        // A discarded target can already have been cleared on the server only.
+        player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetCameraPacket(player));
+    }
+
     static int returnCast(MinecraftServer server) {
         int returned = 0;
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (team(player).equals("cs2_cast")) {
-                stopCast(player);
+                // Keep the caster seat and inventory, but leave spectator controls in the lobby.
+                finishViewing(player);
+                player.setGameMode(GameType.ADVENTURE);
+                player.removeEffect(MobEffects.INVISIBILITY);
+                player.removeEffect(MobEffects.NIGHT_VISION);
+                server.getCommands().performPrefixedCommand(player.createCommandSourceStack()
+                        .withPermission(2).withSuppressedOutput(), "function cs2:util/freeze_unlock");
                 if (sendToLobby(player)) returned++;
             }
         }
@@ -250,25 +267,24 @@ public final class MatchFairPlay {
 
     private static int checkStart(CommandSourceStack source) {
         var online = source.getServer().getPlayerList().getPlayers();
+        var participants = online.stream().filter(MatchFairPlay::onTeam).toList();
+        if (!admitRoster(source, participants)) return 0;
+        Deathmatch.resetPauseScores(source.getServer());
+        participants.forEach(Deathmatch::clearTransientStateForBombStart);
+        return 1;
+    }
+
+    // Only validate the actual roster. Never reset match state or consume readiness here.
+    static boolean admitRoster(CommandSourceStack source, List<ServerPlayer> roster) {
+        var online = source.getServer().getPlayerList().getPlayers();
         Map<ServerPlayer, String> blocked = new java.util.LinkedHashMap<>();
-        for (var player : online) {
-            if (!onTeam(player)) continue;
+        for (var player : roster) {
             String reason = admissionRestriction(player);
             if (reason != null) blocked.put(player, reason);
         }
-        if (blocked.isEmpty()) {
-            // Clean up any stale deathmatch/pause/join flags before starting a new bomb match,
-            // without touching an already-saved MatchInventory snapshot.
-            Deathmatch.resetPauseScores(source.getServer());
-            for (var player : online) {
-                if (onTeam(player)) {
-                    Deathmatch.clearTransientStateForBombStart(player);
-                }
-            }
-            return 1;
-        }
+        if (blocked.isEmpty()) return true;
         var starter = source.getEntity();
-        var recipients = online.stream().filter(player -> onTeam(player) || isCaster(player)
+        var recipients = online.stream().filter(player -> roster.contains(player) || isCaster(player)
                 || player == starter || (!(starter instanceof ServerPlayer) && player.hasPermissions(2))).toList();
         for (var entry : blocked.entrySet()) {
             var player = entry.getKey();
@@ -280,7 +296,7 @@ public final class MatchFairPlay {
                 source.getServer().sendSystemMessage(message);
             }
         }
-        return 0;
+        return false;
     }
 
     private static int checkFormal(CommandSourceStack source) {
@@ -314,7 +330,7 @@ public final class MatchFairPlay {
         return 0;
     }
 
-    private static int require(ServerPlayer player) {
+    static int require(ServerPlayer player) {
         String reason = admissionRestriction(player);
         if (reason == null) return 1;
         player.sendSystemMessage(Component.literal(reason));
@@ -403,6 +419,11 @@ public final class MatchFairPlay {
         CAST_SESSIONS.keySet().removeIf(player -> playerList.getPlayer(player.getUUID()) != player);
         BombSpectator.prune(playerList);
         for (var player : playerList.getPlayers()) {
+            if (followPhase(server) && team(player).equals("cs2_cast") && player.isAlive() && !player.isSpectator()) {
+                player.setGameMode(GameType.SPECTATOR);
+                player.addEffect(new MobEffectInstance(MobEffects.NIGHT_VISION, -1, 0, false, false));
+                player.addEffect(new MobEffectInstance(MobEffects.INVISIBILITY, -1, 0, false, false));
+            }
             if (isFrozenInPreparation(player)) {
                 dampenFrozenMotion(player);
             }
@@ -886,6 +907,10 @@ public final class MatchFairPlay {
     }
 
     private static boolean sendToLobby(ServerPlayer player) {
+        // In-round waiting and halftime use the same markers and must retain their camera policy.
+        if (!followPhase(player.getServer()) && player.isSpectator() && !isCaster(player)) {
+            finishViewing(player);
+        }
         String teamLobby = switch (team(player)) {
             case "cs2_t" -> "cs2_lobby_t";
             case "cs2_ct" -> "cs2_lobby_ct";

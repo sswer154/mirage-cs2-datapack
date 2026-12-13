@@ -127,6 +127,7 @@ public final class FairPlayClient {
     static void applyPolicy(boolean lock, boolean watchTeam, boolean watchCast, boolean preparation, boolean publishView,
                             boolean watchBomb, boolean activeMatch) {
         var options = Minecraft.getInstance().options;
+        boolean endingView = (followingPlayer() || watchingBomb) && !watchTeam && !watchCast && !watchBomb;
         boolean bombViewChanged = watchingBomb != watchBomb;
         watchingTeam = watchTeam;
         watchingCast = watchCast;
@@ -153,6 +154,10 @@ public final class FairPlayClient {
             lastRenderedWorldFov = 0;
             lastRenderedHandsFov = 0;
         }
+        if (endingView && !activeMatch) {
+            var mc = Minecraft.getInstance();
+            if (mc.player != null && mc.getCameraEntity() != mc.player) mc.setCameraEntity(mc.player);
+        }
         if (lock == locked) {
             if (locked && bombViewChanged) options.setCameraType(lockedCameraType());
             return;
@@ -161,6 +166,8 @@ public final class FairPlayClient {
         sentFov = null;
         worldFov = handsFov = 0;
         KeyMapping.releaseAll();
+        var mc = Minecraft.getInstance();
+        if (!lock && mc.screen == null && mc.isWindowActive()) KeyMapping.setAll();
         if (lock) {
             previous = options.getCameraType();
             options.setCameraType(lockedCameraType());

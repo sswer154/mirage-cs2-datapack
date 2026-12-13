@@ -423,7 +423,6 @@ public final class ClientFootsteps {
             double distanceRatio = Math.clamp(distance / range, 0, 1);
             float heard = ownStep ? finalGain : (float)(finalGain * (1 - distanceRatio * distanceRatio)
                     * com.sandrone.cs2footsteps.audio.OcclusionModel.heightVolume(p.getY() - camera.getPosition().y));
-            pipeline.updateListener(camera);
             if (pipeline.play(sound.getLocation(), net.minecraft.sounds.SoundSource.PLAYERS,
                     ResourceLocation.fromNamespaceAndPath(Cs2Footsteps.MODID, clip), origin, ownStep,
                     Mth.clamp(heard, 0, 1), pitch, mix.cutoff(), ownStep ? 1 : mix.direct(), mix.reflections(), mix.roomSize(), 0,

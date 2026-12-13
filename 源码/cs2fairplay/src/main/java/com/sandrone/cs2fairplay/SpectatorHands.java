@@ -52,6 +52,7 @@ public final class SpectatorHands {
     public static void render(Minecraft game, AbstractClientPlayer target, PoseStack pose,
                               MultiBufferSource.BufferSource buffers, float partialTick, boolean drawMain, boolean drawOff) {
         if (proxy == null || proxy.target != target || proxy.connection != game.getConnection()) {
+            if (proxy != null) SpectatorGunRenderer.reset();
             proxy = new RenderPlayer(game, target);
         }
         ItemStack main = target.getMainHandItem();
@@ -64,7 +65,7 @@ public final class SpectatorHands {
             var hands = (SpectatorItemHandMixin) game.gameRenderer.itemInHandRenderer;
             if (holdingGun) {
                 if (drawMain) {
-                    SpectatorGunRenderer.render(target, main, pose, light, partialTick);
+                    SpectatorGunRenderer.render(target, proxy, main, pose, light, partialTick);
                 }
             } else {
                 if (drawMain) {
@@ -137,6 +138,7 @@ public final class SpectatorHands {
     // used as the camera or assigned to Minecraft.player.
     private static final class RenderPlayer extends LocalPlayer {
         private final AbstractClientPlayer target;
+        private int lastMotionTick = -1;
 
         RenderPlayer(Minecraft game, AbstractClientPlayer target) {
             super(game, target.clientLevel, game.player.connection, game.player.getStats(),
@@ -160,10 +162,15 @@ public final class SpectatorHands {
             float pitch = Float.isFinite(syncedPitch) ? syncedPitch : target.getViewXRot(partialTick);
             setYRot(yaw);
             setXRot(pitch);
-            this.yRotO = target.yRotO;
-            this.xRotO = target.xRotO;
-            this.yHeadRot = Float.isFinite(syncedYaw) ? syncedYaw : target.yHeadRot;
-            this.yHeadRotO = target.yHeadRotO;
+            // These angles are already interpolated. Do not blend them with a different network tick.
+            this.yRotO = this.yHeadRotO = this.yHeadRot = yaw;
+            this.xRotO = pitch;
+            this.yBobO = this.yBob = yaw;
+            this.xBobO = this.xBob = pitch;
+            this.walkDistO = target.walkDistO;
+            this.walkDist = target.walkDist;
+            this.oBob = target.oBob;
+            this.bob = target.bob;
             this.yBodyRot = target.yBodyRot;
             this.yBodyRotO = target.yBodyRotO;
             this.swinging = target.swinging;
@@ -174,12 +181,16 @@ public final class SpectatorHands {
             setPose(target.getPose());
             setShiftKeyDown(target.isShiftKeyDown());
             setSprinting(target.isSprinting());
-            var observedWalk = target.walkAnimation;
-            var sourceWalk = (WalkAnimationStateAccessor) (Object) observedWalk;
-            var renderWalk = (WalkAnimationStateAccessor) (Object) walkAnimation;
-            walkAnimation.setSpeed(observedWalk.speed());
-            renderWalk.cs2fairplay$previousSpeed(sourceWalk.cs2fairplay$previousSpeed());
-            renderWalk.cs2fairplay$position(observedWalk.position());
+            // One continuous stride per observed tick, even with multiple shader/hand passes.
+            if (lastMotionTick != tickCount) {
+                if (lastMotionTick < 0 || tickCount != lastMotionTick + 1) {
+                    walkAnimation.setSpeed(0);
+                    ((WalkAnimationStateAccessor) (Object) walkAnimation).cs2fairplay$position(0);
+                }
+                float speed = target.onGround() ? target.walkAnimation.speed() : 0;
+                walkAnimation.update(Float.isFinite(speed) ? Math.clamp(speed, 0f, 1f) : 0f, .5f);
+                lastMotionTick = tickCount;
+            }
             setOnGround(target.onGround());
             setDeltaMovement(target.getDeltaMovement());
             getInventory().selected = target.getInventory().selected;
