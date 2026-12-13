@@ -12,9 +12,9 @@ public final class ChallengeRegression {
         if (!condition) throw new AssertionError(name);
     }
     private static void verifyPerks() {
-        var state = new ChallengePerks();
         var rng = new java.util.Random(1091);
         for (boolean solo : List.of(true, false)) {
+            var state = new ChallengePerks();
             var seen = java.util.EnumSet.noneOf(ChallengePerks.Perk.class);
             for (int i = 0; i < 1000; i++) {
                 var offer = state.draw(rng, solo);
@@ -25,19 +25,42 @@ public final class ChallengeRegression {
             if (solo) for (var excluded : List.of(ChallengePerks.Perk.MEDIC, ChallengePerks.Perk.RESCUE,
                     ChallengePerks.Perk.GRIT, ChallengePerks.Perk.AURA))
                 check(!seen.contains(excluded), "no team-only perk in solo");
-            for (int i = seen.size(); i > 2; i--) {
+            int slots = seen.stream().mapToInt(ChallengePerks.Perk::cap).sum();
+            for (int left = slots; left > 0; left--) {
                 var picks = state.draw(rng, solo);
-                check(picks.size() == 3 && picks.stream().noneMatch(state.perks::contains), "exclude owned");
-                state.perks.add(picks.getFirst());
+                long eligible = seen.stream().filter(k -> state.level(k) < k.cap()).count();
+                check(picks.size() == Math.min(3, eligible), "show remaining choices");
+                check(picks.stream().distinct().count() == picks.size(), "no duplicate in one offer");
+                check(picks.stream().allMatch(k -> seen.contains(k) && state.level(k) < k.cap()), "cap filter");
+                check(state.upgrade(picks.getFirst()), "rank gained");
             }
             check(state.draw(rng, solo).isEmpty(), "exhausted pool");
-            state.perks.clear();
+            for (var perk : seen) check(!state.upgrade(perk) && state.level(perk) == perk.cap(), "cap enforced");
         }
+        var state = new ChallengePerks();
+        for (var perk : ChallengePerks.Perk.values()) {
+            var target = new ChallengePerks();
+            for (var other : ChallengePerks.Perk.values()) {
+                if (other != perk) while (target.upgrade(other)) { }
+            }
+            for (int rank = 1; rank <= perk.cap(); rank++) {
+                check(target.draw(rng, false).equals(List.of(perk)), "unfinished perk remains");
+                int old = target.amount(perk);
+                check(target.upgrade(perk) && target.amount(perk) > old, "increasing effect");
+                check(perk.label(rank).contains(rank + "/" + perk.cap()), "level preview");
+            }
+            check(target.draw(rng, false).isEmpty(), "remove after max");
+        }
+        var lives = new ChallengePerks();
+        lives.upgrade(ChallengePerks.Perk.LIFE);
+        lives.revives--;
+        lives.upgrade(ChallengePerks.Perk.LIFE);
+        check(!lives.upgrade(ChallengePerks.Perk.LIFE) && lives.revives == 1, "do not refund spent revives");
         check(state.draw(new java.util.Random(7), false).equals(state.draw(new java.util.Random(7), false)),
                 "repeatable weekly offers");
         check(state.reward(520, 900) == 520, "no extra credits");
-        state.perks.addAll(List.of(ChallengePerks.Perk.STIPEND, ChallengePerks.Perk.INTEREST,
-                ChallengePerks.Perk.BONUS, ChallengePerks.Perk.RECHARGE));
+        List.of(ChallengePerks.Perk.STIPEND, ChallengePerks.Perk.INTEREST,
+                ChallengePerks.Perk.BONUS, ChallengePerks.Perk.RECHARGE).forEach(state::upgrade);
         check(state.reward(520, 900) == 914 && state.reward(520, 5000) == 1024, "income and cap");
         state.shield = 3.5f;
         state.recharge(100);
@@ -50,6 +73,11 @@ public final class ChallengeRegression {
         state.shield = 9;
         state.recharge(300);
         check(state.shield == 9, "large shield retained");
+        for (var perk : ChallengePerks.Perk.values()) while (state.upgrade(perk)) { }
+        check(state.reward(520, Integer.MAX_VALUE) == 1528, "max reward and interest cap");
+        state.shield = 7;
+        state.recharge(400);
+        check(state.shield == 8, "raised shield ceiling");
     }
 
     public static void main(String[] args) throws Exception {

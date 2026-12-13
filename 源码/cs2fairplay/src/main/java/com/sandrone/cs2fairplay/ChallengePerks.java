@@ -2,7 +2,7 @@ package com.sandrone.cs2fairplay;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.EnumSet;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Random;
 import java.util.UUID;
@@ -16,54 +16,100 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 
 final class ChallengePerks {
     enum Perk {
-        HEALTH("强健体魄 · 最大生命 +4"), SPEED("轻装上阵 · 移速 +8%"),
-        BONUS("后勤保障 · 过波积分 +20%"), REGEN("快速恢复 · 脱战 6 秒后每秒恢复 1 HP"),
-        MEDIC("战地医生 · 救援时间减半"), SHIELD("能量护盾 · 每波抵挡 6 点伤害"),
-        LAST("不屈意志 · 每波一次致命伤害保留 1 HP"), LIFE("第二生命 · 自救次数 +1"),
-        AURA("团队核心 · 身边 6 格队友每 3 秒恢复 1 HP"), FREEZE("时间冻结 · 每波一次冻结普通敌人 5 秒"),
-        BRACE("稳如磐石 · 击退抗性 +40%"),
-        STEP("健步如飞 · 自动跨步高度 +0.5 格"),
-        JUMP("弹力靴 · 跳跃力度 +15%"),
-        LANDING("缓冲着陆 · 跌落伤害减半"),
-        OPENING("先遣护盾 · 每波开场保护 5 秒"),
-        RECHARGE("护盾再生 · 每 5 秒回复 1 点护盾，最多补至 4 点"),
-        RECOVERY("强力复苏 · 被救或自救后恢复至 14 HP"),
-        GRIT("坚韧不拔 · 每波可倒地 3 次"),
-        MEDKIT("随身急救 · 每波可主动恢复 6 HP"),
-        BARRIER("集体屏障 · 每波可为全体行动中队员增加 4 点护盾"),
-        STIPEND("固定津贴 · 每次过波额外获得 200 积分"),
-        INTEREST("精打细算 · 过波时获得余额的 10%，最多 200 积分"),
-        VITALITY("同心协力 · 小队每击败 5 名敌人，自己恢复 2 HP"),
-        RESCUE("救援回馈 · 每次救起队友后，自己获得 6 点护盾");
-        final String label;
-        Perk(String label) { this.label = label; }
+        HEALTH("强健体魄", "最大生命 +%d HP", 4, 8, 12),
+        SPEED("轻装上阵", "移速 +%d%%", 8, 12, 16),
+        BONUS("后勤保障", "过波积分 +%d%%", 20, 30, 40),
+        REGEN("快速恢复", "脱战 6 秒后每秒恢复 %d HP", 1, 2, 3),
+        MEDIC("战地医生", "救援用时减少 %d%%", 50, 60, 70),
+        SHIELD("能量护盾", "每波获得 %d 点护盾", 6, 10, 14),
+        LAST("不屈意志", "每波前 %d 次致命伤保留 1 HP", 1, 2),
+        LIFE("第二生命", "本局累计额外自救 %d 次，每升一级增加 1 次", 1, 2),
+        AURA("团队核心", "每 3 秒为 6 格内队友恢复 %d HP", 1, 2, 3),
+        FREEZE("时间冻结", "每波一次冻结普通敌人 %d 秒", 5, 6, 7),
+        BRACE("稳如磐石", "击退抗性 +%d%%", 40, 65),
+        STEP("健步如飞", "自动跨步高度 +%.1f 格", 5, 10),
+        JUMP("弹力靴", "跳跃力度 +%d%%", 15, 25),
+        LANDING("缓冲着陆", "跌落伤害减少 %d%%", 50, 70, 90),
+        OPENING("先遣护盾", "每波开场保护 %d 秒", 5, 7, 9),
+        RECHARGE("护盾再生", "每 5 秒回复 1 点护盾，最多补至 %d 点", 4, 6, 8),
+        RECOVERY("强力复苏", "被救或自救后恢复至 %d HP", 14, 17, 20),
+        GRIT("坚韧不拔", "每波可倒地 %d 次", 3, 4),
+        MEDKIT("随身急救", "每波可主动恢复 %d HP", 6, 9, 12),
+        BARRIER("集体屏障", "每波可为行动中队员增加 %d 点护盾", 4, 6, 8),
+        STIPEND("固定津贴", "每次过波额外获得 %d 积分", 200, 300, 400),
+        INTEREST("精打细算", "过波时获得余额的 %d%%，最多 %d 积分", 10, 15, 20),
+        VITALITY("同心协力", "小队每击败 5 名敌人，自己恢复 %d HP", 2, 3, 4),
+        RESCUE("救援回馈", "每次救起队友后，自己获得 %d 点护盾", 6, 9, 12);
+
+        final String name;
+        private final String format;
+        private final int[] values;
+
+        Perk(String name, String format, int... values) {
+            this.name = name;
+            this.format = format;
+            this.values = values;
+        }
+
+        int cap() { return values.length; }
+        int value(int level) { return level == 0 ? 0 : values[level - 1]; }
+        String label(int level) {
+            int amount = value(level);
+            String effect = switch (this) {
+                case STEP -> format.formatted(amount / 10.0);
+                case INTEREST -> format.formatted(amount, amount * 20);
+                default -> format.formatted(amount);
+            };
+            return name + " " + level + "/" + cap() + " · " + effect;
+        }
     }
     private static final ResourceLocation BONUS = ResourceLocation.fromNamespaceAndPath("cs2", "challenge_boost");
-    final EnumSet<Perk> perks = EnumSet.noneOf(Perk.class);
+    private final EnumMap<Perk, Integer> levels = new EnumMap<>(Perk.class);
     private List<Perk> options = List.of();
     int revives, downs, until, protectedUntil, hurtAt, saves;
     int progress;
     UUID helper;
     float shield;
-    boolean last, freeze, medkit, barrier;
+    int last;
+    boolean freeze, medkit, barrier;
     int rechargeAt;
     boolean down() { return until != 0; }
-    boolean has(Perk p) { return perks.contains(p); }
+    int level(Perk p) { return levels.getOrDefault(p, 0); }
+    int amount(Perk p) { return p.value(level(p)); }
+    boolean has(Perk p) { return level(p) > 0; }
+
+    boolean upgrade(Perk p) {
+        int old = level(p);
+        if (old >= p.cap()) return false;
+        levels.put(p, old + 1);
+        if (p == Perk.LIFE) revives++;
+        return true;
+    }
+
+    void describe(ServerPlayer player) {
+        player.sendSystemMessage(Component.literal("§6本局强化 · 已有 " + levels.size() + " 种 · 剩余自救 " + revives + " 次"));
+        levels.forEach((perk, rank) -> player.sendSystemMessage(Component.literal(
+                (rank == perk.cap() ? "§a满级 " : "§b") + perk.label(rank))));
+    }
+
 
     List<Perk> draw(Random random, boolean solo) {
         var available = new ArrayList<>(List.of(Perk.values()));
-        available.removeAll(perks);
+        available.removeIf(p -> level(p) >= p.cap());
         if (solo) available.removeAll(List.of(Perk.MEDIC, Perk.AURA, Perk.GRIT, Perk.RESCUE));
-        if (available.size() < 3) return List.of();
         Collections.shuffle(available, random);
-        return List.copyOf(available.subList(0, 3));
+        return List.copyOf(available.subList(0, Math.min(3, available.size())));
     }
 
     void offer(ServerPlayer player, Random random, boolean solo) {
         options = draw(random, solo);
         if (options.isEmpty()) return;
         player.sendSystemMessage(Component.literal("§6本局强化 · 点击选择一项，超时自动选择第一项"));
-        for (int i = 0; i < 3; i++) player.sendSystemMessage(button(options.get(i).label, "pick " + (i+1)));
+        for (int i = 0; i < options.size(); i++) {
+            Perk perk = options.get(i);
+            String prefix = has(perk) ? "升级 " : "新选 ";
+            player.sendSystemMessage(button(prefix + perk.label(level(perk) + 1), "pick " + (i+1)));
+        }
     }
 
     static Component button(String text, String action) {
@@ -75,55 +121,56 @@ final class ChallengePerks {
         if (index < 1 || index > options.size()) return false;
         Perk selected = options.get(index - 1);
         options = List.of();
-        perks.add(selected);
-        if (selected == Perk.LIFE) revives++;
+        if (!upgrade(selected)) return false;
+        int rank = level(selected);
         apply(p);
-        if (selected == Perk.HEALTH) p.heal(4);
-        p.sendSystemMessage(Component.literal("§a已强化 · " + selected.label));
+        if (selected == Perk.HEALTH) p.heal(selected.value(rank) - selected.value(rank - 1));
+        p.sendSystemMessage(Component.literal((rank == selected.cap() ? "§a已满级 · " : "§a已强化 · ") + selected.label(rank)));
         return true;
     }
 
     void begin(ServerPlayer p) {
         choose(p, 1);
         downs = 0;
-        shield = has(Perk.SHIELD) ? 6 : 0;
-        last = has(Perk.LAST);
+        shield = amount(Perk.SHIELD);
+        last = amount(Perk.LAST);
         int now = p.server.getTickCount();
-        if (has(Perk.OPENING)) protectedUntil = now + 100;
+        if (has(Perk.OPENING)) protectedUntil = now + 20 * amount(Perk.OPENING);
         rechargeAt = now + 100;
         medkit = has(Perk.MEDKIT);
         barrier = has(Perk.BARRIER);
         freeze = has(Perk.FREEZE);
-        if (medkit) p.sendSystemMessage(button("急救 +6 HP", "heal"));
-        if (barrier) p.sendSystemMessage(button("全队护盾 +4", "barrier"));
-        if (freeze) p.sendSystemMessage(button("冻结普通敌人 5 秒", "freeze"));
+        if (medkit) p.sendSystemMessage(button("急救 +" + amount(Perk.MEDKIT) + " HP", "heal"));
+        if (barrier) p.sendSystemMessage(button("全队护盾 +" + amount(Perk.BARRIER), "barrier"));
+        if (freeze) p.sendSystemMessage(button("冻结普通敌人 " + amount(Perk.FREEZE) + " 秒", "freeze"));
     }
 
     int reward(int base, int balance) {
-        int bonus = has(Perk.BONUS) ? base / 5 : 0;
-        if (has(Perk.STIPEND)) bonus += 200;
-        if (has(Perk.INTEREST)) bonus += Math.clamp(balance / 10, 0, 200);
+        int interest = amount(Perk.INTEREST);
+        int bonus = base * amount(Perk.BONUS) / 100 + amount(Perk.STIPEND);
+        bonus += Math.clamp((long) balance * interest / 100, 0, interest * 20);
         return base + bonus;
     }
 
     void recharge(int now) {
         if (has(Perk.RECHARGE) && now >= rechargeAt) {
-            if (shield < 4) shield = Math.min(4, shield + 1);
+            int cap = amount(Perk.RECHARGE);
+            if (shield < cap) shield = Math.min(cap, shield + 1);
             rechargeAt = now + 100;
         }
     }
 
     void apply(ServerPlayer p) {
         if (has(Perk.BRACE)) p.getAttribute(Attributes.KNOCKBACK_RESISTANCE).addOrUpdateTransientModifier(
-                new AttributeModifier(BONUS, 0.4, AttributeModifier.Operation.ADD_VALUE));
+                new AttributeModifier(BONUS, amount(Perk.BRACE) / 100.0, AttributeModifier.Operation.ADD_VALUE));
         if (has(Perk.STEP)) p.getAttribute(Attributes.STEP_HEIGHT).addOrUpdateTransientModifier(
-                new AttributeModifier(BONUS, 0.5, AttributeModifier.Operation.ADD_VALUE));
+                new AttributeModifier(BONUS, amount(Perk.STEP) / 10.0, AttributeModifier.Operation.ADD_VALUE));
         if (has(Perk.JUMP)) p.getAttribute(Attributes.JUMP_STRENGTH).addOrUpdateTransientModifier(
-                new AttributeModifier(BONUS, 0.15, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+                new AttributeModifier(BONUS, amount(Perk.JUMP) / 100.0, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
         if (has(Perk.HEALTH)) p.getAttribute(Attributes.MAX_HEALTH).addOrUpdateTransientModifier(
-                new AttributeModifier(BONUS, 4, AttributeModifier.Operation.ADD_VALUE));
+                new AttributeModifier(BONUS, amount(Perk.HEALTH), AttributeModifier.Operation.ADD_VALUE));
         if (has(Perk.SPEED)) p.getAttribute(Attributes.MOVEMENT_SPEED).addOrUpdateTransientModifier(
-                new AttributeModifier(BONUS, 0.08, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+                new AttributeModifier(BONUS, amount(Perk.SPEED) / 100.0, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
     }
 
     void resetHelp() { helper = null; progress = 0; }
@@ -133,7 +180,7 @@ final class ChallengePerks {
         if (p.getForcedPose() == Pose.SWIMMING) p.setForcedPose(null);
         protectedUntil = now + 60;
         hurtAt = now;
-        p.setHealth(Math.min(has(Perk.RECOVERY) ? 14 : 8, p.getMaxHealth()));
+        p.setHealth(Math.min(has(Perk.RECOVERY) ? amount(Perk.RECOVERY) : 8, p.getMaxHealth()));
         p.sendSystemMessage(Component.literal("§a已恢复行动 · 3 秒保护"));
     }
 

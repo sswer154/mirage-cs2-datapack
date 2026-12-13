@@ -324,6 +324,14 @@ final class ChallengeMode {
                     var player = ctx.getSource().getPlayerOrException();
                     return game(ctx.getSource().getServer()).leave(player);
                 }))
+                .then(Commands.literal("perks").executes(c -> {
+                    var player = c.getSource().getPlayerOrException();
+                    var run = game(player.server);
+                    var row = run.players.get(player.getUUID());
+                    if (row == null || run.expedition) return error(c.getSource(), "当前未参加波次挑战。");
+                    row.coop.describe(player);
+                    return 1;
+                }))
                 .then(Commands.literal("pick").then(Commands.argument("choice", IntegerArgumentType.integer(1,3))
                         .executes(c -> game(c.getSource().getServer()).action(c.getSource().getPlayerOrException(),
                                 "pick", IntegerArgumentType.getInteger(c, "choice")))))
@@ -574,13 +582,13 @@ final class ChallengeMode {
         if (row == null || !row.alive || run.expedition || run.nextWave >= 0
                 || event.getSource().is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) return;
         var state = row.coop;
-        if (state.down() || (!state.last && state.downs >= (state.has(Perk.GRIT) ? 3 : 2))) return;
+        if (state.down() || (state.last == 0 && state.downs >= Math.max(2, state.amount(Perk.GRIT)))) return;
         event.setCanceled(true);
         p.setHealth(1);
-        if (state.last) {
-            state.last = false;
+        if (state.last > 0) {
+            state.last--;
             state.protectedUntil = p.server.getTickCount() + 20;
-            p.sendSystemMessage(Component.literal("§e不屈意志已触发"));
+            p.sendSystemMessage(Component.literal("§e不屈意志已触发 · 本波还剩 " + state.last + " 次"));
             return;
         }
         state.downs++;
@@ -605,23 +613,25 @@ final class ChallengeMode {
         if (nextWave >= 0 || !standing(p)) return error(p.createCommandSourceStack(), "请在波次中使用。");
         if (key.equals("heal") && s.medkit) {
             if (p.getHealth() >= p.getMaxHealth()) return error(p.createCommandSourceStack(), "生命已满，急救次数已保留。");
-            p.heal(6);
+            p.heal(s.amount(Perk.MEDKIT));
             s.medkit = false;
             return 1;
         }
         if (key.equals("barrier") && s.barrier) {
             s.barrier = false;
+            int points = s.amount(Perk.BARRIER);
             for (var ally : online(p.server)) {
                 if (!standing(ally)) continue;
-                players.get(ally.getUUID()).coop.shield += 4;
-                ally.sendSystemMessage(Component.literal("§b集体屏障 · 护盾 +4"));
+                players.get(ally.getUUID()).coop.shield += points;
+                ally.sendSystemMessage(Component.literal("§b集体屏障 · 护盾 +" + points));
             }
             return 1;
         }
         if (key.equals("freeze") && s.freeze) {
             s.freeze = false;
-            freezeUntil = now + 100;
-            announce(p.server, "§b时间冻结 · 5 秒");
+            int seconds = s.amount(Perk.FREEZE);
+            freezeUntil = Math.max(freezeUntil, now + seconds * 20);
+            announce(p.server, "§b时间冻结 · " + seconds + " 秒");
             return 1;
         }
         return error(p.createCommandSourceStack(), "当前没有可用的该项能力。");
@@ -640,10 +650,10 @@ final class ChallengeMode {
             if (!row.alive || !p.isAlive()) continue;
             if (!s.down()) {
                 s.recharge(now);
-                if (now % 20 == 0 && s.has(Perk.REGEN) && now - s.hurtAt >= 120) p.heal(1);
+                if (now % 20 == 0 && s.has(Perk.REGEN) && now - s.hurtAt >= 120) p.heal(s.amount(Perk.REGEN));
                 if (now % 60 == 0 && s.has(Perk.AURA))
                     for (var ally : online)
-                        if (ally != p && standing(ally) && p.level() == ally.level() && p.distanceToSqr(ally) <= 36) ally.heal(1);
+                        if (ally != p && standing(ally) && p.level() == ally.level() && p.distanceToSqr(ally) <= 36) ally.heal(s.amount(Perk.AURA));
                 continue;
             }
             if (now >= s.until) {
@@ -665,10 +675,10 @@ final class ChallengeMode {
                 busy.add(helper.getUUID());
                 if (!helper.getUUID().equals(s.helper)) { s.resetHelp(); s.helper = helper.getUUID(); }
                 var other = players.get(s.helper).coop;
-                int required = other.has(Perk.MEDIC) ? 50 : 100;
+                int required = 100 - other.amount(Perk.MEDIC);
                 if (++s.progress >= required) {
                     other.saves++;
-                    if (other.has(Perk.RESCUE)) other.shield += 6;
+                    other.shield += other.amount(Perk.RESCUE);
                     s.recover(p, now);
                     announce(p.server, helper.getScoreboardName() + " 救起了 " + row.name);
                     continue;
@@ -1007,7 +1017,10 @@ final class ChallengeMode {
                 entry.kills++;
                 if (++mode.teamKills % 5 == 0) {
                     for (var ally : mode.online(server))
-                        if (mode.standing(ally) && mode.players.get(ally.getUUID()).coop.has(Perk.VITALITY)) ally.heal(2);
+                        if (mode.standing(ally)) {
+                            var coop = mode.players.get(ally.getUUID()).coop;
+                            if (coop.has(Perk.VITALITY)) ally.heal(coop.amount(Perk.VITALITY));
+                        }
                 }
                 entry.weapons.kill(event.getSource(), null);
             }
@@ -1050,7 +1063,7 @@ final class ChallengeMode {
         if (s.down() || s.protectedUntil > now || nextWave >= 0) return true;
         s.hurtAt = now;
         if (s.has(Perk.LANDING) && event.getSource().is(net.minecraft.tags.DamageTypeTags.IS_FALL))
-            event.setAmount(event.getAmount() * 0.5f);
+            event.setAmount(event.getAmount() * (100 - s.amount(Perk.LANDING)) / 100f);
         float absorbed = Math.min(event.getAmount(), s.shield);
         s.shield -= absorbed;
         event.setAmount(event.getAmount() - absorbed);
