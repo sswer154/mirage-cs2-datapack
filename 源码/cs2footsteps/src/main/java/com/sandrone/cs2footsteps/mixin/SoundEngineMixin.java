@@ -84,7 +84,6 @@ abstract class SoundEngineMixin {
             double t = Math.clamp(distance / 12.8, 0, 1);
             attenuation = 1 - t * t;
         }
-        pipeline.updateListener(camera);
         float gain = (float)(sound.getVolume() * attenuation);
         var scope = client.level;
         int generation = cs2footsteps$generation;
@@ -133,9 +132,16 @@ abstract class SoundEngineMixin {
         Pipeline.get().stop(null, null);
     }
 
-    @Inject(method = "reload", at = @At("HEAD"))
-    private void cs2footsteps$reload(CallbackInfo ci) {
-        Pipeline.get().reload();
+    @org.spongepowered.asm.mixin.Shadow private boolean loaded;
+
+    @Inject(method = "loadLibrary", at = @At("RETURN"))
+    private void cs2footsteps$attach(CallbackInfo ci) {
+        if (loaded) Pipeline.get().attach();
+    }
+
+    @Inject(method = {"destroy", "emergencyShutdown"}, at = @At("HEAD"))
+    private void cs2footsteps$detach(CallbackInfo ci) {
+        Pipeline.get().shutdown();
     }
 
     @Inject(method = "updateCategoryVolume", at = @At("RETURN"))

@@ -147,14 +147,14 @@ final class SpectatorGunRenderer {
         return adapter.state.aim(target);
     }
 
-    static boolean render(AbstractClientPlayer target, ItemStack stack, PoseStack pose, int light, float partialTick) {
+    static boolean render(AbstractClientPlayer target, LocalPlayer hands, ItemStack stack, PoseStack pose, int light, float partialTick) {
         if (!loadAdapter()) return false;
         if (stack.isEmpty()) {
             reset();
             return false;
         }
         try {
-            return adapter.render(target, stack, pose, light, partialTick);
+            return adapter.render(target, hands, stack, pose, light, partialTick);
         } catch (ReflectiveOperationException | LinkageError exception) {
             com.mojang.logging.LogUtils.getLogger().warn("Could not render the observed TaCZ gun", exception);
             adapter = null;
@@ -294,7 +294,7 @@ final class SpectatorGunRenderer {
                     ? new SpectatorHands.ObservedShot(resource, suppressed ? 0.6f : 0.8f) : null;
         }
 
-        boolean render(AbstractClientPlayer target, ItemStack stack, PoseStack pose, int light, float partialTick)
+        boolean render(AbstractClientPlayer target, LocalPlayer hands, ItemStack stack, PoseStack pose, int light, float partialTick)
                 throws ReflectiveOperationException {
             if (!gun.isInstance(stack.getItem())) {
                 reset();
@@ -362,7 +362,7 @@ final class SpectatorGunRenderer {
                     }
                     pose.mulPose(Axis.XP.rotationDegrees(-35f * Mth.sin(Mth.PI * swing)));
                 }
-                applyMovement(pose, target, partialTick, smoothAim);
+                applyMovement(pose, hands, partialTick, smoothAim);
                 pose.translate(0, 1.5, 0);
                 pose.mulPose(Axis.ZP.rotationDegrees(180));
                 position(pose, viewModel, stack, smoothAim);
@@ -387,12 +387,14 @@ final class SpectatorGunRenderer {
         private static void applyMovement(PoseStack pose, AbstractClientPlayer target, float partialTick, float aim) {
             float speed = target.walkAnimation.speed(partialTick);
             if (speed <= 0) return;
-            float phase = target.walkAnimation.position(partialTick) * Mth.PI;
+            // WalkAnimationState advances by up to one unit per tick. Multiplying by PI
+            // flipped the pose every tick at sprint speed, twice as often for vertical bob.
+            float phase = target.walkAnimation.position(partialTick) * .65f;
             float intensity = Mth.clamp(speed, 0, 1) * (1 - aim) * (target.isSprinting() ? 1f : .45f);
             if (target.isCrouching()) intensity *= .55f;
-            pose.translate(Mth.sin(phase) * intensity * .06f, -Math.abs(Mth.cos(phase)) * intensity * .07f, 0);
-            pose.mulPose(Axis.ZP.rotationDegrees(Mth.sin(phase) * intensity * 3));
-            pose.mulPose(Axis.XP.rotationDegrees(Math.abs(Mth.cos(phase)) * intensity * 4));
+            pose.translate(Mth.sin(phase) * intensity * .028f, -Math.abs(Mth.cos(phase)) * intensity * .032f, 0);
+            pose.mulPose(Axis.ZP.rotationDegrees(Mth.sin(phase) * intensity * 1.5f));
+            pose.mulPose(Axis.XP.rotationDegrees(Math.abs(Mth.cos(phase)) * intensity * 2f));
         }
 
         private void position(PoseStack pose, Object viewModel, ItemStack stack, float aim) throws ReflectiveOperationException {

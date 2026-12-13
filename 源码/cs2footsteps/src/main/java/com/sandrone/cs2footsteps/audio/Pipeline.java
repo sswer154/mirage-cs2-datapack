@@ -3,12 +3,10 @@ package com.sandrone.cs2footsteps.audio;
 import com.sandrone.cs2footsteps.Cs2Footsteps;
 import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import java.io.IOException;
-import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
-import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.sounds.JOrbisAudioStream;
 import net.minecraft.resources.ResourceLocation;
@@ -33,10 +31,9 @@ public final class Pipeline {
     private long cachedSamples;
     private Thread thread;
     private volatile boolean ready;
-    private volatile Listener listener;
+    private volatile long gameContext;
     private volatile boolean paused;
 
-    private record Listener(Vec3 position, Vec3 forward, Vec3 up) {}
     private record Pcm(float[] data, int rate, int channels) {}
     public record Layer(ResourceLocation clip, float gain) {}
     private record Task(ResourceLocation event, SoundSource category, ResourceLocation clip, float baseGain, java.util.List<Layer> additions,
@@ -57,18 +54,18 @@ public final class Pipeline {
 
     public boolean available() { return ready; }
 
-    public synchronized void start() {
-        if (!enabled || thread != null) return;
+    // Minecraft owns the context, listener and master gain. Only our voices belong to this worker.
+    public synchronized void attach() {
+        if (thread != null) return;
+        gameContext = ALC10.alcGetCurrentContext();
+        start();
+    }
+
+    private synchronized void start() {
+        if (!enabled || thread != null || gameContext == 0) return;
         thread = new Thread(this::run, "cs2-audio");
         thread.setDaemon(true);
         thread.start();
-    }
-
-    public void updateListener(Camera camera) {
-        if (!camera.isInitialized()) return;
-        var next = new Listener(camera.getPosition(), Vec3.directionFromRotation(camera.getXRot(), camera.getYRot()),
-                Vec3.directionFromRotation(camera.getXRot() - 90, camera.getYRot()));
-        if (!next.equals(listener)) listener = next;
     }
 
     public boolean play(ResourceLocation event, SoundSource source, ResourceLocation clip, Vec3 position, boolean relative,
@@ -134,18 +131,25 @@ public final class Pipeline {
         return (event == null || event.equals(task.event)) && (category == null || category == task.category);
     }
 
-    public void reload() {
-        stop(null, null);
-        if (ready) controls.add(() -> {
-            cache.clear();
-            cachedSamples = 0;
-        });
-    }
-
     public void shutdown() {
+        Thread worker;
         synchronized (this) {
-            if (thread != null) thread.interrupt();
+            gameContext = 0;
+            ready = false;
+            worker = thread;
+            if (worker == null) return;
+            worker.interrupt();
         }
+        // SoundEngine must not destroy the context until our sources and buffers have been released.
+        boolean interrupted = false;
+        while (worker.isAlive()) {
+            try {
+                worker.join();
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
     }
 
     public void pause(boolean value) {
@@ -166,40 +170,19 @@ public final class Pipeline {
 
     private static float volume(Task task) {
         var options = Minecraft.getInstance().options;
-        float master = options.getSoundSourceVolume(SoundSource.MASTER);
         float category = task.category == SoundSource.MASTER ? 1 : options.getSoundSourceVolume(task.category);
-        return Math.clamp(task.gain * master * category, 0, 1);
+        return Math.clamp(task.gain * category, 0, 1);
     }
 
     private void run() {
-        long device = 0;
-        long context = 0;
-        boolean current = false;
         try {
-            device = ALC10.alcOpenDevice((ByteBuffer)null);
-            if (device == 0) return;
-            var caps = ALC.createCapabilities(device);
-            if (!caps.ALC_EXT_thread_local_context) return;
-            context = ALC10.alcCreateContext(device, (int[])null);
-            if (context == 0 || !EXTThreadLocalContext.alcSetThreadContext(context)) return;
-            current = true;
-            AL.setCurrentThread(AL.createCapabilities(caps));
-            AL10.alDistanceModel(0xD004); // AL_LINEAR_DISTANCE_CLAMPED
+            long context = gameContext;
+            if (context == 0 || ALC10.alcGetCurrentContext() != context) return;
+            AL.getCapabilities(); // A context local to another thread cannot be shared. Fall back to vanilla.
             ready = true;
-            Listener previous = null;
             while (!Thread.currentThread().isInterrupted()) {
                 Runnable control;
                 while ((control = controls.poll()) != null) control.run();
-                var view = listener;
-                if (view != null && view != previous) {
-                    var pos = view.position();
-                    var face = view.forward();
-                    var up = view.up();
-                    AL10.alListener3f(AL10.AL_POSITION, (float)pos.x, (float)pos.y, (float)pos.z);
-                    AL10.alListenerfv(AL10.AL_ORIENTATION, new float[]{(float)face.x, (float)face.y, (float)face.z,
-                            (float)up.x, (float)up.y, (float)up.z});
-                    previous = view;
-                }
                 reclaim();
                 Task task;
                 synchronized (pending) {
@@ -226,13 +209,7 @@ public final class Pipeline {
                 if (!Thread.currentThread().isInterrupted()) for (var task : pending) fallback(task);
                 pending.clear();
             }
-            if (current) {
-                while (!active.isEmpty()) release(active.size() - 1);
-                AL.setCurrentThread(null);
-                EXTThreadLocalContext.alcSetThreadContext(0);
-            }
-            if (context != 0) ALC10.alcDestroyContext(context);
-            if (device != 0) ALC10.alcCloseDevice(device);
+            while (!active.isEmpty()) release(active.size() - 1);
             controls.clear();
             cache.clear();
             cachedSamples = 0;
@@ -295,6 +272,8 @@ public final class Pipeline {
             AL10.alSourcei(source, AL10.AL_SOURCE_RELATIVE, task.relative ? AL10.AL_TRUE : AL10.AL_FALSE);
             var pos = task.relative ? Vec3.ZERO : task.position;
             AL10.alSource3f(source, AL10.AL_POSITION, (float)pos.x, (float)pos.y, (float)pos.z);
+            // Vanilla enables per-source distance models. Never change the global model.
+            AL10.alSourcei(source, AL10.AL_DISTANCE_MODEL, task.maxDistance > 0 ? AL11.AL_LINEAR_DISTANCE_CLAMPED : AL10.AL_NONE);
             if (task.maxDistance > 0) {
                 AL10.alSourcef(source, AL10.AL_REFERENCE_DISTANCE, 1f);
                 AL10.alSourcef(source, AL10.AL_MAX_DISTANCE, task.maxDistance);

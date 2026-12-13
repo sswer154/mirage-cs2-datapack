@@ -165,6 +165,7 @@ final class Deathmatch {
                 var deathmatch = game(player.getServer());
                 var entry = deathmatch.participant(player);
                 if (entry == null) deathmatch.cleanupDetachedPlayer(player);
+                else if (MatchFairPlay.require(player) == 0) deathmatch.leave(player);
                 else closeShop(player, entry);
             }
         });
@@ -404,6 +405,7 @@ final class Deathmatch {
                 .filter(player -> queue.contains(player.getUUID()) && eligible(player) && LobbyModeGate.queued(player)).toList());
         var lobbyBots = lobbyBots(server);
         if (ready.isEmpty() && lobbyBots.isEmpty()) return fail(source, "没有在线玩家加入死斗队列。");
+        if (!MatchFairPlay.admitRoster(source, ready)) return 0;
         var rules = server.getCommandStorage().get(RULES);
         int killTarget = explicitKills ? kills : option(rules, "kills", kills, 300);
         int minutes = option(rules, "minutes", 0, 60);
@@ -1337,6 +1339,8 @@ final class Deathmatch {
             fail(source, "请先退出当前队伍或观战。");
             return false;
         }
+        // Both /cs2dm join and lobby_join reach here before inventory or team changes.
+        if (running && MatchFairPlay.require(player) == 0) return false;
         if (lobbyTeam(player)) {
             if (eligible(player)) return true;
             // Stale lobby team without inventory backup: leave cleanly so player can re-join.
