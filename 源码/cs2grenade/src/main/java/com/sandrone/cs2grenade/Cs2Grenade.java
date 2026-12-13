@@ -49,6 +49,8 @@ public class Cs2Grenade {
 
     public Cs2Grenade(IEventBus modBus, ModContainer container) {
         modBus.addListener(GrenadeSoundPayload::register);
+        modBus.addListener(C4WavePayload::register);
+        NeoForge.EVENT_BUS.addListener(C4Wave::register);
         container.registerConfig(ModConfig.Type.COMMON, SPEC,
                 Cs2ConfigLayout.relativePath("cs2grenade-common.toml"));
         NeoForge.EVENT_BUS.addListener(this::onRightClick);
@@ -80,6 +82,7 @@ public class Cs2Grenade {
         C4Plant.clearAll();
         C4Defuse.clearAll();
         event.addListener(new GrenadeLoader());
+        event.addListener((net.minecraft.server.packs.resources.ResourceManagerReloadListener) WaveRules::reload);
         GrenadeManager.purgeTransientVisuals(net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer());
     }
 

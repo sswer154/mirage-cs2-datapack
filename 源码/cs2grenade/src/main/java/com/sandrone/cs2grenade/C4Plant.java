@@ -161,7 +161,7 @@ public final class C4Plant {
         }
     }
 
-    private static int configuredSite(ServerPlayer player) {
+    static int configuredSite(ServerPlayer player) {
         if (ShopRanges.LOOKUP == null) return 0;
         try {
             return (int) ShopRanges.LOOKUP.invoke(null, player);

@@ -1,0 +1,28 @@
+{
+  "damage": [
+    50,
+    50,
+    44,
+    37,
+    30,
+    25,
+    23,
+    20,
+    17,
+    13,
+    10,
+    5,
+    2,
+    0
+  ],
+  "armor": 0.8,
+  "wall": 0.35,
+  "floor": 0.08,
+  "visualRange": 80,
+  "soundRange": 120,
+  "shake": 1,
+  "distortion": 1,
+  "ring": 1,
+  "separateSites": ["nuke"],
+  "isolations": []
+}

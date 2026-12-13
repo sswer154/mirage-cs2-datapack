@@ -103,7 +103,8 @@ abstract class SoundEngineMixin {
                 pos, sound.isRelative(), gain, sound.getPitch(),
                 Math.min(filter, configuredExplosion ? 20000 : mix.cutoff()), configuredExplosion ? 1 : (config != null || plan != null && ExplosionLayers.usesLegacyGain(name) ? 1 : mix.direct()),
                 mix.reflections(), mix.roomSize(), 2, fallback,
-                configuredExplosion || configuredContinuous ? config.range : 0)) ci.cancel();
+                configuredExplosion || configuredContinuous ? config.range
+                        : name.equals("c4.explosion") ? 16f * sound.getVolume() : 0)) ci.cancel();
     }
 
     @Unique
