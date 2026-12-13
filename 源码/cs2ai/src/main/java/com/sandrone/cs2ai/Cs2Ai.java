@@ -555,7 +555,7 @@ public final class Cs2Ai {
         for (TrainingBot bot : bots) {
             if (bot != dead && bot.mode == TrainingBot.Mode.DEATHMATCH && bot.level() == level
                     && bot.isAlive() && bot.distanceToSqr(dead) <= 32 * 32) {
-                bot.brain.hearBotDeath(dead.position());
+                bot.brain.hearBotDeath(dead.position(), level.getServer().getTickCount());
             }
         }
     }
