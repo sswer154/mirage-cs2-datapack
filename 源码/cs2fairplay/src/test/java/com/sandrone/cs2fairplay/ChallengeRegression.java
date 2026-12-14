@@ -141,7 +141,7 @@ public final class ChallengeRegression {
                 && !ChallengeBoard.Result.VICTORY.qualifies(false, false, 10), "withdrawn team not ranked");
         verifyPerks();
         var legacy = ChallengeRules.legacy().checked();
-        check(legacy.waves().size() == 10 && legacy.restTicks() == 300 && legacy.perkRestTicks() == 440, "legacy pacing");
+        check(legacy.waves().size() == 10 && legacy.restTicks() == 500 && legacy.perkRestTicks() == 700, "legacy pacing");
         check(legacy.hp("normal", 1, 5, false, false) == legacy.hp("normal", 1, 4, false, false), "teamHealth upper clamp");
         var skillsCheck = new ChallengePerks();
         check(skillsCheck.activeSkillsSummary().isEmpty(), "no active skills initially");
@@ -160,6 +160,9 @@ public final class ChallengeRegression {
         verifyGrowth(legacy);
         ChallengePacingRegression.run(rules);
         ChallengeGunRegression.run();
+        ChallengeReadyRegression.run(rules, raw);
+        ChallengeSynergyRegression.run();
+        ChallengeHudRegression.run();
         ChallengeServicesRegression.verify();
         ChallengeRecoveryRegression.verifyRewards(rules);
         var speeds = java.util.Map.of(

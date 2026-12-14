@@ -27,10 +27,11 @@ def read_game_json(source):
 
 
 # These are the game's own upgrade levels. Rank zero represents an unmodified player.
-POWER = (0, .10, .18, .26)
-PIERCE = (0, .12, .22, .32)
+# Each comparison row equips all four cards, so both fire bonuses are active.
+POWER = (0, .18, .26, .34)
+PIERCE = (0, .17, .27, .37)
 HASTE = (0, .08, .15, .22)
-RELOAD = (0, .18, .32, .45)
+RELOAD = (0, .26, .40, .53)
 MINIMUM = {'smg': 150, 'rifle': 90, 'mg': 150, 'shotgun': 32, 'pistol': 60}
 
 
@@ -239,7 +240,7 @@ def quantities(values):
 
 
 def report(sources, old, new, rows):
-    sections = ['''# 合作挑战 1.0 · 潮汐补给站与波次平衡
+    sections = ['''# 合作挑战 0.7.0 · 潮汐补给站与波次平衡
 
 对照版为 `1593b87`。以下只描述 Minecraft 里的挑战模式。默认全员在场，人数按开局锁定，第 11 波起为无尽。输出和耗时来自配置模型，未计入网络、服端延迟、客户端输入和寻路。
 
@@ -257,7 +258,7 @@ def report(sources, old, new, rows):
 
     sections.append('''## 四项强化与补给
 
-同列比较同一等级的四项加成。高频扳机的属性上限为 1600，实际间隔向上保底 38 ms。战术快手的冷却除以速度倍率。破甲弹头按百分点累加到 100%，仍然受抗性影响。''')
+单卡伤害 +10/18/26%，穿甲 +12/22/32 个百分点，射速 +8/15/22%，装填速度 +18/32/45%。火力专精两件额外加 5 个百分点穿甲和 8% 装填速度。四件或总等级达到 6 后额外加 8% 伤害。下表比较四张同级卡，已计入两档羁绊。高频扳机的属性上限为 1600，实际间隔向上保底 38 ms。战术快手的冷却除以速度倍率。破甲弹头按百分点累加到 100%，仍然受抗性影响。''')
     sections.append(table(['等级','火力压制','破甲弹头','高频扳机','战术快手','耗时缩短'],
         [[i, f'{POWER[i]:+.0%}', f'+{PIERCE[i]*100:.0f} 个百分点', f'{HASTE[i]:+.0%}',
           f'{RELOAD[i]:+.0%}', f'{1-1/(1+RELOAD[i]):.1%}'] for i in (1, 2, 3)]))
@@ -374,7 +375,7 @@ def report(sources, old, new, rows):
     sections.append(table(['波','未消费余额','半额周','基础','共享上限','正常到账','半进度异常'],
         [[w,bank,bank-600,b,c,b+c if w<10 else '仅无尽 '+str(b+c),b//4 if w<10 else '仅无尽 '+str(b//4)]
          for w, bank,b,c in scenario(new)]))
-    sections.append('''下面是一条刚好用完标准预算的路线。每次按上件价格的 70% 向下取整到十位，最高抵到新价。假设第 2 波队友有医疗需求，第 3、5 波对未领取的免费强化各重抽一次，第 6、9、10 波各买一次额外抽选。第 9 波先领免费强化再购买。''')
+    sections.append('''这条示例路线未触发战地支援返还，刚好用完标准预算。两件支援代付成功才返还常规 20、医疗 36 或护甲 56 分。休整通常为 25 秒，免费抽选时为 35 秒，全员准备可压至 3 秒。每次按上件价格的 70% 向下取整到十位，最高抵到新价。假设第 2 波队友有医疗需求，第 3、5 波对未领取的免费强化各重抽一次，第 6、9、10 波各买一次额外抽选。第 9 波先领免费强化再购买。''')
     sections.append(table(['波','消费前','主槽','折抵','换购实付','服务','服务实付','消费后'], list(route(new, rows))))
     sections.append('''额外强化抽选每次 1200 分，按即将开始的波次计数。从第 3 波开放，每次休整本人限一次，每十波最多三次。已有待选项或无可升级候选时不出售。每周挑战允许额外抽选，使用当局固定种子和购买序号派生候选。重抽每次 300 分，每十波最多两次，每次待选最多一次，每周禁用。半额周首轮买 A01 后只余 50 分。正常、重抽和额外抽选均在尚有未满级枪械强化时保底一项。''')
 
@@ -391,6 +392,11 @@ def report(sources, old, new, rows):
 
 
 def verify(old, new, rows):
+    assert (new['restSeconds'], new['perkRestSeconds']) == (25, 35)
+    for rank in range(1,4):
+        assert round(100 * POWER[rank]) == (0,10,18,26)[rank] + 8
+        assert round(100 * PIERCE[rank]) == (0,12,22,32)[rank] + 5
+        assert round(100 * RELOAD[rank]) == (0,18,32,45)[rank] + 8
     assert len(rows) == 14
     assert all(r['mag'] == r['start'] and r['mid'] > 0 and r['sustain'] < r['peak'] for r in rows)
     assert [r['sku'] for r in rows if r['custom']] == ['A01', 'A07', 'A08', 'B02']

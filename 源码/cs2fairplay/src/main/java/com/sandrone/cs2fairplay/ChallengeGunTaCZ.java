@@ -43,7 +43,7 @@ final class ChallengeGunTaCZ {
         var damage = cache.getCache(GunProperties.DAMAGE);
         float armor = cache.getCache(GunProperties.ARMOR_IGNORE);
         int rate = cache.getCache(GunProperties.ROUNDS_PER_MINUTE);
-        if (rules.damage() != 0) {
+        if (rules.damageBonus() != 0) {
             // Keep every distance breakpoint and replace the whole list. Shared pack data stays untouched.
             var copy = new LinkedList<DistanceDamagePair>();
             for (var pair : damage) {
@@ -51,7 +51,7 @@ final class ChallengeGunTaCZ {
             }
             cache.setCache(GunProperties.DAMAGE, copy);
         }
-        if (rules.piercing() != 0) {
+        if (rules.pierceBonus() != 0) {
             cache.setCache(GunProperties.ARMOR_IGNORE, rules.armorIgnore(armor));
         }
         if (rules.rate() != 0) {
@@ -60,8 +60,8 @@ final class ChallengeGunTaCZ {
         // postChangeEvent returns early for an empty hand. Restore the last live cache in place too.
         // Setting the entire cache to null would break a delayed TaCZ subshot still referencing the shooter.
         return () -> {
-            if (rules.damage() != 0) cache.setCache(GunProperties.DAMAGE, damage);
-            if (rules.piercing() != 0) cache.setCache(GunProperties.ARMOR_IGNORE, armor);
+            if (rules.damageBonus() != 0) cache.setCache(GunProperties.DAMAGE, damage);
+            if (rules.pierceBonus() != 0) cache.setCache(GunProperties.ARMOR_IGNORE, armor);
             if (rules.rate() != 0) cache.setCache(GunProperties.ROUNDS_PER_MINUTE, rate);
         };
     }

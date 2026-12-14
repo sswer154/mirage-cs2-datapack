@@ -24,7 +24,8 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
 public final class CoopCommands {
     private static final SuggestionProvider<CommandSourceStack> VARIANT_SUGGESTIONS =
             (ctx, builder) -> SharedSuggestionProvider.suggest(CoopProfile.all().keySet(), builder);
-    private static final List<String> PREVIEW_STATES = List.of("normal", "casting", "charging", "phase2", "frozen");
+    private static final List<String> PREVIEW_STATES = List.of("normal", "casting", "charging", "phase1",
+            "phase2", "phase3", "shield", "pulse", "resistance1", "resistance2", "resistance3", "frozen");
 
     private CoopCommands() {}
 
@@ -100,7 +101,7 @@ public final class CoopCommands {
         dummy.setCustomName(Component.literal("§e[预览] " + variant));
         dummy.setCustomNameVisible(true);
         dummy.getPersistentData().putString(CoopVariant.EXPLICIT_VARIANT_TAG, variant);
-        dummy.getPersistentData().putByte(CoopVariant.EXPLICIT_ANIM_TAG, CoopVariant.FLAG_DUMMY);
+        dummy.getPersistentData().putInt(CoopVariant.EXPLICIT_ANIM_TAG, CoopVariant.FLAG_DUMMY);
         if (!level.addFreshEntity(dummy)) return 0;
 
         CoopEnemyTracker.registerOrRefresh(dummy, variant);
@@ -114,28 +115,35 @@ public final class CoopCommands {
     }
 
     private static int setNearbyDummyState(CommandSourceStack source, String state) {
-        byte extra = switch (state.toLowerCase(java.util.Locale.ROOT)) {
+        int extra = switch (state.toLowerCase(java.util.Locale.ROOT)) {
             case "normal" -> 0;
             case "casting" -> CoopVariant.FLAG_CASTING;
             case "charging" -> CoopVariant.FLAG_CHARGING;
-            case "phase2" -> CoopVariant.FLAG_BOSS_PHASE2;
+            case "phase1" -> CoopVariant.withPhase(0, 1);
+            case "phase2" -> CoopVariant.withPhase(0, 2);
+            case "phase3" -> CoopVariant.withPhase(0, 3);
+            case "shield" -> CoopVariant.withPhase(CoopVariant.FLAG_SHIELD, 1);
+            case "pulse" -> CoopVariant.FLAG_PULSE;
+            case "resistance1" -> CoopVariant.withResistance(0, 1);
+            case "resistance2" -> CoopVariant.withResistance(0, 2);
+            case "resistance3" -> CoopVariant.withResistance(0, 3);
             case "frozen" -> CoopVariant.FLAG_FROZEN;
             default -> -1;
         };
         if (extra < 0) {
-            source.sendFailure(Component.literal("§c未知状态：" + state + "（可选: normal, casting, charging, phase2, frozen）"));
+            source.sendFailure(Component.literal("§c未知状态：" + state + "（可选: " + String.join(", ", PREVIEW_STATES) + "）"));
             return 0;
         }
         AABB area = AABB.ofSize(source.getPosition(), 32, 16, 32);
         List<Zombie> dummies = source.getLevel().getEntitiesOfClass(Zombie.class, area,
-                z -> (z.getPersistentData().getByte(CoopVariant.EXPLICIT_ANIM_TAG) & CoopVariant.FLAG_DUMMY) != 0);
+                z -> (z.getPersistentData().getInt(CoopVariant.EXPLICIT_ANIM_TAG) & CoopVariant.FLAG_DUMMY) != 0);
         if (dummies.isEmpty()) {
             source.sendFailure(Component.literal("§c附近 16 格内没有预览假人。"));
             return 0;
         }
         for (Zombie dummy : dummies) {
-            byte flags = (byte) (CoopVariant.FLAG_DUMMY | extra);
-            dummy.getPersistentData().putByte(CoopVariant.EXPLICIT_ANIM_TAG, flags);
+            int flags = CoopVariant.FLAG_DUMMY | extra;
+            dummy.getPersistentData().putInt(CoopVariant.EXPLICIT_ANIM_TAG, flags);
             String variant = dummy.getPersistentData().getString(CoopVariant.EXPLICIT_VARIANT_TAG);
             CoopEnemyTracker.registerOrRefresh(dummy, variant);
         }
@@ -146,7 +154,7 @@ public final class CoopCommands {
     private static int clearDummies(CommandSourceStack source) {
         AABB area = AABB.ofSize(source.getPosition(), 128, 64, 128);
         List<Zombie> dummies = source.getLevel().getEntitiesOfClass(Zombie.class, area,
-                z -> (z.getPersistentData().getByte(CoopVariant.EXPLICIT_ANIM_TAG) & CoopVariant.FLAG_DUMMY) != 0);
+                z -> (z.getPersistentData().getInt(CoopVariant.EXPLICIT_ANIM_TAG) & CoopVariant.FLAG_DUMMY) != 0);
         for (Zombie dummy : dummies) {
             dummy.discard();
         }

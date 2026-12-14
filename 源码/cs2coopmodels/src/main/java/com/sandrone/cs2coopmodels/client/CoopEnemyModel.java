@@ -20,5 +20,8 @@ public interface CoopEnemyModel {
             float headPitch,
             float attackTime);
 
+    /** Optional second UV atlas, drawn with the same current pose as the base skin. */
+    default void renderParts(PoseStack poseStack, VertexConsumer buffer, int light, int overlay, int color) {}
+
     void renderToBuffer(PoseStack poseStack, VertexConsumer buffer, int packedLight, int packedOverlay, int argbColor);
 }

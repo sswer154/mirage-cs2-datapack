@@ -1,0 +1,84 @@
+package com.sandrone.cs2fairplay;
+
+import com.sandrone.cs2fairplay.ChallengeHud.Frame;
+import com.sandrone.cs2fairplay.ChallengeHud.Layout;
+import com.sandrone.cs2fairplay.ChallengeHud.Member;
+import com.sandrone.cs2fairplay.ChallengeHud.Status;
+import io.netty.buffer.Unpooled;
+import java.util.List;
+
+final class ChallengeHudRegression {
+    private static void check(boolean ok, String reason) {
+        if (!ok) throw new AssertionError(reason);
+    }
+
+    private static Frame sample(int restTicks, boolean ready) {
+        return new Frame("ENDLESS", 15, 0, restTicks, List.of(
+                new Member("A", 23.5f, 24, 2.5f, Status.ACTIVE, 0, ready, 13),
+                new Member("乙", 1, 20, 0, Status.DOWN, 513, true, 2),
+                new Member("C", 0, 0, 0, Status.SPECTATOR, 0, true, 4),
+                new Member("D", 0, 0, 0, Status.OFFLINE, 0, true, 0)));
+    }
+
+    static void run() {
+        var frame = sample(700, true);
+        check(frame.readiness().equals("1/1"), "only actionable players contribute to HUD readiness");
+        check(frame.cards().stream().filter(Member::ready).count() == 1, "invalid ready bits removed");
+        check(frame.progress(0).equals("休整 35s   准备 1/1"), "compact header");
+        check(ChallengeHud.seconds(21, 0) == 2 && ChallengeHud.seconds(20, 19) == 1
+                && ChallengeHud.seconds(20, 21) == 0, "round seconds upward and stop at zero");
+        check(ChallengeHud.amount(23.5f).equals("23.5") && ChallengeHud.amount(24).equals("24")
+                && ChallengeHud.amount(.02f).equals("<0.1"), "fractional HP and shields remain visible");
+        var buffer = Unpooled.buffer();
+        try {
+            for (var packet : List.of(frame, sample(-1, false), Frame.CLEAR, Frame.TOGGLE)) {
+                Frame.CODEC.encode(buffer.clear(), packet);
+                check(buffer.readableBytes() <= 128, "four-member sample is small");
+                var decoded = Frame.CODEC.decode(buffer);
+                check(!buffer.isReadable() && packet.equals(decoded), "team wire roundtrip");
+            }
+            try {
+                Frame.CODEC.decode(buffer.clear().writeByte(5));
+                throw new AssertionError("oversize roster accepted");
+            } catch (IllegalArgumentException expected) {
+                // Reject before allocating or reading any member details.
+            }
+        } finally {
+            buffer.release();
+        }
+        var feed = new ChallengeHud();
+        check(feed.changed(100, frame), "initial snapshot");
+        check(!feed.changed(109, sample(691, true)), "no per-tick timer packets");
+        check(feed.changed(110, sample(690, true)), "two updates per second");
+        check(feed.changed(111, sample(689, false)), "ready change");
+        check(feed.changed(112, sample(60, false)), "deadline compressed");
+        check(feed.changed(113, sample(-1, false)), "phase change");
+        var battle = new Frame("ENDLESS", 15, 19, -1, List.of(frame.cards().getFirst()));
+        check(feed.changed(114, battle) && battle.progress(0).equals("剩余 19"), "roster change and combat counter");
+        feed.reset(List.of());
+        check(feed.changed(115, battle), "new session refreshes unconditionally");
+
+        var view = new ChallengeHud.View();
+        view.accept(frame);
+        view.accept(Frame.TOGGLE);
+        view.accept(battle);
+        check(view.hidden() && view.visible() == null, "heartbeat cannot unhide a disabled panel");
+        view.accept(Frame.TOGGLE);
+        check(view.visible().equals(battle), "show latest state");
+        view.accept(Frame.CLEAR);
+        check(view.visible() == null, "clear immediately on exit");
+        view.accept(frame);
+        for (int i = 0; i < 80; i++) view.tick();
+        check(view.visible() == null, "clear after a missed exit signal");
+
+        for (int width : new int[]{256, 320, 400, 512, 854, 1920}) {
+            for (int height : new int[]{180, 240, 480}) {
+                var layout = Layout.fit(width, height, 4);
+                float right = layout.left() + layout.width() * layout.scale();
+                float bottom = layout.top() + (Layout.HEADER + 4 * Layout.CARD) * layout.scale();
+                check(right < width / 2 - 10 && bottom <= height - 47, "clear crosshair and action bar");
+                check(layout.top() >= 34 || right < width / 2 - 91, "clear boss bar");
+            }
+        }
+    }
+}

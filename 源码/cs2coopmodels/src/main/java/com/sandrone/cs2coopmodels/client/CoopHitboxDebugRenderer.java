@@ -51,7 +51,10 @@ public final class CoopHitboxDebugRenderer {
 
         for (ClientEnemyState.Entry state : ClientEnemyState.all()) {
             Entity entity = mc.level.getEntity(state.entityId());
-            if (!(entity instanceof LivingEntity living) || !living.isAlive()) continue;
+            if (!(entity instanceof LivingEntity living) || !living.isAlive()
+                    || living.isInvisible() || state.isInvisibleFlag() || !living.getUUID().equals(state.uuid())
+                    || !state.profile().useCustomHitbox()) continue;
+            var profile = state.profile();
 
             double x = Mth.lerp(partialTick, living.xo, living.getX());
             double y = Mth.lerp(partialTick, living.yo, living.getY());
@@ -60,15 +63,16 @@ public final class CoopHitboxDebugRenderer {
             float scale = living.getScale();
             float bodyYaw = Mth.rotLerp(partialTick, living.yBodyRotO, living.yBodyRot);
 
-            AABB bodyBox = CoopHitboxResolver.buildBodyBox(origin, state.bodyWidth(), state.bodyHeight(), scale);
-            LevelRenderer.renderLineBox(poseStack, lines, bodyBox, 0.15F, 0.95F, 0.35F, 1.0F);
+            AABB bodyBox = CoopHitboxResolver.buildBodyBox(origin, profile.bodyWidth(), profile.bodyHeight(), scale);
 
             AABB headLocal = CoopHitboxResolver.buildHeadBoxLocal(
-                    state.headMinX(), state.headMinY(), state.headMinZ(),
-                    state.headMaxX(), state.headMaxY(), state.headMaxZ(),
-                    scale, bodyYaw, state.rotateHeadWithBody());
+                    profile.headMinX(), profile.headMinY(), profile.headMinZ(),
+                    profile.headMaxX(), profile.headMaxY(), profile.headMaxZ(),
+                    scale, bodyYaw, profile.rotateHeadWithBody());
             AABB headWorld = headLocal.move(origin);
-            if (state.rotateHeadWithBody()) {
+            LevelRenderer.renderLineBox(poseStack, lines, CoopHitboxResolver.torso(bodyBox, headWorld),
+                    0.15F, 0.95F, 0.35F, 1.0F);
+            if (profile.rotateHeadWithBody()) {
                 LevelRenderer.renderLineBox(poseStack, lines, headWorld, 1.0F, 0.85F, 0.15F, 1.0F);
             } else {
                 LevelRenderer.renderLineBox(poseStack, lines, headWorld, 1.0F, 0.20F, 0.20F, 1.0F);

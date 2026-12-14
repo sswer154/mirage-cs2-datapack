@@ -3,6 +3,7 @@ package com.sandrone.cs2coopmodels.client;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
+import com.sandrone.cs2coopmodels.CoopVariant;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.renderer.LightTexture;
@@ -30,24 +31,20 @@ public final class CoopClientRenderer {
     @SubscribeEvent(priority = EventPriority.HIGH)
     public static void onRenderLivingPre(RenderLivingEvent.Pre<?, ?> event) {
         LivingEntity entity = event.getEntity();
-        ClientEnemyState.Entry state = ClientEnemyState.get(entity.getId());
+        ClientEnemyState.Entry state = ClientEnemyState.get(entity);
         if (state == null) return;
 
-        ResourceLocation baseTexture = CoopModelRegistry.resolveBaseTexture(state.variantId(), state.isBossPhase2());
-        if (baseTexture == null) {
-            // Artist has not supplied a texture for this variant yet; keep vanilla rendering cleanly.
-            return;
-        }
-
-        Minecraft mc = Minecraft.getInstance();
-        boolean invisible = entity.isInvisible() || state.isInvisibleFlag();
-        boolean translucentForViewer = invisible && mc.player != null && !entity.isInvisibleTo(mc.player);
-        if (invisible && !translucentForViewer) {
-            // Fully hidden (e.g. Shade beyond 6 blocks)
+        // Obey both signals, including the short interval where vanilla metadata and the
+        // optional channel arrive out of order. Do not show masks, effects or a nameplate.
+        if (state.isInvisibleFlag() || entity.isInvisible()) {
             event.setCanceled(true);
             return;
         }
+        String id = state.variantId();
+        ResourceLocation baseTexture = CoopModelRegistry.resolve(id, state.phase(), "");
+        if (baseTexture == null) return;
 
+        Minecraft mc = Minecraft.getInstance();
         CoopEnemyModel model = CoopModelRegistry.modelFor(state.variantId());
         PoseStack poseStack = event.getPoseStack();
         MultiBufferSource buffers = event.getMultiBufferSource();
@@ -75,7 +72,7 @@ public final class CoopClientRenderer {
         }
 
         poseStack.scale(-1.0F, -1.0F, 1.0F);
-        poseStack.translate(0.0F, -1.501F, 0.0F);
+        poseStack.translate(0.0F, -1.50F, 0.0F);
 
         float limbSwingAmount = 0.0F;
         float limbSwing = 0.0F;
@@ -88,20 +85,32 @@ public final class CoopClientRenderer {
         model.setupAnim(entity, state, limbSwing, limbSwingAmount, ageInTicks, netHeadYaw, headPitch, attackTime);
 
         int overlay = LivingEntityRenderer.getOverlayCoords(entity, 0.0F);
-        int baseColor = translucentForViewer ? 0x26FFFFFF : 0xFFFFFFFF;
-        RenderType primaryType = translucentForViewer
-                ? RenderType.entityTranslucent(baseTexture)
-                : RenderType.entityCutoutNoCull(baseTexture);
-        VertexConsumer primaryBuf = buffers.getBuffer(primaryType);
-        model.renderToBuffer(poseStack, primaryBuf, packedLight, overlay, baseColor);
+        boolean shade = CoopVariant.SHADE.equals(id);
+        int baseColor = shade ? 0x96ffffff : 0xffffffff;
+        RenderType primary = shade ? RenderType.entityTranslucent(baseTexture) : RenderType.entityCutoutNoCull(baseTexture);
+        model.renderToBuffer(poseStack, buffers.getBuffer(primary), packedLight, overlay, baseColor);
+        ResourceLocation parts = CoopModelRegistry.resolve(id, state.phase(), "_parts");
+        if (parts != null) {
+            RenderType material = shade ? RenderType.entityTranslucent(parts) : RenderType.entityCutoutNoCull(parts);
+            model.renderParts(poseStack, buffers.getBuffer(material), packedLight, overlay, baseColor);
+        }
 
-        // Optional emissive glow pass (eyes, bio-spores, medical core, boss energy reactor)
-        if (!translucentForViewer) {
-            ResourceLocation glowTexture = CoopModelRegistry.resolveGlowTexture(state.variantId(), state.isBossPhase2());
-            if (glowTexture != null) {
-                VertexConsumer glowBuf = buffers.getBuffer(RenderType.eyes(glowTexture));
-                model.renderToBuffer(poseStack, glowBuf, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+        ResourceLocation glow = CoopModelRegistry.resolve(id, state.phase(), "_glow");
+        if (glow != null) {
+            VertexConsumer eyes = buffers.getBuffer(RenderType.entityTranslucentEmissive(glow));
+            model.renderToBuffer(poseStack, eyes, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY,
+                    shade ? 0xb8ffffff : 0xffffffff);
+        }
+        if (parts != null) {
+            ResourceLocation mask = CoopModelRegistry.resolve(id, state.phase(), "_parts_glow");
+            if (mask != null) {
+                VertexConsumer emissive = buffers.getBuffer(RenderType.entityTranslucentEmissive(mask));
+                model.renderParts(poseStack, emissive, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY,
+                        CoopBattleEffects.partTint(state));
             }
+        }
+        if (entity.isAlive()) {
+            CoopBattleEffects.draw(state, model, parts != null, poseStack, buffers, partialTick, ageInTicks);
         }
 
         poseStack.popPose();

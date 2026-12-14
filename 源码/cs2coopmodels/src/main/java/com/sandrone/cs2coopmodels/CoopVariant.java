@@ -22,16 +22,43 @@ public final class CoopVariant {
 
     public static final byte FLAG_CASTING = 1 << 0;
     public static final byte FLAG_CHARGING = 1 << 1;
-    public static final byte FLAG_BOSS_PHASE2 = 1 << 2;
+    private static final int LEGACY_PHASE2 = 1 << 2;
     public static final byte FLAG_FROZEN = 1 << 3;
     public static final byte FLAG_INVISIBLE = 1 << 4;
     public static final byte FLAG_DUMMY = 1 << 5;
+
+    public static final int FLAG_SHIELD = 1 << 6;
+    public static final int FLAG_PULSE = 1 << 7;
+    private static final int PHASE_SHIFT = 8;
+    private static final int RESISTANCE_SHIFT = 10;
+    public static final int STATE_MASK = 0xfff;
+
+    public static int bossPhase(float hp, float max) {
+        if (max <= 0 || !Float.isFinite(max)) return 0;
+        return hp <= max * 0.15f ? 3 : hp <= max * 0.40f ? 2 : hp <= max * 0.70f ? 1 : 0;
+    }
+
+    public static int withPhase(int flags, int phase) {
+        return (flags & ~(3 << PHASE_SHIFT | LEGACY_PHASE2)) | Math.clamp(phase, 0, 3) << PHASE_SHIFT;
+    }
+
+    public static int phase(int flags) {
+        return (flags & LEGACY_PHASE2) != 0 ? 2 : (flags >>> PHASE_SHIFT) & 3;
+    }
+
+    public static int withResistance(int flags, int tier) {
+        return (flags & ~(3 << RESISTANCE_SHIFT)) | Math.clamp(tier, 0, 3) << RESISTANCE_SHIFT;
+    }
+
+    public static int resistance(int flags) {
+        return (flags >>> RESISTANCE_SHIFT) & 3;
+    }
 
     /** Persistent NBT tag written by cs2fairplay ChallengeMode on every challenge enemy. */
     public static final String CHALLENGE_SESSION_TAG = "Cs2ChallengeSession";
     /** Optional explicit persistent NBT tag for custom scripts, dummies, or future server producers. */
     public static final String EXPLICIT_VARIANT_TAG = "Cs2CoopVariant";
-    /** Optional explicit animation flags byte for preview dummies or scripted animations. */
+    /** Optional explicit animation flags for preview dummies or scripted animations. */
     public static final String EXPLICIT_ANIM_TAG = "Cs2CoopAnimFlags";
 
     private static final Pattern COLOR_CODE = Pattern.compile("§.");

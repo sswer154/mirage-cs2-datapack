@@ -36,18 +36,32 @@ final class ChallengeGunRegression {
                 check(buffer.readableBytes() == 1 && buffer.getUnsignedByte(0) == i, "one-byte snapshot");
                 var received = ChallengeGuns.Update.CODEC.decode(buffer).rules();
                 check(received.equals(rules) && !buffer.isReadable(), "owner snapshot round-trip");
+                var ranks = new int[]{rules.damage(), rules.piercing(), rules.rate(), rules.reload()};
+                int count = 0, sum = 0;
+                for (int rank : ranks) {
+                    if (rank > 0) count++;
+                    sum += rank;
+                }
+                check(received.fireTier() == (count == 4 || sum >= 6 ? 2 : count >= 2 ? 1 : 0),
+                        "synchronized synergy threshold");
+                check(received.damage(100) == 100 + new int[]{0, 10, 18, 26}[ranks[0]]
+                        + (count == 4 || sum >= 6 ? 8 : 0), "round-trip damage");
+                check(received.reloadClock(1000) == 1000 + new int[]{0, 180, 320, 450}[ranks[3]]
+                        + (count >= 2 ? 80 : 0), "round-trip reload");
+                check(received.pierceBonus() == new int[]{0, 12, 22, 32}[ranks[1]]
+                        + (count >= 2 ? 5 : 0), "round-trip piercing");
             }
         } finally {
             buffer.release();
         }
         for (int rank = 0; rank <= 3; rank++) {
             var levels = new ChallengeGunRules(rank, rank, rank, rank);
-            int clock = new int[]{1000, 1180, 1320, 1450}[rank];
+            int clock = new int[]{1000, 1260, 1400, 1530}[rank];
             check(levels.reloadClock(0) == 0 && levels.reloadClock(-1) == -1 && levels.reloadClock(1000) == clock,
                     "elapsed reload clock");
             check(levels.rpm(1000) == new int[]{1000, 1080, 1150, 1220}[rank], "cache rate");
-            check(levels.damage(100) == new int[]{100, 110, 118, 126}[rank], "damage ranks");
-            check(Math.abs(levels.armorIgnore(.1f) - new float[]{.1f,.22f,.32f,.42f}[rank]) < .00001f,
+            check(levels.damage(100) == new int[]{100, 118, 126, 134}[rank], "damage ranks");
+            check(Math.abs(levels.armorIgnore(.1f) - new float[]{.1f,.27f,.37f,.47f}[rank]) < .00001f,
                     "armor ignore is additive");
             long group = new long[]{400, 370, 348, 328}[rank];
             check((long) (levels.burstSeconds(.4) * 1000) == group, "burst group prediction");
@@ -69,8 +83,8 @@ final class ChallengeGunRegression {
         ChallengeGunTaCZ.apply(second, zero);
         var changed = first.getCache(GunProperties.DAMAGE);
         check(changed != original && changed.getFirst() != original.getFirst()
-                && changed.getLast().getDistance() == 100 && changed.getFirst().getDamage() == 25.2f
-                && changed.getLast().getDamage() == 12.6f, "new copy at each distance");
+                && changed.getLast().getDistance() == 100 && changed.getFirst().getDamage() == 26.8f
+                && changed.getLast().getDamage() == 13.4f, "new copy at each distance");
         check(first.getCache(GunProperties.ARMOR_IGNORE) == 1 && first.getCache(GunProperties.ROUNDS_PER_MINUTE) == 1600,
                 "real TaCZ property types");
         check(second.getCache(GunProperties.DAMAGE) == original && original.getFirst().getDamage() == 20
@@ -81,9 +95,17 @@ final class ChallengeGunRegression {
                 && first.getCache(GunProperties.ROUNDS_PER_MINUTE) == 1400
                 && first.getCache(GunProperties.ARMOR_IGNORE) == .8f,
                 "clearing with an empty hand still restores the last live cache");
+        var partial = cache(original);
+        var undo = ChallengeGunTaCZ.apply(partial, new ChallengeGunRules(0, 0, 3, 3));
+        check(partial.getCache(GunProperties.DAMAGE).getFirst().getDamage() == 21.6f
+                && Math.abs(partial.getCache(GunProperties.ARMOR_IGNORE) - .85f) < .00001f,
+                "a two-card six-rank bonus applies even without individual damage or piercing");
+        undo.run();
+        check(partial.getCache(GunProperties.DAMAGE) == original
+                && partial.getCache(GunProperties.ARMOR_IGNORE) == .8f, "synergy-only cache cleanup");
         var refreshed = cache(original);
         ChallengeGunTaCZ.apply(refreshed, max);
-        check(refreshed.getCache(GunProperties.DAMAGE).getFirst().getDamage() == 25.2f,
+        check(refreshed.getCache(GunProperties.DAMAGE).getFirst().getDamage() == 26.8f,
                 "rebuilding a cache never stacks upgrades");
         injectionSites();
     }

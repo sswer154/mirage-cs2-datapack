@@ -1,6 +1,13 @@
 package com.sandrone.cs2coopmodels;
 
+import com.sandrone.cs2coopmodels.client.ClientEnemyState;
+import com.sandrone.cs2coopmodels.client.CoopPoseRegression;
+import io.netty.buffer.Unpooled;
+import java.io.IOException;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.UUID;
+import javax.imageio.ImageIO;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -11,7 +18,7 @@ public final class CoopModelsRegression {
     }
 
     private static void checkNear(double actual, double expected, double eps, String message) {
-        if (Math.abs(actual - expected) > eps) {
+        if (!Double.isFinite(actual) || Math.abs(actual - expected) > eps) {
             throw new AssertionError(message + " (expected=" + expected + ", actual=" + actual + ")");
         }
     }
@@ -107,10 +114,118 @@ public final class CoopModelsRegression {
         checkNear(headEastScaled.maxY, 2.55, 1e-5, "scaled head maxY");
     }
 
-    public static void main(String[] args) {
+    private static void verifyNewDefaultsAndMigration() {
+        Map<String, Float> sizes = Map.of(
+                "normal", 1f, "quick", .88f, "shade", .98f, "screamer", 1.02f, "healer", 1.02f,
+                "spore", 1.04f, "splitter", 1.08f, "heavy", 1.18f, "elite", 1.32f, "boss", 1.60f);
+        Vec3 feet = new Vec3(-128.375, 70, 233.5);
+        for (var p : CoopProfile.defaultProfiles().values()) {
+            checkNear(p.scale(), sizes.get(p.id()), 1e-5, p.id() + " scale");
+            check(p.hideVanillaArmor() && p.useCustomHitbox(), p.id() + " built-in custom mesh");
+            AABB body = CoopHitboxResolver.buildBodyBox(feet, p.bodyWidth(), p.bodyHeight(), p.scale());
+            AABB head = CoopHitboxResolver.buildHeadBoxLocal(p.headMinX(), p.headMinY(), p.headMinZ(),
+                    p.headMaxX(), p.headMaxY(), p.headMaxZ(), p.scale(), 0, p.rotateHeadWithBody()).move(feet);
+            Vec3 eye = feet.add(0, p.eyeHeight() * p.scale(), 0);
+            checkNear(head.getCenter().y, eye.y, 1e-5, "head aligned to eye");
+            checkNear(head.maxY, body.maxY, 1e-5, "head top aligned to broad phase");
+            for (Vec3 side : new Vec3[]{new Vec3(-3, 0, 0), new Vec3(3, 0, 0), new Vec3(0, 0, -3),
+                    new Vec3(0, 0, 3), new Vec3(0, 3, 0)}) {
+                Vec3 entry = CoopHitboxResolver.clip(body, head, eye.add(side), eye).orElseThrow();
+                check(CoopHitboxResolver.contactBounds(head).contains(entry), "hit on each exposed face " + side);
+            }
+            Vec3 center = feet.add(0, p.scale(), 0);
+            Vec3 torso = CoopHitboxResolver.clip(body, head, center.add(0, 0, 5), center).orElseThrow();
+            check(!CoopHitboxResolver.contactBounds(head).contains(torso), "torso contact kept");
+            Vec3 gap = eye.add(.27 * p.scale(), 0, 0);
+            check(CoopHitboxResolver.clip(body, head, gap.add(0, 0, 5), gap).isEmpty(), "no phantom shoulder");
+        }
+        CoopProfile legacy = new CoopProfile("boss", 1, .6f, 1.95f, 1.74f,
+                -.25f, 1.45f, -.25f, .25f, 1.98f, .25f, false, true, true, true);
+        String v2 = CoopProfile.toJson(Map.of("boss", legacy));
+        String v1 = v2.replace("\"version\": 2", "\"version\": 1");
+        check(CoopProfile.parseJson(v1).get("boss").equals(CoopProfile.defaultBiped("boss")), "v1 generated migration");
+        check(CoopProfile.parseJson(v2).get("boss").equals(legacy), "v2 explicit override preserved");
+    }
+
+    private static void verifyWire() {
+        check(CoopVariant.bossPhase(70.01f, 100) == 0, "normal above 70%");
+        check(CoopVariant.bossPhase(70, 100) == 1 && CoopVariant.bossPhase(40.01f, 100) == 1, "transition 1");
+        check(CoopVariant.bossPhase(40, 100) == 2 && CoopVariant.bossPhase(15.01f, 100) == 2, "transition 2");
+        check(CoopVariant.bossPhase(15, 100) == 3 && CoopVariant.bossPhase(1, 100) == 3, "rage");
+        int skills = CoopVariant.FLAG_PULSE | CoopVariant.FLAG_CASTING | CoopVariant.FLAG_CHARGING
+                | CoopVariant.FLAG_SHIELD | CoopVariant.FLAG_INVISIBLE | CoopVariant.FLAG_FROZEN;
+        var uuid = UUID.randomUUID();
+        var buffer = Unpooled.buffer();
+        try {
+            for (int phase = 0; phase <= 3; phase++) for (int tier = -1; tier <= 4; tier++) {
+                int bits = CoopVariant.withResistance(CoopVariant.withPhase(skills, phase), tier);
+                var packet = new CoopSyncWire.EntityStatePayload(1584, uuid, CoopProfile.defaultBiped("boss"), bits);
+                CoopSyncWire.EntityStatePayload.CODEC.encode(buffer.clear(), packet);
+                check(buffer.readableBytes() < 96, "small state payload");
+                var decoded = CoopSyncWire.EntityStatePayload.CODEC.decode(buffer);
+                check(packet.equals(decoded) && !buffer.isReadable(), "wire round trip");
+                ClientEnemyState.put(decoded);
+                var state = ClientEnemyState.all().iterator().next();
+                check(state.phase() == phase && state.resistance() == Math.clamp(tier, 0, 3), "phase and tier");
+                check(state.isShielded() && state.isInvisibleFlag() && state.isCasting() && state.isCharging()
+                        && state.isFrozen() && state.isPulsing(), "independent skill bits");
+            }
+            ClientEnemyState.tick();
+            checkNear(ClientEnemyState.all().iterator().next().skillAge(0), 1, 1e-5, "phase does not restart skill");
+            ClientEnemyState.remove(1584, UUID.randomUUID());
+            check(ClientEnemyState.size() == 1, "reused entity ID ignores stale clear");
+            var clear = new CoopSyncWire.ClearStatePayload(1584, uuid);
+            CoopSyncWire.ClearStatePayload.CODEC.encode(buffer.clear(), clear);
+            var decoded = CoopSyncWire.ClearStatePayload.CODEC.decode(buffer);
+            check(clear.equals(decoded) && !buffer.isReadable(), "clear round trip");
+            ClientEnemyState.remove(decoded.entityId(), decoded.uuid());
+            check(ClientEnemyState.size() == 0, "tracking stop clears state");
+        } finally {
+            ClientEnemyState.clear();
+            buffer.release();
+        }
+    }
+
+    private static int texture(String stem) throws IOException {
+        String path = "/assets/cs2coopmodels/textures/entity/" + stem + ".png";
+        try (var input = CoopModelsRegression.class.getResourceAsStream(path)) {
+            check(input != null, "packaged " + path);
+            var image = ImageIO.read(input);
+            check(image != null && image.getWidth() == 64 && image.getHeight() == 64, "64x64 " + path);
+            int[] argb = image.getRGB(0, 0, 64, 64, null, 0, 64);
+            boolean visible = false, transparent = false;
+            for (int color : argb) {
+                if ((color >>> 24) != 0) visible = true;
+                else transparent = true;
+                if (stem.equals("effects")) check(color == -1, "neutral shader input");
+            }
+            check(visible && (!stem.endsWith("_glow") || transparent), "usable RGBA layer " + stem);
+            return java.util.Arrays.hashCode(argb);
+        }
+    }
+
+    private static void verifyTextures() throws IOException {
+        var skins = new HashSet<Integer>();
+        for (String id : CoopVariant.BUILT_IN) {
+            check(skins.add(texture(id)), "unique " + id + " skin");
+            texture(id + "_glow");
+            texture(id + "_parts");
+            texture(id + "_parts_glow");
+        }
+        var phases = new HashSet<Integer>();
+        phases.add(texture("boss_glow"));
+        for (int i = 1; i <= 3; i++) check(phases.add(texture("boss_phase" + i + "_glow")), "unique phase " + i);
+        texture("effects");
+    }
+
+    public static void main(String[] args) throws IOException {
         verifyVariantInference();
         verifyProfileRoundTrip();
         verifyHitboxGeometry();
-        System.out.println("Coop models regression passed");
+        verifyNewDefaultsAndMigration();
+        verifyWire();
+        verifyTextures();
+        CoopPoseRegression.run();
+        System.out.println("Coop models regression passed (10 models, 44 layers, 4 phases, geometry and optional wire)");
     }
 }

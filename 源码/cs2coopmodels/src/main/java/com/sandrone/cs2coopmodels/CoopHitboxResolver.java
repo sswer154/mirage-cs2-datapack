@@ -1,5 +1,6 @@
 package com.sandrone.cs2coopmodels;
 
+import java.util.Optional;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.AABB;
@@ -33,6 +34,25 @@ public final class CoopHitboxResolver {
                 profile.headMinX(), profile.headMinY(), profile.headMinZ(),
                 profile.headMaxX(), profile.headMaxY(), profile.headMaxZ(),
                 living.getScale(), living.yBodyRot, profile.rotateHeadWithBody());
+    }
+
+    /** The wider movement envelope must not intercept a ray before the much smaller head. */
+    public static AABB torso(AABB envelope, AABB head) {
+        return new AABB(envelope.minX, envelope.minY, envelope.minZ,
+                envelope.maxX, Math.clamp(head.minY, envelope.minY, envelope.maxY), envelope.maxZ);
+    }
+
+    public static Optional<Vec3> clip(AABB envelope, AABB head, Vec3 start, Vec3 end) {
+        Optional<Vec3> upper = head.clip(start, end);
+        Optional<Vec3> lower = torso(envelope, head).clip(start, end);
+        if (upper.isEmpty()) return lower;
+        if (lower.isEmpty()) return upper;
+        return start.distanceToSqr(upper.get()) <= start.distanceToSqr(lower.get()) ? upper : lower;
+    }
+
+    /** AABB.contains has an exclusive upper face; include contacts on all six faces. */
+    public static AABB contactBounds(AABB head) {
+        return head.inflate(1e-6);
     }
 
     public static AABB buildBodyBox(Vec3 origin, float bodyWidth, float bodyHeight, float scale) {

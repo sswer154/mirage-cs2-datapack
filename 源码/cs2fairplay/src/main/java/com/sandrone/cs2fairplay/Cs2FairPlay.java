@@ -93,6 +93,7 @@ public final class Cs2FairPlay {
         Taser.registerPayload(markers);
         ProneWire.register(markers);
         ChallengeGuns.registerPayload(markers);
+        ChallengeHud.register(markers);
         TaCZShotClock.register(markers);
         LobbyBook.register(markers);
         ModAdmission.register(markers);

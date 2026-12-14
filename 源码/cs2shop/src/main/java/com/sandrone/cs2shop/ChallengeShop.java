@@ -62,8 +62,7 @@ final class ChallengeShop {
 
     static boolean valid(ServerPlayer player, ChallengeCatalog.Window opened) {
         return DeathmatchShop.challengeAllowed(player) && (flags(player) & ACTIVE) != 0
-                && opened.active(player.server.getTickCount())
-                && opened.equals(window(player));
+                && opened.accepts(window(player), player.server.getTickCount());
     }
 
     boolean valid() {
@@ -200,7 +199,7 @@ final class ChallengeShop {
     private int balance() { return DeathmatchShop.score(owner, owner, "cs2_pve_credit"); }
 
     static boolean button(int slot) {
-        return slot >= 32 && slot <= 35 || slot == 46 || slot == 52 || slot == 53;
+        return slot >= 32 && slot <= 35 || slot == 42 || slot == 46 || slot == 52 || slot == 53;
     }
 
     void render(Container grid, boolean layout) {
@@ -274,7 +273,8 @@ final class ChallengeShop {
             display.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, selected == product);
             grid.setItem(product.slot(), display);
         }
-        int ticks = window.deadline() - owner.server.getTickCount();
+        grid.setItem(42, readyButton(payer));
+        int ticks = window(owner).deadline() - owner.server.getTickCount();
         grid.setItem(4, label(Items.CLOCK, "距开波 " + Math.max(0, (ticks + 19) / 20) + " 秒", "开波自动关闭"));
         grid.setItem(45, bill());
         grid.setItem(52, confirm());
@@ -282,13 +282,29 @@ final class ChallengeShop {
 
     private static String received(int flags, int bit) { return (flags & bit) != 0 ? "已领" : "未领"; }
 
+    static ItemStack readyButton(int flags) {
+        boolean ready = (flags & (1 << 19)) != 0;
+        boolean locked = (flags & (1 << 26)) != 0;
+        int count = (flags >>> 20) & 7;
+        int total = (flags >>> 23) & 7;
+        String name = locked ? "开波倒计时已锁定" : ready ? "取消准备" : "准备下一波";
+        return icon(locked ? Items.CLOCK : ready ? Items.LIME_DYE : Items.EMERALD, name,
+                line("已准备 " + count + "/" + total, ChatFormatting.GREEN),
+                Component.literal("全员准备后 3 秒开波，待选强化默认领第一项"));
+    }
+
+    static int giftRefund(int flags, boolean gift, int price) {
+        return gift && (flags & (1 << 18)) != 0 ? price / 5 : 0;
+    }
+
     private ItemStack bill() {
         if (selected == null) return icon(Items.PAPER, "账单 · 请选择商品");
         int after = ChallengeCatalog.balanceAfter(balance(), discount, selected.cost());
+        int refund = giftRefund(flags(owner), service(selected.slot()) && !owner.getUUID().equals(recipient), selected.cost());
         return icon(Items.PAPER, "账单 · " + selected.icon().getHoverName().getString(),
                 Component.literal("领取人 · " + (service(selected.slot()) ? recipientName() : "本人")),
                 Component.literal("原价 " + selected.cost() + " · 折抵 " + discount + " · 实付 " + (selected.cost() - discount)),
-                line(after < 0 ? "积分不足" : "预计余额 " + after, after < 0 ? ChatFormatting.RED : ChatFormatting.GOLD));
+                line(after < 0 ? "积分不足" : (refund > 0 ? "成功代付返还 " + refund + " · " : "") + "预计余额 " + (after + refund), after < 0 ? ChatFormatting.RED : ChatFormatting.GOLD));
     }
 
     private ItemStack confirm() {
@@ -320,6 +336,10 @@ final class ChallengeShop {
 
     void click(int slot) {
         if (!valid()) return;
+        if (slot == 42) {
+            ShopActions.runCommands(owner, List.of("cs2challenge ready " + window.session() + " " + window.wave()));
+            return;
+        }
         if (slot == 53) { owner.closeContainer(); return; }
         if (slot == 46) { selected = null; recipient = owner.getUUID(); return; }
         if (slot >= 32 && slot <= 35) {

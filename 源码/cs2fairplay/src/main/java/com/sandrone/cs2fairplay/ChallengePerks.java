@@ -11,9 +11,12 @@ import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.neoforged.neoforge.common.EffectCure;
 
 final class ChallengePerks {
     enum Perk {
@@ -27,7 +30,7 @@ final class ChallengePerks {
         AURA("团队核心", "每 3 秒为 6 格内队友恢复 %d HP", 1, 2, 3),
         FREEZE("时间冻结", "冻结普通与特殊敌人 %d 秒，全队冷却 15 秒，每波至多 2 次", 5, 6, 7),
         MEDKIT("随身急救", "每波可主动恢复 %d HP", 6, 9, 12),
-        BARRIER("集体屏障", "每波可为行动中队员增加 %d 点护盾，总上限 24", 4, 6, 8),
+        BARRIER("集体屏障", "每波可为 6 格内行动队员增加 %d 点护盾，总上限 24", 4, 6, 8),
         VITALITY("同心协力", "小队每击败 5 名敌人，自己恢复 %d HP", 2, 3, 4),
         DAMAGE("火力压制", "枪械伤害 +%d%%", 10, 18, 26),
         PIERCE("破甲弹头", "枪械穿甲 +%d 个百分点，上限 100%%", 12, 22, 32),
@@ -49,11 +52,17 @@ final class ChallengePerks {
         String effectText(int level) {
             return format.formatted(value(level));
         }
-        boolean gun() {
-            return this == DAMAGE || this == PIERCE || this == RPM || this == RELOAD;
+        ChallengeStyle style() {
+            return switch (this) {
+                case DAMAGE, PIERCE, RPM, RELOAD -> ChallengeStyle.FIRE;
+                case HEALTH, SHIELD, LAST, LIFE -> ChallengeStyle.WALL;
+                case SPEED, MEDKIT, VITALITY, FREEZE -> ChallengeStyle.MOBILE;
+                case MEDIC, AURA, BARRIER, BONUS -> ChallengeStyle.SUPPORT;
+            };
         }
+        boolean gun() { return style() == ChallengeStyle.FIRE; }
         String label(int level) {
-            return name + " " + level + "/" + cap() + " · " + effectText(level);
+            return style().label + " · " + name + " " + level + "/" + cap() + " · " + effectText(level);
         }
     }
 
@@ -72,6 +81,103 @@ final class ChallengePerks {
     private boolean rerolled;
     private float logoutHealth;
     private int phaseRecoveryAt = -1;
+    private int fortifyUntil;
+
+    ChallengeStyle.Progress progress(ChallengeStyle style) {
+        int pieces = 0, ranks = 0;
+        for (var entry : levels.entrySet()) {
+            if (entry.getKey().style() != style) continue;
+            pieces++;
+            ranks += entry.getValue();
+        }
+        return new ChallengeStyle.Progress(style, pieces, ranks);
+    }
+
+    int styleMask() {
+        int mask = 0;
+        for (var style : ChallengeStyle.values()) {
+            if (progress(style).tier() > 0) mask |= style.bit;
+        }
+        return mask;
+    }
+
+    int movementBonus() {
+        return amount(Perk.SPEED) + (progress(ChallengeStyle.MOBILE).tier() >= 1 ? 5 : 0);
+    }
+
+    int supportRange() {
+        return progress(ChallengeStyle.SUPPORT).tier() == 2 ? 8 : 6;
+    }
+
+    int supportRangeSquared() {
+        int radius = supportRange();
+        return radius * radius;
+    }
+
+    int giftRefund(int price) {
+        return price > 0 && progress(ChallengeStyle.SUPPORT).tier() >= 1 ? price / 5 : 0;
+    }
+
+    void rewardRescue(ChallengePerks teammate) {
+        if (teammate == this || progress(ChallengeStyle.SUPPORT).tier() < 2) return;
+        grantShield(4);
+        teammate.grantShield(4);
+    }
+
+    int vitalityHealing(int teamKills) {
+        if (teamKills <= 0 || !has(Perk.VITALITY)) return 0;
+        boolean advanced = progress(ChallengeStyle.MOBILE).tier() == 2;
+        if (teamKills % (advanced ? 4 : 5) != 0) return 0;
+        if (advanced) grantShield(1);
+        return amount(Perk.VITALITY);
+    }
+
+    void onTeamKill(ServerPlayer player, int teamKills) {
+        int healing = vitalityHealing(teamKills);
+        if (healing > 0) player.heal(healing);
+    }
+
+    void triggerFortify(int now) {
+        if (progress(ChallengeStyle.WALL).tier() < 2) return;
+        grantShield(4);
+        fortifyUntil = now + 60;
+    }
+
+    void fortify(ServerPlayer player, int now) {
+        triggerFortify(now);
+        tickResistance(player, now);
+    }
+
+    int resistanceTicks(int now) {
+        return Math.max(0, fortifyUntil - now);
+    }
+
+    // A dedicated NeoForge cure marks only our own instance, including after a playerdata reload.
+    // Do not extend, replace or remove resistance supplied by a different source.
+    private static EffectCure fortificationCure() {
+        return EffectCure.get("cs2fairplay:fortification");
+    }
+
+    void tickResistance(ServerPlayer player, int now) {
+        if (fortifyUntil == 0 || !player.isAlive() || player.isSpectator()) return;
+        int left = resistanceTicks(now);
+        if (left == 0) {
+            fortifyUntil = 0;
+            suspendResistance(player);
+            return;
+        }
+        if (player.hasEffect(MobEffects.DAMAGE_RESISTANCE)) return;
+        var buff = new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE, left, 0, true, false, true);
+        buff.getCures().add(fortificationCure());
+        player.addEffect(buff);
+    }
+
+    static void suspendResistance(ServerPlayer player) {
+        var active = player.getEffect(MobEffects.DAMAGE_RESISTANCE);
+        if (active == null || !active.getCures().remove(fortificationCure())) return;
+        if (active.getAmplifier() == 0 && active.endsWithin(60) && active.isAmbient() && !active.isVisible())
+            player.removeEffect(MobEffects.DAMAGE_RESISTANCE);
+    }
 
     boolean down() { return until != 0; }
     boolean awaitingRecovery() { return phaseRecoveryAt >= 0; }
@@ -94,6 +200,11 @@ final class ChallengePerks {
         player.sendSystemMessage(Component.literal("§6本局强化 · 已有 " + levels.size() + " 种 · 剩余自救 " + revives + " 次"));
         levels.forEach((perk, rank) -> player.sendSystemMessage(Component.literal(
                 (rank == perk.cap() ? "§a满级 " : "§b") + perk.label(rank))));
+        for (var style : ChallengeStyle.values()) {
+            var owned = progress(style);
+            player.sendSystemMessage(Component.literal("§6" + owned.summary()));
+            player.sendSystemMessage(Component.literal(owned.line(1) + "  " + owned.line(2)));
+        }
     }
 
     String activeSkillsSummary() {
@@ -195,6 +306,9 @@ final class ChallengePerks {
     }
 
     boolean choose(ServerPlayer p, int index) {
+        if (index < 1 || index > options.size()) return false;
+        var style = options.get(index - 1).style();
+        int previous = progress(style).tier();
         Perk selected = claim(index);
         if (selected == null) return false;
         int rank = level(selected);
@@ -202,6 +316,10 @@ final class ChallengePerks {
         if (selected == Perk.HEALTH) p.heal(selected.value(rank) - selected.value(rank - 1));
         if (p.containerMenu instanceof ChallengeMenu) p.closeContainer();
         p.sendSystemMessage(Component.literal((rank == selected.cap() ? "§a已满级 · " : "§a已强化 · ") + selected.label(rank)));
+        var owned = progress(style);
+        if (owned.tier() > previous) {
+            p.sendSystemMessage(Component.literal("§6羁绊激活 · " + owned.summary() + "  " + owned.line(owned.tier())));
+        }
         return true;
     }
 
@@ -212,7 +330,7 @@ final class ChallengePerks {
         if (medkit || barrier || freeze) {
             var row = Component.literal("§b本波主动技能 · ");
             if (medkit) row.append(button("急救 +" + amount(Perk.MEDKIT) + " HP", "heal")).append(" ");
-            if (barrier) row.append(button("全队护盾 +" + amount(Perk.BARRIER), "barrier")).append(" ");
+            if (barrier) row.append(button(supportRange() + " 格内护盾 +" + amount(Perk.BARRIER), "barrier")).append(" ");
             if (freeze) row.append(button("冻结 " + amount(Perk.FREEZE) + " 秒", "freeze")).append(" ");
             row.append(button("技能面板", "skills"));
             p.sendSystemMessage(row);
@@ -225,6 +343,7 @@ final class ChallengePerks {
         downs = 0;
         // A late arrival gets brief protection, never a previous wave's unused charges.
         shield = fullWaveStart ? amount(Perk.SHIELD) : 0;
+        if (fullWaveStart && progress(ChallengeStyle.WALL).tier() >= 1) grantShield(2);
         last = fullWaveStart ? amount(Perk.LAST) : 0;
         medkit = fullWaveStart && has(Perk.MEDKIT);
         barrier = fullWaveStart && has(Perk.BARRIER);
@@ -271,8 +390,10 @@ final class ChallengePerks {
         ChallengeGuns.sync(p, level(Perk.DAMAGE), level(Perk.PIERCE), level(Perk.RPM), level(Perk.RELOAD));
         if (has(Perk.HEALTH)) p.getAttribute(Attributes.MAX_HEALTH).addOrUpdateTransientModifier(
                 new AttributeModifier(BONUS, amount(Perk.HEALTH), AttributeModifier.Operation.ADD_VALUE));
-        if (has(Perk.SPEED)) p.getAttribute(Attributes.MOVEMENT_SPEED).addOrUpdateTransientModifier(
-                new AttributeModifier(BONUS, amount(Perk.SPEED) / 100.0, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+        int speed = movementBonus();
+        if (speed != 0) p.getAttribute(Attributes.MOVEMENT_SPEED).addOrUpdateTransientModifier(
+                new AttributeModifier(BONUS, speed / 100.0, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+        tickResistance(p, p.server.getTickCount());
     }
 
     // Persist ownership alongside the return state so crash recovery leaves pre-existing glow alone.
@@ -342,7 +463,9 @@ final class ChallengePerks {
     }
 
     void recover(ServerPlayer p, int now) {
+        boolean rescued = down() && !awaitingRecovery();
         finishRecovery(now);
+        if (rescued) fortify(p, now);
         clearDowned(p);
         p.setHealth(Math.min(recoveryHealth(), p.getMaxHealth()));
         int seconds = (protectedUntil - now + 19) / 20;
@@ -351,6 +474,7 @@ final class ChallengePerks {
 
     static void clear(ServerPlayer p) {
         ChallengeGuns.clear(p);
+        suspendResistance(p);
         // Legacy transient modifiers may still exist on an entity restored across an upgrade.
         p.getAttribute(Attributes.KNOCKBACK_RESISTANCE).removeModifier(BONUS);
         p.getAttribute(Attributes.STEP_HEIGHT).removeModifier(BONUS);

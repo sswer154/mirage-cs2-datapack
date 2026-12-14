@@ -7,11 +7,12 @@ import java.util.Map;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
 
-record ChallengeRules(int restSeconds, int credits, int spawnInterval, int baseLimit, int limitPerPlayer,
+record ChallengeRules(int restSeconds, Integer perkRestSeconds, int credits, int spawnInterval, int baseLimit, int limitPerPlayer,
                       int growthPerPlayer, List<Double> teamHealth, Map<String, Enemy> enemies, List<Wave> waves, Pacing pacing) {
     private static final List<Double> DEFAULT_TEAM_HEALTH = List.of(1.0, 1.5, 2.0, 2.4);
 
     ChallengeRules {
+        if (perkRestSeconds == null) perkRestSeconds = restSeconds + 10;
         teamHealth = teamHealth == null ? DEFAULT_TEAM_HEALTH : List.copyOf(teamHealth);
     }
     // Older packs omit pacing and retain their original formulae.
@@ -150,7 +151,7 @@ record ChallengeRules(int restSeconds, int credits, int spawnInterval, int baseL
                 types.add(n >= 3 && i % 5 == 2 ? "heavy" : n >= 2 && i % 4 == 1 ? "quick" : "normal");
             waves.add(new Wave(4 + 2*n, 450 + n*70, n == 10 ? "boss" : n == 5 ? "elite" : "", types));
         }
-        return new ChallengeRules(15, 1200, 12, 5, 3, 3, DEFAULT_TEAM_HEALTH, Map.of(
+        return new ChallengeRules(25, 35, 1200, 12, 5, 3, 3, DEFAULT_TEAM_HEALTH, Map.of(
                 "normal", new Enemy(19,3,0,0.35,3,new Armor(0,1,10)),
                 "quick", new Enemy(15,2,0,0.40,3,new Armor(0,0.5,5)),
                 "heavy", new Enemy(35,5,0,0.3,5,new Armor(8,2,20)),
@@ -172,6 +173,7 @@ record ChallengeRules(int restSeconds, int credits, int spawnInterval, int baseL
 
     ChallengeRules checked() {
         range(restSeconds, 5, 120);
+        range(perkRestSeconds, 5, 130);
         range(credits, 0, 100000);
         range(spawnInterval, 2, 200);
         range(baseLimit, 1, 64);
@@ -239,6 +241,5 @@ record ChallengeRules(int restSeconds, int credits, int spawnInterval, int baseL
     }
     int limit(int team) { return Math.min(64, baseLimit + team * limitPerPlayer); }
     int restTicks() { return restSeconds * 20; }
-    int perkRestTicks() { return (restSeconds + 7) * 20; }
-    int perkRestSeconds() { return restSeconds + 7; }
+    int perkRestTicks() { return perkRestSeconds * 20; }
 }

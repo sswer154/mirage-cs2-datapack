@@ -72,9 +72,13 @@ final class ChallengeMenu extends ChestMenu {
             int nextRank = currentRank + 1;
             boolean upgrade = currentRank > 0;
             String title = (upgrade ? "§e升级 · " : "§b新选 · ") + perk.name + " " + nextRank + "/" + perk.cap();
-            String currentLine = upgrade ? "§7当前效果: " + perk.effectText(currentRank) : "§7尚未持有该强化";
-            String nextLine = "§a选择后: " + perk.effectText(nextRank);
-            container.setItem(slots[i], icon(iconFor(perk), title, upgrade, currentLine, nextLine, "§f点击选择此强化"));
+            String currentLine = upgrade ? "§7当前基础效果 · " + perk.effectText(currentRank) : "§7尚未持有该强化";
+            String nextLine = "§a升级后基础效果 · " + perk.effectText(nextRank);
+            var before = perks.progress(perk.style());
+            var after = before.withPick(!upgrade);
+            container.setItem(slots[i], icon(iconFor(perk), title, upgrade, currentLine, nextLine,
+                    "§6选择后 · " + after.summary(), after.line(1), after.line(2),
+                    after.tier() > before.tier() ? "§e点击领取并激活羁绊" : "§f点击选择此强化"));
         }
 
         var ownedLines = new ArrayList<String>();
@@ -104,7 +108,7 @@ final class ChallengeMenu extends ChestMenu {
         container.setItem(11, skillItem(perks, ChallengePerks.Perk.MEDKIT, perks.medkit, "§a随身急救",
                 "立即恢复 " + perks.amount(ChallengePerks.Perk.MEDKIT) + " HP"));
         container.setItem(13, skillItem(perks, ChallengePerks.Perk.BARRIER, perks.barrier, "§b集体屏障",
-                "为全队行动中队员增加 " + perks.amount(ChallengePerks.Perk.BARRIER) + " 点护盾，上限 24"));
+                "为 " + perks.supportRange() + " 格内行动队员增加 " + perks.amount(ChallengePerks.Perk.BARRIER) + " 点护盾，上限 24"));
         container.setItem(15, skillItem(perks, ChallengePerks.Perk.FREEZE, perks.freeze, "§3时间冻结",
                 "冻结普通与特殊敌人 " + perks.amount(ChallengePerks.Perk.FREEZE) + " 秒，全队冷却 15 秒，每波最多 2 次"));
 
@@ -132,7 +136,7 @@ final class ChallengeMenu extends ChestMenu {
         if (!ready) {
             return icon(Items.GRAY_DYE, "§7" + perk.name + "（本波已使用）", false, "§8下一波开始时自动重置");
         }
-        return icon(iconFor(perk), title + " §a[可用]", true, "§f" + effect, "§e点击立即释放");
+        return icon(iconFor(perk), title + " §a[可用]", true, "§6" + perks.progress(perk.style()).summary(), "§f" + effect, "§e点击立即释放");
     }
 
     private static Item iconFor(ChallengePerks.Perk perk) {

@@ -48,6 +48,11 @@ final class ChallengeCatalog {
     }
 
     record Window(int session, int wave, int deadline) {
+        // Unanimous readiness can only shorten this rest. Never accept a later or foreign window.
+        boolean accepts(Window live, int now) {
+            return live.session == session && live.wave == wave && live.deadline <= deadline && live.active(now);
+        }
+
         boolean active(int now) { return session != 0 && wave > 0 && deadline - now > 0; }
     }
 

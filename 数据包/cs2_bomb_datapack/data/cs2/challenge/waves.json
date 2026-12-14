@@ -1,5 +1,6 @@
 {
-  "restSeconds": 15,
+  "restSeconds": 25,
+  "perkRestSeconds": 35,
   "credits": 1200,
   "spawnInterval": 12,
   "baseLimit": 5,

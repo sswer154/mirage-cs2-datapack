@@ -28,12 +28,34 @@ public record ChallengeGunRules(int damage, int piercing, int rate, int reload) 
         return new ChallengeGunRules(packed & 3, packed >> 2 & 3, packed >> 4 & 3, packed >> 6 & 3);
     }
 
+    // Recompute from the four synchronized levels on both sides. A missing individual
+    // card can still receive its synergy bonus (e.g. two other cards at level 3).
+    int fireTier() {
+        int pieces = (damage > 0 ? 1 : 0) + (piercing > 0 ? 1 : 0)
+                + (rate > 0 ? 1 : 0) + (reload > 0 ? 1 : 0);
+        return ChallengeStyle.FIRE.tier(pieces, damage + piercing + rate + reload);
+    }
+
+    int damageBonus() {
+        return Perk.DAMAGE.value(damage) + (fireTier() >= 2 ? 8 : 0);
+    }
+
+    int pierceBonus() {
+        return Perk.PIERCE.value(piercing) + (fireTier() >= 1 ? 5 : 0);
+    }
+
+    int reloadBonus() {
+        return Perk.RELOAD.value(reload) + (fireTier() >= 1 ? 8 : 0);
+    }
+
     float damage(float base) {
-        return damage == 0 ? base : base * (100 + Perk.DAMAGE.value(damage)) / 100f;
+        int bonus = damageBonus();
+        return bonus == 0 ? base : base * (100 + bonus) / 100f;
     }
 
     float armorIgnore(float base) {
-        return piercing == 0 ? base : Math.min(1f, base + Perk.PIERCE.value(piercing) / 100f);
+        int bonus = pierceBonus();
+        return bonus == 0 ? base : Math.min(1f, base + bonus / 100f);
     }
 
     int rpm(int base) {
@@ -72,7 +94,8 @@ public record ChallengeGunRules(int damage, int piercing, int rate, int reload) 
 
     /** getReloadTime() reports elapsed time, not a duration. Zero is TaCZ's idle sentinel. */
     public long reloadClock(long elapsed) {
-        if (reload == 0 || elapsed <= 0) return elapsed;
-        return (long) (elapsed * (100 + Perk.RELOAD.value(reload)) / 100.0);
+        int bonus = reloadBonus();
+        if (bonus == 0 || elapsed <= 0) return elapsed;
+        return (long) (elapsed * (100 + bonus) / 100.0);
     }
 }

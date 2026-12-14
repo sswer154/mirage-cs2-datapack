@@ -190,8 +190,8 @@ final class ChallengeBoard {
         };
         var rows = read(source.getServer().getCommandStorage().get(ID), boardKey);
         String title = switch (edition) {
-            case CURRENT -> (endless ? "无尽" : mode) + " · 挑战 1.0";
-            case PREVIOUS -> (endless ? "无尽 v2" : mode) + " · 1.0 前旧榜";
+            case CURRENT -> (endless ? "无尽" : mode) + " · 合作挑战";
+            case PREVIOUS -> (endless ? "无尽 v2" : mode) + " · 上版旧榜";
             case LEGACY -> "无尽 v1 · 旧榜（结算耗时）";
         };
         source.sendSystemMessage(Component.literal("§6" + map + " · " + title + (mode.equals("weekly") ? " " + week : "")

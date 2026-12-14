@@ -44,14 +44,22 @@ public record CoopProfile(
     }
 
     public static CoopProfile defaultBiped(String id) {
+        float scale = switch (id) {
+            case CoopVariant.QUICK -> 0.88f;
+            case CoopVariant.SHADE -> 0.98f;
+            case CoopVariant.SCREAMER, CoopVariant.HEALER -> 1.02f;
+            case CoopVariant.SPORE -> 1.04f;
+            case CoopVariant.SPLITTER -> 1.08f;
+            case CoopVariant.HEAVY -> 1.18f;
+            case CoopVariant.ELITE -> 1.32f;
+            case CoopVariant.BOSS -> 1.60f;
+            default -> 1.0f;
+        };
+        // Biped soles at y=24px, head at -8..0px, center at -4px.
         return new CoopProfile(
-                id,
-                1.0f,
-                0.60f,
-                1.95f,
-                1.74f,
-                -0.25f, 1.45f, -0.25f,
-                0.25f, 1.98f, 0.25f,
+                id, scale, 0.60f, 2.0f, 1.75f,
+                -0.25f, 1.50f, -0.25f,
+                0.25f, 2.00f, 0.25f,
                 false,
                 true,
                 true,
@@ -121,7 +129,7 @@ public record CoopProfile(
 
     public static String toJson(Map<String, CoopProfile> profiles) {
         var root = new JsonObject();
-        root.addProperty("version", 1);
+        root.addProperty("version", 2);
         root.addProperty("_comment",
                 "Dimensions are in blocks (1 block = 16 Blockbench pixels) at scale 1.0. "
                         + "When rotateHeadWithBody=true, +Z is forward facing the entity's front.");
@@ -178,7 +186,12 @@ public record CoopProfile(
                     getBool(o, "suppressSunBurn", base.suppressSunBurn),
                     getBool(o, "hideVanillaArmor", base.hideVanillaArmor)
             ).sanitized();
-            merged.put(key, profile);
+            // In-memory migration of unchanged 0.1.0 generated entries only. Never rewrite the user's file.
+            boolean generated = getFloat(root, "version", 0) == 1 && o.size() == 14
+                    && CoopVariant.BUILT_IN.contains(key)
+                    && profile.equals(new CoopProfile(key, 1, 0.60f, 1.95f, 1.74f,
+                        -0.25f, 1.45f, -0.25f, 0.25f, 1.98f, 0.25f, false, true, true, true));
+            merged.put(key, generated ? base : profile);
         }
         return Collections.unmodifiableMap(merged);
     }

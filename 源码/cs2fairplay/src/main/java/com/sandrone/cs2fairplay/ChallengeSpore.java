@@ -39,6 +39,8 @@ final class ChallengeSpore {
         mob.setCustomNameVisible(true);
     }
 
+    boolean casting() { return target != null; }
+
     boolean holding() { return holding; }
 
     private void setHolding(boolean hold) {

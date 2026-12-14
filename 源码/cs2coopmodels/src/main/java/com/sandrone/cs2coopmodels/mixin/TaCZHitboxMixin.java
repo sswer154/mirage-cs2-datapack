@@ -4,6 +4,8 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.sandrone.cs2coopmodels.CoopHitboxResolver;
+import java.util.Optional;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
@@ -31,11 +33,23 @@ abstract class TaCZHitboxMixin {
     @WrapOperation(
             method = "getHitResult",
             at = @At(value = "INVOKE",
+                    target = "Lnet/minecraft/world/phys/AABB;clip(Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/Vec3;)Ljava/util/Optional;"),
+            require = 0)
+    private static Optional<Vec3> cs2coopmodels$clipParts(AABB envelope, Vec3 start, Vec3 end,
+            Operation<Optional<Vec3>> original, @Local(argsOnly = true) Entity entity) {
+        AABB head = CoopHitboxResolver.serverHeadBoxLocal(entity);
+        return head == null ? original.call(envelope, start, end)
+                : CoopHitboxResolver.clip(envelope, head.move(entity.position()), start, end);
+    }
+
+    @WrapOperation(
+            method = "getHitResult",
+            at = @At(value = "INVOKE",
                     target = "Lcom/tacz/guns/config/util/HeadShotAABBConfigRead;getAABB(Lnet/minecraft/resources/ResourceLocation;)Lnet/minecraft/world/phys/AABB;"),
             require = 0)
     private static AABB cs2coopmodels$headHitbox(ResourceLocation entityTypeKey, Operation<AABB> original,
                                                  @Local(argsOnly = true) Entity entity) {
         AABB custom = CoopHitboxResolver.serverHeadBoxLocal(entity);
-        return custom != null ? custom : original.call(entityTypeKey);
+        return custom != null ? CoopHitboxResolver.contactBounds(custom) : original.call(entityTypeKey);
     }
 }

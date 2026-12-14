@@ -1,6 +1,7 @@
 package com.sandrone.cs2coopmodels.client;
 
 import com.sandrone.cs2coopmodels.Cs2CoopModels;
+import com.sandrone.cs2coopmodels.CoopVariant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -47,9 +48,11 @@ public final class CoopModelRegistry {
 
     /** Register per-variant custom Blockbench 3D models here as you create them. */
     private static void initBuiltInModels() {
-        // Example once you export BossCoopModel from Blockbench:
-        // registerCustomModel(CoopVariant.BOSS, BossCoopModel.LAYER_LOCATION,
-        //         BossCoopModel::createBodyLayer, BossCoopModel::new);
+        for (String id : CoopVariant.BUILT_IN) {
+            ModelLayerLocation layer = new ModelLayerLocation(
+                    ResourceLocation.fromNamespaceAndPath(Cs2CoopModels.MOD_ID, id + "_biped"), "main");
+            registerCustomModel(id, layer, VariantCoopModel::createVariantLayer, root -> new VariantCoopModel(root, id));
+        }
     }
 
     public static void registerCustomModel(
@@ -94,33 +97,14 @@ public final class CoopModelRegistry {
         return cached;
     }
 
-    /**
-     * Resolves primary texture:
-     * 1) textures/entity/<variant>_phase2.png (if Boss Phase 2 and file exists)
-     * 2) textures/entity/<variant>.png (if file exists)
-     * Returns null if neither exists so un-drawn variants fall back cleanly to vanilla rendering.
-     */
-    public static ResourceLocation resolveBaseTexture(String variantId, boolean phase2) {
-        if (phase2) {
-            ResourceLocation p2 = entityTex(variantId + "_phase2");
-            if (textureExists(p2)) return p2;
+    /** A partial resource pack can override any single phase or layer independently. */
+    public static ResourceLocation resolve(String id, int phase, String suffix) {
+        if (phase > 0) {
+            ResourceLocation override = entityTex(id + "_phase" + phase + suffix);
+            if (textureExists(override)) return override;
         }
-        ResourceLocation base = entityTex(variantId);
-        return textureExists(base) ? base : null;
-    }
-
-    /**
-     * Resolves optional emissive glow mask rendered with RenderType.eyes at full brightness:
-     * 1) textures/entity/<variant>_phase2_glow.png (if Boss Phase 2 and file exists)
-     * 2) textures/entity/<variant>_glow.png (if file exists)
-     */
-    public static ResourceLocation resolveGlowTexture(String variantId, boolean phase2) {
-        if (phase2) {
-            ResourceLocation p2Glow = entityTex(variantId + "_phase2_glow");
-            if (textureExists(p2Glow)) return p2Glow;
-        }
-        ResourceLocation glow = entityTex(variantId + "_glow");
-        return textureExists(glow) ? glow : null;
+        ResourceLocation fallback = entityTex(id + suffix);
+        return textureExists(fallback) ? fallback : null;
     }
 
     public static ResourceLocation entityTex(String stem) {

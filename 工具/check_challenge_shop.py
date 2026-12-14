@@ -15,8 +15,8 @@ DATA = PACK / "data/cs2"
 PAGES = {"rifles": 1, "smg": 2, "sniper": 3, "dmr": 3, "shotguns": 4, "mg": 5, "pistols": 6}
 SLOTS = {f"A{i:02}": slot for i, slot in enumerate((10, 11, 12, 19, 20, 21, 28, 29, 30, 37, 38, 39), 1)}
 SLOTS.update(B01=14, B02=15)
-VERSIONS = {"cs2fairplay": "0.6.14", "cs2shop": "0.4.6"}
-# 实测后定案的 1.0 商品表。运行时仍由数据包控制，展示名只从死斗分类页读取。
+VERSIONS = {"cs2fairplay": "0.7.0", "cs2shop": "0.4.7", "cs2coopmodels": "0.2.0"}
+# 实测后定案的挑战商品表。运行时仍由数据包控制，展示名只从死斗分类页读取。
 STOCK = {
     "A01": ("m16", "M16A4（全息）", 1, 550),
     "A02": ("zk383", "ZK-383", 1, 650),
@@ -123,9 +123,12 @@ def check_artifacts():
 
     mods = ROOT / "模组/mods"
     docs = (ROOT / "源码/cs2fairplay/合作挑战.md").read_text(encoding="utf-8-sig")
-    require("挑战平衡.md" in docs and (ROOT / "源码/cs2fairplay/挑战平衡.md").is_file(), "缺少 1.0 平衡文档")
+    require("挑战平衡.md" in docs and (ROOT / "源码/cs2fairplay/挑战平衡.md").is_file(), "缺少挑战平衡文档")
     classes = {"cs2fairplay": ["ChallengeServices", "ChallengeMode$WaveReward", "ChallengeRules$Pacing",
-                               "ChallengeGunRules", "ChallengeGuns", "ChallengeGuns$Update", "ChallengeGunTaCZ"],
+                               "ChallengeGunRules", "ChallengeGuns", "ChallengeGuns$Update", "ChallengeGunTaCZ",
+                               "ChallengeReady", "ChallengeStyle", "ChallengeHud", "ChallengeHudClient"],
+               "cs2coopmodels": ["CoopSyncWire", "CoopEnemyTracker", "CoopHitboxResolver", "client/VariantCoopModel",
+                                  "client/CoopClientRenderer"],
                "cs2shop": ["ChallengeShop", "ChallengeReserve", "GunPurchase$Receipt", "GunPurchase$Ledger"]}
     meta = "META-INF/neoforge.mods.toml"
     for mod, version in VERSIONS.items():
@@ -140,8 +143,8 @@ def check_artifacts():
             wanted = [] if side == "客户端模组" and mod == "cs2shop" else [name]
             require([path.name for path in jars] == wanted, f"{side} 的 {mod} 缺失、多余或版本不符")
         jar = mods / "服务端模组" / name
-        if mod == "cs2fairplay":
-            require(jar.read_bytes() == (mods / "客户端模组" / name).read_bytes(), "Fair Play 双端 JAR 不同")
+        if mod != "cs2shop":
+            require(jar.read_bytes() == (mods / "客户端模组" / name).read_bytes(), f"{mod} 双端 JAR 不同")
         with ZipFile(jar) as archive:
             require(archive.testzip() is None, f"{name} 文件损坏")
             for cls in classes[mod]:
@@ -153,6 +156,20 @@ def check_artifacts():
                 require({"TaCZChallengeScriptMixin", "TaCZChallengeRateMixin", "TaCZChallengeCooldownMixin"}
                         <= set(mixins["mixins"]) and "TaCZChallengeClientMixin" in mixins["client"],
                         "挑战强化 Mixin 缺失或侧别不符")
+            if mod == "cs2coopmodels":
+                folder = "assets/cs2coopmodels/textures/entity/"
+                ids = "normal quick heavy elite boss shade screamer healer splitter spore".split()
+                expected = {folder + key + suffix + ".png" for key in ids
+                            for suffix in ("", "_glow", "_parts", "_parts_glow")}
+                expected.update(folder + f"boss_phase{i}_glow.png" for i in (1, 2, 3))
+                expected.add(folder + "effects.png")
+                names = [n for n in archive.namelist() if n.startswith(folder) and n.endswith(".png")]
+                require(set(names) == expected and len(names) == len(expected), "敌人贴图清单不一致")
+                for key in expected:
+                    data = archive.read(key)
+                    require(data == (source / "src/main/resources" / key).read_bytes(), f"{key} 与源码不同")
+                    require(data[:8] == bytes.fromhex("89504e470d0a1a0a") and
+                            data[16:24] == bytes.fromhex("0000004000000040"), f"{key} 不是 64×64 PNG")
             package = mixins["package"].replace(".", "/")
             for group in ("mixins", "client", "server"):
                 for target in mixins.get(group, []):

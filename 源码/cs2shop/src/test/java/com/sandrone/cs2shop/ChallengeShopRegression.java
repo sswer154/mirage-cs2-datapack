@@ -58,6 +58,10 @@ public final class ChallengeShopRegression {
             check(lore.get(1).getString().equals(row.getValue() + " 积分"), "service price " + row.getKey());
             check(lore.get(2).getString().contains("第 3 波解锁") == (row.getKey() >= 26), "service unlock");
         }
+        int counts = (2 << 20) | (3 << 23);
+        check(ChallengeShop.readyButton(counts).getHoverName().getString().equals("准备下一波")
+                && ChallengeShop.readyButton(counts | (1 << 19)).getHoverName().getString().equals("取消准备")
+                && ChallengeShop.readyButton(1 << 26).getHoverName().getString().contains("锁定"), "ready toggle");
         check(menu.entryAt(41).display().getHoverName().getString().equals("额外强化抽选"), "draw button");
         var names = List.of("M16A4（全息）", "ZK-383", "P90", "M249", "SCAR-L", "FN FAL", "191式突击步枪",
                 "AUG突击步枪", "刘易斯轻机枪", "AA12", "95式班用机枪", "MG42", "P320", "CZ75");
@@ -150,6 +154,14 @@ public final class ChallengeShopRegression {
                 "duplicate template");
         reject(key -> files.read(key).replace("buy_gun primary ", "buy_gun secondary "), "wrong channel");
         var window = new ChallengeCatalog.Window(1, 3, 500);
+        check(window.accepts(new ChallengeCatalog.Window(1, 3, 460), 400), "shortened same rest");
+        check(!window.accepts(new ChallengeCatalog.Window(1, 3, 460), 460)
+                && !window.accepts(new ChallengeCatalog.Window(1, 3, 501), 400)
+                && !window.accepts(new ChallengeCatalog.Window(2, 3, 460), 400)
+                && !window.accepts(new ChallengeCatalog.Window(1, 4, 460), 400), "invalid readiness window");
+        check(ChallengeShop.giftRefund(1 << 18, true, 180) == 36
+                && ChallengeShop.giftRefund(1 << 18, false, 180) == 0
+                && ChallengeShop.giftRefund(0, true, 180) == 0, "support quote");
         check(window.active(499) && !window.active(500) && !window.active(501), "rest closes on time");
         check(!window.equals(new ChallengeCatalog.Window(2, 3, 500)), "different session");
         check(!window.equals(new ChallengeCatalog.Window(1, 4, 600)), "different rest");
@@ -195,7 +207,7 @@ public final class ChallengeShopRegression {
             check(!ChallengeShop.unavailable(slot, 1, active | 8, active, true).isEmpty(), "gift used");
             check(ChallengeShop.unavailable(slot, 1, active | 8, active, false).isEmpty(), "self");
         }
-        for (int slot : new int[]{32, 33, 34, 35, 46, 52, 53})
+        for (int slot : new int[]{32, 33, 34, 35, 42, 46, 52, 53})
             check(ChallengeShop.button(slot), "interactive slot " + slot);
         check(ChallengeCatalog.balanceAfter(Integer.MAX_VALUE, 700, 500) == Integer.MAX_VALUE, "overflow");
         check(GunPurchase.targetSlot(List.of(), -1) == -1, "full inventory");
