@@ -112,19 +112,49 @@ final class ChallengePerks {
         return ready.isEmpty() ? "" : String.join("/", ready);
     }
 
-    List<Perk> draw(Random random, boolean solo) {
+    private ArrayList<Perk> available(boolean solo) {
         var available = new ArrayList<>(List.of(Perk.values()));
         available.removeIf(p -> level(p) >= p.cap());
         if (solo) available.removeAll(List.of(Perk.MEDIC, Perk.AURA, Perk.GRIT, Perk.RESCUE));
+        return available;
+    }
+
+    List<Perk> draw(Random random, boolean solo) {
+        var available = available(solo);
         Collections.shuffle(available, random);
         return List.copyOf(available.subList(0, Math.min(3, available.size())));
     }
 
-    void offer(ServerPlayer player, Random random, boolean solo) {
+    boolean hasAlternative(boolean solo) {
+        return hasPendingOptions() && available(solo).stream().anyMatch(p -> !options.contains(p));
+    }
+
+    boolean reroll(long seed, boolean solo) {
+        if (!hasPendingOptions()) return false;
+        var choices = available(solo);
+        choices.removeAll(options);
+        if (choices.isEmpty()) return false;
+        // Do not consume the shared event/offer stream. Prefer new choices, filling any
+        // remaining seats from still-eligible old choices when nearing the level cap.
+        var random = new Random(seed);
+        Collections.shuffle(choices, random);
+        if (choices.size() < 3) {
+            var old = available(solo);
+            old.retainAll(options);
+            Collections.shuffle(old, random);
+            choices.addAll(old);
+        }
+        options = List.copyOf(choices.subList(0, Math.min(3, choices.size())));
+        return true;
+    }
+
+    void prepareOffer(Random random, boolean solo) {
         options = draw(random, solo);
-        if (options.isEmpty()) return;
-        sendOfferChat(player);
-        ChallengeMenu.openPerks(player, this);
+    }
+
+    void offer(ServerPlayer player, Random random, boolean solo) {
+        prepareOffer(random, solo);
+        reopenOffer(player);
     }
 
     boolean reopenOffer(ServerPlayer player) {
@@ -149,11 +179,17 @@ final class ChallengePerks {
                 style.withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/cs2challenge " + action)));
     }
 
-    boolean choose(ServerPlayer p, int index) {
-        if (index < 1 || index > options.size()) return false;
+    Perk claim(int index) {
+        if (index < 1 || index > options.size()) return null;
         Perk selected = options.get(index - 1);
+        if (!upgrade(selected)) return null;
         options = List.of();
-        if (!upgrade(selected)) return false;
+        return selected;
+    }
+
+    boolean choose(ServerPlayer p, int index) {
+        Perk selected = claim(index);
+        if (selected == null) return false;
         int rank = level(selected);
         apply(p);
         if (selected == Perk.HEALTH) p.heal(selected.value(rank) - selected.value(rank - 1));

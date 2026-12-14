@@ -1,24 +1,32 @@
 package com.sandrone.cs2shop;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.WeakHashMap;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.scores.ScoreHolder;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 final class GunPurchase {
     private static final ResourceLocation GUN = ResourceLocation.fromNamespaceAndPath("tacz", "modern_kinetic_gun");
     private static final String PURCHASE_PRICE = "cs2_shop_purchase_price";
     private static final String PURCHASE_OWNER = "cs2_shop_purchase_owner";
-
     private static final String PURCHASE_SESSION = "cs2_shop_session";
+    private static final String PURCHASE_RECEIPT = "cs2_shop_receipt";
+    private static final Map<MinecraftServer, Ledger> LEDGERS = new WeakHashMap<>();
 
     enum Slot {
         PRIMARY("cs2_primary_gun", Set.of(
@@ -54,11 +62,82 @@ final class GunPurchase {
 
     private GunPurchase() {}
 
-    private record Exchange(ArrayList<Integer> replaced, int refund) {}
+    record Quote(int discount, String reason) {}
+    private record Exchange(ArrayList<Integer> replaced, int target, Quote quote) {}
+    private record Account(UUID owner, Slot slot) {}
 
-    private static Exchange exchange(ServerPlayer player, Slot slot, int session) {
+    // Only the latest successful purchase of this player and slot is eligible for trade-in.
+    // The physical stack must still carry its matching receipt, even after reconnecting.
+    record Receipt(UUID owner, int session, Slot slot, int wave, String source, int price, String item, UUID serial) {
+        static Receipt issue(UUID owner, ChallengeCatalog.Window window, ChallengeCatalog.Offer offer, String item) {
+            return new Receipt(owner, window.session(), channel(offer), window.wave(), offer.source(),
+                    offer.cost(), item, UUID.randomUUID());
+        }
+
+        void stamp(CompoundTag tag) {
+            tag.putUUID(PURCHASE_RECEIPT, serial);
+            tag.putInt(PURCHASE_SESSION, session);
+            tag.putUUID(PURCHASE_OWNER, owner);
+            tag.putInt(PURCHASE_PRICE, price);
+        }
+
+        boolean matches(CompoundTag tag) {
+            return tag.getBoolean(slot.marker) && item.equals(tag.getString("GunId"))
+                    && tag.hasUUID(PURCHASE_RECEIPT) && serial.equals(tag.getUUID(PURCHASE_RECEIPT))
+                    && tag.hasUUID(PURCHASE_OWNER) && owner.equals(tag.getUUID(PURCHASE_OWNER))
+                    && tag.contains(PURCHASE_SESSION, Tag.TAG_INT) && session == tag.getInt(PURCHASE_SESSION)
+                    && tag.contains(PURCHASE_PRICE, Tag.TAG_INT) && price == tag.getInt(PURCHASE_PRICE);
+        }
+    }
+
+    static final class Ledger {
+        private final Map<Account, Receipt> receipts = new HashMap<>();
+        private int session;
+
+        Receipt last(UUID owner, Slot slot, int currentSession) {
+            if (session != currentSession) {
+                receipts.clear();
+                session = currentSession;
+            }
+            return receipts.get(new Account(owner, slot));
+        }
+
+        void record(Receipt receipt) {
+            receipts.put(new Account(receipt.owner(), receipt.slot()), receipt);
+        }
+    }
+
+    static void cleanup(ServerTickEvent.Post event) {
+        if (LEDGERS.isEmpty()) return;
+        var server = event.getServer();
+        var board = server.getScoreboard();
+        var state = board.getObjective("cs2_state");
+        var phase = state == null ? null : board.getPlayerScoreInfo(ScoreHolder.forNameOnly("#state"), state);
+        if (phase == null || phase.value() != 9) LEDGERS.remove(server);
+    }
+
+    private static Slot channel(ChallengeCatalog.Offer offer) {
+        return offer.primary() ? Slot.PRIMARY : Slot.SECONDARY;
+    }
+
+    static Quote appraise(ChallengeCatalog.Offer offer, ChallengeCatalog.Window window, Receipt previous,
+                          boolean held, int target) {
+        if (!offer.unlocked(window.wave())) return new Quote(0, "第 " + offer.unlock() + " 波解锁");
+        if (previous != null && previous.wave() >= window.wave()) return new Quote(0, "本次休整已购买该槽位商品");
+        if (previous != null && previous.source().equals(offer.source())) return new Quote(0, "不能重复购买同一件商品");
+        if (target < 0) return new Quote(0, "背包已满，无法购买商品");
+        // floor(oldPrice * 70% / 10) * 10, with a hard cap at the new price.
+        int discount = previous != null && held ? (int) Math.min(offer.cost(), previous.price() * 7L / 100 * 10) : 0;
+        return new Quote(discount, "");
+    }
+
+    private static Exchange exchange(ServerPlayer player, Slot slot, ChallengeCatalog.Offer offer,
+                                     ChallengeCatalog.Window window) {
+        var previous = window == null ? null : LEDGERS.computeIfAbsent(player.server, ignored -> new Ledger())
+                .last(player.getUUID(), slot, window.session());
         var inventory = player.getInventory();
         var replaced = new ArrayList<Integer>();
+        boolean held = false;
         int refund = 0;
         for (int index = 0; index < inventory.getContainerSize(); index++) {
             if (index >= Inventory.INVENTORY_SIZE && index != Inventory.SLOT_OFFHAND) {
@@ -74,15 +153,21 @@ final class GunPurchase {
                 continue;
             }
             replaced.add(index);
+            if (window != null) {
+                held |= previous != null && previous.matches(tag);
+                continue;
+            }
             // The match allows one gun per slot. Legacy duplicates may be removed, but only one is refunded.
-            if (tag.getInt(PURCHASE_SESSION) == session && tag.getBoolean(slot.marker)
+            if (tag.getInt(PURCHASE_SESSION) == 0 && !tag.contains(PURCHASE_RECEIPT) && tag.getBoolean(slot.marker)
                     && tag.contains(PURCHASE_PRICE, Tag.TAG_INT)
                     && tag.hasUUID(PURCHASE_OWNER) && player.getUUID().equals(tag.getUUID(PURCHASE_OWNER))) {
                 refund = Math.max(refund, tag.getInt(PURCHASE_PRICE));
             }
         }
 
-        return new Exchange(replaced, refund);
+        int target = targetSlot(replaced, inventory.getFreeSlot());
+        return new Exchange(replaced, target, window == null ? new Quote(refund, "")
+                : appraise(offer, window, previous, held, target));
     }
 
     static int targetSlot(java.util.List<Integer> replaced, int free) {
@@ -90,29 +175,30 @@ final class GunPurchase {
         return !replaced.isEmpty() && replaced.getFirst() < Inventory.INVENTORY_SIZE ? replaced.getFirst() : free;
     }
 
-    static int refund(ServerPlayer player, Slot slot, int session) {
-        return exchange(player, slot, session).refund();
+    static Quote quote(ServerPlayer player, ChallengeCatalog.Offer offer, ChallengeCatalog.Window window) {
+        if (!ChallengeShop.valid(player, window)) return new Quote(0, "本次休整已结束");
+        return exchange(player, channel(offer), offer, window).quote();
     }
 
     static int buy(ServerPlayer player, Slot slot, int price, ItemStack gun) {
         if (DeathmatchShop.challengeRunning(player)) return 0;
-        return buy(player, slot, price, gun, 0, 0);
+        return buy(player, slot, price, gun, null, null, 0);
     }
 
     static int buyChallenge(ServerPlayer player, ChallengeCatalog.Offer offer, ItemStack stack,
-                            ChallengeCatalog.Window window, int expectedRefund) {
+                            ChallengeCatalog.Window window, int expectedDiscount) {
         if (!ChallengeShop.valid(player, window) || !offer.unlocked(window.wave())) return 0;
-        return buy(player, offer.primary() ? Slot.PRIMARY : Slot.SECONDARY, offer.cost(),
-                stack, window.session(), expectedRefund);
+        return buy(player, channel(offer), offer.cost(), stack, offer, window, expectedDiscount);
     }
 
-    private static int buy(ServerPlayer player, Slot slot, int price, ItemStack gun, int session, int expectedRefund) {
+    private static int buy(ServerPlayer player, Slot slot, int price, ItemStack gun, ChallengeCatalog.Offer offer,
+                           ChallengeCatalog.Window window, int expectedDiscount) {
         var newData = gun.get(DataComponents.CUSTOM_DATA);
         if (!isGun(gun) || newData == null || !newData.copyTag().getBoolean(slot.marker)) {
             return 0;
         }
         var board = player.getScoreboard();
-        boolean challenge = session != 0;
+        boolean challenge = window != null;
         var money = board.getObjective(challenge ? "cs2_pve_credit" : "cs2_money");
         var balance = money == null ? null : board.getPlayerScoreInfo(player, money);
         boolean free = DeathmatchShop.allowed(player);
@@ -122,9 +208,14 @@ final class GunPurchase {
         }
 
         var inventory = player.getInventory();
-        var exchange = exchange(player, slot, session);
-        int refund = exchange.refund();
-        if (challenge && expectedRefund != refund) {
+        var exchange = exchange(player, slot, offer, window);
+        var quote = exchange.quote();
+        if (!quote.reason().isEmpty()) {
+            player.sendSystemMessage(Component.literal(quote.reason()));
+            return 0;
+        }
+        int refund = quote.discount();
+        if (challenge && expectedDiscount != refund) {
             player.sendSystemMessage(Component.literal("已持有的装备有变化，请重新选择商品。"));
             return 0;
         }
@@ -132,36 +223,48 @@ final class GunPurchase {
         int remaining = free ? 0 : ChallengeCatalog.balanceAfter(balance.value(), refund, price);
         if (remaining < 0) {
             player.sendSystemMessage(Component.literal(challenge
-                    ? "补给积分不足，新枪需要 " + price + " 分，旧枪可退 " + refund + " 分。"
+                    ? "补给积分不足，折抵 " + refund + " 分后还需支付 " + (price - refund) + " 分。"
                     : "资金不足：新枪售价 $" + price + "，旧枪可退 $" + refund + "。"));
             return 0;
         }
-        int target = targetSlot(replaced, inventory.getFreeSlot());
+        int target = exchange.target();
         if (target < 0) {
             player.sendSystemMessage(Component.literal("背包已满，无法购买枪械。"));
             return 0;
         }
         removeExternalAttachmentComponents(gun);
-        if (free) {
+        Receipt receipt = challenge ? Receipt.issue(player.getUUID(), window, offer,
+                newData.copyTag().getString("GunId")) : null;
+        if (receipt != null) {
+            CustomData.update(DataComponents.CUSTOM_DATA, gun, receipt::stamp);
+        } else if (free) {
             clearPurchase(gun);
         } else {
             CustomData.update(DataComponents.CUSTOM_DATA, gun, tag -> {
-                if (challenge) tag.putInt(PURCHASE_SESSION, session);
-                else tag.remove(PURCHASE_SESSION);
+                tag.remove(PURCHASE_RECEIPT);
+                tag.remove(PURCHASE_SESSION);
                 tag.putInt(PURCHASE_PRICE, price);
                 tag.putUUID(PURCHASE_OWNER, player.getUUID());
             });
         }
-        for (int index : replaced) {
-            inventory.setItem(index, ItemStack.EMPTY);
+        var before = new HashMap<Integer, ItemStack>();
+        for (int index : replaced) before.put(index, inventory.getItem(index));
+        before.put(target, inventory.getItem(target));
+        int oldBalance = free ? 0 : balance.value();
+        try {
+            for (int index : replaced) inventory.setItem(index, ItemStack.EMPTY);
+            inventory.setItem(target, gun);
+            inventory.setChanged();
+            if (!free) board.getOrCreatePlayerScore(player, money).set(remaining);
+            if (receipt != null) LEDGERS.get(player.server).record(receipt);
+        } catch (RuntimeException ex) {
+            before.forEach(inventory::setItem);
+            inventory.setChanged();
+            if (!free) board.getOrCreatePlayerScore(player, money).set(oldBalance);
+            throw ex;
         }
-        inventory.setItem(target, gun);
-        inventory.setChanged();
-        if (!free) {
-            board.getOrCreatePlayerScore(player, money).set(remaining);
-            if (refund > 0) player.sendSystemMessage(Component.literal(challenge
-                    ? "旧枪退回 " + refund + " 份补给积分。" : "旧枪退款 $" + refund + "。"));
-        }
+        if (!free && refund > 0) player.sendSystemMessage(Component.literal(challenge
+                ? "旧品折抵 " + refund + " 分，实付 " + (price - refund) + " 分。" : "旧枪退款 $" + refund + "。"));
         return 1;
     }
 
@@ -193,6 +296,7 @@ final class GunPurchase {
 
     static void clearPurchase(ItemStack stack) {
         CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> {
+            tag.remove(PURCHASE_RECEIPT);
             tag.remove(PURCHASE_SESSION);
             tag.remove(PURCHASE_PRICE);
             tag.remove(PURCHASE_OWNER);

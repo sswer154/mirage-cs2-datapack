@@ -8,12 +8,35 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
 
 record ChallengeRules(int restSeconds, int credits, int spawnInterval, int baseLimit, int limitPerPlayer,
-                      int growthPerPlayer, List<Double> teamHealth, Map<String, Enemy> enemies, List<Wave> waves) {
+                      int growthPerPlayer, List<Double> teamHealth, Map<String, Enemy> enemies, List<Wave> waves, Pacing pacing) {
     private static final List<Double> DEFAULT_TEAM_HEALTH = List.of(1.0, 1.5, 2.0, 2.4);
 
     ChallengeRules {
         teamHealth = teamHealth == null ? DEFAULT_TEAM_HEALTH : List.copyOf(teamHealth);
     }
+    // Older packs omit pacing and retain their original formulae.
+    record Pacing(List<Double> earlyGrowth, List<Integer> reinforcementCaps, int endlessReinforcements,
+                  int endlessExtraPerCycle, int endlessExtraCap, double endlessHealthStep,
+                  double lateGrowth, int attackCapWave) {
+        Pacing {
+            earlyGrowth = List.copyOf(earlyGrowth);
+            reinforcementCaps = List.copyOf(reinforcementCaps);
+            if (earlyGrowth.size() != 3 || reinforcementCaps.size() != 4
+                    || !(endlessHealthStep >= 0 && endlessHealthStep <= 1)
+                    || !(lateGrowth >= 0 && lateGrowth <= 1)) throw new IllegalArgumentException("pacing");
+            double previous = 0;
+            for (double rate : earlyGrowth) {
+                if (!(rate >= previous && rate <= 32)) throw new IllegalArgumentException("earlyGrowth");
+                previous = rate;
+            }
+            for (int i = 0; i < 4; i++) range(reinforcementCaps.get(i), i + 2, 32);
+            range(endlessReinforcements, 5, 32);
+            range(endlessExtraPerCycle, 0, 40);
+            range(endlessExtraCap, 0, 256);
+            range(attackCapWave, 1, 1000);
+        }
+    }
+
     private static final ResourceLocation FILE = ResourceLocation.fromNamespaceAndPath("cs2", "challenge/waves.json");
     private static final Gson JSON = new Gson();
     private static volatile ChallengeRules current = legacy();
@@ -32,21 +55,27 @@ record ChallengeRules(int restSeconds, int credits, int spawnInterval, int baseL
 
     record Enemy(int health, int perWave, int perPlayer, double speed, int damage, Armor armor) {}
 
-    // Use the absolute wave number even when endless mode wraps the spawn table.
+    // Late waves soften linear growth and avoid multiplying a quadratic boss curve by another ramp.
     double hp(String kind, int wave, int team, boolean weeklyHealth, boolean endless) {
         var enemy = enemies.get(kind);
-        double growth = switch (kind) {
-            case "elite", "boss" -> (double) wave * wave;
-            default -> wave - 1.0;
-        };
+        boolean leader = kind.equals("elite") || kind.equals("boss");
+        int cycle = (wave - 1) / waves.size();
+        double level = wave;
+        if (endless && pacing != null && cycle > 0)
+            level = waves.size() + (leader ? 0 : (wave - waves.size()) * pacing.lateGrowth);
+        double growth = leader ? level * level : level - 1;
         double base = enemy.health + enemy.perPlayer * team + enemy.perWave * growth;
-        double bonus = endless ? 1 + 0.15 * ((wave - 1) / waves.size()) : weeklyHealth ? 1.2 : 1;
+        double bonus = endless ? 1 + (pacing == null ? .15 : pacing.endlessHealthStep) * cycle : weeklyHealth ? 1.2 : 1;
         int teamIdx = Math.clamp(team - 1, 0, teamHealth.size() - 1);
         return Math.min(1024, base * teamHealth.get(teamIdx) * bonus);
     }
 
     static double attack(int base, int wave) {
         return base + Math.sqrt(wave);
+    }
+
+    double attackAt(int base, int wave) {
+        return attack(base, pacing == null ? wave : Math.min(wave, pacing.attackCapWave));
     }
 
     record Wave(int count, int reward, String leader, List<String> rotation) {
@@ -72,7 +101,7 @@ record ChallengeRules(int restSeconds, int credits, int spawnInterval, int baseL
                 "quick", new Enemy(15,2,0,0.40,3,new Armor(0,0.5,5)),
                 "heavy", new Enemy(35,5,0,0.3,5,new Armor(8,2,20)),
                 "elite", new Enemy(42,1,12,0.36,7,new Armor(10,2,20)),
-                "boss", new Enemy(140,1,45,0.35,7,new Armor(20,0,20))), waves);
+                "boss", new Enemy(140,1,45,0.35,7,new Armor(20,0,20))), waves, null);
     }
 
     static void reload(ResourceManager resources) {
@@ -132,7 +161,28 @@ record ChallengeRules(int restSeconds, int credits, int spawnInterval, int baseL
     }
 
     Wave at(int wave) { return waves.get((wave - 1) % waves.size()); }
-    int count(int wave, int team) { return at(wave).count + growthPerPlayer * (team - 1); }
+    int count(int wave, int team) {
+        double growth = pacing != null && wave <= 3 ? pacing.earlyGrowth.get(wave - 1) : growthPerPlayer;
+        return at(wave).count + (int) Math.round(growth * (team - 1));
+    }
+
+    int initialCount(int wave, int team, boolean weeklyCrowd, boolean endless) {
+        int initial = count(wave, team);
+        if (weeklyCrowd) initial += Math.max(1, initial / 4);
+        if (endless) {
+            int step = pacing == null ? 4 : pacing.endlessExtraPerCycle;
+            int cap = pacing == null ? 80 : pacing.endlessExtraCap;
+            initial += (int) Math.min(cap, (long) step * ((wave - 1) / waves.size()));
+        }
+        return initial;
+    }
+
+    int reinforcementRoom(int wave, int team, int used, boolean reserveBoss) {
+        if (pacing == null) return Math.max(0, 12 - used);
+        int cap = wave <= 10 ? pacing.reinforcementCaps.get(Math.clamp(team - 1, 0, 3)) : pacing.endlessReinforcements;
+        int reserved = reserveBoss && "boss".equals(at(wave).leader()) ? team + 1 : 0;
+        return Math.max(0, cap - used - reserved);
+    }
     int limit(int team) { return Math.min(64, baseLimit + team * limitPerPlayer); }
     int restTicks() { return restSeconds * 20; }
     int perkRestTicks() { return (restSeconds + 7) * 20; }

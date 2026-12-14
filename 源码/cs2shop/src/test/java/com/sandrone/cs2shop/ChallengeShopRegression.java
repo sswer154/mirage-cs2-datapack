@@ -43,7 +43,16 @@ public final class ChallengeShopRegression {
         }
         ChallengeShop.install(offers);
         var menu = ChallengeShop.page(1);
-        check(menu.rows() == 6 && menu.balanceSlot() == 49 && menu.entries().size() == 16, "layout");
+        check(menu.rows() == 6 && menu.balanceSlot() == 49 && menu.entries().size() == 18, "layout");
+        var grid = new net.minecraft.world.SimpleContainer(54);
+        for (var row : menu.entries()) grid.setItem(row.slot(), row.display().copy());
+        ChallengeShop.decorate(grid, 1);
+        for (int slot = 0; slot < 54; slot++) check(!grid.getItem(slot).isEmpty(), "unrendered slot " + slot);
+        for (int slot = 23; slot <= 26; slot++) {
+            int price = new int[]{100, 280, 180, 600}[slot - 23];
+            check(grid.getItem(slot).get(DataComponents.LORE).lines().get(1).getString().equals(price + " 积分"), "service price");
+        }
+        check(menu.entryAt(21).display().getHoverName().getString().equals("M16A4（全息）"), "A06 category name");
         var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
         for (var offer : offers) {
             var entry = menu.entryAt(offer.slot());
@@ -103,7 +112,22 @@ public final class ChallengeShopRegression {
         check(ChallengeCatalog.currentClick(1, 32767, 0) && !ChallengeCatalog.currentClick(1, 32767, 32766), "wrap");
         check(ChallengeCatalog.balanceAfter(600, 0, 500) == 100, "half start");
         check(ChallengeCatalog.balanceAfter(600, 0, 700) == -1, "insufficient");
-        check(ChallengeCatalog.balanceAfter(650, 700, 1350) == 0, "full refund");
+        check(ChallengeCatalog.balanceAfter(860, 490, 1350) == 0, "discount");
+        ChallengeTradeRegression.verify();
+        int active = 512, ready = active | 16 | 256;
+        check(ChallengeShop.unavailable(26, 3, ready, 0, false).isEmpty(), "reroll available");
+        for (int mask : new int[]{32, 64, 128})
+            check(!ChallengeShop.unavailable(26, 3, ready | mask, active, false).isEmpty(), "reroll blocked");
+        check(!ChallengeShop.unavailable(26, 4, ready, active, false).isEmpty(), "non-perk wave");
+        for (int slot = 23; slot <= 25; slot++) {
+            check(ChallengeShop.unavailable(slot, 1, active, active, true).isEmpty(), "gift");
+            check(!ChallengeShop.unavailable(slot, 1, active, 0, true).isEmpty(), "offline target");
+            check(!ChallengeShop.unavailable(slot, 1, active, active | (1 << (slot - 23)), true).isEmpty(), "claimed");
+            check(!ChallengeShop.unavailable(slot, 1, active | 8, active, true).isEmpty(), "gift used");
+            check(ChallengeShop.unavailable(slot, 1, active | 8, active, false).isEmpty(), "self");
+        }
+        for (int slot : new int[]{32, 33, 34, 35, 46, 52, 53})
+            check(ChallengeShop.button(slot), "interactive slot " + slot);
         check(ChallengeCatalog.balanceAfter(Integer.MAX_VALUE, 700, 500) == Integer.MAX_VALUE, "overflow");
         check(GunPurchase.targetSlot(List.of(), -1) == -1, "full inventory");
         check(GunPurchase.targetSlot(List.of(40), -1) == -1, "reserved offhand");

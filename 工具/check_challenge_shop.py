@@ -15,7 +15,7 @@ DATA = PACK / "data/cs2"
 PAGES = {"rifles": 1, "smg": 2, "sniper": 3, "dmr": 3, "shotguns": 4, "mg": 5, "pistols": 6}
 SLOTS = {f"A{i:02}": slot for i, slot in enumerate((10, 11, 12, 19, 20, 21, 28, 29, 30, 37, 38, 39), 1)}
 SLOTS.update(B01=14, B02=15)
-VERSIONS = {"cs2fairplay": "0.6.12", "cs2shop": "0.4.4"}
+VERSIONS = {"cs2fairplay": "0.6.13", "cs2shop": "0.4.5"}
 
 
 def require(ok, message):
@@ -104,6 +104,9 @@ def check_artifacts():
 
     mods = ROOT / "模组/mods"
     docs = (ROOT / "源码/cs2fairplay/合作挑战.md").read_text(encoding="utf-8-sig")
+    require("挑战平衡.md" in docs and (ROOT / "源码/cs2fairplay/挑战平衡.md").is_file(), "缺少 1.0 平衡文档")
+    classes = {"cs2fairplay": ["ChallengeServices", "ChallengeMode$WaveReward", "ChallengeRules$Pacing"],
+               "cs2shop": ["ChallengeShop", "GunPurchase$Receipt", "GunPurchase$Ledger"]}
     meta = "META-INF/neoforge.mods.toml"
     for mod, version in VERSIONS.items():
         source = ROOT / "源码" / mod
@@ -121,6 +124,8 @@ def check_artifacts():
             require(jar.read_bytes() == (mods / "客户端模组" / name).read_bytes(), "Fair Play 双端 JAR 不同")
         with ZipFile(jar) as archive:
             require(archive.testzip() is None, f"{name} 文件损坏")
+            for cls in classes[mod]:
+                require(f"com/sandrone/{mod}/{cls}.class" in archive.namelist(), f"{name} 缺少 {cls}")
             for origin, raw in (("源码", (source / "src/main/resources" / meta).read_bytes()),
                                 ("JAR", archive.read(meta))):
                 info = tomllib.loads(raw.decode("utf-8-sig"))["mods"][0]

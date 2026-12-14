@@ -323,9 +323,7 @@ public class ShopMenu extends AbstractContainerMenu {
             container.setItem(def.balanceSlot(), balanceIcon());
         }
         if (challenge != null) {
-            container.setItem(4, challenge.timer());
-            container.setItem(45, challenge.bill());
-            container.setItem(52, challenge.confirm());
+            challenge.render(container, true);
         }
         if (challenge != null || isRegularDeathmatchPage()) {
             // Publish a new layout revision even when two pages use identical item icons.
@@ -353,9 +351,8 @@ public class ShopMenu extends AbstractContainerMenu {
 
     void tickChallenge() {
         if (challenge != null && owner.tickCount % 10 == 0) {
-            container.setItem(4, challenge.timer());
+            challenge.render(container, false);
             container.setItem(49, balanceIcon());
-            container.setItem(45, challenge.bill());
         }
     }
 
@@ -365,7 +362,7 @@ public class ShopMenu extends AbstractContainerMenu {
         int slot = packet.getSlotNum();
         if (challenge != null) {
             player.resetLastActionTime();
-            if ((slot == 52 || shown.containsKey(slot))
+            if ((ChallengeShop.button(slot) || shown.containsKey(slot))
                     && ChallengeCatalog.currentClick(getStateId(), layoutState, packet.getStateId())) {
                 challenge.click(slot);
                 if (player.containerMenu == this) refresh();

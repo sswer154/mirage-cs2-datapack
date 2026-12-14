@@ -132,6 +132,76 @@ public final class ChallengeRegression {
         }
     }
 
+    private static void verifyPacing(ChallengeRules rules, String raw) {
+        int[][] early = {{6,8,9,11}, {8,10,12,14}, {10,13,15,18}};
+        double[] scales = {1,1.48,1.90,2.25};
+        int[] singles = {6,8,10,12,14,17,19,21,23,25};
+        for (int team = 1; team <= 4; team++) {
+            for (int wave = 1; wave <= 30; wave++) {
+                int cycle = (wave - 1) / 10;
+                int count = wave <= 3 ? early[wave-1][team-1] : singles[(wave-1)%10] + 3 * (team-1);
+                check(rules.count(wave, team) == count, "team curve");
+                check(rules.initialCount(wave, team, false, true) == count + 4 * cycle, "endless count");
+                check(rules.initialCount(wave, team, true, false) == count + count / 4, "weekly crowd");
+                int cap = wave <= 10 ? 4 + 2 * team : 12;
+                int reserved = wave % 10 == 0 ? team + 1 : 0;
+                check(rules.reinforcementRoom(wave, team, 0, true) == cap - reserved, "phase reserve");
+                check(rules.reinforcementRoom(wave, team, cap - reserved, false) == reserved, "reserve released");
+                check(rules.reinforcementRoom(wave, team, cap + 1, false) == 0, "exhausted");
+                for (var pair : rules.enemies().entrySet()) {
+                    var enemy = pair.getValue();
+                    String key = pair.getKey();
+                    double step = Math.min(10, wave) - 1 + .5 * Math.max(0, wave - 10);
+                    int leader = Math.min(10, wave);
+                    double base = switch (key) {
+                        case "normal" -> 19 + 3 * step;
+                        case "quick" -> 15 + 2 * step;
+                        case "heavy" -> 34 + 5 * step;
+                        case "shade" -> 16 + 2 * step;
+                        case "spore" -> 17 + 2 * step;
+                        case "healer" -> 23 + 3 * step;
+                        case "screamer" -> 20 + 2 * step;
+                        case "splitter" -> 24 + 3 * step;
+                        case "elite" -> 48 + team * 10 + leader * leader;
+                        case "boss" -> 145 + team * 40 + leader * leader;
+                        default -> throw new AssertionError(key);
+                    };
+                    double hp = Math.min(1024, base * scales[team-1] * (1 + cycle * .12));
+                    check(Math.abs(hp - rules.hp(key, wave, team, false, true)) < 1e-6, "hp " + key);
+                    double armor = switch (key) {
+                        case "heavy" -> Math.min(16, 6 + wave - 1);
+                        case "elite" -> Math.min(16, 10 + wave - 1);
+                        case "boss" -> 18;
+                        case "normal", "healer", "splitter" -> Math.min(8, .75 * (wave-1));
+                        default -> Math.min(4, .5 * (wave-1));
+                    };
+                    check(enemy.armor().at(wave) == armor, "armor " + key);
+                }
+            }
+        }
+        check(rules.hp("boss",10,4,false,false) == 911.25, "final team boss");
+        check(rules.hp("boss",10,4,true,false) == 1024, "weekly health clamp");
+        check(rules.initialCount(100001,4,false,true) == 75, "endless count clamp");
+        check(rules.attackAt(7, 1000) == 12, "endless attack clamp");
+        var json = com.google.gson.JsonParser.parseString(raw).getAsJsonObject();
+        var gson = new Gson();
+        for (String field : List.of("lateGrowth","endlessHealthStep","attackCapWave","endlessExtraCap")) {
+            var bad = json.deepCopy();
+            bad.getAsJsonObject("pacing").addProperty(field, -1);
+            try {
+                gson.fromJson(bad, ChallengeRules.class).checked();
+                throw new AssertionError("accepted " + field);
+            } catch (RuntimeException expected) {
+                // Gson wraps validation failures thrown in a record's canonical constructor.
+                if (!(expected instanceof IllegalArgumentException)
+                        && !(expected.getCause() instanceof IllegalArgumentException)) throw expected;
+            }
+        }
+        json.remove("pacing");
+        var oldPack = gson.fromJson(json, ChallengeRules.class).checked();
+        check(oldPack.count(1,4) == 15 && oldPack.reinforcementRoom(1,1,2,false) == 10, "older pack");
+    }
+
     public static void main(String[] args) throws Exception {
         CampaignProgressRegression.verify();
         ChallengeReconnectRegression.verify();
@@ -170,7 +240,8 @@ public final class ChallengeRegression {
         var raw = Files.readString(Path.of(args[0]));
         var rules = gson.fromJson(raw, ChallengeRules.class).checked();
         verifyGrowth(legacy);
-        verifyGrowth(rules);
+        verifyPacing(rules, raw);
+        ChallengeServicesRegression.verify();
         ChallengeRecoveryRegression.verifyRewards(rules);
         var speeds = java.util.Map.of(
                 "normal", 0.35, "quick", 0.40, "heavy", 0.30, "elite", 0.36, "boss", 0.35,

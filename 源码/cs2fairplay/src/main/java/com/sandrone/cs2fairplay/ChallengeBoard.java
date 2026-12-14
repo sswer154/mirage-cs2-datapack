@@ -22,6 +22,8 @@ import net.minecraft.server.level.ServerPlayer;
 
 /** One personal best per roster, per mode and map. Stored with the world. */
 final class ChallengeBoard {
+    enum Edition { CURRENT, PREVIOUS, LEGACY }
+
     enum Result {
         VICTORY, DEFEAT, ABORTED;
 
@@ -92,6 +94,11 @@ final class ChallengeBoard {
     }
 
     static String key(String map, String mode, String week, boolean team) {
+        // The 1.0 economy and enemy curves change every mode. Never merge records across rule sets.
+        return "coop_1/" + previousKey(map, mode, week, team);
+    }
+
+    static String previousKey(String map, String mode, String week, boolean team) {
         if (mode.equals("endless")) return "endless_v2/" + map + "/" + (team ? "team" : "solo");
         return mode + "/" + map + "/" + (team ? "team" : "solo") + (mode.equals("weekly") ? "/" + week : "");
     }
@@ -171,17 +178,25 @@ final class ChallengeBoard {
         return lines;
     }
 
-    static int show(CommandSourceStack source, String map, String mode, boolean team, boolean legacy) {
+    static int show(CommandSourceStack source, String map, String mode, boolean team, Edition edition) {
         String week = week();
         String locked = lockedMap(source.getServer(), week);
         if (mode.equals("weekly") && !locked.isEmpty()) map = locked;
         boolean endless = mode.equals("endless");
-        String boardKey = endless && legacy ? legacyKey(map, team) : key(map, mode, week, team);
+        String boardKey = switch (edition) {
+            case CURRENT -> key(map, mode, week, team);
+            case PREVIOUS -> previousKey(map, mode, week, team);
+            case LEGACY -> legacyKey(map, team);
+        };
         var rows = read(source.getServer().getCommandStorage().get(ID), boardKey);
-        String title = endless ? (legacy ? "无尽 v1 · 旧榜（结算耗时）" : "无尽 v2") : mode;
+        String title = switch (edition) {
+            case CURRENT -> (endless ? "无尽" : mode) + " · 挑战 1.0";
+            case PREVIOUS -> (endless ? "无尽 v2" : mode) + " · 1.0 前旧榜";
+            case LEGACY -> "无尽 v1 · 旧榜（结算耗时）";
+        };
         source.sendSystemMessage(Component.literal("§6" + map + " · " + title + (mode.equals("weekly") ? " " + week : "")
                 + (team ? " · 团队榜" : " · 单人榜") + (rows.isEmpty() ? " · 暂无记录" : "")));
-        for (var line : formatRows(rows, endless && !legacy)) source.sendSystemMessage(Component.literal(line));
+        for (var line : formatRows(rows, endless && edition != Edition.LEGACY)) source.sendSystemMessage(Component.literal(line));
         return rows.size();
     }
 }

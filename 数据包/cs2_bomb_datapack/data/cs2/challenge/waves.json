@@ -5,7 +5,26 @@
   "baseLimit": 5,
   "limitPerPlayer": 3,
   "growthPerPlayer": 3,
-  "teamHealth": [1.0, 1.5, 2.0, 2.4],
+  "teamHealth": [1.0, 1.48, 1.9, 2.25],
+  "pacing": {
+    "earlyGrowth": [
+      1.5,
+      2.0,
+      2.5
+    ],
+    "reinforcementCaps": [
+      6,
+      8,
+      10,
+      12
+    ],
+    "endlessReinforcements": 12,
+    "endlessExtraPerCycle": 4,
+    "endlessExtraCap": 60,
+    "endlessHealthStep": 0.12,
+    "lateGrowth": 0.5,
+    "attackCapWave": 25
+  },
   "enemies": {
     "normal": {
       "health": 19,
@@ -15,60 +34,60 @@
       "damage": 3,
       "armor": {
         "initial": 0,
-        "perWave": 1,
-        "cap": 10
+        "perWave": 0.75,
+        "cap": 8
       }
     },
     "quick": {
       "health": 15,
       "perWave": 2,
       "perPlayer": 0,
-      "speed": 0.40,
-      "damage": 3,
+      "speed": 0.4,
+      "damage": 2,
       "armor": {
         "initial": 0,
         "perWave": 0.5,
-        "cap": 5
+        "cap": 4
       }
     },
     "heavy": {
-      "health": 35,
+      "health": 34,
       "perWave": 5,
       "perPlayer": 0,
       "speed": 0.3,
       "damage": 5,
       "armor": {
-        "initial": 8,
-        "perWave": 2,
-        "cap": 20
+        "initial": 6,
+        "perWave": 1,
+        "cap": 16
       }
     },
     "elite": {
-      "health": 42,
+      "health": 48,
       "perWave": 1,
-      "perPlayer": 12,
+      "perPlayer": 10,
       "speed": 0.36,
       "damage": 7,
       "armor": {
         "initial": 10,
-        "perWave": 2,
-        "cap": 20
+        "perWave": 1,
+        "cap": 16
       }
     },
     "boss": {
-      "health": 140,
+      "health": 145,
       "perWave": 1,
-      "perPlayer": 45,
+      "perPlayer": 40,
       "speed": 0.35,
       "damage": 7,
       "armor": {
-        "initial": 20,
+        "initial": 18,
         "perWave": 0,
-        "cap": 20
+        "cap": 18
       }
     },
     "shade": {
-      "health": 17,
+      "health": 16,
       "perWave": 2,
       "perPlayer": 0,
       "speed": 0.39,
@@ -76,11 +95,11 @@
       "armor": {
         "initial": 0,
         "perWave": 0.5,
-        "cap": 5
+        "cap": 4
       }
     },
     "screamer": {
-      "health": 21,
+      "health": 20,
       "perWave": 2,
       "perPlayer": 0,
       "speed": 0.325,
@@ -88,35 +107,35 @@
       "armor": {
         "initial": 0,
         "perWave": 0.5,
-        "cap": 5
+        "cap": 4
       }
     },
     "healer": {
-      "health": 24,
+      "health": 23,
       "perWave": 3,
       "perPlayer": 0,
       "speed": 0.315,
       "damage": 3,
       "armor": {
         "initial": 0,
-        "perWave": 1,
-        "cap": 10
+        "perWave": 0.75,
+        "cap": 8
       }
     },
     "splitter": {
-      "health": 25,
+      "health": 24,
       "perWave": 3,
       "perPlayer": 0,
       "speed": 0.335,
       "damage": 3,
       "armor": {
         "initial": 0,
-        "perWave": 1,
-        "cap": 10
+        "perWave": 0.75,
+        "cap": 8
       }
     },
     "spore": {
-      "health": 16,
+      "health": 17,
       "perWave": 2,
       "perPlayer": 0,
       "speed": 0.31,
@@ -124,7 +143,7 @@
       "armor": {
         "initial": 0,
         "perWave": 0.5,
-        "cap": 5
+        "cap": 4
       }
     }
   },
@@ -194,7 +213,7 @@
       ]
     },
     {
-      "count": 16,
+      "count": 17,
       "reward": 870,
       "leader": "",
       "rotation": [
@@ -209,7 +228,7 @@
       ]
     },
     {
-      "count": 18,
+      "count": 19,
       "reward": 940,
       "leader": "",
       "rotation": [
@@ -224,7 +243,7 @@
       ]
     },
     {
-      "count": 20,
+      "count": 21,
       "reward": 1010,
       "leader": "",
       "rotation": [
@@ -239,7 +258,7 @@
       ]
     },
     {
-      "count": 22,
+      "count": 23,
       "reward": 1080,
       "leader": "",
       "rotation": [
@@ -254,7 +273,7 @@
       ]
     },
     {
-      "count": 24,
+      "count": 25,
       "reward": 1150,
       "leader": "boss",
       "rotation": [

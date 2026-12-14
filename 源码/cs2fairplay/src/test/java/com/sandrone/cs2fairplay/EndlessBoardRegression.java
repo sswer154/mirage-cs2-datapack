@@ -62,22 +62,33 @@ final class EndlessBoardRegression {
         var oldList = new ListTag();
         oldList.add(old.save());
         data.put("endless/arena/solo", oldList);
+        var previous = new Score("previous", "V2", 80, 990, 3, 7);
+        ChallengeBoard.store(data, "endless_v2/arena/solo", previous);
         var key = ChallengeBoard.key("arena", "endless", "week", false);
         var teamKey = ChallengeBoard.key("arena", "endless", "week", true);
-        check(!key.equals(teamKey) && ChallengeBoard.read(data, key).isEmpty(), "no legacy entries in v2");
-        check(!key.equals(ChallengeBoard.legacyKey("v2/arena", false)), "old map IDs cannot collide with v2");
+        check(!key.equals(teamKey) && ChallengeBoard.read(data, key).isEmpty(), "fresh 1.0 board for new balance");
+        check(!key.equals(ChallengeBoard.legacyKey("v2/arena", false)), "old map IDs cannot collide with 1.0");
         ChallengeBoard.store(data, key, tied);
         ChallengeBoard.store(data, key, faster);
         ChallengeBoard.store(data, teamKey, further);
         var bytes = new ByteArrayOutputStream();
         NbtIo.write(data, new DataOutputStream(bytes));
         var restored = NbtIo.read(new DataInputStream(new ByteArrayInputStream(bytes.toByteArray())));
-        check(ChallengeBoard.read(restored, key).equals(List.of(faster, tied)), "v2 NBT round trip");
+        check(ChallengeBoard.read(restored, key).equals(List.of(faster, tied)), "1.0 NBT round trip");
         check(ChallengeBoard.read(restored, teamKey).equals(List.of(further)), "team board isolated");
+        check(ChallengeBoard.read(restored, ChallengeBoard.previousKey("arena", "endless", "week", false))
+                .equals(List.of(previous)), "pre-1.0 endless progress and clear time preserved");
         check(ChallengeBoard.read(restored, ChallengeBoard.legacyKey("arena", false)).equals(List.of(old)),
                 "legacy scores and timing preserved");
-        check(ChallengeBoard.key("arena", "weekly", "week", false).equals("weekly/arena/solo/week")
-                && ChallengeBoard.key("arena", "survival", "week", true).equals("survival/arena/team"),
-                "unchanged weekly and survival save keys");
+        for (var mode : List.of("survival", "campaign", "weekly")) {
+            String previousKey = ChallengeBoard.previousKey("arena", mode, "week", true);
+            String currentKey = ChallengeBoard.key("arena", mode, "week", true);
+            check(previousKey.equals(mode + "/arena/team" + (mode.equals("weekly") ? "/week" : "")),
+                    "previous key " + mode);
+            ChallengeBoard.store(restored, previousKey, old);
+            check(ChallengeBoard.read(restored, currentKey).isEmpty(), "balance isolation " + mode);
+            ChallengeBoard.store(restored, currentKey, faster);
+            check(ChallengeBoard.read(restored, previousKey).equals(List.of(old)), "old board retained " + mode);
+        }
     }
 }
