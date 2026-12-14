@@ -3,20 +3,19 @@
   "credits": 1200,
   "spawnInterval": 12,
   "baseLimit": 5,
-  "limitPerPlayer": 3,
-  "growthPerPlayer": 3,
-  "teamHealth": [1.0, 1.48, 1.9, 2.25],
+  "limitPerPlayer": 4,
+  "growthPerPlayer": 5,
+  "teamHealth": [1.0, 1.48, 1.95, 2.40],
   "pacing": {
-    "earlyGrowth": [
-      1.5,
-      2.0,
-      2.5
-    ],
-    "reinforcementCaps": [
-      6,
-      8,
-      10,
-      12
+    "spawnIntervals": [12, 10, 8, 7],
+    "earlyGrowth": [2.0, 2.5, 3.5],
+    "reinforcementCaps": [6, 10, 14, 18],
+    "resistance": [
+      {"fromWave": 4,  "regular": [0,0,0,0], "heavy": [0,0,1,1], "elite": [0,0,1,1], "boss": [0,0,0,0]},
+      {"fromWave": 8,  "regular": [0,0,1,1], "heavy": [1,1,2,2], "elite": [1,1,2,2], "boss": [1,1,2,2]},
+      {"fromWave": 11, "regular": [1,1,1,1], "heavy": [1,1,1,1], "elite": [2,2,2,2], "boss": [2,2,2,2]},
+      {"fromWave": 18, "regular": [1,1,2,2], "heavy": [1,1,2,2], "elite": [2,2,2,2], "boss": [2,2,2,2]},
+      {"fromWave": 21, "regular": [1,1,2,2], "heavy": [1,1,2,2], "elite": [3,3,3,3], "boss": [3,3,3,3]}
     ],
     "endlessReinforcements": 12,
     "endlessExtraPerCycle": 4,
@@ -34,7 +33,7 @@
       "damage": 3,
       "armor": {
         "initial": 0,
-        "perWave": 0.75,
+        "perWave": 0.9,
         "cap": 8
       }
     },
@@ -43,7 +42,7 @@
       "perWave": 2,
       "perPlayer": 0,
       "speed": 0.4,
-      "damage": 2,
+      "damage": 3,
       "armor": {
         "initial": 0,
         "perWave": 0.5,
@@ -55,11 +54,11 @@
       "perWave": 5,
       "perPlayer": 0,
       "speed": 0.3,
-      "damage": 5,
+      "damage": 6,
       "armor": {
-        "initial": 6,
+        "initial": 10,
         "perWave": 1,
-        "cap": 16
+        "cap": 19
       }
     },
     "elite": {
@@ -67,11 +66,11 @@
       "perWave": 1,
       "perPlayer": 10,
       "speed": 0.36,
-      "damage": 7,
+      "damage": 8,
       "armor": {
-        "initial": 10,
+        "initial": 12,
         "perWave": 1,
-        "cap": 16
+        "cap": 18
       }
     },
     "boss": {
@@ -81,9 +80,9 @@
       "speed": 0.35,
       "damage": 7,
       "armor": {
-        "initial": 18,
+        "initial": 20,
         "perWave": 0,
-        "cap": 18
+        "cap": 20
       }
     },
     "shade": {
@@ -118,7 +117,7 @@
       "damage": 3,
       "armor": {
         "initial": 0,
-        "perWave": 0.75,
+        "perWave": 0.9,
         "cap": 8
       }
     },
@@ -130,7 +129,7 @@
       "damage": 3,
       "armor": {
         "initial": 0,
-        "perWave": 0.75,
+        "perWave": 0.9,
         "cap": 8
       }
     },
@@ -213,7 +212,7 @@
       ]
     },
     {
-      "count": 17,
+      "count": 16,
       "reward": 870,
       "leader": "",
       "rotation": [
@@ -228,7 +227,7 @@
       ]
     },
     {
-      "count": 19,
+      "count": 18,
       "reward": 940,
       "leader": "",
       "rotation": [
@@ -243,7 +242,7 @@
       ]
     },
     {
-      "count": 21,
+      "count": 20,
       "reward": 1010,
       "leader": "",
       "rotation": [
@@ -258,7 +257,7 @@
       ]
     },
     {
-      "count": 23,
+      "count": 22,
       "reward": 1080,
       "leader": "",
       "rotation": [
@@ -273,7 +272,7 @@
       ]
     },
     {
-      "count": 25,
+      "count": 24,
       "reward": 1150,
       "leader": "boss",
       "rotation": [

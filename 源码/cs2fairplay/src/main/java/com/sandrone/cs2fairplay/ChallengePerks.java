@@ -20,27 +20,19 @@ final class ChallengePerks {
         HEALTH("强健体魄", "最大生命 +%d HP", 4, 8, 12),
         SPEED("轻装上阵", "移速 +%d%%", 8, 12, 16),
         BONUS("后勤保障", "过波积分 +%d%%", 20, 30, 40),
-        REGEN("快速恢复", "脱战 6 秒后每秒恢复 %d HP", 1, 2, 3),
         MEDIC("战地医生", "救援用时减少 %d%%", 50, 60, 70),
         SHIELD("能量护盾", "每波获得 %d 点护盾", 6, 10, 14),
         LAST("不屈意志", "每波前 %d 次致命伤保留 1 HP", 1, 2),
         LIFE("第二生命", "本局累计额外自救 %d 次，每升一级增加 1 次", 1, 2),
         AURA("团队核心", "每 3 秒为 6 格内队友恢复 %d HP", 1, 2, 3),
-        FREEZE("时间冻结", "每波一次冻结普通敌人 %d 秒", 5, 6, 7),
-        BRACE("稳如磐石", "击退抗性 +%d%%", 40, 65),
-        STEP("健步如飞", "自动跨步高度 +%.1f 格", 5, 10),
-        JUMP("弹力靴", "跳跃力度 +%d%%", 15, 25),
-        LANDING("缓冲着陆", "跌落伤害减少 %d%%", 50, 70, 90),
-        OPENING("先遣护盾", "每波开场保护 %d 秒", 5, 7, 9),
-        RECHARGE("护盾再生", "每 5 秒回复 1 点护盾，最多补至 %d 点", 4, 6, 8),
-        RECOVERY("强力复苏", "被救或自救后恢复至 %d HP", 14, 17, 20),
-        GRIT("坚韧不拔", "每波可倒地 %d 次", 3, 4),
+        FREEZE("时间冻结", "冻结普通与特殊敌人 %d 秒，全队冷却 15 秒，每波至多 2 次", 5, 6, 7),
         MEDKIT("随身急救", "每波可主动恢复 %d HP", 6, 9, 12),
-        BARRIER("集体屏障", "每波可为行动中队员增加 %d 点护盾", 4, 6, 8),
-        STIPEND("固定津贴", "每次过波额外获得 %d 积分", 200, 300, 400),
-        INTEREST("精打细算", "过波时获得余额的 %d%%，最多 %d 积分", 10, 15, 20),
+        BARRIER("集体屏障", "每波可为行动中队员增加 %d 点护盾，总上限 24", 4, 6, 8),
         VITALITY("同心协力", "小队每击败 5 名敌人，自己恢复 %d HP", 2, 3, 4),
-        RESCUE("救援回馈", "每次救起队友后，自己获得 %d 点护盾", 6, 9, 12);
+        DAMAGE("火力压制", "枪械伤害 +%d%%", 10, 18, 26),
+        PIERCE("破甲弹头", "枪械穿甲 +%d 个百分点，上限 100%%", 12, 22, 32),
+        RPM("高频扳机", "枪械射速 +%d%%，最高 1600 RPM", 8, 15, 22),
+        RELOAD("战术快手", "装填速度 +%d%%", 18, 32, 45);
 
         final String name;
         private final String format;
@@ -55,12 +47,10 @@ final class ChallengePerks {
         int cap() { return values.length; }
         int value(int level) { return level == 0 ? 0 : values[level - 1]; }
         String effectText(int level) {
-            int amount = value(level);
-            return switch (this) {
-                case STEP -> format.formatted(amount / 10.0);
-                case INTEREST -> format.formatted(amount, amount * 20);
-                default -> format.formatted(amount);
-            };
+            return format.formatted(value(level));
+        }
+        boolean gun() {
+            return this == DAMAGE || this == PIERCE || this == RPM || this == RELOAD;
         }
         String label(int level) {
             return name + " " + level + "/" + cap() + " · " + effectText(level);
@@ -71,13 +61,15 @@ final class ChallengePerks {
     private static final ResourceLocation DOWNED_SLOW = ResourceLocation.fromNamespaceAndPath("cs2", "challenge_downed");
     private final EnumMap<Perk, Integer> levels = new EnumMap<>(Perk.class);
     private List<Perk> options = List.of();
-    int revives, downs, until, protectedUntil, hurtAt, saves;
+    int revives, downs, until, protectedUntil, saves;
     int progress;
     UUID helper;
     float shield;
     int last;
     boolean freeze, medkit, barrier;
-    int rechargeAt;
+    static final int SHIELD_CAP = 24;
+    private int medicalWave = -1;
+    private boolean rerolled;
     private float logoutHealth;
     private int phaseRecoveryAt = -1;
 
@@ -115,14 +107,30 @@ final class ChallengePerks {
     private ArrayList<Perk> available(boolean solo) {
         var available = new ArrayList<>(List.of(Perk.values()));
         available.removeIf(p -> level(p) >= p.cap());
-        if (solo) available.removeAll(List.of(Perk.MEDIC, Perk.AURA, Perk.GRIT, Perk.RESCUE));
+        if (solo) available.removeAll(List.of(Perk.MEDIC, Perk.AURA, Perk.BARRIER));
         return available;
     }
 
+    boolean canUpgrade(boolean solo) { return !available(solo).isEmpty(); }
+    boolean rerolled() { return hasPendingOptions() && rerolled; }
+
+    // A reroll orders new candidates first. Preserve the first new option even when
+    // the only unfinished gun perk has to be carried over from the previous offer.
+    private static List<Perk> select(ArrayList<Perk> candidates, Random rng, boolean replacing) {
+        if (candidates.size() > 3 && candidates.subList(0, 3).stream().noneMatch(Perk::gun)) {
+            for (int i = 3; i < candidates.size(); i++) {
+                if (!candidates.get(i).gun()) continue;
+                Collections.swap(candidates, i, replacing ? 1 + rng.nextInt(2) : rng.nextInt(3));
+                break;
+            }
+        }
+        return List.copyOf(candidates.subList(0, Math.min(3, candidates.size())));
+    }
+
     List<Perk> draw(Random random, boolean solo) {
-        var available = available(solo);
-        Collections.shuffle(available, random);
-        return List.copyOf(available.subList(0, Math.min(3, available.size())));
+        var pool = available(solo);
+        Collections.shuffle(pool, random);
+        return select(pool, random, false);
     }
 
     boolean hasAlternative(boolean solo) {
@@ -130,26 +138,25 @@ final class ChallengePerks {
     }
 
     boolean reroll(long seed, boolean solo) {
-        if (!hasPendingOptions()) return false;
-        var choices = available(solo);
-        choices.removeAll(options);
-        if (choices.isEmpty()) return false;
-        // Do not consume the shared event/offer stream. Prefer new choices, filling any
-        // remaining seats from still-eligible old choices when nearing the level cap.
-        var random = new Random(seed);
-        Collections.shuffle(choices, random);
-        if (choices.size() < 3) {
-            var old = available(solo);
-            old.retainAll(options);
-            Collections.shuffle(old, random);
-            choices.addAll(old);
-        }
-        options = List.copyOf(choices.subList(0, Math.min(3, choices.size())));
+        if (rerolled || !hasPendingOptions()) return false;
+        var pool = available(solo);
+        var old = new ArrayList<>(pool);
+        old.retainAll(options);
+        pool.removeAll(options);
+        if (pool.isEmpty()) return false;
+        var rng = new Random(seed);
+        Collections.shuffle(pool, rng);
+        Collections.shuffle(old, rng);
+        pool.addAll(old);
+        options = select(pool, rng, true);
+        rerolled = true;
         return true;
     }
 
     void prepareOffer(Random random, boolean solo) {
+        if (hasPendingOptions()) return;
         options = draw(random, solo);
+        rerolled = false;
     }
 
     void offer(ServerPlayer player, Random random, boolean solo) {
@@ -198,13 +205,10 @@ final class ChallengePerks {
         return true;
     }
 
-    void begin(ServerPlayer p) {
-        begin(p, true);
-    }
-
-    void begin(ServerPlayer p, boolean fullWaveStart) {
+    void begin(ServerPlayer p, boolean fullWaveStart, int wave) {
         choose(p, 1);
         resetWave(p.server.getTickCount(), fullWaveStart);
+        consumeMedicalShield(wave);
         if (medkit || barrier || freeze) {
             var row = Component.literal("§b本波主动技能 · ");
             if (medkit) row.append(button("急救 +" + amount(Perk.MEDKIT) + " HP", "heal")).append(" ");
@@ -219,14 +223,13 @@ final class ChallengePerks {
         logoutHealth = 0;
         clearDownState();
         downs = 0;
-        rechargeAt = now + 100;
         // A late arrival gets brief protection, never a previous wave's unused charges.
         shield = fullWaveStart ? amount(Perk.SHIELD) : 0;
         last = fullWaveStart ? amount(Perk.LAST) : 0;
         medkit = fullWaveStart && has(Perk.MEDKIT);
         barrier = fullWaveStart && has(Perk.BARRIER);
         freeze = fullWaveStart && has(Perk.FREEZE);
-        protectedUntil = now + (fullWaveStart ? 20 * amount(Perk.OPENING) : 60);
+        protectedUntil = fullWaveStart ? 0 : now + 60;
     }
 
     void disconnect(float standingHealth) {
@@ -242,28 +245,30 @@ final class ChallengePerks {
         return Math.min(saved, restoredMax);
     }
 
-    int reward(int base, int balance) {
-        int interest = amount(Perk.INTEREST);
-        int bonus = base * amount(Perk.BONUS) / 100 + amount(Perk.STIPEND);
-        bonus += Math.clamp((long) balance * interest / 100, 0, interest * 20);
-        return base + bonus;
+    int reward(int base) {
+        return Math.clamp(base + (long) base * amount(Perk.BONUS) / 100, 0, Integer.MAX_VALUE);
     }
 
-    void recharge(int now) {
-        if (has(Perk.RECHARGE) && now >= rechargeAt) {
-            int cap = amount(Perk.RECHARGE);
-            if (shield < cap) shield = Math.min(cap, shield + 1);
-            rechargeAt = now + 100;
-        }
+    float grantShield(int points) {
+        float added = Math.min(Math.max(0, SHIELD_CAP - shield), Math.max(0, points));
+        shield += added;
+        return added;
+    }
+
+    // Book against the upcoming wave, never against a leftover shield from the last wave.
+    boolean reserveMedicalShield(int wave) {
+        if (wave <= 0 || wave <= medicalWave) return false;
+        medicalWave = wave;
+        return true;
+    }
+
+    void consumeMedicalShield(int wave) {
+        if (medicalWave == wave) grantShield(4);
+        if (medicalWave <= wave) medicalWave = -1;
     }
 
     void apply(ServerPlayer p) {
-        if (has(Perk.BRACE)) p.getAttribute(Attributes.KNOCKBACK_RESISTANCE).addOrUpdateTransientModifier(
-                new AttributeModifier(BONUS, amount(Perk.BRACE) / 100.0, AttributeModifier.Operation.ADD_VALUE));
-        if (has(Perk.STEP)) p.getAttribute(Attributes.STEP_HEIGHT).addOrUpdateTransientModifier(
-                new AttributeModifier(BONUS, amount(Perk.STEP) / 10.0, AttributeModifier.Operation.ADD_VALUE));
-        if (has(Perk.JUMP)) p.getAttribute(Attributes.JUMP_STRENGTH).addOrUpdateTransientModifier(
-                new AttributeModifier(BONUS, amount(Perk.JUMP) / 100.0, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+        ChallengeGuns.sync(p, level(Perk.DAMAGE), level(Perk.PIERCE), level(Perk.RPM), level(Perk.RELOAD));
         if (has(Perk.HEALTH)) p.getAttribute(Attributes.MAX_HEALTH).addOrUpdateTransientModifier(
                 new AttributeModifier(BONUS, amount(Perk.HEALTH), AttributeModifier.Operation.ADD_VALUE));
         if (has(Perk.SPEED)) p.getAttribute(Attributes.MOVEMENT_SPEED).addOrUpdateTransientModifier(
@@ -330,11 +335,10 @@ final class ChallengePerks {
         int at = awaitingRecovery() ? phaseRecoveryAt : now;
         clearDownState();
         protectedUntil = at + 60;
-        hurtAt = at;
     }
 
     int recoveryHealth() {
-        return has(Perk.RECOVERY) ? amount(Perk.RECOVERY) : 8;
+        return 8;
     }
 
     void recover(ServerPlayer p, int now) {
@@ -346,6 +350,8 @@ final class ChallengePerks {
     }
 
     static void clear(ServerPlayer p) {
+        ChallengeGuns.clear(p);
+        // Legacy transient modifiers may still exist on an entity restored across an upgrade.
         p.getAttribute(Attributes.KNOCKBACK_RESISTANCE).removeModifier(BONUS);
         p.getAttribute(Attributes.STEP_HEIGHT).removeModifier(BONUS);
         p.getAttribute(Attributes.JUMP_STRENGTH).removeModifier(BONUS);

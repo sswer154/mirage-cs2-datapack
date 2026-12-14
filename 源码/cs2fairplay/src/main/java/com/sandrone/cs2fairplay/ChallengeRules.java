@@ -17,10 +17,23 @@ record ChallengeRules(int restSeconds, int credits, int spawnInterval, int baseL
     // Older packs omit pacing and retain their original formulae.
     record Pacing(List<Double> earlyGrowth, List<Integer> reinforcementCaps, int endlessReinforcements,
                   int endlessExtraPerCycle, int endlessExtraCap, double endlessHealthStep,
-                  double lateGrowth, int attackCapWave) {
+                  double lateGrowth, int attackCapWave, List<Integer> spawnIntervals,
+                  List<Resistance> resistance) {
         Pacing {
             earlyGrowth = List.copyOf(earlyGrowth);
             reinforcementCaps = List.copyOf(reinforcementCaps);
+            // A pack with pacing but no team intervals or resistance keeps its old behavior.
+            if (spawnIntervals != null) {
+                spawnIntervals = List.copyOf(spawnIntervals);
+                if (spawnIntervals.size() != 4) throw new IllegalArgumentException("spawnIntervals");
+                for (int ticks : spawnIntervals) range(ticks, 2, 200);
+            }
+            resistance = resistance == null ? List.of() : List.copyOf(resistance);
+            int last = 0;
+            for (var band : resistance) {
+                if (band.fromWave <= last) throw new IllegalArgumentException("unsorted resistance bands");
+                last = band.fromWave;
+            }
             if (earlyGrowth.size() != 3 || reinforcementCaps.size() != 4
                     || !(endlessHealthStep >= 0 && endlessHealthStep <= 1)
                     || !(lateGrowth >= 0 && lateGrowth <= 1)) throw new IllegalArgumentException("pacing");
@@ -35,6 +48,47 @@ record ChallengeRules(int restSeconds, int credits, int spawnInterval, int baseL
             range(endlessExtraCap, 0, 256);
             range(attackCapWave, 1, 1000);
         }
+    }
+
+    // Values are effect levels (0 = absent), never zero-based Minecraft amplifiers.
+    record Resistance(int fromWave, List<Integer> regular, List<Integer> heavy,
+                      List<Integer> elite, List<Integer> boss) {
+        Resistance {
+            regular = levels(regular);
+            heavy = levels(heavy);
+            elite = levels(elite);
+            boss = levels(boss);
+        }
+
+        private static List<Integer> levels(List<Integer> values) {
+            if (values == null || values.size() != 4) throw new IllegalArgumentException("resistance levels");
+            for (int level : values) range(level, 0, 3);
+            return List.copyOf(values);
+        }
+
+        int at(String kind, int team) {
+            var group = switch (kind) {
+                case "heavy" -> heavy;
+                case "elite" -> elite;
+                case "boss" -> boss;
+                default -> regular;
+            };
+            return group.get(Math.clamp(team - 1, 0, 3));
+        }
+    }
+
+    int resistance(String kind, int wave, int team) {
+        if (pacing == null) return 0;
+        for (int i = pacing.resistance.size() - 1; i >= 0; i--) {
+            var band = pacing.resistance.get(i);
+            if (wave >= band.fromWave) return band.at(kind, team);
+        }
+        return 0;
+    }
+
+    int spawnInterval(int team) {
+        return pacing == null || pacing.spawnIntervals == null
+                ? spawnInterval : pacing.spawnIntervals.get(Math.clamp(team - 1, 0, 3));
     }
 
     private static final ResourceLocation FILE = ResourceLocation.fromNamespaceAndPath("cs2", "challenge/waves.json");

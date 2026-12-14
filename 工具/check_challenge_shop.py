@@ -1,4 +1,4 @@
-"""只读核对潮汐补给站的商品来源、设计原型和发布文件（Python 3.11+）。"""
+"""只读核对潮汐补给站的定案商品表、死斗来源和发布文件（Python 3.11+）。"""
 import argparse
 import hashlib
 import json
@@ -15,7 +15,24 @@ DATA = PACK / "data/cs2"
 PAGES = {"rifles": 1, "smg": 2, "sniper": 3, "dmr": 3, "shotguns": 4, "mg": 5, "pistols": 6}
 SLOTS = {f"A{i:02}": slot for i, slot in enumerate((10, 11, 12, 19, 20, 21, 28, 29, 30, 37, 38, 39), 1)}
 SLOTS.update(B01=14, B02=15)
-VERSIONS = {"cs2fairplay": "0.6.13", "cs2shop": "0.4.5"}
+VERSIONS = {"cs2fairplay": "0.6.14", "cs2shop": "0.4.6"}
+# 实测后定案的 1.0 商品表。运行时仍由数据包控制，展示名只从死斗分类页读取。
+STOCK = {
+    "A01": ("m16", "M16A4（全息）", 1, 550),
+    "A02": ("zk383", "ZK-383", 1, 650),
+    "A03": ("p90", "P90", 1, 750),
+    "A04": ("m249", "M249", 3, 1250),
+    "A05": ("scar", "SCAR-L", 3, 1400),
+    "A06": ("fnfal", "FN FAL", 3, 1500),
+    "A07": ("qbz191", "191式突击步枪", 5, 2150),
+    "A08": ("aug", "AUG突击步枪", 5, 2250),
+    "A09": ("lewis", "刘易斯轻机枪", 5, 2350),
+    "A10": ("aa12", "AA12", 8, 3300),
+    "A11": ("qbz95", "95式班用机枪", 8, 3500),
+    "A12": ("mg42", "MG42", 8, 3900),
+    "B01": ("p320", "P320", 1, 300),
+    "B02": ("cz75", "CZ75", 3, 750),
+}
 
 
 def require(ok, message):
@@ -83,6 +100,8 @@ def check_stock(prototype):
         seen.add(key)
         page, category, entry = index[key]
         require(isinstance(entry.get("name"), str) and entry["name"].strip(), f"{sku} 死斗原名为空")
+        require((key, entry["name"], item["unlock"], item["cost"]) == STOCK[sku],
+                f"{sku} 的来源、分类页原名、解锁波次或价格与定案表不符")
         check_delivery(sku, key, page, entry)
         if prototype:
             digest = hashlib.sha256(f"cs2:deathmatch/shop/items/{key}".encode()).hexdigest()
@@ -105,8 +124,9 @@ def check_artifacts():
     mods = ROOT / "模组/mods"
     docs = (ROOT / "源码/cs2fairplay/合作挑战.md").read_text(encoding="utf-8-sig")
     require("挑战平衡.md" in docs and (ROOT / "源码/cs2fairplay/挑战平衡.md").is_file(), "缺少 1.0 平衡文档")
-    classes = {"cs2fairplay": ["ChallengeServices", "ChallengeMode$WaveReward", "ChallengeRules$Pacing"],
-               "cs2shop": ["ChallengeShop", "GunPurchase$Receipt", "GunPurchase$Ledger"]}
+    classes = {"cs2fairplay": ["ChallengeServices", "ChallengeMode$WaveReward", "ChallengeRules$Pacing",
+                               "ChallengeGunRules", "ChallengeGuns", "ChallengeGuns$Update", "ChallengeGunTaCZ"],
+               "cs2shop": ["ChallengeShop", "ChallengeReserve", "GunPurchase$Receipt", "GunPurchase$Ledger"]}
     meta = "META-INF/neoforge.mods.toml"
     for mod, version in VERSIONS.items():
         source = ROOT / "源码" / mod
@@ -126,6 +146,18 @@ def check_artifacts():
             require(archive.testzip() is None, f"{name} 文件损坏")
             for cls in classes[mod]:
                 require(f"com/sandrone/{mod}/{cls}.class" in archive.namelist(), f"{name} 缺少 {cls}")
+            config = f"{mod}.mixins.json"
+            mixins = read_json(source / "src/main/resources" / config)
+            require(mixins == json.loads(archive.read(config)), f"{name} 与源码的 Mixin 清单不一致")
+            if mod == "cs2fairplay":
+                require({"TaCZChallengeScriptMixin", "TaCZChallengeRateMixin", "TaCZChallengeCooldownMixin"}
+                        <= set(mixins["mixins"]) and "TaCZChallengeClientMixin" in mixins["client"],
+                        "挑战强化 Mixin 缺失或侧别不符")
+            package = mixins["package"].replace(".", "/")
+            for group in ("mixins", "client", "server"):
+                for target in mixins.get(group, []):
+                    require(f"{package}/{target.replace('.', '/')}.class" in archive.namelist(),
+                            f"{name} 缺少 {group} 中的 {target}")
             for origin, raw in (("源码", (source / "src/main/resources" / meta).read_bytes()),
                                 ("JAR", archive.read(meta))):
                 info = tomllib.loads(raw.decode("utf-8-sig"))["mods"][0]
@@ -139,10 +171,10 @@ def main():
     args = parser.parse_args()
     try:
         check_stock(args.prototype)
-        print("通过：14 件商品、死斗分类和发货模板" + ("、设计原型" if args.prototype else ""))
+        print("通过：14 件定案商品、死斗分类和发货模板" + ("、设计原型" if args.prototype else ""))
         if args.artifacts:
             check_artifacts()
-            print("通过：数据包 ZIP、模组分发、版本和安装文档")
+            print("通过：数据包 ZIP、模组分发、Mixin 清单、版本和安装文档")
     except (OSError, ValueError, BadZipFile, LookupError, TypeError, AttributeError) as exc:
         print(f"检查失败：{exc}", file=sys.stderr)
         return 1

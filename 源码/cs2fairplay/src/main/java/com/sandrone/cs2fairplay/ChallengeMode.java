@@ -21,7 +21,8 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.UuidArgument;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
@@ -36,7 +37,6 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.scores.ScoreHolder;
@@ -237,7 +237,7 @@ final class ChallengeMode {
                 for (var p : online) setScore(server, p, "cs2_pve_credit",
                         WaveReward.addCredits(score(server, p, "cs2_pve_credit"), 600));
             }
-            case "护盾充能" -> online.forEach(p -> players.get(p.getUUID()).coop.shield += 6);
+            case "护盾充能" -> online.forEach(p -> players.get(p.getUUID()).coop.grantShield(6));
             default -> {}
         }
     }
@@ -274,6 +274,7 @@ final class ChallengeMode {
         announce(server, "§c首领阶段 · " + label + " · 转阶段保护 1 秒");
     }
 
+    private final ChallengeFreeze freeze = new ChallengeFreeze();
     private int freezeUntil;
     private int waveStartedAt;
     private java.util.Random random;
@@ -346,6 +347,13 @@ final class ChallengeMode {
             var game = GAMES.remove(event.getServer());
             if (game != null && game.session != null) game.end(event.getServer(), "挑战已停止。", Result.ABORTED);
         });
+    }
+
+    static boolean challengeGunActive(ServerPlayer player) {
+        var current = GAMES.get(player.server);
+        if (current == null || current.session == null || current.expedition) return false;
+        var run = current.players.get(player.getUUID());
+        return run != null && run.alive && score(player.server, STATE, "cs2_state") == PHASE;
     }
 
     static boolean isDowned(ServerPlayer player) {
@@ -447,6 +455,8 @@ final class ChallengeMode {
                         .then(Commands.literal("enemy").executes(ctx -> point(ctx.getSource(), "enemy", false))
                                 .then(Commands.literal("remove").executes(ctx -> point(ctx.getSource(), "enemy", true))))
                         .then(Commands.literal("list").executes(ctx -> listPoints(ctx.getSource()))))
+                .then(Commands.literal("extra").requires(src -> src.hasPermission(2))
+                        .executes(ctx -> game(ctx.getSource().getServer()).extraOffer(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("reroll").requires(src -> src.hasPermission(2))
                         .executes(ctx -> game(ctx.getSource().getServer()).reroll(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("supply").requires(src -> src.hasPermission(2))
@@ -556,6 +566,7 @@ final class ChallengeMode {
         random = new java.util.Random(mode == Mode.WEEKLY ? weeklySeed : session.getLeastSignificantBits());
         teamSize = ready.size();
         teamKills = 0;
+        freeze.reset();
         queue.clear();
         wave = 0;
         spawned = 0;
@@ -620,7 +631,7 @@ final class ChallengeMode {
             boolean fullWaveStart = nextWave >= 0 || now - waveStartedAt <= 100;
             // Waiting out the rest offline must not turn a pending recovery into a full heal.
             int pendingHealth = state.awaitingRecovery() ? state.recoveryHealth() : 0;
-            state.begin(player, fullWaveStart);
+            state.begin(player, fullWaveStart, wave);
             activate(player);
             if (pendingHealth > 0) player.setHealth(Math.min(pendingHealth, player.getMaxHealth()));
         } else if (!row.alive) {
@@ -644,6 +655,7 @@ final class ChallengeMode {
             activate(player);
             publishServices(player);
         } else {
+            ChallengeGuns.clear(player);
             player.setGameMode(GameType.SPECTATOR);
             playerPoints.getFirst().teleport(player);
         }
@@ -715,7 +727,7 @@ final class ChallengeMode {
         if (row == null || !row.alive || run.expedition || run.nextWave >= 0
                 || event.getSource().is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) return;
         var state = row.coop;
-        if (state.down() || (state.last == 0 && state.downs >= Math.max(2, state.amount(Perk.GRIT)))) return;
+        if (state.down() || (state.last == 0 && state.downs >= 2)) return;
         if (state.last > 0) {
             event.setCanceled(true);
             p.setHealth(1);
@@ -756,16 +768,22 @@ final class ChallengeMode {
             return 1;
         }
         if (key.equals("barrier") && s.barrier) {
-            s.barrier = false;
+            boolean gained = false;
             int points = s.amount(Perk.BARRIER);
             for (var ally : online(p.server)) {
                 if (!standing(ally)) continue;
-                players.get(ally.getUUID()).coop.shield += points;
-                ally.sendSystemMessage(Component.literal("§b集体屏障 · 护盾 +" + points));
+                float added = players.get(ally.getUUID()).coop.grantShield(points);
+                if (added <= 0) continue;
+                gained = true;
+                ally.sendSystemMessage(Component.literal("§b集体屏障 · 护盾 +" + added));
             }
+            if (!gained) return error(p.createCommandSourceStack(), "全队护盾已满，保留屏障次数。");
+            s.barrier = false;
             return 1;
         }
         if (key.equals("freeze") && s.freeze) {
+            String rejected = freeze.tryUse(now);
+            if (rejected != null) return error(p.createCommandSourceStack(), rejected);
             s.freeze = false;
             int seconds = s.amount(Perk.FREEZE);
             freezeUntil = Math.max(freezeUntil, now + seconds * 20);
@@ -802,6 +820,7 @@ final class ChallengeMode {
             var player = server.getPlayerList().getPlayer(id);
             if (player != null) {
                 row.coop.clearDowned(player);
+                ChallengeGuns.clear(player);
                 player.setGameMode(GameType.SPECTATOR);
             }
         });
@@ -811,8 +830,6 @@ final class ChallengeMode {
             var s = row.coop;
             if (!row.alive || !p.isAlive()) continue;
             if (!s.down()) {
-                s.recharge(now);
-                if (now % 20 == 0 && s.has(Perk.REGEN) && now - s.hurtAt >= 120) p.heal(s.amount(Perk.REGEN));
                 if (now % 60 == 0 && s.has(Perk.AURA))
                     for (var ally : online)
                         if (ally != p && standing(ally) && p.level() == ally.level() && p.distanceToSqr(ally) <= 36) ally.heal(s.amount(Perk.AURA));
@@ -834,7 +851,6 @@ final class ChallengeMode {
                 int required = 100 - other.amount(Perk.MEDIC);
                 if (++s.progress >= required) {
                     other.saves++;
-                    other.shield += other.amount(Perk.RESCUE);
                     s.recover(p, now);
                     announce(p.server, helper.getScoreboardName() + " 救起了 " + row.name);
                     continue;
@@ -886,7 +902,7 @@ final class ChallengeMode {
             variants.keySet().retainAll(enemies.keySet());
             spores.keySet().retainAll(enemies.keySet());
             if (spawned < enemyCount && enemies.size() < rules.limit(teamSize) && now >= nextSpawn) {
-                nextSpawn = now + rules.spawnInterval();
+                nextSpawn = now + rules.spawnInterval(teamSize);
                 if (!spawnEnemy(now, alive)) {
                     end(server, "刷怪失败，挑战已停止。请检查刷怪点。", Result.ABORTED);
                     return;
@@ -933,6 +949,7 @@ final class ChallengeMode {
         waveStartedAt = now;
         campaign.reset();
         freezeUntil = extra = pending = calls = 0;
+        freeze.nextWave();
         enemyCount = rules.initialCount(wave, teamSize, weeklyModifier == 0, mode == Mode.ENDLESS);
         spawned = 0;
         nextSpawn = now;
@@ -943,8 +960,12 @@ final class ChallengeMode {
             player.closeContainer();
             var row = players.get(player.getUUID());
             row.joinedWave = wave;
-            row.coop.begin(player, true);
+            row.coop.begin(player, true, wave);
             if (player.isAlive() && !players.get(player.getUUID()).alive) activate(player);
+        }
+        // A paid or free choice cannot be carried into another rest by logging out.
+        for (var member : players.entrySet()) {
+            if (server.getPlayerList().getPlayer(member.getKey()) == null) member.getValue().coop.claim(1);
         }
         if (wave > 1 && stages.containsKey(wave)) {
             playerPoints = stages.get(wave);
@@ -1001,10 +1022,10 @@ final class ChallengeMode {
             return hasRest ? shared() + (assisted ? 0 : regular) : 0;
         }
 
-        int claim(UUID member, ChallengePerks perks, int balance) {
+        int claim(UUID member, ChallengePerks perks) {
             if (!hasRest || !paid.add(member)) return 0;
-            // Interest sees the original balance. Neither bonuses nor doubling apply to the shared amount.
-            return assisted ? shared() : perks.reward(regular, balance) + shared();
+            // Neither bonuses nor doubling apply to the shared amount.
+            return assisted ? shared() : addCredits(perks.reward(regular), shared());
         }
 
         static int addCredits(int balance, int grant) {
@@ -1041,7 +1062,7 @@ final class ChallengeMode {
             var entry = member.getValue();
             var holder = ScoreHolder.forNameOnly(entry.name);
             int balance = score(server, holder, "cs2_pve_credit");
-            int grant = waveReward.claim(member.getKey(), entry.coop, balance);
+            int grant = waveReward.claim(member.getKey(), entry.coop);
             if (grant == 0) continue;
             var p = server.getPlayerList().getPlayer(member.getKey());
             if (p != null && grant > reward)
@@ -1239,6 +1260,9 @@ final class ChallengeMode {
         spawn.setItemSlot(EquipmentSlot.HEAD, cosmeticArmor(heavy ? Items.IRON_HELMET : Items.CHAINMAIL_HELMET, EquipmentSlot.HEAD));
         if (heavy) spawn.setItemSlot(EquipmentSlot.CHEST, cosmeticArmor(Items.IRON_CHESTPLATE, EquipmentSlot.CHEST));
         spawn.getAttribute(Attributes.ARMOR).setBaseValue(stats.armor().at(wave));
+        int resistance = rules.resistance(kind, wave, teamSize);
+        if (resistance > 0) spawn.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE,
+                MobEffectInstance.INFINITE_DURATION, Math.min(3, resistance) - 1, false, false));
         if (champion) {
             spawn.setCustomName(Component.literal(kind.equals("boss") ? "封锁区守卫" : "精英重装感染体"));
             spawn.setCustomNameVisible(true);
@@ -1366,7 +1390,10 @@ final class ChallengeMode {
     private static void death(LivingDeathEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         var entry = game(player.server).players.get(player.getUUID());
-        if (entry != null && entry.markDead()) entry.coop.clearDowned(player);
+        if (entry != null && entry.markDead()) {
+            entry.coop.clearDowned(player);
+            ChallengeGuns.clear(player);
+        }
     }
 
     private static void drops(LivingDropsEvent event) {
@@ -1429,9 +1456,6 @@ final class ChallengeMode {
         int now = victim.server.getTickCount();
         if (event.getSource().is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) return false;
         if (s.down() || s.protectedUntil > now || nextWave >= 0) return true;
-        s.hurtAt = now;
-        if (s.has(Perk.LANDING) && event.getSource().is(net.minecraft.tags.DamageTypeTags.IS_FALL))
-            event.setAmount(event.getAmount() * (100 - s.amount(Perk.LANDING)) / 100f);
         float absorbed = Math.min(event.getAmount(), s.shield);
         s.shield -= absorbed;
         event.setAmount(event.getAmount() - absorbed);
@@ -1496,6 +1520,22 @@ final class ChallengeMode {
         return 0;
     }
 
+    private int extraOffer(ServerPlayer player) {
+        if (!serviceActive(player)) return rejectService(player, "请在挑战休整时购买额外强化抽选。");
+        var row = players.get(player.getUUID());
+        int balance = score(player.server, player, "cs2_pve_credit");
+        long seed = mode == Mode.WEEKLY ? weeklySeed :
+                session.getLeastSignificantBits() ^ player.getUUID().getMostSignificantBits();
+        var reason = row.services.extra(wave + 1, mode == Mode.WEEKLY, teamSize == 1, row.coop, balance, seed);
+        if (reason != null) return rejectService(player, reason);
+        int remaining = balance - ChallengeServices.EXTRA_PRICE;
+        setScore(player.server, player, "cs2_pve_credit", remaining);
+        publishServices(player);
+        player.sendSystemMessage(Component.literal("额外强化抽选 · 可选一项 · 剩余 " + remaining + " 积分"));
+        row.coop.reopenOffer(player);
+        return 1;
+    }
+
     private int reroll(ServerPlayer player) {
         if (!serviceActive(player)) return rejectService(player, "请在挑战休整时重抽强化。");
         var row = players.get(player.getUUID());
@@ -1519,18 +1559,20 @@ final class ChallengeMode {
         var recipient = players.get(targetId).services;
         int balance = score(payer.server, payer, "cs2_pve_credit");
         var reason = account.supply(wave + 1, balance, service, recipient, () -> switch (service) {
-            case AMMO -> giveAmmo(target);
+            case AMMO -> ChallengeAmmo.give(target);
             case ARMOR -> giveArmor(target);
             case HEAL -> {
                 float before = target.getHealth();
                 float after = ChallengeServices.healTo(before, target.getMaxHealth());
                 if (after > before) target.setHealth(after);
-                yield target.getHealth() > before;
+                boolean shield = players.get(targetId).coop.reserveMedicalShield(wave + 1);
+                yield shield || target.getHealth() > before;
             }
         });
         if (reason != null) return rejectService(payer, reason);
         setScore(payer.server, payer, "cs2_pve_credit", balance - service.price);
         publishServices(payer);
+        if (service == Service.HEAL) target.sendSystemMessage(Component.literal("§a医疗补给 · 生命已满，下波临时护盾 +4"));
         if (target != payer) {
             publishServices(target);
             target.sendSystemMessage(Component.literal("收到 " + payer.getScoreboardName() + " 代付的" + service.label));
@@ -1553,56 +1595,6 @@ final class ChallengeMode {
             changed = true;
         }
         return changed;
-    }
-
-    private static boolean giveAmmo(ServerPlayer player) {
-        var keys = new LinkedHashSet<ResourceLocation>();
-        var inventory = player.getInventory();
-        var ammoItem = BuiltInRegistries.ITEM.get(ResourceLocation.fromNamespaceAndPath("tacz", "ammo"));
-        var gunItem = ResourceLocation.fromNamespaceAndPath("tacz", "modern_kinetic_gun");
-        if (ammoItem == Items.AIR) return false;
-        try {
-            var api = Class.forName("com.tacz.guns.api.TimelessAPI");
-            var gunIndex = api.getMethod("getCommonGunIndex", ResourceLocation.class);
-            for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
-                var item = inventory.getItem(slot);
-                if (!gunItem.equals(BuiltInRegistries.ITEM.getKey(item.getItem()))) continue;
-                var data = item.get(DataComponents.CUSTOM_DATA);
-                var id = data == null ? null : ResourceLocation.tryParse(data.copyTag().getString("GunId"));
-                if (id == null) continue;
-                var index = (java.util.Optional<?>) gunIndex.invoke(null, id);
-                if (index.isEmpty()) continue;
-                var gunData = index.get().getClass().getMethod("getGunData").invoke(index.get());
-                var ammoId = (ResourceLocation) gunData.getClass().getMethod("getAmmoId").invoke(gunData);
-                if (ammoId != null) keys.add(ammoId);
-            }
-        } catch (ReflectiveOperationException | LinkageError ex) {
-            Cs2FairPlay.LOGGER.warn("Cannot read TaCZ ammunition for challenge mode", ex);
-            return false;
-        }
-        // Stage all additions on copies. A full bag may still have usable partial stacks.
-        var staged = new LinkedHashMap<Integer, ItemStack>();
-        for (var ammoId : keys) {
-            var stack = new ItemStack(ammoItem);
-            CustomData.update(DataComponents.CUSTOM_DATA, stack, data -> data.putString("AmmoId", ammoId.toString()));
-            int left = 45;
-            for (int pass = 0; pass < 2 && left > 0; pass++) {
-                for (int i = 0; i < net.minecraft.world.entity.player.Inventory.INVENTORY_SIZE && left > 0; i++) {
-                    var current = staged.getOrDefault(i, inventory.getItem(i));
-                    if (pass == 0 ? !ItemStack.isSameItemSameComponents(current, stack) : !current.isEmpty()) continue;
-                    int count = current.getCount();
-                    int add = Math.min(left, Math.min(stack.getMaxStackSize(), inventory.getMaxStackSize()) - count);
-                    if (add <= 0) continue;
-                    staged.put(i, stack.copyWithCount(count + add));
-                    left -= add;
-                }
-            }
-            if (left != 0) return false;
-        }
-        if (staged.isEmpty()) return false;
-        staged.forEach(inventory::setItem);
-        inventory.setChanged();
-        return true;
     }
 
     // Shared with the server-only Shop mod. A rest sells the wave about to start.

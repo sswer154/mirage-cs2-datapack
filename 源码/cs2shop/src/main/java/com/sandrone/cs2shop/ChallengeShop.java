@@ -34,8 +34,11 @@ final class ChallengeShop {
     private int discount;
     private final List<UUID> seats = new ArrayList<>(4);
     private UUID recipient;
-    private static final int ACTIVE = 512, GIFT_USED = 8, REROLL = 16, WEEKLY = 32,
-            ROLLED = 64, NO_ALTERNATIVE = 128, UNCLAIMED = 256;
+    // cs2_pve_service is a read-only view. Fair Play rechecks every order against the run ledger.
+    private static final int AMMO_FULL = 1, GIFT_USED = 8, REROLL = 16, WEEKLY = 32,
+            ROLL_LIMIT = 64, NO_ALTERNATIVE = 128, UNCLAIMED = 256, ACTIVE = 512,
+            AMMO_ONCE = 1024, ROLLED_OFFER = 2048, ROLLED_ONCE = 4096, EXTRA = 8192,
+            EXTRA_USED = 16384, MAXED = 32768;
 
     ChallengeShop(ServerPlayer owner) {
         this.owner = owner;
@@ -87,10 +90,11 @@ final class ChallengeShop {
             if (matches.size() == 1) products.add(matches.getFirst());
             else Cs2Shop.LOGGER.warn("挑战商品 {} 无法唯一匹配死斗分类页，暂停销售", offer.sku());
         }
-        products.add(new Product(23, "ammo", 100, 1, icon(Items.ARROW, "常规补给"), "可为队友代付", null));
-        products.add(new Product(24, "armor", 280, 1, icon(Items.IRON_CHESTPLATE, "护甲补给"), "可为队友代付", null));
-        products.add(new Product(25, "heal", 180, 1, icon(Items.GLISTERING_MELON_SLICE, "医疗补给"), "恢复至多 6 HP", null));
-        products.add(new Product(26, "reroll", 600, 3, icon(Items.AMETHYST_SHARD, "强化重抽"), "每十波一次 · 每周禁用", null));
+        products.add(new Product(23, "ammo", 100, 1, icon(Items.ARROW, "常规补给"), "按持有装备补充备弹 · 同口径最多存三份", null));
+        products.add(new Product(24, "armor", 280, 1, icon(Items.IRON_CHESTPLATE, "护甲补给"), "补齐或修复挑战头盔和胸甲", null));
+        products.add(new Product(25, "heal", 180, 1, icon(Items.GLISTERING_MELON_SLICE, "医疗补给"), "回满生命 · 下波临时护盾 +4（上限 24）", null));
+        products.add(new Product(26, "reroll", 300, 3, icon(Items.AMETHYST_SHARD, "强化重抽"), "仅本人 · 每组候选可重抽一次 · 每周禁用", null));
+        products.add(new Product(41, "extra", 1200, 3, icon(Items.ENCHANTED_BOOK, "额外强化抽选"), "仅本人 · 每次休整一次 · 购买后立即选择", null));
         stock = new Stock(List.copyOf(products));
     }
 
@@ -134,18 +138,39 @@ final class ChallengeShop {
 
     static boolean service(int slot) { return slot >= 23 && slot <= 25; }
 
+    private static int extrasBought(int flags) { return (flags >>> 16) & 3; }
+
+    static String quota(int slot, int payer, int receiver) {
+        return switch (slot) {
+            case 23 -> "本次休整已领 " + ((receiver & AMMO_FULL) != 0 ? 2 : (receiver & AMMO_ONCE) != 0 ? 1 : 0) + "/2";
+            case 24, 25 -> "本次休整已领 " + (((receiver & (1 << (slot - 23))) != 0) ? 1 : 0) + "/1";
+            case 26 -> "本十波已重抽 " + ((payer & ROLL_LIMIT) != 0 ? 2 : (payer & ROLLED_ONCE) != 0 ? 1 : 0) + "/2";
+            case 41 -> "本十波已购买 " + extrasBought(payer) + "/3";
+            default -> "随附两个满弹匣的备弹";
+        };
+    }
+
     static String unavailable(int slot, int wave, int payer, int receiver, boolean gift) {
         if ((payer & ACTIVE) == 0) return "当前无法购买";
+        if ((slot == 26 || slot == 41) && gift) return "强化仅限本人";
+        if ((slot == 26 || slot == 41) && wave < 3) return "第 3 波解锁";
         if (slot == 26) {
             if ((payer & WEEKLY) != 0) return "每周挑战禁用";
-            if (wave < 3 || wave % 2 == 0) return "第 3 波起强化休整开放";
-            if ((payer & ROLLED) != 0) return "本周期已重抽";
+            if ((payer & ROLL_LIMIT) != 0) return "本周期重抽次数已用完";
             if ((payer & UNCLAIMED) == 0) return "没有待选强化";
+            if ((payer & ROLLED_OFFER) != 0) return "本组候选已重抽";
             if ((payer & NO_ALTERNATIVE) != 0 || (payer & REROLL) == 0) return "没有可替换的强化";
+        }
+        if (slot == 41) {
+            if ((payer & UNCLAIMED) != 0) return "请先领取待选强化";
+            if ((payer & EXTRA_USED) != 0) return "本次休整已购买额外抽选";
+            if (extrasBought(payer) >= 3) return "本周期额外抽选次数已用完";
+            if ((payer & MAXED) != 0) return "可选强化均已满级";
+            if ((payer & EXTRA) == 0) return "当前无法额外抽选";
         }
         if (service(slot)) {
             if ((receiver & ACTIVE) == 0) return "请重新选择在线队员";
-            if ((receiver & (1 << (slot - 23))) != 0) return "本次休整已领取此项";
+            if ((receiver & (1 << (slot - 23))) != 0) return "本次休整领取次数已用完";
             if (gift && (payer & GIFT_USED) != 0) return "本次休整已代付";
         }
         return "";
@@ -218,10 +243,14 @@ final class ChallengeShop {
             String name = (id.equals(recipient) ? "✓ " : "") + (player == owner ? "本人 · " : "") + player.getScoreboardName();
             var face = icon(Items.PLAYER_HEAD, name,
                     Component.literal("生命 " + (int)Math.ceil(player.getHealth()) + "/" + (int)player.getMaxHealth()),
-                    Component.literal("常规 " + received(bits, 1) + "  护甲 " + received(bits, 2) + "  医疗 " + received(bits, 4)));
+                    Component.literal("常规补给 · " + quota(23, bits, bits)),
+                    Component.literal("护甲 " + received(bits, 2) + "  医疗 " + received(bits, 4)));
             face.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, id.equals(recipient));
             grid.setItem(32 + i, face);
         }
+        int payer = flags(owner);
+        var target = member(recipient);
+        int receiver = activeMember(target) ? flags(target) : 0;
         for (var product : displayed.products()) {
             if (!layout && product.offer() != null) continue;
             var display = product.icon().copy();
@@ -231,7 +260,14 @@ final class ChallengeShop {
             var lines = new ArrayList<Component>();
             lines.add(line(product.category(), ChatFormatting.GRAY));
             lines.add(line(product.cost() + " 积分", ChatFormatting.GOLD));
-            if (service(product.slot())) lines.add(Component.literal("领取人 · " + recipientName()));
+            if (service(product.slot())) {
+                lines.add(Component.literal("领取人 · " + recipientName()));
+                lines.add(line((payer & GIFT_USED) != 0 ? "本次休整已代付" : "本次休整可为队友代付一次", ChatFormatting.GRAY));
+            }
+            if (!service(product.slot()) || receiver != 0)
+                lines.add(line(quota(product.slot(), payer, receiver), ChatFormatting.AQUA));
+            if (product.slot() == 41 && (payer & WEEKLY) != 0)
+                lines.add(line("每周挑战按购买次序固定抽选种子", ChatFormatting.GRAY));
             lines.add(reason.isEmpty() ? line("点击选择，再点右下角确认", ChatFormatting.GREEN)
                     : line(reason, ChatFormatting.RED));
             display.set(DataComponents.LORE, new ItemLore(lines));
@@ -321,7 +357,7 @@ final class ChallengeShop {
         if (balance() < order.cost() - discount) { warn("补给积分不足"); return; }
         if (!ShopActions.beginPurchase(owner, List.of("challenge/" + order.key()))) return;
         if (order.offer() == null) {
-            String action = order.slot() == 26 ? "reroll" : "supply " + order.key() + " " + recipient;
+            String action = service(order.slot()) ? "supply " + order.key() + " " + recipient : order.key();
             recipient = owner.getUUID();
             ShopActions.runCommands(owner, List.of("cs2challenge " + action));
             return;

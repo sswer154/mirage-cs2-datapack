@@ -20,9 +20,9 @@ final class ChallengeTradeRegression {
         var start = new ChallengeCatalog.Window(17, 1, 400);
         var third = new ChallengeCatalog.Window(17, 3, 1000);
         var fifth = new ChallengeCatalog.Window(17, 5, 2000);
-        var a02 = offer("A02", 700, 1);
-        var a05 = offer("A05", 1350, 3);
-        var a08 = offer("A08", 2350, 5);
+        var a02 = offer("A02", 650, 1);
+        var a05 = offer("A05", 1400, 3);
+        var a08 = offer("A08", 2250, 5);
 
         check(ledger.last(player, primary, 17) == null, "new account");
         check(GunPurchase.appraise(a02, start, null, true, 0).discount() == 0, "starter is not a purchase");
@@ -42,14 +42,14 @@ final class ChallengeTradeRegression {
         check(owned == previous, "reconnect preserves account");
         check(ledger.last(UUID.randomUUID(), primary, 17) == null, "different owner");
         check(ledger.last(player, secondary, 17) == null, "other slot independent");
-        check(!GunPurchase.appraise(offer("A01", 500, 1), start, owned, false, 0).reason().isEmpty(),
+        check(!GunPurchase.appraise(offer("A01", 550, 1), start, owned, false, 0).reason().isEmpty(),
                 "same-rest limit survives removal of the old stack");
         check(!GunPurchase.appraise(a02, third, owned, true, 0).reason().isEmpty(), "same product across rests");
         check(GunPurchase.appraise(a05, third, owned, false, 0).discount() == 0, "missing physical receipt");
         var first = GunPurchase.appraise(a05, third, owned, true, 0);
-        check(first.reason().isEmpty() && first.discount() == 490, "A02 to A05");
-        check(ChallengeCatalog.balanceAfter(859, first.discount(), a05.cost()) == -1, "cannot overdraw");
-        check(ChallengeCatalog.balanceAfter(860, first.discount(), a05.cost()) == 0, "exact payment");
+        check(first.reason().isEmpty() && first.discount() == 450, "A02 to A05 rounds 455 down to 450");
+        check(ChallengeCatalog.balanceAfter(949, first.discount(), a05.cost()) == -1, "cannot overdraw");
+        check(ChallengeCatalog.balanceAfter(950, first.discount(), a05.cost()) == 0, "exact payment");
         check(ledger.last(player, primary, 17) == previous, "preview never consumes quota");
 
         var tampered = stack.copy();
@@ -73,12 +73,12 @@ final class ChallengeTradeRegression {
         ledger.record(upgraded);
         check(!ledger.last(player, primary, 17).matches(stack), "spent receipt stays invalid");
         var second = GunPurchase.appraise(a08, fifth, upgraded, true, 0);
-        check(second.discount() == 940 && a08.cost() - second.discount() == 1410, "round down to tens");
+        check(second.discount() == 980 && a08.cost() - second.discount() == 1270, "second exchange");
         var down = GunPurchase.appraise(a02, fifth, upgraded, true, 0);
-        check(down.discount() == 700 && ChallengeCatalog.balanceAfter(15, down.discount(), 700) == 15,
+        check(down.discount() == 650 && ChallengeCatalog.balanceAfter(15, down.discount(), 650) == 15,
                 "cheaper item cannot generate credit");
         var large = GunPurchase.Receipt.issue(player, third, offer("A11", Integer.MAX_VALUE, 1), "test:large");
-        check(GunPurchase.appraise(a02, fifth, large, true, 0).discount() == 700, "long multiplication");
+        check(GunPurchase.appraise(a02, fifth, large, true, 0).discount() == 650, "long multiplication");
         check(ledger.last(player, primary, 18) == null, "next match resets receipts");
     }
 }

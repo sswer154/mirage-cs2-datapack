@@ -1,0 +1,128 @@
+package com.sandrone.cs2fairplay;
+
+import io.netty.buffer.ByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModList;
+import net.neoforged.neoforge.attachment.AttachmentType;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.registration.PayloadRegistrar;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredRegister;
+import net.neoforged.neoforge.registries.NeoForgeRegistries;
+
+public final class ChallengeGuns {
+    // Transient, per entity and per logical side. Never saved, cloned into playerdata or written to an item.
+    private static final DeferredRegister<AttachmentType<?>> ATTACHMENTS =
+            DeferredRegister.create(NeoForgeRegistries.Keys.ATTACHMENT_TYPES, Cs2FairPlay.MOD_ID);
+    private static final DeferredHolder<AttachmentType<?>, AttachmentType<State>> CURRENT =
+            ATTACHMENTS.register("challenge_guns", () -> AttachmentType.builder(
+                    () -> new State(ChallengeGunRules.NONE)).build());
+    private static boolean available;
+
+    static final class State {
+        final ChallengeGunRules rules;
+        ResourceLocation gun;
+        int slot = -1;
+        Runnable restoreCache;
+
+        State(ChallengeGunRules rules) { this.rules = rules; }
+
+        void restore() {
+            if (restoreCache == null) return;
+            restoreCache.run();
+            restoreCache = null;
+        }
+    }
+
+    private ChallengeGuns() {}
+
+    static void register(IEventBus bus) {
+        ATTACHMENTS.register(bus);
+        available = ModList.get().isLoaded("tacz");
+        if (available) {
+            ChallengeGunTaCZ.register();
+            NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedOutEvent event) -> forget(event.getEntity()));
+        }
+    }
+
+    static void registerPayload(PayloadRegistrar protocol) {
+        protocol.playToClient(Update.TYPE, Update.CODEC, (payload, context) -> {
+            Player player = context.player();
+            if (player.level().isClientSide()) install(player, payload.rules());
+        });
+    }
+
+    static State state(Player player) {
+        return available ? player.getExistingDataOrNull(CURRENT) : null;
+    }
+
+    public static ChallengeGunRules rules(LivingEntity shooter) {
+        State current = shooter instanceof Player player ? state(player) : null;
+        return current == null ? ChallengeGunRules.NONE : current.rules;
+    }
+
+    static void sync(ServerPlayer player, int damage, int piercing, int rate, int reload) {
+        if (!available) return;
+        var next = new ChallengeGunRules(damage, piercing, rate, reload);
+        if (next.equals(rules(player))) return;
+        install(player, next);
+        send(player, next);
+    }
+
+    static void clear(ServerPlayer player) {
+        if (!available) return;
+        install(player, ChallengeGunRules.NONE);
+        // A freshly respawned spectator can still have the old local entity's snapshot.
+        send(player, ChallengeGunRules.NONE);
+    }
+
+    static void forget(Player player) {
+        if (player == null) return;
+        State current = state(player);
+        if (current != null) {
+            player.removeData(CURRENT);
+            current.restore();
+        }
+    }
+
+    static void replaceLocalPlayer(Player oldPlayer, Player replacement) {
+        var levels = rules(oldPlayer);
+        forget(oldPlayer);
+        install(replacement, levels);
+    }
+
+    private static void install(Player player, ChallengeGunRules next) {
+        if (!available || next.equals(rules(player))) return;
+        forget(player);
+        if (!next.equals(ChallengeGunRules.NONE)) player.setData(CURRENT, new State(next));
+        // Remove the old levels first. postChangeEvent constructs a fresh cache using this player's new state.
+        ChallengeGunTaCZ.refresh(player);
+    }
+
+    private static void send(ServerPlayer player, ChallengeGunRules rules) {
+        if (player.connection != null && player.connection.getConnection() != null
+                && player.connection.getConnection().channel() != null
+                && Cs2FairPlay.hasChannel(player, Update.TYPE.id())) {
+            PacketDistributor.sendToPlayer(player, new Update(rules));
+        }
+    }
+
+    record Update(ChallengeGunRules rules) implements CustomPacketPayload {
+        static final Type<Update> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(
+                Cs2FairPlay.MOD_ID, "challenge_guns_v1"));
+        static final StreamCodec<ByteBuf, Update> CODEC = StreamCodec.of(
+                (buffer, packet) -> buffer.writeByte(packet.rules().pack()),
+                buffer -> new Update(ChallengeGunRules.unpack(buffer.readByte())));
+
+        @Override
+        public Type<Update> type() { return TYPE; }
+    }
+}

@@ -107,8 +107,7 @@ final class ChallengeRecoveryRegression {
     static void verifyRewards(ChallengeRules rules) {
         var plain = new ChallengePerks();
         var boosted = new ChallengePerks();
-        for (var perk : new Perk[]{Perk.BONUS, Perk.INTEREST, Perk.STIPEND})
-            while (boosted.upgrade(perk)) { }
+        while (boosted.upgrade(Perk.BONUS)) { }
         var player = new UUID(1, 1);
         var offline = new UUID(1, 2);
         int[] caps = {100, 100, 60, 60, 40, 40, 40, 20, 20, 20, 20};
@@ -121,16 +120,16 @@ final class ChallengeRecoveryRegression {
         }
         check(earned == 480, "first nine waves share at most 480 per member");
         var normal = wave(2, 8, 8, 590, false, true);
-        check(WaveReward.addCredits(1200, normal.claim(player, plain, 1200)) == 1890, "regular wave two");
-        check(normal.claim(player, plain, 1200) == 0, "no second payout on reconnect");
-        check(normal.claim(offline, boosted, 1200) == boosted.reward(590, 1200) + 100,
-                "interest uses pre-payout balance and personal bonus excludes shared points");
+        check(WaveReward.addCredits(1200, normal.claim(player, plain)) == 1890, "regular wave two");
+        check(normal.claim(player, plain) == 0, "no second payout on reconnect");
+        check(normal.claim(offline, boosted) == boosted.reward(590) + 100,
+                "personal bonus excludes shared points");
         var doubled = wave(2, 8, 8, 590, true, true);
-        check(WaveReward.addCredits(1200, doubled.claim(player, plain, 1200)) == 2480,
+        check(WaveReward.addCredits(1200, doubled.claim(player, plain)) == 2480,
                 "double event affects only regular credits");
-        check(doubled.claim(offline, boosted, 1200) == boosted.reward(1180, 1200) + 100, "shared amount not doubled");
-        check(wave(2, 8, 0, 0, false, true).claim(player, boosted, 1200) == 640,
-                "configured zero base still pays earned perks on normal clear");
+        check(doubled.claim(offline, boosted) == boosted.reward(1180) + 100, "shared amount not doubled");
+        check(wave(2, 8, 0, 0, false, true).claim(player, boosted) == 0,
+                "zero base and no kills earn no points");
 
         var partial = new WaveReward(2, 8, 590, true, true);
         var first = new UUID(2, 1);
@@ -150,25 +149,25 @@ final class ChallengeRecoveryRegression {
             if (i != 8) partial.defeated(id);
         }
         check(partial.common() == 258 && partial.progress().contains("7/8"), "later kills still advance progress");
-        check(partial.claim(player, boosted, 1200) == 258 && partial.claim(offline, plain, 0) == 258,
+        check(partial.claim(player, boosted) == 258 && partial.claim(offline, plain) == 258,
                 "same compensation for all members without double or perks");
-        check(partial.claim(offline, boosted, 1800) == 0, "offline payout cannot be repeated");
+        check(partial.claim(offline, boosted) == 0, "offline payout cannot be repeated");
         check(WaveReward.addCredits(1800, partial.shared()) == 2058, "emergency credits retained");
         for (int[] row : new int[][]{{8,0,0}, {8,2,73}, {8,4,147}, {8,6,221}, {8,7,258}, {8,8,295},
                 {10,9,265}, {14,13,273}, {17,16,277}}) {
             var payout = wave(2, row[0], row[1], 590, true, true);
             payout.markAssisted();
-            check(payout.claim(player, boosted, Integer.MAX_VALUE) == row[2],
+            check(payout.claim(player, boosted) == row[2],
                     "assisted ratio " + row[1] + "/" + row[0]);
         }
         var next = wave(3, 10, 10, 660, false, true);
-        check(next.claim(player, plain, 1200) == 720 && next.claim(offline, boosted, 1200) == 1624,
+        check(next.claim(player, plain) == 720 && next.claim(offline, boosted) == 984,
                 "the next wave pays normally, including perks");
         var last = wave(10, 24, 24, 1150, false, false);
-        check(last.progress().isEmpty() && last.claim(player, plain, 1200) == 0, "no rest after finite final wave");
+        check(last.progress().isEmpty() && last.claim(player, plain) == 0, "no rest after finite final wave");
         last.markAssisted();
-        check(last.claim(offline, boosted, 1200) == 0, "extraction does not pay compensation");
-        check(wave(10, 24, 24, 1150, false, true).claim(player, plain, 1200) == 1170, "endless cycle pays");
+        check(last.claim(offline, boosted) == 0, "extraction does not pay compensation");
+        check(wave(10, 24, 24, 1150, false, true).claim(player, plain) == 1170, "endless cycle pays");
         var invalid = wave(2, 0, 0, 590, false, true);
         invalid.markAssisted();
         check(invalid.shared() == 0, "invalid denominator");

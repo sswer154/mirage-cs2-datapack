@@ -233,6 +233,24 @@ final class GunPurchase {
             return 0;
         }
         removeExternalAttachmentComponents(gun);
+        Map<Integer, ItemStack> reserve = Map.of();
+        if (challenge) {
+            String newId = newData.copyTag().getString("GunId");
+            for (int index : replaced) {
+                var old = inventory.getItem(index).getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY);
+                if (old.copyTag().getString("GunId").equals(newId)) {
+                    player.sendSystemMessage(Component.literal("已有同款装备，不能重复购买。"));
+                    return 0;
+                }
+            }
+            var supply = ChallengeReserve.from(gun);
+            var plan = supply.plan(inventory, replaced, target);
+            if (plan.isEmpty()) {
+                player.sendSystemMessage(Component.literal("背包装不下随附的 " + supply.count() + " 发备弹，未换购、未扣分。"));
+                return 0;
+            }
+            reserve = plan.get();
+        }
         Receipt receipt = challenge ? Receipt.issue(player.getUUID(), window, offer,
                 newData.copyTag().getString("GunId")) : null;
         if (receipt != null) {
@@ -249,11 +267,13 @@ final class GunPurchase {
         }
         var before = new HashMap<Integer, ItemStack>();
         for (int index : replaced) before.put(index, inventory.getItem(index));
+        for (int index : reserve.keySet()) before.put(index, inventory.getItem(index));
         before.put(target, inventory.getItem(target));
         int oldBalance = free ? 0 : balance.value();
         try {
             for (int index : replaced) inventory.setItem(index, ItemStack.EMPTY);
             inventory.setItem(target, gun);
+            reserve.forEach(inventory::setItem);
             inventory.setChanged();
             if (!free) board.getOrCreatePlayerScore(player, money).set(remaining);
             if (receipt != null) LEDGERS.get(player.server).record(receipt);

@@ -38,11 +38,11 @@ final class ChallengeReconnectRegression {
         check(state.rejoinHealth(1, 20, 24) == 1, "downed reconnect");
         state.until = 0;
 
-        for (var perk : new Perk[]{Perk.LIFE, Perk.SHIELD, Perk.LAST, Perk.OPENING, Perk.MEDKIT,
+        for (var perk : new Perk[]{Perk.LIFE, Perk.SHIELD, Perk.LAST, Perk.MEDKIT,
                 Perk.BARRIER, Perk.FREEZE}) state.upgrade(perk);
         state.resetWave(100, true);
         check(state.shield == 6 && state.last == 1 && state.medkit && state.barrier && state.freeze
-                && state.protectedUntil == 200, "full wave grant");
+                && state.protectedUntil == 0, "full wave grant");
         state.shield += 4;
         state.medkit = false;
         state.downs = 1;

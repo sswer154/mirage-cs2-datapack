@@ -656,6 +656,7 @@ public final class FairPlayClient {
 
     @SubscribeEvent
     public static void respawn(ClientPlayerNetworkEvent.Clone event) {
+        ChallengeGuns.replaceLocalPlayer(event.getOldPlayer(), event.getNewPlayer());
         scheduleClientRedraw(event.getNewPlayer());
     }
 
@@ -782,6 +783,7 @@ public final class FairPlayClient {
 
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
+        ChallengeGuns.forget(event.getPlayer());
         ClientHitTrace.clear();
         TaserClient.clear();
         castHighlight = false;

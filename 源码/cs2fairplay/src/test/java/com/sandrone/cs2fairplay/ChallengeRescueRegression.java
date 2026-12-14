@@ -49,10 +49,9 @@ final class ChallengeRescueRegression {
         state.startDown(2100);
         check(state.queuePhaseRecovery(2120), "rest transition");
         check(state.recoveryHealth() == 8, "normal recovery during rest");
-        state.upgrade(ChallengePerks.Perk.RECOVERY);
         int pendingHealth = state.recoveryHealth();
         state.resetWave(2450, false);
-        check(pendingHealth == 14 && state.protectedUntil == 2510, "recovery HP with current wave protection");
+        check(pendingHealth == 8 && state.protectedUntil == 2510, "recovery HP with current wave protection");
         check(!state.awaitingRecovery() && !state.down() && state.downs == 0, "new wave consumes stale recovery");
     }
 

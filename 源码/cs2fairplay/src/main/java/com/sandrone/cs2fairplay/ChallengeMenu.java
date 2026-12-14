@@ -32,7 +32,7 @@ final class ChallengeMenu extends ChestMenu {
 
     @Override
     public void clicked(int slotId, int button, ClickType clickType, Player player) {
-        if (slotId >= 0 && slotId < SIZE && player instanceof ServerPlayer) {
+        if (slotId >= 0 && slotId < SIZE && player.containerMenu == this && clickType == ClickType.PICKUP && player instanceof ServerPlayer) {
             onSlotClick.accept(slotId);
         }
     }
@@ -87,7 +87,7 @@ final class ChallengeMenu extends ChestMenu {
         player.openMenu(new SimpleMenuProvider(
                 (id, inv, p) -> new ChallengeMenu(id, inv, container, slot -> {
                     for (int i = 0; i < slots.length; i++) {
-                        if (slot == slots[i]) {
+                        if (slot == slots[i] && options == perks.pendingOptions()) {
                             ChallengeMode.pickFromMenu(player, i + 1);
                             return;
                         }
@@ -104,9 +104,9 @@ final class ChallengeMenu extends ChestMenu {
         container.setItem(11, skillItem(perks, ChallengePerks.Perk.MEDKIT, perks.medkit, "§a随身急救",
                 "立即恢复 " + perks.amount(ChallengePerks.Perk.MEDKIT) + " HP"));
         container.setItem(13, skillItem(perks, ChallengePerks.Perk.BARRIER, perks.barrier, "§b集体屏障",
-                "为全队行动中队员增加 " + perks.amount(ChallengePerks.Perk.BARRIER) + " 点护盾"));
+                "为全队行动中队员增加 " + perks.amount(ChallengePerks.Perk.BARRIER) + " 点护盾，上限 24"));
         container.setItem(15, skillItem(perks, ChallengePerks.Perk.FREEZE, perks.freeze, "§3时间冻结",
-                "冻结普通与特殊敌人 " + perks.amount(ChallengePerks.Perk.FREEZE) + " 秒"));
+                "冻结普通与特殊敌人 " + perks.amount(ChallengePerks.Perk.FREEZE) + " 秒，全队冷却 15 秒，每波最多 2 次"));
 
         player.openMenu(new SimpleMenuProvider(
                 (id, inv, p) -> new ChallengeMenu(id, inv, container, slot -> {
@@ -137,30 +137,22 @@ final class ChallengeMenu extends ChestMenu {
 
     private static Item iconFor(ChallengePerks.Perk perk) {
         return switch (perk) {
+            case DAMAGE -> Items.BLAZE_POWDER;
+            case PIERCE -> Items.PRISMARINE_SHARD;
+            case RPM -> Items.REDSTONE;
+            case RELOAD -> Items.CLOCK;
             case HEALTH -> Items.GOLDEN_APPLE;
             case SPEED -> Items.FEATHER;
             case BONUS -> Items.GOLD_INGOT;
-            case REGEN -> Items.GLISTERING_MELON_SLICE;
             case MEDIC -> Items.RED_DYE;
             case SHIELD -> Items.SHIELD;
             case LAST -> Items.TOTEM_OF_UNDYING;
             case LIFE -> Items.NETHER_STAR;
             case AURA -> Items.BEACON;
             case FREEZE -> Items.BLUE_ICE;
-            case BRACE -> Items.ANVIL;
-            case STEP -> Items.LEATHER_BOOTS;
-            case JUMP -> Items.RABBIT_FOOT;
-            case LANDING -> Items.HAY_BLOCK;
-            case OPENING -> Items.TURTLE_HELMET;
-            case RECHARGE -> Items.AMETHYST_SHARD;
-            case RECOVERY -> Items.HONEY_BOTTLE;
-            case GRIT -> Items.IRON_CHESTPLATE;
             case MEDKIT -> Items.POTION;
             case BARRIER -> Items.DIAMOND_CHESTPLATE;
-            case STIPEND -> Items.EMERALD;
-            case INTEREST -> Items.GOLD_BLOCK;
             case VITALITY -> Items.GOLDEN_CARROT;
-            case RESCUE -> Items.HEART_OF_THE_SEA;
         };
     }
 }

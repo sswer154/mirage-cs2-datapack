@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.gradle.userdev' version '7.1.39'
 }
 
-version = '0.6.13'
+version = '0.6.14'
 group = 'com.sandrone.cs2fairplay'
 
 apply from: '../cs2-config-layout.gradle'
@@ -28,7 +28,13 @@ repositories {
     }
 }
 
+// Supply the same local game API used by the isolated NeoForge instance.
+// The third-party jar never goes in the repository or the published mod.
+def taczJar = providers.gradleProperty('taczJar').orElse(providers.environmentVariable('TACZ_JAR'))
+        .getOrElse('../../模组/mods/服务端模组/tacz-neoforge-1.21.1-1.1.8-hotfix-r6.jar')
 dependencies {
+    compileOnly files(taczJar)
+    testImplementation files(taczJar)
     compileOnly files("../../模组/mods/服务端模组/cs2grenade-0.2.6.jar")
     implementation "net.neoforged:neoforge:21.1.250"
 }
