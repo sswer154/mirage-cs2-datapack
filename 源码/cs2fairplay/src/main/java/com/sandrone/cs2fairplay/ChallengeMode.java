@@ -87,6 +87,7 @@ final class ChallengeMode {
     private boolean expedition;
     private enum Mode { SURVIVAL, CAMPAIGN, ENDLESS, WEEKLY }
     private final ChallengeBoard board = new ChallengeBoard();
+    private final WaveReward waveReward = new WaveReward();
     private boolean ranked;
     private int completed, weeklyModifier;
     private long weeklySeed;
@@ -224,7 +225,8 @@ final class ChallengeMode {
         switch (eventName) {
             case "感染爆发" -> enemyCount += Math.max(1, enemyCount / 4);
             case "紧急补给" -> {
-                for (var p : online) setScore(server, p, "cs2_pve_credit", score(server, p, "cs2_pve_credit") + 600);
+                for (var p : online) setScore(server, p, "cs2_pve_credit",
+                        WaveReward.addCredits(score(server, p, "cs2_pve_credit"), 600));
             }
             case "护盾充能" -> online.forEach(p -> players.get(p.getUUID()).coop.shield += 6);
             default -> {}
@@ -893,6 +895,7 @@ final class ChallengeMode {
     private void beginWave(MinecraftServer server, List<ServerPlayer> online, int now) {
         wave++;
         board.beginWave();
+        waveReward.beginWave();
         waveStartedAt = now;
         campaign.reset();
         freezeUntil = extra = pending = calls = 0;
@@ -921,6 +924,38 @@ final class ChallengeMode {
         announce(server, "第 " + wave + " 波");
     }
 
+    // Losing a live enemy voids one payout, while leaderboard eligibility lasts for the run.
+    static final class WaveReward {
+        private boolean forfeited;
+
+        void beginWave() { forfeited = false; }
+
+        boolean forfeit() {
+            if (forfeited) return false;
+            forfeited = true;
+            return true;
+        }
+
+        int grant(ChallengePerks perks, int base, int balance) {
+            // Setting the base to zero alone would still pay the stipend and interest.
+            return forfeited ? 0 : perks.reward(base, balance);
+        }
+
+        static int addCredits(int balance, int grant) {
+            return (int) Math.min(Integer.MAX_VALUE, (long) balance + grant);
+        }
+
+        String summary(int base) {
+            return forfeited ? "异常结束 · 本波无过波积分" : "已清除 · 全员 +" + base + " 补给积分";
+        }
+    }
+
+    private void lostLiveEnemy(MinecraftServer server, String reason) {
+        ranked = false;
+        if (waveReward.forfeit())
+            announce(server, "§e" + reason + "，不计击败，本波无过波积分，本局不入榜。");
+    }
+
     private void rest(MinecraftServer server, List<ServerPlayer> online, int now) {
         boolean perkWave = wave % 2 == 0;
         nextWave = now + (perkWave ? rules.perkRestTicks() : rules.restTicks());
@@ -929,11 +964,12 @@ final class ChallengeMode {
         for (var entry : players.values()) {
             var holder = ScoreHolder.forNameOnly(entry.name);
             int balance = score(server, holder, "cs2_pve_credit");
-            int grant = entry.coop.reward(reward, balance);
+            int grant = waveReward.grant(entry.coop, reward, balance);
+            if (grant == 0) continue;
             var p = server.getPlayerList().getPlayerByName(entry.name);
             if (p != null && grant > reward)
                 p.sendSystemMessage(Component.literal("§6强化额外积分 +" + (grant - reward)));
-            setScore(server, holder, "cs2_pve_credit", (int) Math.min(Integer.MAX_VALUE, (long) balance + grant));
+            setScore(server, holder, "cs2_pve_credit", WaveReward.addCredits(balance, grant));
         }
         for (var player : online) {
             if (player.isAlive() && !players.get(player.getUUID()).alive) activate(player);
@@ -943,7 +979,7 @@ final class ChallengeMode {
             var s = players.get(p.getUUID()).coop;
             if (perkWave) s.offer(p, mode == Mode.WEEKLY ? new java.util.Random(weeklySeed + wave) : random, teamSize == 1);
         }
-        announce(server, "第 " + wave + " 波已清除 · 全员 +" + reward + " 补给积分 · /cs2challenge shop"
+        announce(server, "第 " + wave + " 波" + waveReward.summary(reward) + " · /cs2challenge shop"
                 + (perkWave ? " · /cs2challenge pick" : ""));
     }
 
@@ -964,8 +1000,7 @@ final class ChallengeMode {
                     end(server, "精英或首领异常离场，挑战中止。请检查地图区块。", Result.ABORTED);
                     return false;
                 }
-                if (ranked) announce(server, "§e敌人异常离场，本局不计入榜单。");
-                ranked = false;
+                lostLiveEnemy(server, "敌人异常离场");
             }
             iterator.remove();
         }
@@ -988,8 +1023,7 @@ final class ChallengeMode {
                 case DISCARD -> {
                     Cs2FairPlay.LOGGER.warn("Challenge wave {} discarded unreachable {} at {}",
                             wave, mob.getUUID(), mob.blockPosition());
-                    ranked = false;
-                    announce(server, "§e已移除无法到达队员的敌人，不计击败，本局不入榜。");
+                    lostLiveEnemy(server, "已移除无法到达队员的敌人");
                     mob.discard();
                     iterator.remove();
                     continue;
