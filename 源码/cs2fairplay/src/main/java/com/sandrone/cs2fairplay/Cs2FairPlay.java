@@ -172,6 +172,7 @@ public final class Cs2FairPlay {
     }
 
     // Distinct optional IDs let a different version still connect to the lobby.
+    // Keep the admission marker in sync with the packaged mod, including patch releases.
     private static final class VersionMarker {
         private static final String VERSION = ModList.get().getModContainerById(MOD_ID)
                 .orElseThrow().getModInfo().getVersion().toString();

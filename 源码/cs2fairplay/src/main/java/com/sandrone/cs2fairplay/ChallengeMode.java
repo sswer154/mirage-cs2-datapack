@@ -3,6 +3,8 @@ package com.sandrone.cs2fairplay;
 import com.sandrone.cs2fairplay.ChallengeBoard.Edition;
 import com.sandrone.cs2fairplay.ChallengeBoard.Result;
 import com.sandrone.cs2fairplay.Deathmatch.Spawn;
+import com.sandrone.cs2fairplay.GateRules.Kind;
+import com.sandrone.cs2fairplay.GateRules.Trigger;
 import com.sandrone.cs2fairplay.ChallengePerks.Perk;
 import com.sandrone.cs2fairplay.ChallengeServices.Service;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -63,6 +65,7 @@ final class ChallengeMode {
     private static final int PHASE = 9;
     private static final int MAX_PLAYERS = 4;
     private ChallengeRules rules;
+    private ChallengeGates gates;
     private static final String SESSION_TAG = "Cs2ChallengeSession";
     private static final ResourceLocation MAP = ResourceLocation.fromNamespaceAndPath("cs2", "map");
     private static final ResourceLocation LOBBY = ResourceLocation.fromNamespaceAndPath("cs2", "lobby");
@@ -303,6 +306,8 @@ final class ChallengeMode {
         var bus = NeoForge.EVENT_BUS;
         bus.addListener((net.neoforged.neoforge.event.AddReloadListenerEvent event) ->
                 event.addListener((net.minecraft.server.packs.resources.ResourceManagerReloadListener) ChallengeRules::reload));
+        bus.addListener((net.neoforged.neoforge.event.AddReloadListenerEvent event) ->
+                event.addListener((net.minecraft.server.packs.resources.ResourceManagerReloadListener) GateRules::reload));
         bus.addListener(ChallengeMode::registerCommands);
         bus.addListener(EventPriority.HIGHEST, ChallengeMode::protectArena);
         bus.addListener(EventPriority.HIGHEST, ChallengeMode::downPlayer);
@@ -352,6 +357,7 @@ final class ChallengeMode {
         bus.addListener((ServerStoppingEvent event) -> {
             var game = GAMES.remove(event.getServer());
             if (game != null && game.session != null) game.end(event.getServer(), "挑战已停止。", Result.ABORTED);
+            else GateSnapshots.restoreAll(event.getServer());
         });
     }
 
@@ -384,9 +390,44 @@ final class ChallengeMode {
         return GAMES.computeIfAbsent(server, ignored -> new ChallengeMode());
     }
 
+    static ChallengeGates currentGates(MinecraftServer server) {
+        var run = GAMES.get(server);
+        return run == null ? null : run.gates;
+    }
+
+    private int gateStatus(CommandSourceStack source) {
+        var server = source.getServer();
+        var view = gates != null ? gates : new ChallengeGates(mapName(server), "",
+                readPoints(server, "player").stream().findFirst().orElse(null),
+                role -> readPoints(server, role), Set.of());
+        view.status(line -> source.sendSuccess(() -> Component.literal(line), false));
+        int count = GateSnapshots.count(server);
+        source.sendSuccess(() -> Component.literal("原貌快照 · " + (count < 0 ? "读取失败" : count + " 格")), false);
+        return 1;
+    }
+
+    private int restoreGates(CommandSourceStack source) {
+        var server = source.getServer();
+        if (session != null || !idle(server)) return error(source, "请先结束当前对局。");
+        if (!GateSnapshots.restoreAll(server)) return error(source, "还原未完成，已保留快照，请检查日志。");
+        source.sendSuccess(() -> Component.literal("门禁原貌已还原。"), true);
+        return 1;
+    }
+
+    private boolean unlock(MinecraftServer server, Kind kind, int number) {
+        if (gates.unlock(new Trigger(kind, number), text -> announce(server, text))) return true;
+        end(server, "门禁还原失败，挑战已停止。", Result.ABORTED);
+        return false;
+    }
+
     private static void registerCommands(RegisterCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("cs2challenge")
                 .then(boards())
+                .then(Commands.literal("gates").requires(src -> src.hasPermission(2))
+                        .then(Commands.literal("status").executes(c ->
+                                game(c.getSource().getServer()).gateStatus(c.getSource())))
+                        .then(Commands.literal("restore").executes(c ->
+                                game(c.getSource().getServer()).restoreGates(c.getSource()))))
                 .then(Commands.literal("join").executes(ctx -> {
                     var player = ctx.getSource().getPlayerOrException();
                     return game(ctx.getSource().getServer()).join(player);
@@ -551,6 +592,8 @@ final class ChallengeMode {
         rules = ChallengeRules.current();
         if (!loadStages(server, starts, requested))
             return error(source, "战役需要同维度撤离点，且每个阶段的 stage 和 horde 必须成对配置。");
+        if (GateSnapshots.count(server) != 0 && !GateSnapshots.restoreAll(server))
+            return error(source, "有未还原的门禁快照，请检查日志并执行 /cs2challenge gates restore。");
         if (authored) {
             var key = map.getString("active");
             if (!key.matches("[a-z0-9_-]{1,32}")) return error(source, "没有有效的探索地图。");
@@ -571,6 +614,10 @@ final class ChallengeMode {
             String locked = ChallengeBoard.lockedMap(server, week);
             if (!locked.isBlank() && !locked.equals(mapId)) return error(source, "本周挑战地图已锁定为 " + locked);
         }
+        var pendingGates = new ChallengeGates(mapId, authored ? "expedition" : mode.name().toLowerCase(java.util.Locale.ROOT),
+                starts.getFirst(), role -> readPoints(server, role), relays.keySet());
+        if (!pendingGates.install()) return error(source, "门禁放置失败，未开赛。请检查日志与门禁快照。");
+        gates = pendingGates;
         weeklySeed = (week + "/" + mapId).hashCode();
         weeklyModifier = mode == Mode.WEEKLY ? Math.floorMod((int) weeklySeed, 3) : -1;
         ranked = !authored;
@@ -981,6 +1028,7 @@ final class ChallengeMode {
             else if ("failed".equals(result)) end(server, "探索中止 · 小队未能生成，请检查地图点位。", Result.ABORTED);
             return;
         }
+        gates.tick(now, alive, playerPoints);
         if (evacuation != 0) {
             evacuate(server, alive, now);
             return;
@@ -1006,11 +1054,13 @@ final class ChallengeMode {
             tickBoss(now);
             if (spawned == enemyCount && enemies.isEmpty()) {
                 if (!synchronizedRelay(alive, now)) return;
+                if (relays.containsKey(wave) && !unlock(server, Kind.RELAY, wave)) return;
                 completed = wave;
                 board.cleared(now);
                 bar.removeAllPlayers();
                 if (waveReward.hasRest) rest(server, online, now);
                 else if (mode == Mode.CAMPAIGN) {
+                    if (!unlock(server, Kind.EVACUATION, 0)) return;
                     evacuation = now + 90 * 20;
                     recoverAtTransition(server, now);
                     announce(server, "§a最后任务 · 存活队员在同一撤离点 4 格内集合 5 秒");
@@ -1038,6 +1088,13 @@ final class ChallengeMode {
     private void beginWave(MinecraftServer server, List<ServerPlayer> online, int now) {
         ready.clear();
         wave++;
+        if (!unlock(server, Kind.WAVE, wave)) return;
+        boolean newStage = wave > 1 && stages.containsKey(wave);
+        if (newStage && !gates.teleportOnStage()) {
+            // Respawns in the activation loop already use the new stage. Survivors keep walking.
+            playerPoints = stages.get(wave);
+            enemyPoints = hordes.get(wave);
+        }
         board.beginWave();
         waveStartedAt = now;
         campaign.reset();
@@ -1060,12 +1117,14 @@ final class ChallengeMode {
         for (var member : players.entrySet()) {
             if (server.getPlayerList().getPlayer(member.getKey()) == null) member.getValue().coop.claim(1);
         }
-        if (wave > 1 && stages.containsKey(wave)) {
+        if (newStage && gates.teleportOnStage()) {
             playerPoints = stages.get(wave);
             enemyPoints = hordes.get(wave);
             int i = 0;
             for (var p : online) if (standing(p)) playerPoints.get(i++ % playerPoints.size()).teleport(p);
             announce(server, "§a新区域开放 · 小队已抵达下一阶段");
+        } else if (newStage) {
+            announce(server, "§a新防线启用 · 复活点与刷怪点已切换，请徒步前往");
         }
         rollEvent(server, online);
         // Freeze after all opening modifiers. Later addMinions calls only change the combat total.
@@ -1730,6 +1789,8 @@ final class ChallengeMode {
     }
 
     private void end(MinecraftServer server, String reason, Result result) {
+        gates = null;
+        if (!GateSnapshots.restoreAll(server)) announce(server, "§c门禁还原未完成，请联系管理员检查快照。");
         ready.clear();
         hud.reset(online(server));
         announce(server, reason);

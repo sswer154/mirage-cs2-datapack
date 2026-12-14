@@ -121,6 +121,7 @@ public final class ChallengeRegression {
     }
 
     public static void main(String[] args) throws Exception {
+        GateRegression.verify(Path.of(args[0]));
         CampaignProgressRegression.verify();
         ChallengeReconnectRegression.verify();
         ChallengeRescueRegression.verify();
