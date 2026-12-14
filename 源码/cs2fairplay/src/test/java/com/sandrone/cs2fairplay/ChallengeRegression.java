@@ -80,6 +80,35 @@ public final class ChallengeRegression {
         check(state.shield == 8, "raised shield ceiling");
     }
 
+    private static void verifyGrowth(ChallengeRules rules) {
+        var normal = rules.enemies().get("normal");
+        var elite = rules.enemies().get("elite");
+        var boss = rules.enemies().get("boss");
+        double[] scales = {1, 1.5, 2, 2.4};
+        double[] finalBoss = {285, 495, 750, 1008};
+        for (int size = 1; size <= 4; size++) {
+            for (int wave = 1; wave <= 10; wave++) {
+                for (var enemy : rules.enemies().values()) {
+                    double expected = (enemy.health() + enemy.perPlayer() * size + wave * wave) * scales[size-1];
+                    check(Math.abs(rules.hp(enemy, wave, size, false, false) - expected) < 1e-6, "wave and team");
+                    check(Math.abs(ChallengeRules.attack(enemy.damage(), wave) - enemy.damage()
+                            - Math.sqrt(wave)) < 1e-6, "fractional attack");
+                }
+                for (int gear : List.of(2, 8))
+                    check(ChallengeRules.armorBase(2, gear, wave) + gear == Math.min(20, 2+gear+2*wave),
+                            "combined armor cap");
+            }
+            check(rules.hp(boss, 10, size, false, false) == finalBoss[size-1], "boss scaling");
+        }
+        check(rules.hp(normal, 1, 1, false, false) == 19, "wave one");
+        check(rules.hp(elite, 5, 4, false, false) == 276, "elite");
+        check(rules.hp(boss, 10, 4, true, false) == 1024, "weekly cap");
+        check(Math.abs(rules.hp(normal, 10, 2, true, false) - 212.4) < 1e-6, "weekly");
+        check(Math.abs(rules.hp(normal, 11, 2, false, true) - 239.775) < 1e-6, "endless absolute wave");
+        check(rules.hp(normal, 1000000, 4, false, true) == 1024, "no integer overflow");
+        check(ChallengeRules.armorBase(2, 8, 1000000) == 12, "endless armor cap");
+    }
+
     public static void main(String[] args) throws Exception {
         verifyPerks();
         var legacy = ChallengeRules.legacy().checked();
@@ -93,6 +122,19 @@ public final class ChallengeRegression {
         var gson = new Gson();
         var raw = Files.readString(Path.of(args[0]));
         var rules = gson.fromJson(raw, ChallengeRules.class).checked();
+        verifyGrowth(legacy);
+        verifyGrowth(rules);
+        var custom = gson.fromJson(raw, com.google.gson.JsonObject.class);
+        custom.remove("teamHealth");
+        check(gson.fromJson(custom, ChallengeRules.class).checked().teamHealth().equals(legacy.teamHealth()),
+                "default multipliers for earlier data packs");
+        for (String scales : List.of("[1,2,3]", "[1,2,1,3]", "[1,2,3,12]", "[0,1,2,3]")) {
+            custom.add("teamHealth", com.google.gson.JsonParser.parseString(scales));
+            try {
+                gson.fromJson(custom, ChallengeRules.class).checked();
+                throw new AssertionError("accepted invalid teamHealth");
+            } catch (IllegalArgumentException expected) { }
+        }
         check(rules.at(rules.waves().size()+1).equals(rules.at(1)), "endless cycle");
         for (var key : List.of("restSeconds", "spawnInterval", "baseLimit", "growthPerPlayer")) {
             var invalid = gson.fromJson(raw, com.google.gson.JsonObject.class);

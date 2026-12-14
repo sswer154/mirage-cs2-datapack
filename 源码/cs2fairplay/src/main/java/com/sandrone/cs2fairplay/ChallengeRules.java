@@ -8,15 +8,34 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
 
 record ChallengeRules(int restSeconds, int credits, int spawnInterval, int baseLimit, int limitPerPlayer,
-                      int growthPerPlayer, Map<String, Enemy> enemies, List<Wave> waves) {
+                      int growthPerPlayer, List<Double> teamHealth, Map<String, Enemy> enemies, List<Wave> waves) {
+    private static final List<Double> DEFAULT_TEAM_HEALTH = List.of(1.0, 1.5, 2.0, 2.4);
+
+    ChallengeRules {
+        teamHealth = teamHealth == null ? DEFAULT_TEAM_HEALTH : List.copyOf(teamHealth);
+    }
     private static final ResourceLocation FILE = ResourceLocation.fromNamespaceAndPath("cs2", "challenge/waves.json");
     private static final Gson JSON = new Gson();
     private static volatile ChallengeRules current = legacy();
     static ChallengeRules current() { return current; }
 
-    record Enemy(int health, int perWave, int perPlayer, double speed, int damage) {
-        int hp(int wave, int team) { return Math.min(1024, health + perWave * Math.min(wave, 100) + perPlayer * team); }
+    record Enemy(int health, int perWave, int perPlayer, double speed, int damage) {}
+
+    // Use the absolute wave number even when endless mode wraps the spawn table.
+    double hp(Enemy enemy, int wave, int team, boolean weeklyHealth, boolean endless) {
+        double base = enemy.health + enemy.perPlayer * team + (double) enemy.perWave * wave * wave;
+        double bonus = endless ? 1 + 0.15 * ((wave - 1) / waves.size()) : weeklyHealth ? 1.2 : 1;
+        return Math.min(1024, base * teamHealth.get(team - 1) * bonus);
     }
+
+    static double attack(int base, int wave) {
+        return base + Math.sqrt(wave);
+    }
+
+    static double armorBase(double innate, double equipment, int wave) {
+        return Math.max(0, Math.min(innate + 2.0 * wave, 20 - equipment));
+    }
+
     record Wave(int count, int reward, String leader, List<String> rotation) {
         String kind(int index) {
             return index == 0 && !leader.isEmpty() ? leader : rotation.get(index % rotation.size());
@@ -31,10 +50,10 @@ record ChallengeRules(int restSeconds, int credits, int spawnInterval, int baseL
                 types.add(n >= 3 && i % 5 == 2 ? "heavy" : n >= 2 && i % 4 == 1 ? "quick" : "normal");
             waves.add(new Wave(4 + 2*n, 450 + n*70, n == 10 ? "boss" : n == 5 ? "elite" : "", types));
         }
-        return new ChallengeRules(15, 1200, 12, 5, 3, 3, Map.of(
+        return new ChallengeRules(15, 1200, 12, 5, 3, 3, DEFAULT_TEAM_HEALTH, Map.of(
                 "normal", new Enemy(18,1,0,0.24,3), "quick", new Enemy(14,1,0,0.33,3),
-                "heavy", new Enemy(34,1,0,0.19,5), "elite", new Enemy(42,0,12,0.24,7),
-                "boss", new Enemy(140,0,45,0.24,7)), waves);
+                "heavy", new Enemy(34,1,0,0.19,5), "elite", new Enemy(42,1,12,0.24,7),
+                "boss", new Enemy(140,1,45,0.24,7)), waves);
     }
 
     static void reload(ResourceManager resources) {
@@ -56,6 +75,13 @@ record ChallengeRules(int restSeconds, int credits, int spawnInterval, int baseL
         range(baseLimit, 1, 64);
         range(limitPerPlayer, 0, 16);
         range(growthPerPlayer, 0, 32);
+        if (teamHealth.size() != 4 || teamHealth.getFirst() != 1.0)
+            throw new IllegalArgumentException("teamHealth must start with 1 and contain four multipliers");
+        double previous = 1;
+        for (double scale : teamHealth) {
+            if (!(scale >= previous && scale <= 10)) throw new IllegalArgumentException("invalid teamHealth");
+            previous = scale;
+        }
         range(waves.size(), 1, 100);
         for (var entry : enemies.entrySet()) {
             var enemy = entry.getValue();

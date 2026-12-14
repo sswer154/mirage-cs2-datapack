@@ -852,6 +852,18 @@ final class ChallengeMode {
         pending += allowed;
     }
 
+    // Equipment modifiers are applied on the first entity tick. Reserve their share
+    // of the cap before spawning, without stripping the armor or counting it twice.
+    private void applyWaveArmor(Zombie mob) {
+        double equipment = 0;
+        for (var stack : mob.getArmorSlots()) {
+            if (stack.getItem() instanceof net.minecraft.world.item.ArmorItem armor)
+                equipment += armor.getDefense();
+        }
+        var armor = mob.getAttribute(Attributes.ARMOR);
+        armor.setBaseValue(ChallengeRules.armorBase(armor.getBaseValue(), equipment, wave));
+    }
+
     private boolean spawnEnemy(int now) {
         var point = enemyPoints.get((spawned + wave - 1) % enemyPoints.size());
         String kind = pending > 0 ? "normal" : rules.at(wave).kind(spawned - extra);
@@ -861,12 +873,10 @@ final class ChallengeMode {
         boolean heavy = kind.equals("heavy");
         Zombie spawn = champion || heavy ? EntityType.HUSK.create(point.level()) : EntityType.ZOMBIE.create(point.level());
         if (spawn == null) return false;
-        double hp = stats.hp(wave, teamSize);
-        if (weeklyModifier == 2) hp = Math.min(1024, hp * 1.2);
-        if (mode == Mode.ENDLESS) hp = Math.min(1024, hp * (1 + 0.15 * ((wave - 1) / rules.waves().size())));
+        double hp = rules.hp(stats, wave, teamSize, weeklyModifier == 2, mode == Mode.ENDLESS);
         spawn.moveTo(point.position().x, point.position().y, point.position().z, point.yaw(), point.pitch());
         spawn.getAttribute(Attributes.MAX_HEALTH).setBaseValue(hp);
-        spawn.getAttribute(Attributes.ATTACK_DAMAGE).setBaseValue(stats.damage());
+        spawn.getAttribute(Attributes.ATTACK_DAMAGE).setBaseValue(ChallengeRules.attack(stats.damage(), wave));
         spawn.getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(stats.speed());
         spawn.setHealth((float) hp);
         spawn.setPersistenceRequired();
@@ -875,6 +885,7 @@ final class ChallengeMode {
         spawn.getPersistentData().putUUID(SESSION_TAG, session);
         spawn.setItemSlot(EquipmentSlot.HEAD, new ItemStack(heavy ? Items.IRON_HELMET : Items.CHAINMAIL_HELMET));
         if (heavy) spawn.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        applyWaveArmor(spawn);
         if (champion) {
             spawn.setCustomName(Component.literal(kind.equals("boss") ? "封锁区守卫" : "精英重装感染体"));
             spawn.setCustomNameVisible(true);
@@ -923,7 +934,7 @@ final class ChallengeMode {
                 for (var player : online(level.getServer())) {
                     if (player.isAlive() && !player.isSpectator() && player.level() == level
                             && player.distanceToSqr(boss) < 4 && chargeHits.add(player.getUUID())) {
-                        player.hurt(level.damageSources().mobAttack(boss), 8);
+                        player.hurt(level.damageSources().mobAttack(boss), (float) ChallengeRules.attack(8, wave));
                     }
                 }
             }
@@ -965,7 +976,7 @@ final class ChallengeMode {
         for (var player : online(level.getServer())) {
             if (player.isAlive() && !player.isSpectator() && player.level() == level
                     && player.position().distanceToSqr(bossStrike) < 16) {
-                player.hurt(level.damageSources().mobAttack(boss), 8);
+                player.hurt(level.damageSources().mobAttack(boss), (float) ChallengeRules.attack(8, wave));
             }
         }
         finishBossAttack(now);

@@ -5,6 +5,7 @@
   "baseLimit": 5,
   "limitPerPlayer": 3,
   "growthPerPlayer": 3,
+  "teamHealth": [1.0, 1.5, 2.0, 2.4],
   "enemies": {
     "normal": {
       "health": 18,
@@ -29,14 +30,14 @@
     },
     "elite": {
       "health": 42,
-      "perWave": 0,
+      "perWave": 1,
       "perPlayer": 12,
       "speed": 0.24,
       "damage": 7
     },
     "boss": {
       "health": 140,
-      "perWave": 0,
+      "perWave": 1,
       "perPlayer": 45,
       "speed": 0.24,
       "damage": 7
