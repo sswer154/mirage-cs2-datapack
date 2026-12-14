@@ -3,6 +3,8 @@ package com.sandrone.cs2fairplay;
 import com.sandrone.cs2fairplay.ChallengeRecovery.Action;
 import com.sandrone.cs2fairplay.ChallengeMode.WaveReward;
 import com.sandrone.cs2fairplay.ChallengePerks.Perk;
+import java.util.List;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
 final class ChallengeRecoveryRegression {
@@ -11,6 +13,7 @@ final class ChallengeRecoveryRegression {
     }
 
     static void verify() {
+        verifyReturnPoints();
         var watch = new ChallengeRecovery();
         var pos = Vec3.ZERO;
         for (int active = 1; active <= 1800; active++) {
@@ -43,6 +46,38 @@ final class ChallengeRecoveryRegression {
         for (int i = 0; i < 2000; i++) {
             check(watch.advance(pos.add(i * 0.04, 0, 0), false, false) == Action.NONE, "slow progress counts");
         }
+    }
+
+    private static void verifyReturnPoints() {
+        var platform = new Vec3(212.5, 74, 115.5);
+        var dock = new Vec3(40.5, 74, 115.5);
+        var old = new BlockPos(37, 74, 147);
+        var bridge = List.of(new BlockPos(206, 74, 68), new BlockPos(208, 74, 68),
+                new BlockPos(206, 74, 70), new BlockPos(208, 74, 70));
+        var points = new java.util.ArrayList<>(List.of(old));
+        points.addAll(bridge);
+        points.add(old);
+        var near = ChallengeRecovery.candidates(points, List.of(platform), Vec3.ZERO, 0, false);
+        check(near.equals(bridge), "M03: never return to the loaded dock 177.9 blocks from the platform");
+        check(ChallengeRecovery.candidates(points, List.of(platform, dock), Vec3.ZERO, 0, false).size() == 5,
+                "both areas eligible when squad is split; no duplicate locations");
+        check(ChallengeRecovery.candidates(points, List.of(), Vec3.ZERO, 0, false).isEmpty(), "no local target");
+        check(ChallengeRecovery.candidates(List.of(old), List.of(platform), Vec3.ZERO, 0, false).isEmpty(),
+                "no distant fallback");
+        var start = new BlockPos(0, 74, 0);
+        var player = Vec3.atBottomCenterOf(start);
+        var inside = start.offset(7, 0, 0);
+        var close = start.offset(8, 0, 0);
+        var low = start.offset(16, 0, 0);
+        var high = start.offset(64, 0, 0);
+        var outside = start.offset(65, 0, 0);
+        var limits = List.of(close, inside, outside, low, high);
+        check(ChallengeRecovery.candidates(limits, List.of(player), Vec3.ZERO, 0, false)
+                .equals(List.of(low, high, close)), "inclusive 16-64 band precedes 8-16 fallback");
+        check(ChallengeRecovery.candidates(limits, List.of(player), Vec3.ZERO, 4, true)
+                .equals(List.of(high, low, close, outside)), "rotation and current stage fallback");
+        check(ChallengeRecovery.candidates(limits, List.of(player), Vec3.atBottomCenterOf(low), 0, false)
+                .equals(List.of(high, close)), "do not teleport back into the obstacle");
     }
 
     static void verifyRewards(ChallengeRules rules) {

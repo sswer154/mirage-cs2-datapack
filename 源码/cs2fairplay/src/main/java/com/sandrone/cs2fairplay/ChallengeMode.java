@@ -1015,7 +1015,7 @@ final class ChallengeMode {
             var caster = spores.get(mob.getUUID());
             boolean paused = mob.isNoAi() || caster != null && caster.holding()
                     || mob == boss && (bossStrike != null || chargeUntil != 0 || now < lockUntil);
-            var action = watch.tick(mob, alive, enemyPoints, now, paused, champion(mob));
+            var action = watch.tick(mob, alive, enemyPoints, now, paused, champion(mob), mode == Mode.CAMPAIGN);
             if (paused) continue;
             switch (action) {
                 case HINT -> announce(server, "§e敌人长时间未移动 · " + mob.blockPosition().toShortString());
@@ -1121,7 +1121,7 @@ final class ChallengeMode {
                 if (player.level() != point.level()) continue;
                 minDistSqr = Math.min(minDistSqr, point.position().distanceToSqr(player.position()));
             }
-            if (minDistSqr >= 16 * 16 && minDistSqr <= 64 * 64) inBand.add(point);
+            if (ChallengeRecovery.inSpawnBand(minDistSqr)) inBand.add(point);
         }
         if (!inBand.isEmpty()) {
             return inBand.get((spawned + wave - 1) % inBand.size());

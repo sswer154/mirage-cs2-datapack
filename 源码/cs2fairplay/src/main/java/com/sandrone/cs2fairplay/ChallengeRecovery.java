@@ -1,14 +1,21 @@
 package com.sandrone.cs2fairplay;
 
 import com.sandrone.cs2fairplay.Deathmatch.Spawn;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.monster.Zombie;
+import net.minecraft.world.level.PathNavigationRegion;
+import net.minecraft.world.level.pathfinder.Node;
+import net.minecraft.world.level.pathfinder.Path;
+import net.minecraft.world.level.pathfinder.PathFinder;
 import net.minecraft.world.level.pathfinder.PathType;
 import net.minecraft.world.level.pathfinder.WalkNodeEvaluator;
 import net.minecraft.world.phys.Vec3;
@@ -24,6 +31,8 @@ final class ChallengeRecovery {
     private UUID preferred;
     private int preferUntil;
     private int nextPoint;
+    private static final int MAX_PROBES = 4;
+    private static final int MAX_RANGE = 160;
 
     Action advance(Vec3 position, boolean paused, boolean engaged) {
         if (engaged || anchor == null || anchor.distanceToSqr(position) >= 4) {
@@ -69,7 +78,7 @@ final class ChallengeRecovery {
     }
 
     Action tick(Zombie mob, List<ServerPlayer> alive, List<Spawn> points, int now,
-                boolean paused, boolean protectedMob) {
+                boolean paused, boolean protectedMob, boolean campaign) {
         // Sample line of sight once per second, staggered across entities. Normal AI needs no path probes.
         boolean engaged = mob.hurtTime > 0 && mob.tickCount != previousMobTick
                 || !paused && (now + mob.getId()) % 20 == 0
@@ -93,7 +102,7 @@ final class ChallengeRecovery {
                 action = confirm(protectedMob, stable, reachable);
             }
         }
-        if (action == Action.RELOCATE && !relocate(mob, alive, points)) return Action.NONE;
+        if (action == Action.RELOCATE && !relocate(mob, alive, points, now, campaign)) return Action.NONE;
         return action;
     }
 
@@ -126,16 +135,62 @@ final class ChallengeRecovery {
         return false;
     }
 
-    private boolean relocate(Zombie mob, List<ServerPlayer> alive, List<Spawn> points) {
-        if (!hasLocalPlayer(mob, alive)) return false;
+    static boolean inSpawnBand(double distanceSquared) {
+        return distanceSquared >= 16 * 16 && distanceSquared <= 64 * 64;
+    }
+
+    // Rank by the nearest standing squad member. A distant loaded chunk is not a reason to go there.
+    static List<BlockPos> candidates(List<BlockPos> points, List<Vec3> players, Vec3 origin,
+                                     int offset, boolean campaign) {
+        var preferred = new ArrayList<BlockPos>();
+        var close = new ArrayList<BlockPos>();
+        var stage = new ArrayList<BlockPos>();
+        if (players.isEmpty()) return preferred;
+        var seen = new HashSet<BlockPos>();
         for (int i = 0; i < points.size(); i++) {
-            var spawn = points.get(nextPoint++ % points.size());
-            var level = spawn.level();
-            if (level != mob.level()) continue;
-            var pos = BlockPos.containing(spawn.position());
+            var pos = points.get((offset + i) % points.size());
+            if (!seen.add(pos)) continue;
             var dest = Vec3.atBottomCenterOf(pos);
-            if (mob.position().distanceToSqr(dest) < 4
-                    || level.isOutsideBuildHeight(pos.below()) || level.isOutsideBuildHeight(pos.above())
+            if (origin.distanceToSqr(dest) < 4) continue;
+            double nearest = Double.POSITIVE_INFINITY;
+            for (var player : players) nearest = Math.min(nearest, player.distanceToSqr(dest));
+            if (nearest < 8 * 8) continue;
+            if (inSpawnBand(nearest)) preferred.add(pos);
+            else if (nearest < 16 * 16) close.add(pos);
+            else if (campaign && nearest <= MAX_RANGE * MAX_RANGE) stage.add(pos);
+        }
+        preferred.addAll(close);
+        preferred.addAll(stage);
+        return preferred;
+    }
+
+    // Search from the prospective feet without moving the live entity or spawning a probe.
+    private static Path pathFrom(Zombie mob, BlockPos pos, Set<BlockPos> targets) {
+        var evaluator = new WalkNodeEvaluator() {
+            @Override public Node getStart() { return getStartNode(pos); }
+        };
+        var original = mob.getNavigation().getNodeEvaluator();
+        evaluator.setCanPassDoors(original.canPassDoors());
+        evaluator.setCanOpenDoors(original.canOpenDoors());
+        evaluator.setCanFloat(original.canFloat());
+        evaluator.setCanWalkOverFences(original.canWalkOverFences());
+        int r = MAX_RANGE + 8;
+        var region = new PathNavigationRegion(mob.level(), pos.offset(-r, -r, -r), pos.offset(r, r, r));
+        return new PathFinder(evaluator, 1024).findPath(region, mob, targets, MAX_RANGE, 1, 1);
+    }
+
+    private boolean relocate(Zombie mob, List<ServerPlayer> alive, List<Spawn> points, int now, boolean campaign) {
+        var level = (net.minecraft.server.level.ServerLevel) mob.level();
+        var local = alive.stream().filter(p -> p.level() == level).toList();
+        if (local.isEmpty()) return false;
+        var positions = points.stream().filter(p -> p.level() == level)
+                .map(p -> BlockPos.containing(p.position())).toList();
+        var ordered = candidates(positions, local.stream().map(ServerPlayer::position).toList(),
+                mob.position(), nextPoint, campaign);
+        int probes = 0;
+        for (var pos : ordered) {
+            var dest = Vec3.atBottomCenterOf(pos);
+            if (level.isOutsideBuildHeight(pos.below()) || level.isOutsideBuildHeight(pos.above())
                     || !level.isPositionEntityTicking(pos)
                     || !level.isAreaLoaded(pos, 1)) continue;
             var box = mob.getDimensions(mob.getPose()).makeBoundingBox(dest);
@@ -145,12 +200,27 @@ final class ChallengeRecovery {
                     || WalkNodeEvaluator.getPathTypeStatic(mob, pos) != PathType.WALKABLE
                     || !level.noCollision(mob, box) || level.containsAnyLiquid(box)
                     || !level.getEntities(mob, box).isEmpty()) continue;
+            var targets = new LinkedHashSet<BlockPos>();
+            for (var player : local) {
+                if (campaign || player.position().distanceToSqr(dest) <= 64 * 64)
+                    targets.add(player.blockPosition());
+            }
+            if (targets.isEmpty()) continue;
+            if (++probes > MAX_PROBES) break;
+            nextPoint = (positions.indexOf(pos) + 1) % positions.size();
+            var path = pathFrom(mob, pos, targets);
+            if (path == null || !path.canReach()) continue;
+            var player = local.stream().filter(p -> p.blockPosition().equals(path.getTarget())).findFirst().orElse(null);
+            if (player == null) continue;
             mob.getNavigation().stop();
             mob.teleportTo(dest.x, dest.y, dest.z);
             mob.setDeltaMovement(Vec3.ZERO);
             mob.resetFallDistance();
             movedTo(mob.position());
-            mob.setTarget(target(mob, alive, level.getServer().getTickCount()));
+            preferred = player.getUUID();
+            preferUntil = now + 200;
+            mob.setTarget(player);
+            mob.getNavigation().moveTo(path, 1);
             return true;
         }
         return false;
