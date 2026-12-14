@@ -39,26 +39,34 @@ final class LobbyMenu {
     private static final String TRAINING = "training";
 
     enum Mode {
-        BOMB("bomb", "爆破", Items.TNT, "攻防、安包与拆包", "function cs2:match/start", "standard", TRAINING),
-        TEAM_DM("team_dm", "团队死斗", Items.SHIELD, "双方争夺击杀分数", "cs2dm start_team", "standard", "infinite_he"),
-        SOLO_DM("solo_dm", "个人死斗", Items.NETHERITE_SWORD, "各自争夺击杀分数", "cs2dm start", "standard"),
-        PVE("pve", "合作 PvE", Items.ZOMBIE_SPAWN_EGG, "合作挑战敌人波次", "cs2challenge start",
+        BOMB("bomb", "爆破", "攻防、安包与拆包", "function cs2:match/start", "standard", TRAINING),
+        TEAM_DM("team_dm", "团队死斗", "双方争夺击杀分数", "cs2dm start_team", "standard", "infinite_he"),
+        SOLO_DM("solo_dm", "个人死斗", "各自争夺击杀分数", "cs2dm start", "standard"),
+        PVE("pve", "合作 PvE", "合作挑战敌人波次", "cs2challenge start",
                 "standard", "campaign", "endless", "weekly", "expedition");
 
         final String id;
         final String name;
-        final Item icon;
         final String description;
         final String start;
         final List<String> submodes;
 
-        Mode(String id, String name, Item icon, String description, String start, String... submodes) {
+        Mode(String id, String name, String description, String start, String... submodes) {
             this.id = id;
             this.name = name;
-            this.icon = icon;
             this.description = description;
             this.start = start;
             this.submodes = List.of(submodes);
+        }
+
+        // Metadata and map validation do not need the game item registry.
+        Item icon() {
+            return switch (this) {
+                case BOMB -> Items.TNT;
+                case TEAM_DM -> Items.SHIELD;
+                case SOLO_DM -> Items.NETHERITE_SWORD;
+                case PVE -> Items.ZOMBIE_SPAWN_EGG;
+            };
         }
 
         static Mode byId(String id) {
@@ -137,7 +145,7 @@ final class LobbyMenu {
             case "endless" -> Items.NETHER_STAR;
             case "weekly" -> Items.CLOCK;
             case "expedition" -> Items.SPYGLASS;
-            default -> mode.icon;
+            default -> mode.icon();
         };
     }
 
@@ -262,10 +270,10 @@ final class LobbyMenu {
         switch (name) {
             case "modes" -> {
                 title = "选择模式";
-                entries.add(modeIcon(4, mode.icon, true, "当前模式 · " + mode.name, "page submodes", "子模式 · " + submodeName(selection.submode())));
+                entries.add(modeIcon(4, mode.icon(), true, "当前模式 · " + mode.name, "page submodes", "子模式 · " + submodeName(selection.submode())));
                 int slot = 19;
                 for (Mode choice : Mode.values()) {
-                    entries.add(modeIcon(slot, choice.icon, mode == choice, choice.name,
+                    entries.add(modeIcon(slot, choice.icon(), mode == choice, choice.name,
                             "mode " + choice.id, choice.description, "子模式 · " + choice.submodes.stream()
                                     .map(LobbyMenu::submodeName).reduce((a, b) -> a + " / " + b).orElse("标准")));
                     slot += 2;
@@ -273,7 +281,7 @@ final class LobbyMenu {
             }
             case "submodes" -> {
                 title = "选择子模式";
-                entries.add(modeIcon(4, mode.icon, true, "当前模式 · " + mode.name, "", "子模式 · " + submodeName(selection.submode())));
+                entries.add(modeIcon(4, mode.icon(), true, "当前模式 · " + mode.name, "", "子模式 · " + submodeName(selection.submode())));
                 int count = mode.submodes.size();
                 int[] slots = switch (count) {
                     case 1 -> new int[]{22};
@@ -409,7 +417,7 @@ final class LobbyMenu {
             }
             default -> {
                 entries.add(head(10, viewer, "我的战绩", "history", sideName(viewer), rosterStatus(viewer)));
-                entries.add(icon(12, mode.icon, mode.name, "page modes", submodeName(selection.submode()),
+                entries.add(icon(12, mode.icon(), mode.name, "page modes", submodeName(selection.submode()),
                         "已加入 · " + (participants(server).size() + LobbyBots.list(server).size()) + " 人"));
                 entries.add(icon(14, Items.MAP, currentMap == null ? "选择地图" : currentMap.name(), "page maps",
                         mode.name + " · " + submodeName(selection.submode()), idle(server) ? "等待开赛" : "比赛进行中"));
@@ -607,6 +615,10 @@ final class LobbyMenu {
                 .then(Commands.literal("start").requires(src -> src.hasPermission(2)).executes(ctx -> start(ctx.getSource())))
                 .then(Commands.literal("check_start").requires(src -> src.hasPermission(2)).executes(ctx ->
                         checkExistingStart(ctx.getSource(), Mode.BOMB))
+                        .then(Commands.literal("pve")
+                                .executes(ctx -> checkExistingStart(ctx.getSource(), Mode.PVE))
+                                .then(Commands.argument("challenge", StringArgumentType.word()).executes(ctx ->
+                                        checkExistingStart(ctx.getSource(), Mode.PVE, StringArgumentType.getString(ctx, "challenge")))))
                         .then(Commands.argument("mode", StringArgumentType.word()).executes(ctx ->
                                 checkExistingStart(ctx.getSource(), Mode.byId(StringArgumentType.getString(ctx, "mode"))))))
                 .then(Commands.literal("queued").requires(src -> src.hasPermission(2)).executes(ctx -> {
@@ -953,6 +965,15 @@ final class LobbyMenu {
     }
 
     private static int checkExistingStart(CommandSourceStack source, Mode wanted) {
+        String selected = submode(source.getServer());
+        return checkExistingStart(source, wanted, wanted == Mode.PVE ? plainChallengeMode(selected) : selected);
+    }
+
+    static String plainChallengeMode(String selected) {
+        return "expedition".equals(selected) ? "expedition" : "standard";
+    }
+
+    private static int checkExistingStart(CommandSourceStack source, Mode wanted, String requested) {
         var config = configuration(source.getServer());
         if (!config.contains("mode") && !config.contains("map")) {
             if (wanted != Mode.BOMB) return 1;
@@ -965,21 +986,22 @@ final class LobbyMenu {
             return 1;
         }
         if (mode(source.getServer()) != wanted) return LobbyMaps.reply(source, "所选模式与开赛指令不一致", 0);
+        if (!wanted.submodes.contains(requested)) return LobbyMaps.reply(source, "子模式无效", 0);
         if (checkSeats(source) == 0) return 0;
         String key = config.getString("map");
         var entry = LobbyMaps.all(source.getServer()).get(key);
-        var scoped = LobbyMaps.forMode(entry, wanted, submode(source.getServer()));
+        var scoped = LobbyMaps.forMode(entry, wanted, requested);
         String issue = LobbyMaps.issue(source.getServer(), scoped);
         if (!issue.isEmpty()) return LobbyMaps.reply(source, issue, 0);
-        if (!mapMatches(entry, wanted, submode(source.getServer()))) {
+        if (!mapMatches(entry, wanted, requested)) {
             return LobbyMaps.reply(source, "地图与当前模式不匹配", 0);
         }
+        // Both the lobby button and direct challenge commands pass through this gate.
+        LobbyMaps.activate(source.getServer(), key, scoped);
         if (wanted == Mode.BOMB) {
-            LobbyMaps.activate(source.getServer(), key, scoped);
             LobbyRules.apply(source.getServer(), true);
         } else if (wanted == Mode.TEAM_DM || wanted == Mode.SOLO_DM) {
             var server = source.getServer();
-            LobbyMaps.activate(server, key, scoped);
             var cfg = server.getScoreboard().getObjective("cs2_cfg");
             if (cfg != null) server.getScoreboard().getOrCreatePlayerScore(ScoreHolder.forNameOnly("infinite_dm"), cfg)
                     .set(wanted == Mode.TEAM_DM && submode(server).equals("infinite_he") ? 1 : 0);
@@ -1055,7 +1077,7 @@ final class LobbyMenu {
         if (!mapMatches(map, mode, submode(server))) {
             return LobbyMaps.reply(source, "地图与当前模式不匹配", 0);
         }
-        if (mode != Mode.BOMB) LobbyMaps.activate(server, key, scoped);
+        if (mode.deathmatch()) LobbyMaps.activate(server, key, scoped);
         var board = server.getScoreboard();
         var cfg = board.getObjective("cs2_cfg");
         if (cfg != null) board.getOrCreatePlayerScore(ScoreHolder.forNameOnly("infinite_dm"), cfg)

@@ -2,7 +2,6 @@ package com.sandrone.cs2shop;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.reflect.TypeToken;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.minecraft.commands.CommandSourceStack;
@@ -10,6 +9,7 @@ import net.minecraft.commands.Commands;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.function.UnaryOperator;
+import java.util.regex.Pattern;
 
 public final class LobbyMaps {
     static final ResourceLocation MAP = id("map");
@@ -41,6 +42,7 @@ public final class LobbyMaps {
     private static final Map<MinecraftServer, Map<String, MapEntry>> CACHE = new WeakHashMap<>();
     private static final Map<MinecraftServer, Map<java.util.UUID, Map<String, MapEntry>>> PREVIEWS = new WeakHashMap<>();
     private static final List<String> BOMB_ROLES = List.of("spawn_t", "spawn_ct", "site_a", "site_b", "lobby", "lobby_t", "lobby_ct");
+    private static final Pattern CAMPAIGN_ROLE = Pattern.compile("exit|(?:stage|horde|relay)(?:[1-9][0-9]?|100)");
 
     private LobbyMaps() {}
 
@@ -151,10 +153,10 @@ public final class LobbyMaps {
     static Map<String, MapEntry> all(MinecraftServer server) {
         return CACHE.computeIfAbsent(server, key -> {
             try {
-                return read(key);
+                return read(key).maps();
             } catch (IOException | RuntimeException error) {
-                Cs2Shop.LOGGER.error("Could not load lobby maps", error);
-                return Map.of();
+                Cs2Shop.LOGGER.error("Could not load maps.json, using packaged maps", error);
+                return Map.copyOf(packaged(key));
             }
         });
     }
@@ -175,22 +177,13 @@ public final class LobbyMaps {
         return maps;
     }
 
-    private static Map<String, MapEntry> read(MinecraftServer server) throws IOException {
+    private static LobbyMapFile read(MinecraftServer server) throws IOException {
         var maps = packaged(server);
-        if (Files.exists(path(server))) {
-            try (var reader = Files.newBufferedReader(path(server))) {
-                Map<String, MapEntry> local = JSON.fromJson(reader, new TypeToken<LinkedHashMap<String, MapEntry>>() {}.getType());
-                if (local == null) throw new IllegalArgumentException("maps.json needs a JSON object");
-                local.forEach((key, entry) -> {
-                    if (entry == null) maps.remove(key);
-                    else {
-                        validate(key, entry);
-                        maps.put(key, entry);
-                    }
-                });
-            }
+        if (Files.notExists(path(server))) return new LobbyMapFile(maps, Map.of(), Map.copyOf(maps));
+        try (var reader = Files.newBufferedReader(path(server))) {
+            return LobbyMapFile.read(reader, maps, LobbyMaps::validate,
+                    (key, error) -> Cs2Shop.LOGGER.warn("Skipping invalid local CS2 map {}", key, error));
         }
-        return Map.copyOf(maps);
     }
 
     static void invalidate(MinecraftServer server) {
@@ -201,7 +194,7 @@ public final class LobbyMaps {
         return JSON.toJson(map);
     }
 
-    private static void validate(String key, MapEntry map) {
+    static void validate(String key, MapEntry map) {
         LobbyMenu.Mode mode = LobbyMenu.Mode.byId(map.mode);
         if (!key.matches("[a-z0-9_-]{1,32}") || map.name == null || map.name.isBlank() || map.name.length() > 48
                 || mode == null || !mode.submodes.contains(map.submode)) throw new IllegalArgumentException("无效地图 " + key);
@@ -217,7 +210,7 @@ public final class LobbyMaps {
             }
         }
         for (Point point : map.points) {
-            boolean validRole = point.scopes.isEmpty() ? roles(mode).contains(point.role)
+            boolean validRole = point.scopes.isEmpty() ? defaultRoleAllowed(mode, map.submode, point.role)
                     || legacyDeathmatchSpawnScope(point, mode.id + "/" + "legacy")
                     : point.scopes.stream().allMatch(scope -> scopeAllowed(point, scope)
                             || legacyDeathmatchSpawnScope(point, scope));
@@ -230,18 +223,14 @@ public final class LobbyMaps {
         }
     }
 
-    private static void save(MinecraftServer server, Map<String, MapEntry> maps) throws IOException {
+    private static void save(MinecraftServer server, LobbyMapFile file, Map<String, MapEntry> maps) throws IOException {
         maps.forEach(LobbyMaps::validate);
+        String json = file.edited(maps);
         Path target = path(server);
         Files.createDirectories(target.getParent());
         Path temp = Files.createTempFile(target.getParent(), "maps-", ".tmp");
         try {
-            var local = new LinkedHashMap<>(maps);
-            packaged(server).forEach((key, original) -> {
-                if (!maps.containsKey(key)) local.put(key, null);
-                else local.remove(key, original);
-            });
-            Files.writeString(temp, new GsonBuilder().serializeNulls().setPrettyPrinting().disableHtmlEscaping().create().toJson(local));
+            Files.writeString(temp, json);
             try {
                 Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } catch (java.nio.file.AtomicMoveNotSupportedException ignored) {
@@ -256,25 +245,37 @@ public final class LobbyMaps {
     /** Server-thread API used by the command and data-pack entry points. */
     public static boolean register(MinecraftServer server, String key, MapEntry map) throws IOException {
         if (!server.isSameThread() || !LobbyMenu.idle(server)) return false;
-        var maps = new LinkedHashMap<>(read(server));
+        var file = read(server);
+        var maps = new LinkedHashMap<>(file.maps());
         if (maps.putIfAbsent(key, map) != null) return false;
-        save(server, maps);
+        save(server, file, maps);
         return true;
     }
 
     public static boolean update(MinecraftServer server, String key, UnaryOperator<MapEntry> change) throws IOException {
         if (!server.isSameThread() || !LobbyMenu.idle(server)) return false;
-        var maps = new LinkedHashMap<>(read(server));
+        var file = read(server);
+        var maps = new LinkedHashMap<>(file.maps());
         MapEntry old = maps.get(key);
         if (old == null) return false;
         MapEntry next = change.apply(old);
         if (next == null) maps.remove(key);
         else maps.put(key, next);
-        save(server, maps);
+        save(server, file, maps);
         return true;
     }
 
+    static boolean campaignRole(String role) {
+        return role != null && CAMPAIGN_ROLE.matcher(role).matches();
+    }
+
+    private static boolean defaultRoleAllowed(LobbyMenu.Mode mode, String submode, String role) {
+        return roles(mode).contains(role) || mode == LobbyMenu.Mode.PVE
+                && ("standard".equals(submode) || "campaign".equals(submode)) && campaignRole(role);
+    }
+
     static boolean scopeAllowed(Point point, String scope) {
+        if (campaignRole(point.role)) return "pve/campaign".equals(scope);
         String[] parts = scope.split("/", -1);
         if (parts.length != 2) return false;
         var mode = LobbyMenu.Mode.byId(parts[0]);
@@ -288,6 +289,7 @@ public final class LobbyMaps {
 
     static List<String> scopes(MapEntry map, Point point) {
         if (!point.scopes().isEmpty()) return point.scopes();
+        if (campaignRole(point.role)) return List.of("pve/campaign");
         if (map.mode().equals("bomb") && map.submode().equals("standard")) return List.of("bomb/standard", "bomb/training");
         if (map.mode().equals("pve") && map.submode().equals("standard")) {
             return List.of("pve/standard", "pve/campaign", "pve/endless", "pve/weekly");
@@ -299,7 +301,7 @@ public final class LobbyMaps {
         if (map == null) return null;
         String scope = mode.id + "/" + submode;
         var points = map.points().stream().filter(point -> scopes(map, point).contains(scope))
-                .filter(point -> roles(mode).contains(point.role())).toList();
+                .filter(point -> scopeAllowed(point, scope)).toList();
         return new MapEntry(map.name(), mode.id, submode, points, map.regions());
     }
 
@@ -329,7 +331,8 @@ public final class LobbyMaps {
     static String saveBoundary(ServerPlayer player, String key, Region region) throws IOException {
         if (!LobbyMapEditor.canEdit(player)) return null;
         var server = player.server;
-        var maps = new LinkedHashMap<>(read(server));
+        var file = read(server);
+        var maps = new LinkedHashMap<>(file.maps());
         var old = maps.get(key);
         if (old == null) return null;
         var collisions = maps.entrySet().stream()
@@ -404,7 +407,7 @@ public final class LobbyMaps {
         collisions.forEach(entry -> maps.remove(entry.getKey()));
         maps.remove(key);
         maps.put(target, new MapEntry(canonical.name(), canonical.mode(), canonical.submode(), points, regions));
-        save(server, maps);
+        save(server, file, maps);
         if ((!oldKeys.isEmpty() || !replacedBoundaries.isEmpty()) && !authoring.isEmpty()) server.getCommandStorage().set(authoringId, authoring);
         if (!selected.isEmpty() && !maps.containsKey(selected)) {
             var config = LobbyMenu.configuration(server).copy();
@@ -556,15 +559,41 @@ public final class LobbyMaps {
                 storePoints(server, id("bot_map_points"), key, entry.points, point -> point.role.startsWith("bot_"));
             }
             case PVE -> {
-                storePoints(server, id("challenge_points"), key + "/player", entry.points, point -> point.role.equals("player"));
-                storePoints(server, id("challenge_points"), key + "/enemy", entry.points, point -> point.role.equals("enemy"));
-                // Keep existing campaign stage/horde/relay/exit keys intact; also export any optional campaign roles defined in JSON.
-                entry.points.stream().map(Point::role)
-                        .filter(role -> role.equals("exit") || role.startsWith("stage") || role.startsWith("horde") || role.startsWith("relay"))
-                        .distinct()
-                        .forEach(role -> storePoints(server, id("challenge_points"), key + "/" + role,
-                                entry.points, point -> point.role.equals(role)));
+                var challenge = id("challenge_points");
+                var root = storage.get(challenge).copy();
+                exportChallengePoints(root, key, entry);
+                storage.set(challenge, root);
             }
+        }
+    }
+
+    static void exportChallengePoints(CompoundTag root, String key, MapEntry entry) {
+        // Preserve command-authored points. Older lobby exports had a role but no ownership flag.
+        boolean campaign = "campaign".equals(entry.submode());
+        String prefix = key + "/";
+        for (String name : List.copyOf(root.getAllKeys())) {
+            if (!name.startsWith(prefix)) continue;
+            String role = name.substring(prefix.length());
+            boolean base = role.equals("player") || role.equals("enemy");
+            if (!base && !(campaign && campaignRole(role))) continue;
+            var list = root.getList(name, Tag.TAG_COMPOUND);
+            list.removeIf(tag -> tag instanceof CompoundTag saved && (saved.getBoolean("cs2_lobby_managed")
+                    || base && role.equals(saved.getString("role"))));
+            if (list.isEmpty()) root.remove(name);
+        }
+        for (var point : entry.points) {
+            if (!point.role.equals("player") && !point.role.equals("enemy")
+                    && !(campaign && campaignRole(point.role))) continue;
+            String name = prefix + point.role;
+            var list = root.getList(name, Tag.TAG_COMPOUND);
+            if (list.stream().anyMatch(t -> t instanceof CompoundTag old
+                    && point.dimension.equals(old.getString("dimension"))
+                    && point.x == old.getDouble("x") && point.y == old.getDouble("y") && point.z == old.getDouble("z")
+                    && point.yaw == old.getFloat("yaw") && point.pitch == old.getFloat("pitch"))) continue;
+            var tag = point.tag();
+            tag.putBoolean("cs2_lobby_managed", true);
+            list.add(tag);
+            root.put(name, list);
         }
     }
 
@@ -644,7 +673,8 @@ public final class LobbyMaps {
 
     private static int importLegacy(CommandSourceStack source, boolean confirm) throws IOException {
         var server = source.getServer();
-        var existing = new LinkedHashMap<>(read(server));
+        var file = read(server);
+        var existing = new LinkedHashMap<>(file.maps());
         java.util.UUID owner = source.getEntity() == null ? new java.util.UUID(0, 0) : source.getEntity().getUUID();
         var previews = PREVIEWS.computeIfAbsent(server, unused -> new HashMap<>());
         if (!confirm) {
@@ -662,7 +692,7 @@ public final class LobbyMaps {
         if (preview == null) return reply(source, "请先预览 /cs2map import legacy", 0);
         int previous = existing.size();
         preview.forEach(existing::putIfAbsent);
-        save(server, existing);
+        save(server, file, existing);
         return reply(source, "已导入 " + (existing.size() - previous) + " 张旧地图", existing.size() - previous);
     }
 
@@ -682,7 +712,7 @@ public final class LobbyMaps {
                     return all(src.getServer()).size();
                 }))
                 .then(Commands.literal("reload").executes(ctx -> change(ctx.getSource(), source -> {
-                    var maps = read(source.getServer());
+                    var maps = read(source.getServer()).maps();
                     CACHE.put(source.getServer(), maps);
                     return reply(source, "已加载 " + maps.size() + " 张地图", 1);
                 })))
@@ -739,7 +769,7 @@ public final class LobbyMaps {
         var current = all(server).get(active);
         List<Point> points = List.of();
         if (inherit && current != null) {
-            points = current.points.stream().filter(point -> roles(type).contains(point.role)).toList();
+            points = current.points.stream().filter(point -> defaultRoleAllowed(type, submode, point.role)).toList();
         } else if (inherit && type == LobbyMenu.Mode.BOMB) {
             points = legacy(server).getOrDefault(active.isEmpty() ? "legacy" : active,
                     new MapEntry(key, mode, submode, List.of())).points;

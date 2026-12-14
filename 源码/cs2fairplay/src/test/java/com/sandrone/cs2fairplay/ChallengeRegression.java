@@ -133,6 +133,21 @@ public final class ChallengeRegression {
     }
 
     public static void main(String[] args) throws Exception {
+        CampaignProgressRegression.verify();
+        ChallengeReconnectRegression.verify();
+        check(ChallengeBoard.mapReady("b", "b"), "lobby activated selected map");
+        check(!ChallengeBoard.mapReady("a", "b"), "never lock last week's stale map");
+        check(ChallengeBoard.mapReady("a", ""), "standalone command without lobby");
+        check(!ChallengeBoard.mapReady("未选择", "") && !ChallengeBoard.mapReady("", ""), "requires named map");
+        var disconnected = ChallengeBoard.Result.teamLost(true, true);
+        var wiped = ChallengeBoard.Result.teamLost(false, false);
+        check(!ChallengeBoard.Result.teamLost(false, true).qualifies(true, true, 2), "spectator stays after survivor disconnect");
+        check(!disconnected.qualifies(true, true, 1), "full disconnect in endless is not a defeat");
+        check(wiped.qualifies(true, true, 1) && !wiped.qualifies(true, true, 0), "at least one wave before wipe");
+        check(!wiped.qualifies(true, false, 5), "finite defeat not ranked");
+        check(!ChallengeBoard.Result.ABORTED.qualifies(true, true, 10), "admin stop");
+        check(ChallengeBoard.Result.VICTORY.qualifies(true, false, 10)
+                && !ChallengeBoard.Result.VICTORY.qualifies(false, false, 10), "withdrawn team not ranked");
         verifyPerks();
         var legacy = ChallengeRules.legacy().checked();
         check(legacy.waves().size() == 10 && legacy.restTicks() == 300 && legacy.perkRestTicks() == 440, "legacy pacing");

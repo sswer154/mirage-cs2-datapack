@@ -19,6 +19,22 @@ import net.minecraft.server.level.ServerPlayer;
 
 /** One personal best per roster, per mode and map. Stored with the world. */
 final class ChallengeBoard {
+    enum Result {
+        VICTORY, DEFEAT, ABORTED;
+
+        static Result teamLost(boolean nobodyOnline, boolean missingSurvivor) {
+            return nobodyOnline || missingSurvivor ? ABORTED : DEFEAT;
+        }
+
+        boolean qualifies(boolean ranked, boolean endless, int completed) {
+            return ranked && completed > 0 && (this == VICTORY || this == DEFEAT && endless);
+        }
+    }
+
+    static boolean mapReady(String active, String selected) {
+        return !active.isBlank() && !active.equals("未选择") && (selected.isEmpty() || selected.equals(active));
+    }
+
     private static final ResourceLocation ID = ResourceLocation.fromNamespaceAndPath("cs2", "challenge_records");
     static String week(LocalDate day) {
         return day.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).toString();

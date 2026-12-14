@@ -6,6 +6,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Random;
 import java.util.UUID;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -77,7 +78,7 @@ final class ChallengePerks {
     int last;
     boolean freeze, medkit, barrier;
     int rechargeAt;
-    boolean downedGlow;
+    private float logoutHealth;
 
     boolean down() { return until != 0; }
     int level(Perk p) { return levels.getOrDefault(p, 0); }
@@ -165,28 +166,41 @@ final class ChallengePerks {
 
     void begin(ServerPlayer p, boolean fullWaveStart) {
         choose(p, 1);
-        downs = 0;
-        int now = p.server.getTickCount();
-        rechargeAt = now + 100;
-        if (fullWaveStart) {
-            shield = amount(Perk.SHIELD);
-            last = amount(Perk.LAST);
-            if (has(Perk.OPENING)) protectedUntil = now + 20 * amount(Perk.OPENING);
-            medkit = has(Perk.MEDKIT);
-            barrier = has(Perk.BARRIER);
-            freeze = has(Perk.FREEZE);
-            if (medkit || barrier || freeze) {
-                var row = Component.literal("§b本波主动技能 · ");
-                if (medkit) row.append(button("急救 +" + amount(Perk.MEDKIT) + " HP", "heal")).append(" ");
-                if (barrier) row.append(button("全队护盾 +" + amount(Perk.BARRIER), "barrier")).append(" ");
-                if (freeze) row.append(button("冻结 " + amount(Perk.FREEZE) + " 秒", "freeze")).append(" ");
-                row.append(button("技能面板", "skills"));
-                p.sendSystemMessage(row);
-            }
-        } else {
-            // Late mid-wave reconnect: grant brief safety buffer without refunding full wave actives/opening immunity.
-            protectedUntil = Math.max(protectedUntil, now + 60);
+        resetWave(p.server.getTickCount(), fullWaveStart);
+        if (medkit || barrier || freeze) {
+            var row = Component.literal("§b本波主动技能 · ");
+            if (medkit) row.append(button("急救 +" + amount(Perk.MEDKIT) + " HP", "heal")).append(" ");
+            if (barrier) row.append(button("全队护盾 +" + amount(Perk.BARRIER), "barrier")).append(" ");
+            if (freeze) row.append(button("冻结 " + amount(Perk.FREEZE) + " 秒", "freeze")).append(" ");
+            row.append(button("技能面板", "skills"));
+            p.sendSystemMessage(row);
         }
+    }
+
+    void resetWave(int now, boolean fullWaveStart) {
+        logoutHealth = 0;
+        downs = 0;
+        rechargeAt = now + 100;
+        // A late arrival gets brief protection, never a previous wave's unused charges.
+        shield = fullWaveStart ? amount(Perk.SHIELD) : 0;
+        last = fullWaveStart ? amount(Perk.LAST) : 0;
+        medkit = fullWaveStart && has(Perk.MEDKIT);
+        barrier = fullWaveStart && has(Perk.BARRIER);
+        freeze = fullWaveStart && has(Perk.FREEZE);
+        protectedUntil = now + (fullWaveStart ? 20 * amount(Perk.OPENING) : 60);
+    }
+
+    void disconnect(float standingHealth) {
+        resetHelp();
+        logoutHealth = !down() && has(Perk.HEALTH) ? standingHealth : 0;
+    }
+
+    float rejoinHealth(float loaded, float loadedMax, float restoredMax) {
+        float saved = logoutHealth;
+        logoutHealth = 0;
+        // Vanilla loads health before transient modifiers. Restore only HP clipped by that cap.
+        if (down() || loaded <= 0 || loaded != loadedMax || saved <= loaded) return loaded;
+        return Math.min(saved, restoredMax);
     }
 
     int reward(int base, int balance) {
@@ -217,6 +231,19 @@ final class ChallengePerks {
                 new AttributeModifier(BONUS, amount(Perk.SPEED) / 100.0, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
     }
 
+    // Persist ownership alongside the return state so crash recovery leaves pre-existing glow alone.
+    static boolean updateGlow(CompoundTag saved, boolean glowing, boolean downed) {
+        if (downed && !glowing) {
+            saved.putBoolean("downedGlow", true);
+            return true;
+        }
+        if (!downed && saved.getBoolean("downedGlow")) {
+            saved.remove("downedGlow");
+            return false;
+        }
+        return glowing;
+    }
+
     void applyDowned(ServerPlayer p) {
         ProneServer.reset(p);
         p.setSprinting(false);
@@ -227,19 +254,13 @@ final class ChallengePerks {
             speed.addOrUpdateTransientModifier(new AttributeModifier(
                     DOWNED_SLOW, -0.80, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
         }
-        if (!p.hasGlowingTag()) {
-            p.setGlowingTag(true);
-            downedGlow = true;
-        }
+        ChallengeMode.setDownedGlow(p, true);
     }
 
     void clearDowned(ServerPlayer p) {
         var speed = p.getAttribute(Attributes.MOVEMENT_SPEED);
         if (speed != null) speed.removeModifier(DOWNED_SLOW);
-        if (downedGlow) {
-            p.setGlowingTag(false);
-            downedGlow = false;
-        }
+        ChallengeMode.setDownedGlow(p, false);
         if (p.getForcedPose() == Pose.SWIMMING) p.setForcedPose(null);
         ProneServer.reset(p);
     }

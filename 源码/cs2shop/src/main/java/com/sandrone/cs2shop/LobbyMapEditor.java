@@ -60,7 +60,7 @@ final class LobbyMapEditor {
                 var modes = LobbyMenu.Mode.values();
                 for (int i = 0; i < modes.length; i++) {
                     var mode = modes[i];
-                    entries.add(LobbyMenu.icon(20 + i, mode.icon, mode.name,
+                    entries.add(LobbyMenu.icon(20 + i, mode.icon(), mode.name,
                             "page edit_map_submode " + view.argument() + " " + mode.id));
                 }
                 backToPoints(entries, view);
@@ -71,7 +71,7 @@ final class LobbyMapEditor {
                 if (mode != null) {
                     for (int i = 0; i < mode.submodes.size(); i++) {
                         String submode = mode.submodes.get(i);
-                        entries.add(LobbyMenu.icon(20 + i, mode.icon, LobbyMenu.submodeName(submode),
+                        entries.add(LobbyMenu.icon(20 + i, mode.icon(), LobbyMenu.submodeName(submode),
                                 "mapedit setmode " + view.argument() + " " + mode.id + " " + submode));
                     }
                 }
@@ -113,7 +113,7 @@ final class LobbyMapEditor {
                     for (var mode : LobbyMenu.Mode.values()) for (String submode : mode.submodes) {
                         String scope = mode.id + "/" + submode;
                         if (!LobbyMaps.scopeAllowed(point, scope)) continue;
-                        entries.add(LobbyMenu.modeIcon(slot++, mode.icon, LobbyMaps.scopes(map, point).contains(scope),
+                        entries.add(LobbyMenu.modeIcon(slot++, mode.icon(), LobbyMaps.scopes(map, point).contains(scope),
                                 mode.name + " · " + LobbyMenu.submodeName(submode), "mapedit scope " + view.argument()
                                         + " " + index + " " + fingerprint + " " + scope));
                     }
