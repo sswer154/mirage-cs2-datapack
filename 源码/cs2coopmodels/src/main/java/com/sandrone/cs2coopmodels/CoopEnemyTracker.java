@@ -1,0 +1,289 @@
+package com.sandrone.cs2coopmodels;
+
+import java.util.Collections;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.monster.Husk;
+import net.minecraft.world.entity.monster.Zombie;
+import net.minecraft.world.item.Items;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
+import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.server.ServerStartingEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+/**
+ * Server-side tracker for Co-op Challenge enemies and preview dummies.
+ * Automatically identifies enemies spawned by cs2fairplay ChallengeMode without compile coupling,
+ * applies configured scale/dimensions, and syncs optional visual/hitbox state to supporting clients.
+ */
+public final class CoopEnemyTracker {
+    private static final ResourceLocation SCALE_MODIFIER_ID =
+            ResourceLocation.fromNamespaceAndPath(Cs2CoopModels.MOD_ID, "variant_scale");
+    private static final ResourceLocation SPORE_HOLD_ID =
+            ResourceLocation.fromNamespaceAndPath("cs2", "spore_hold");
+
+    private static final Map<UUID, Tracked> TRACKED = new ConcurrentHashMap<>();
+
+    private static final class Tracked {
+        final LivingEntity entity;
+        final String variantId;
+        CoopProfile profile;
+        byte lastFlags;
+        final Set<ServerPlayer> watchers = Collections.newSetFromMap(new ConcurrentHashMap<>());
+
+        Tracked(LivingEntity entity, String variantId, CoopProfile profile, byte flags) {
+            this.entity = entity;
+            this.variantId = variantId;
+            this.profile = profile;
+            this.lastFlags = flags;
+        }
+    }
+
+    private CoopEnemyTracker() {}
+
+    public static void register(IEventBus bus) {
+        bus.addListener((ServerStartingEvent event) -> {
+            TRACKED.clear();
+            CoopProfile.reloadFromDisk();
+        });
+        bus.addListener((ServerStoppingEvent event) -> TRACKED.clear());
+        bus.addListener(CoopEnemyTracker::onEntityJoin);
+        bus.addListener(CoopEnemyTracker::onEntityLeave);
+        bus.addListener(CoopEnemyTracker::onEntityDeath);
+        bus.addListener(CoopEnemyTracker::onStartTracking);
+        bus.addListener(CoopEnemyTracker::onStopTracking);
+        bus.addListener(CoopEnemyTracker::onPlayerLogout);
+        bus.addListener(CoopEnemyTracker::onServerTick);
+    }
+
+    public static CoopProfile profileOf(LivingEntity entity) {
+        if (entity == null || entity.level().isClientSide()) return null;
+        Tracked tracked = TRACKED.get(entity.getUUID());
+        return tracked != null ? tracked.profile : null;
+    }
+
+    public static boolean suppressSunBurn(LivingEntity entity) {
+        CoopProfile profile = profileOf(entity);
+        return profile != null && profile.suppressSunBurn();
+    }
+
+    public static int trackedCount() {
+        return TRACKED.size();
+    }
+
+    /** Re-applies reloaded profiles to all currently tracked enemies and re-syncs watchers. */
+    public static int reapplyAllProfiles() {
+        int updated = 0;
+        for (Tracked tracked : TRACKED.values()) {
+            if (!tracked.entity.isAlive() || tracked.entity.isRemoved()) continue;
+            tracked.profile = CoopProfile.get(tracked.variantId);
+            applyServerAttributes(tracked.entity, tracked.profile);
+            tracked.lastFlags = computeFlags(tracked.entity, tracked.variantId);
+            broadcastState(tracked);
+            updated++;
+        }
+        return updated;
+    }
+
+    /** Explicitly registers or refreshes a tracked entity (used by /cs2coop dummy & /cs2coop state). */
+    public static void registerOrRefresh(LivingEntity entity, String variantId) {
+        String cleanId = CoopVariant.normalize(variantId);
+        if (cleanId.isEmpty() || entity.level().isClientSide()) return;
+        CoopProfile profile = CoopProfile.get(cleanId);
+        byte flags = computeFlags(entity, cleanId);
+        Tracked tracked = TRACKED.compute(entity.getUUID(), (uuid, existing) -> {
+            if (existing != null && existing.entity == entity && existing.variantId.equals(cleanId)) {
+                existing.profile = profile;
+                existing.lastFlags = flags;
+                return existing;
+            }
+            Tracked fresh = new Tracked(entity, cleanId, profile, flags);
+            if (existing != null) fresh.watchers.addAll(existing.watchers);
+            return fresh;
+        });
+        applyServerAttributes(entity, profile);
+        // Ensure any nearby players in the same level who are already tracking get the state immediately.
+        if (entity.level() instanceof ServerLevel serverLevel) {
+            for (ServerPlayer player : serverLevel.players()) {
+                if (player.distanceToSqr(entity) <= 128.0 * 128.0) {
+                    tracked.watchers.add(player);
+                }
+            }
+        }
+        broadcastState(tracked);
+    }
+
+    private static void onEntityJoin(EntityJoinLevelEvent event) {
+        if (event.getLevel().isClientSide()) return;
+        if (!(event.getEntity() instanceof Zombie zombie)) return;
+        String variant = detectVariant(zombie);
+        if (variant == null) return;
+        registerOrRefresh(zombie, variant);
+    }
+
+    private static void onEntityLeave(EntityLeaveLevelEvent event) {
+        if (event.getLevel().isClientSide()) return;
+        removeTracked(event.getEntity());
+    }
+
+    private static void onEntityDeath(LivingDeathEvent event) {
+        if (event.getEntity().level().isClientSide()) return;
+        removeTracked(event.getEntity());
+    }
+
+    private static void onStartTracking(PlayerEvent.StartTracking event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        Entity target = event.getTarget();
+        Tracked tracked = TRACKED.get(target.getUUID());
+        if (tracked == null && target instanceof Zombie zombie) {
+            String variant = detectVariant(zombie);
+            if (variant != null) {
+                registerOrRefresh(zombie, variant);
+                tracked = TRACKED.get(target.getUUID());
+            }
+        }
+        if (tracked != null) {
+            tracked.watchers.add(player);
+            CoopSyncWire.sendIfSupported(player,
+                    CoopSyncWire.EntityStatePayload.from(tracked.entity.getId(), tracked.profile, tracked.lastFlags));
+        }
+    }
+
+    private static void onStopTracking(PlayerEvent.StopTracking event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        Tracked tracked = TRACKED.get(event.getTarget().getUUID());
+        if (tracked != null) {
+            tracked.watchers.remove(player);
+            CoopSyncWire.sendIfSupported(player, new CoopSyncWire.ClearStatePayload(event.getTarget().getId()));
+        }
+    }
+
+    private static void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        for (Tracked tracked : TRACKED.values()) {
+            tracked.watchers.remove(player);
+        }
+    }
+
+    private static void onServerTick(ServerTickEvent.Post event) {
+        if (TRACKED.isEmpty()) return;
+        if ((event.getServer().getTickCount() & 1) != 0) return; // Check every 2 ticks (10 Hz)
+        Iterator<Map.Entry<UUID, Tracked>> it = TRACKED.entrySet().iterator();
+        while (it.hasNext()) {
+            Tracked tracked = it.next().getValue();
+            LivingEntity entity = tracked.entity;
+            if (!entity.isAlive() || entity.isRemoved()) {
+                broadcastClear(tracked);
+                it.remove();
+                continue;
+            }
+            byte flags = computeFlags(entity, tracked.variantId);
+            if (flags != tracked.lastFlags) {
+                tracked.lastFlags = flags;
+                broadcastState(tracked);
+            }
+        }
+    }
+
+    private static void removeTracked(Entity entity) {
+        Tracked removed = TRACKED.remove(entity.getUUID());
+        if (removed != null) {
+            broadcastClear(removed);
+        }
+    }
+
+    private static void broadcastState(Tracked tracked) {
+        var payload = CoopSyncWire.EntityStatePayload.from(
+                tracked.entity.getId(), tracked.profile, tracked.lastFlags);
+        tracked.watchers.removeIf(p -> p.hasDisconnected() || p.level() != tracked.entity.level());
+        for (ServerPlayer watcher : tracked.watchers) {
+            CoopSyncWire.sendIfSupported(watcher, payload);
+        }
+    }
+
+    private static void broadcastClear(Tracked tracked) {
+        var payload = new CoopSyncWire.ClearStatePayload(tracked.entity.getId());
+        for (ServerPlayer watcher : tracked.watchers) {
+            if (!watcher.hasDisconnected()) {
+                CoopSyncWire.sendIfSupported(watcher, payload);
+            }
+        }
+        tracked.watchers.clear();
+    }
+
+    private static String detectVariant(Zombie zombie) {
+        CompoundTag data = zombie.getPersistentData();
+        if (data.contains(CoopVariant.EXPLICIT_VARIANT_TAG)) {
+            String explicit = CoopVariant.normalize(data.getString(CoopVariant.EXPLICIT_VARIANT_TAG));
+            if (!explicit.isEmpty()) return explicit;
+        }
+        if (!data.hasUUID(CoopVariant.CHALLENGE_SESSION_TAG)) return null;
+        String customName = zombie.hasCustomName() && zombie.getCustomName() != null
+                ? zombie.getCustomName().getString() : "";
+        boolean isHusk = zombie instanceof Husk;
+        boolean hasIronChest = zombie.getItemBySlot(EquipmentSlot.CHEST).is(Items.IRON_CHESTPLATE);
+        AttributeInstance speed = zombie.getAttribute(Attributes.MOVEMENT_SPEED);
+        double baseSpeed = speed != null ? speed.getBaseValue() : 0.23;
+        return CoopVariant.inferFromChallengeProperties(customName, isHusk, hasIronChest, baseSpeed);
+    }
+
+    private static byte computeFlags(LivingEntity entity, String variantId) {
+        CompoundTag data = entity.getPersistentData();
+        byte flags = 0;
+        if (data.contains(CoopVariant.EXPLICIT_ANIM_TAG)) {
+            flags |= data.getByte(CoopVariant.EXPLICIT_ANIM_TAG);
+        }
+        boolean isDummy = (flags & CoopVariant.FLAG_DUMMY) != 0;
+        if (entity.isInvisible()) {
+            flags |= CoopVariant.FLAG_INVISIBLE;
+        }
+        if (entity instanceof Zombie zombie) {
+            if (zombie.isNoAi() && !isDummy) {
+                flags |= CoopVariant.FLAG_FROZEN;
+            }
+            AttributeInstance speed = zombie.getAttribute(Attributes.MOVEMENT_SPEED);
+            if (speed != null && speed.hasModifier(SPORE_HOLD_ID)) {
+                flags |= CoopVariant.FLAG_CASTING;
+            }
+            if (CoopVariant.BOSS.equals(variantId)) {
+                if (zombie.getHealth() <= zombie.getMaxHealth() * 0.5f) {
+                    flags |= CoopVariant.FLAG_BOSS_PHASE2;
+                }
+                if (zombie.getDeltaMovement().horizontalDistanceSqr() >= 0.25) {
+                    flags |= CoopVariant.FLAG_CHARGING;
+                }
+            }
+        }
+        return flags;
+    }
+
+    private static void applyServerAttributes(LivingEntity entity, CoopProfile profile) {
+        if (profile == null) return;
+        AttributeInstance scaleAttr = entity.getAttribute(Attributes.SCALE);
+        if (scaleAttr != null) {
+            scaleAttr.removeModifier(SCALE_MODIFIER_ID);
+            if (Math.abs(profile.scale() - 1.0f) > 1e-4f) {
+                scaleAttr.addTransientModifier(new AttributeModifier(
+                        SCALE_MODIFIER_ID, profile.scale() - 1.0, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+            }
+        }
+        entity.refreshDimensions();
+    }
+}
