@@ -50,7 +50,7 @@ const cast = {
     elite:['0d1624 263e62 849dc5 161e36 c5edff 41a2ff',
         '.++aa++./+ss**ss+/sss##sss/#......#/**x..x**/s#a**a#s/.s#++#s./#.a##a.#',
         '#..aa..#/..a**a../.a*..*a./a*.++.*a/a*.++.*a/.a*..*a./..a**a../#..aa..#'],
-    boss:['110e22 393354 9c8fc4 1d1b35 ff9b39 ffd75a',
+    boss:['110e22 393354 9c8fc4 1d1b35 ff9b39 39ecff',
         'a#++++#a/aa#ss#aa/+aa##aa+/##.**.##/**x**x**/s.aaaa.s/+s.++.s+/#a#ss#a#',
         '..aaaa../.a****a./a**xx**a/a*x..x*a/a*x..x*a/a**xx**a/.a****a./..aaaa..'],
     shade:['080918 191831 474170 0f1226 843653 d62247',
@@ -77,7 +77,7 @@ const contact = process.argv[3] && canvas(560,200);
 function create(id,stage=0) {
     const [palette,face,mark]=cast[id];
     const [ink,main,rim,cloth,accent,glow]=palette.split(' ').map(s=>parseInt(s,16));
-    const lit = [glow,0x39ecff,0xff6433,0xff224e][stage];
+    const lit = [glow,0xffd75a,0xff6433,0xff224e][stage];
     const armor=['heavy','elite','boss'].includes(id);
     let base=canvas(), light=canvas();
     const flat=base, flatGlow=light;

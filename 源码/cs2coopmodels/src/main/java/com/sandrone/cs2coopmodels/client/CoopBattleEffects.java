@@ -37,10 +37,10 @@ final class CoopBattleEffects {
         if (CoopVariant.SHADE.equals(state.variantId())) return 0xa8ff9797;
         if (!CoopVariant.BOSS.equals(state.variantId())) return 0xffffffff;
         return switch (state.phase()) {
-            case 1 -> 0xffffcf40;
-            case 2 -> 0xffff632d;
-            case 3 -> 0xffff164e;
-            default -> 0xff49e9ff;
+            case 1 -> 0xffffd75a;
+            case 2 -> 0xffff6433;
+            case 3 -> 0xffff224e;
+            default -> 0xff39ecff;
         };
     }
 
