@@ -79,8 +79,10 @@ final class ChallengePerks {
     boolean freeze, medkit, barrier;
     int rechargeAt;
     private float logoutHealth;
+    private int phaseRecoveryAt = -1;
 
     boolean down() { return until != 0; }
+    boolean awaitingRecovery() { return phaseRecoveryAt >= 0; }
     int level(Perk p) { return levels.getOrDefault(p, 0); }
     int amount(Perk p) { return p.value(level(p)); }
     boolean has(Perk p) { return level(p) > 0; }
@@ -179,6 +181,7 @@ final class ChallengePerks {
 
     void resetWave(int now, boolean fullWaveStart) {
         logoutHealth = 0;
+        clearDownState();
         downs = 0;
         rechargeAt = now + 100;
         // A late arrival gets brief protection, never a previous wave's unused charges.
@@ -267,14 +270,43 @@ final class ChallengePerks {
 
     void resetHelp() { helper = null; progress = 0; }
 
-    void recover(ServerPlayer p, int now) {
+    void clearDownState() {
         until = 0;
+        phaseRecoveryAt = -1;
         resetHelp();
+    }
+
+    void startDown(int now) {
+        clearDownState();
+        downs++;
+        until = now + 600;
+    }
+
+    // Crossing a phase boundary is a one-time recovery, including for absent players.
+    boolean queuePhaseRecovery(int now) {
+        if (!down() || now >= until) return false;
+        clearDownState();
+        phaseRecoveryAt = now;
+        return true;
+    }
+
+    void finishRecovery(int now) {
+        int at = awaitingRecovery() ? phaseRecoveryAt : now;
+        clearDownState();
+        protectedUntil = at + 60;
+        hurtAt = at;
+    }
+
+    int recoveryHealth() {
+        return has(Perk.RECOVERY) ? amount(Perk.RECOVERY) : 8;
+    }
+
+    void recover(ServerPlayer p, int now) {
+        finishRecovery(now);
         clearDowned(p);
-        protectedUntil = now + 60;
-        hurtAt = now;
-        p.setHealth(Math.min(has(Perk.RECOVERY) ? amount(Perk.RECOVERY) : 8, p.getMaxHealth()));
-        p.sendSystemMessage(Component.literal("§a已恢复行动 · 3 秒保护"));
+        p.setHealth(Math.min(recoveryHealth(), p.getMaxHealth()));
+        int seconds = (protectedUntil - now + 19) / 20;
+        p.sendSystemMessage(Component.literal("§a已恢复行动" + (seconds > 0 ? " · " + seconds + " 秒保护" : "")));
     }
 
     static void clear(ServerPlayer p) {

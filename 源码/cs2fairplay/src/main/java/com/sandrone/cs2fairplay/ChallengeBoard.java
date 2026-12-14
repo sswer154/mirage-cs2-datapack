@@ -6,8 +6,11 @@ import java.time.ZoneId;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -48,67 +51,137 @@ final class ChallengeBoard {
         data.putString("week/" + week, map);
         server.getCommandStorage().set(ID, data);
     }
-    record Score(String ids, String players, int cleared, int ticks) {
+    record Score(String ids, String players, int cleared, int ticks, int defeated, int total) {
+        Score(String ids, String players, int cleared, int ticks) {
+            this(ids, players, cleared, ticks, 0, 0);
+        }
+
+        // Compare exact fractions. No wave in progress (e.g. during rest) is zero progress.
+        int compareProgress(Score other) {
+            return Long.compare((long) other.defeated * Math.max(1, total),
+                    (long) defeated * Math.max(1, other.total));
+        }
+
         CompoundTag save() {
             var tag = new CompoundTag();
             tag.putString("ids", ids);
             tag.putString("players", players);
             tag.putInt("waves", cleared);
             tag.putInt("ticks", ticks);
+            if (total > 0) {
+                tag.putInt("defeated", defeated);
+                tag.putInt("total", total);
+            }
             return tag;
         }
     }
-    static final Comparator<Score> ORDER = Comparator.comparingInt(Score::cleared).reversed()
-            .thenComparingInt(Score::ticks).thenComparing(Score::ids);
+    private static final Comparator<Score> PERFORMANCE = Comparator.comparingInt(Score::cleared).reversed()
+            .thenComparing(Score::compareProgress).thenComparingInt(Score::ticks);
+    static final Comparator<Score> ORDER = PERFORMANCE.thenComparing(Score::ids);
     static List<Score> ranked(List<Score> scores, Score score) {
         var sorted = new ArrayList<>(scores);
         sorted.add(score);
         sorted.sort(ORDER);
-        var seen = new java.util.HashSet<String>();
+        var seen = new HashSet<String>();
         return sorted.stream().filter(s -> seen.add(s.ids())).limit(10).toList();
     }
+
+    // V1 stored the time of defeat and no progress. Its times cannot be converted to clear times.
+    static String legacyKey(String map, boolean team) {
+        return "endless/" + map + "/" + (team ? "team" : "solo");
+    }
+
     static String key(String map, String mode, String week, boolean team) {
+        if (mode.equals("endless")) return "endless_v2/" + map + "/" + (team ? "team" : "solo");
         return mode + "/" + map + "/" + (team ? "team" : "solo") + (mode.equals("weekly") ? "/" + week : "");
     }
-    private static List<Score> read(CompoundTag data, String key) {
+    static List<Score> read(CompoundTag data, String key) {
         var rows = new ArrayList<Score>();
         var list = data.getList(key, Tag.TAG_COMPOUND);
         for (int i = 0; i < list.size(); i++) {
             var t = list.getCompound(i);
-            rows.add(new Score(t.getString("ids"), t.getString("players"), t.getInt("waves"), t.getInt("ticks")));
+            rows.add(new Score(t.getString("ids"), t.getString("players"), t.getInt("waves"), t.getInt("ticks"),
+                    t.getInt("defeated"), t.getInt("total")));
         }
         return rows;
     }
 
     private String key, ids, names;
-    private int started;
+    private int started, lastClear;
+    private boolean endless;
+    private Set<UUID> defeated;
+
     void start(String map, String mode, String week, List<ServerPlayer> players, int now) {
         key = key(map, mode, week, players.size() > 1);
         ids = String.join(",", players.stream().map(p -> p.getUUID().toString()).sorted().toList());
         names = String.join("、", players.stream().map(ServerPlayer::getScoreboardName).toList());
-        started = now;
+        started = lastClear = now;
+        endless = mode.equals("endless");
+        defeated = null;
     }
 
-    void record(MinecraftServer server, int cleared, int now) {
+    void beginWave() {
+        if (endless) defeated = new HashSet<>();
+    }
+
+    void defeated(UUID enemy) {
+        if (defeated != null) defeated.add(enemy);
+    }
+
+    void cleared(int now) {
+        lastClear = now;
+        defeated = null;
+    }
+
+    Score score(int cleared, int now, int enemyCount) {
+        if (!endless) return new Score(ids, names, cleared, now - started);
+        if (defeated == null) return new Score(ids, names, cleared, lastClear - started);
+        // Include all scheduled reinforcements, even if the team fell before they spawned.
+        return new Score(ids, names, cleared, lastClear - started, defeated.size(), enemyCount);
+    }
+
+    void record(MinecraftServer server, int cleared, int now, int enemyCount) {
         if (cleared < 1) return;
         var data = server.getCommandStorage().get(ID).copy();
-        var list = new ListTag();
-        for (var score : ranked(read(data, key), new Score(ids, names, cleared, now - started))) list.add(score.save());
-        data.put(key, list);
+        store(data, key, score(cleared, now, enemyCount));
         server.getCommandStorage().set(ID, data);
     }
 
-    static int show(CommandSourceStack source, String map, String mode, boolean team) {
+    static void store(CompoundTag data, String key, Score result) {
+        var list = new ListTag();
+        for (var score : ranked(read(data, key), result)) list.add(score.save());
+        data.put(key, list);
+    }
+
+    static List<String> formatRows(List<Score> rows, boolean endlessV2) {
+        var lines = new ArrayList<String>();
+        int rank = 0;
+        for (int i = 0; i < rows.size(); i++) {
+            var score = rows.get(i);
+            if (!endlessV2 || i == 0 || PERFORMANCE.compare(rows.get(i - 1), score) != 0) rank = i + 1;
+            if (endlessV2) {
+                String progress = score.total() > 0 ? score.defeated() + "/" + score.total() : "0%";
+                lines.add(String.format(Locale.ROOT, "%d. %s · %d 波 · 下波 %s · 清波 %.2f 秒",
+                        rank, score.players(), score.cleared(), progress, score.ticks() / 20.0));
+            } else {
+                lines.add(String.format(Locale.ROOT, "%d. %s · %d 波 · %.1f 秒",
+                        rank, score.players(), score.cleared(), score.ticks() / 20.0));
+            }
+        }
+        return lines;
+    }
+
+    static int show(CommandSourceStack source, String map, String mode, boolean team, boolean legacy) {
         String week = week();
         String locked = lockedMap(source.getServer(), week);
         if (mode.equals("weekly") && !locked.isEmpty()) map = locked;
-        var rows = read(source.getServer().getCommandStorage().get(ID), key(map, mode, week, team));
-        source.sendSystemMessage(Component.literal("§6" + map + " · " + mode + (mode.equals("weekly") ? " " + week : "")
+        boolean endless = mode.equals("endless");
+        String boardKey = endless && legacy ? legacyKey(map, team) : key(map, mode, week, team);
+        var rows = read(source.getServer().getCommandStorage().get(ID), boardKey);
+        String title = endless ? (legacy ? "无尽 v1 · 旧榜（结算耗时）" : "无尽 v2") : mode;
+        source.sendSystemMessage(Component.literal("§6" + map + " · " + title + (mode.equals("weekly") ? " " + week : "")
                 + (team ? " · 团队榜" : " · 单人榜") + (rows.isEmpty() ? " · 暂无记录" : "")));
-        int index = 0;
-        for (var score : rows)
-            source.sendSystemMessage(Component.literal(String.format(Locale.ROOT, "%d. %s · %d 波 · %.1f 秒",
-                    ++index, score.players(), score.cleared(), score.ticks() / 20.0)));
+        for (var line : formatRows(rows, endless && !legacy)) source.sendSystemMessage(Component.literal(line));
         return rows.size();
     }
 }

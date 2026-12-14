@@ -135,6 +135,9 @@ public final class ChallengeRegression {
     public static void main(String[] args) throws Exception {
         CampaignProgressRegression.verify();
         ChallengeReconnectRegression.verify();
+        ChallengeRescueRegression.verify();
+        ChallengeRecoveryRegression.verify();
+        EndlessBoardRegression.verify();
         check(ChallengeBoard.mapReady("b", "b"), "lobby activated selected map");
         check(!ChallengeBoard.mapReady("a", "b"), "never lock last week's stale map");
         check(ChallengeBoard.mapReady("a", ""), "standalone command without lobby");
