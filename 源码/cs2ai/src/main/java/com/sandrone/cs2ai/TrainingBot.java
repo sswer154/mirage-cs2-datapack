@@ -43,6 +43,10 @@ final class TrainingBot extends Vindicator {
 
     final BotBrain brain;
     RaidCombat raid;
+    RaidZones raidMatch;
+
+    // LivingEntity sets this flag only after NeoForge accepts the death. Discard is not a kill.
+    boolean confirmedDeath() { return dead; }
 
     void configureRaid(net.minecraft.nbt.CompoundTag config, int players) {
         if (mode != Mode.EXPEDITION || raid != null) throw new IllegalStateException("Not a fresh expedition bot");

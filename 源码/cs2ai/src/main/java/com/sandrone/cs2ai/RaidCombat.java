@@ -61,13 +61,14 @@ final class RaidCombat {
 
     boolean accepts(LivingEntity actor) {
         return actor instanceof ServerPlayer player && actor.level() == level && !actor.isRemoved()
-                && ExpeditionRun.inPhase(level.getServer()) && ExpeditionRun.participating(player) && !player.isCreative()
+                && (bot.raidMatch == null ? ExpeditionRun.inPhase(level.getServer()) && ExpeditionRun.participating(player)
+                        : bot.raidMatch.participating(player)) && !player.isCreative()
                 && (player.getTags().contains("cs2_icebreaker") || player.getTags().contains("cs2_exploration"))
                 && inZone(player.getTags(), zoneId) && bot.brain.withinExpeditionBounds(player.position());
     }
 
     boolean sameZone(TrainingBot peer) {
-        return peer.level() == level && peer.raid != null && zoneId.equals(peer.raid.zoneId);
+        return peer.level() == level && peer.raid != null && peer.raidMatch == bot.raidMatch && zoneId.equals(peer.raid.zoneId);
     }
 
     private boolean inRange(LivingEntity actor) {

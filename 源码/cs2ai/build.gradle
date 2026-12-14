@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'com.sandrone.cs2ai'
-version = '0.4.0'
+version = '0.5.0'
 base { archivesName = 'cs2ai' }
 
 apply from: '../cs2-config-layout.gradle'
@@ -59,7 +59,7 @@ def navigationRegression = tasks.register('navigationRegression', JavaExec) {
 }
 tasks.named('check') { dependsOn navigationRegression }
 
-['RaidRegression', 'RaidTacticsRegression', 'LootVoiceRegression'].each { suite ->
+['RaidRegression', 'RaidTacticsRegression', 'LootVoiceRegression', 'RaidKitRegression', 'RaidWorldRegression', 'RaidZonesRegression', 'RaidLoopRegression'].each { suite ->
     def testRaid = tasks.register(suite.uncapitalize(), JavaExec) {
         dependsOn testClasses
         classpath = sourceSets.test.runtimeClasspath

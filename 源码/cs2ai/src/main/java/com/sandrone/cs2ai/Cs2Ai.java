@@ -91,6 +91,7 @@ public final class Cs2Ai {
     public Cs2Ai(IEventBus modBus, ModContainer container) {
         instance = this;
         CorpseLoot.register();
+        RaidLoop.register();
         container.registerConfig(ModConfig.Type.COMMON, BotConfig.SPEC,
                 Cs2ConfigLayout.relativePath("cs2ai-common.toml"));
         var authoring = new BotAuthoring((source, pos, setup) -> {
@@ -289,6 +290,9 @@ public final class Cs2Ai {
                             return perf(ctx.getSource());
                         })))
                 .then(Commands.literal("clear").executes(ctx -> {
+                    if (bots.stream().anyMatch(bot -> bot.raidMatch != null && bot.isAlive())) {
+                        return fail(ctx.getSource(), "破冰船对局进行中，请先使用 /cs2raid stop。");
+                    }
                     clear();
                     ctx.getSource().sendSuccess(() -> Component.literal("训练 Bot 和弹丸已清除。"), false);
                     return 1;
@@ -328,6 +332,13 @@ public final class Cs2Ai {
 
     private int spawn(CommandSourceStack source, Vec3 pos, BotProfile profile, int matchSlot) {
         return spawn(source, pos, profile, matchSlot, null);
+    }
+
+    static TrainingBot spawnRaid(CommandSourceStack source, Vec3 pos, BotAuthoring.Setup setup) {
+        int id = instance.spawn(source, pos, setup.profile(), -2, setup);
+        // A freshly loaded chunk may not yet be tracked by ServerLevel.getEntity.
+        if (id > 0) for (var bot : instance.bots) if (bot.getId() == id) return bot;
+        throw new IllegalStateException("破冰船生成失败 " + setup.name() + " " + pos);
     }
 
     private int spawn(CommandSourceStack source, Vec3 pos, BotProfile profile, int matchSlot, BotAuthoring.Setup preview) {
@@ -593,7 +604,7 @@ public final class Cs2Ai {
             if (switch (bot.mode) {
                 case TRAINING -> trainingActive(server);
                 case DEATHMATCH -> deathmatchActive(server);
-                case EXPEDITION -> ExpeditionRun.inPhase(server);
+                case EXPEDITION -> bot.raidMatch != null || ExpeditionRun.inPhase(server);
             }) return false;
             bot.discard();
             botViewers.remove(bot.getUUID());
@@ -655,7 +666,8 @@ public final class Cs2Ai {
     }
 
     static boolean audiblePlayer(ServerPlayer player, ServerLevel level) {
-        return validTarget(player, level) || ExpeditionRun.inPhase(level.getServer()) && ExpeditionRun.participating(player);
+        return validTarget(player, level) || ExpeditionRun.inPhase(level.getServer()) && ExpeditionRun.participating(player)
+                || player.level() == level && RaidZones.standing(player);
     }
 
     private void sampleSteps(MinecraftServer server, int now) {
@@ -779,6 +791,7 @@ public final class Cs2Ai {
             }
             owner.raid.launch(projectile, tick);
         }
+        if (owner.raidMatch != null) projectile.addTag(RaidZones.SHOT);
         if (projectileCapacityReached()) {
             event.setCanceled(true);
             work.cancelProjectile();
@@ -804,7 +817,8 @@ public final class Cs2Ai {
             }
         }
         if (event.getEntity() instanceof TrainingBot bot) {
-            if ((!trainingActive(level.getServer()) && !deathmatchActive(level.getServer()) && !ExpeditionRun.inPhase(level.getServer()))
+            if ((bot.raidMatch == null && !trainingActive(level.getServer()) && !deathmatchActive(level.getServer())
+                    && !ExpeditionRun.inPhase(level.getServer()))
                     || source.getEntity() instanceof ServerPlayer player && !validTarget(bot, player, level)
                     && !friendlyDeathmatchDamage(bot, player, level)) {
                 event.setCanceled(true);
