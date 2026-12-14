@@ -3,6 +3,9 @@ package com.sandrone.cs2coopmodels.client;
 import com.sandrone.cs2coopmodels.CoopSyncWire.EntityStatePayload;
 import com.sandrone.cs2coopmodels.CoopVariant;
 import java.util.Collection;
+import java.util.UUID;
+import com.sandrone.cs2coopmodels.CoopProfile;
+import net.minecraft.world.entity.LivingEntity;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntConsumer;
@@ -16,22 +19,32 @@ public final class ClientEnemyState {
     private static final Map<Integer, Entry> STATES = new ConcurrentHashMap<>();
     private static volatile IntConsumer onStateUpdated = entityId -> {};
 
-    public record Entry(
-            int entityId,
-            String variantId,
-            byte animFlags,
-            float scale,
-            boolean hideVanillaArmor,
-            boolean useCustomHitbox,
-            float bodyWidth,
-            float bodyHeight,
-            float headMinX,
-            float headMinY,
-            float headMinZ,
-            float headMaxX,
-            float headMaxY,
-            float headMaxZ,
-            boolean rotateHeadWithBody) {
+    private static int tick;
+
+    public record Entry(int entityId, UUID uuid, CoopProfile profile, int animFlags, int skillStart) {
+        public String variantId() {
+            return profile.id();
+        }
+
+        public int phase() {
+            return CoopVariant.BOSS.equals(variantId()) ? CoopVariant.phase(animFlags) : 0;
+        }
+
+        public int resistance() {
+            return CoopVariant.resistance(animFlags);
+        }
+
+        public boolean isShielded() {
+            return CoopVariant.BOSS.equals(variantId()) && (animFlags & CoopVariant.FLAG_SHIELD) != 0;
+        }
+
+        public boolean isPulsing() {
+            return (animFlags & CoopVariant.FLAG_PULSE) != 0;
+        }
+
+        public float skillAge(float partialTick) {
+            return tick - skillStart + partialTick;
+        }
 
         public boolean isCasting() {
             return (animFlags & CoopVariant.FLAG_CASTING) != 0;
@@ -39,10 +52,6 @@ public final class ClientEnemyState {
 
         public boolean isCharging() {
             return (animFlags & CoopVariant.FLAG_CHARGING) != 0;
-        }
-
-        public boolean isBossPhase2() {
-            return (animFlags & CoopVariant.FLAG_BOSS_PHASE2) != 0;
         }
 
         public boolean isFrozen() {
@@ -64,35 +73,30 @@ public final class ClientEnemyState {
         onStateUpdated = listener != null ? listener : id -> {};
     }
 
-    public static void put(EntityStatePayload payload) {
-        Entry entry = new Entry(
-                payload.entityId(),
-                payload.variantId(),
-                payload.animFlags(),
-                payload.scale(),
-                payload.hideVanillaArmor(),
-                payload.useCustomHitbox(),
-                payload.bodyWidth(),
-                payload.bodyHeight(),
-                payload.headMinX(),
-                payload.headMinY(),
-                payload.headMinZ(),
-                payload.headMaxX(),
-                payload.headMaxY(),
-                payload.headMaxZ(),
-                payload.rotateHeadWithBody());
-        STATES.put(payload.entityId(), entry);
-        onStateUpdated.accept(payload.entityId());
+    public static void tick() {
+        tick++;
     }
 
-    public static void remove(int entityId) {
-        if (STATES.remove(entityId) != null) {
+    public static void put(EntityStatePayload payload) {
+        Entry old = STATES.get(payload.entityId());
+        boolean same = old != null && old.uuid().equals(payload.uuid()) && old.profile().equals(payload.profile());
+        int active = CoopVariant.FLAG_CASTING | CoopVariant.FLAG_PULSE | CoopVariant.FLAG_SHIELD;
+        boolean unchangedSkill = same && ((old.animFlags() ^ payload.animFlags()) & active) == 0;
+        STATES.put(payload.entityId(), new Entry(payload.entityId(), payload.uuid(), payload.profile(),
+                payload.animFlags(), unchangedSkill ? old.skillStart() : tick));
+        if (!same) onStateUpdated.accept(payload.entityId());
+    }
+
+    public static void remove(int entityId, UUID uuid) {
+        Entry old = STATES.get(entityId);
+        if (old != null && old.uuid().equals(uuid) && STATES.remove(entityId, old)) {
             onStateUpdated.accept(entityId);
         }
     }
 
-    public static Entry get(int entityId) {
-        return STATES.get(entityId);
+    public static Entry get(LivingEntity entity) {
+        Entry state = STATES.get(entity.getId());
+        return state != null && state.uuid().equals(entity.getUUID()) ? state : null;
     }
 
     public static Collection<Entry> all() {

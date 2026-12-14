@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.gradle.userdev' version '7.1.39'
 }
 
-version = '0.4.1'
+version = '0.4.7'
 group = 'com.sandrone.cs2shop'
 
 apply from: '../cs2-config-layout.gradle'
@@ -45,3 +45,16 @@ dependencies {
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
+
+def lobbyMapsRegression = tasks.register('lobbyMapsRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2shop.LobbyMapsRegression'
+}
+def challengeShopRegression = tasks.register('challengeShopRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2shop.ChallengeShopRegression'
+    args file('../../数据包/cs2_bomb_datapack/data/cs2').absolutePath
+}
+tasks.named('check') { dependsOn lobbyMapsRegression, challengeShopRegression }

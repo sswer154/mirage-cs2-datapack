@@ -44,7 +44,7 @@ final class DeathmatchShop {
     }
 
     static boolean menuAllowed(ServerPlayer player, ResourceLocation id) {
-        return challengePage(id) ? challengeAllowed(player) : allowed(player);
+        return challengePage(id) ? id.equals(ChallengeShop.ID) && challengeAllowed(player) && ChallengeShop.active(player) : allowed(player);
     }
 
     static boolean isRunning(ServerPlayer player) {
@@ -57,10 +57,8 @@ final class DeathmatchShop {
                 && score(player, player, "cs2_dm_shop") == 1;
     }
 
-    private static ShopDefinition sourceMenu(boolean challenge, String page) {
-        // Challenge keeps its own catalogue and prices. Older packs only have the shared pages.
-        String prefix = challenge ? CHALLENGE : "test_";
-        var menu = ShopLoader.get(ResourceLocation.fromNamespaceAndPath("cs2", prefix + page));
+    private static ShopDefinition sourceMenu(String page) {
+        var menu = ShopLoader.get(ResourceLocation.fromNamespaceAndPath("cs2", "test_" + page));
         return menu != null ? menu : ShopLoader.get(ResourceLocation.fromNamespaceAndPath("cs2", page));
     }
 
@@ -69,20 +67,19 @@ final class DeathmatchShop {
     }
 
     static ShopDefinition page(ServerPlayer player, ResourceLocation id) {
-        boolean challenge = challengePage(id);
-        String prefix = challenge ? CHALLENGE : PREFIX;
-        String page = id.getPath().substring(prefix.length());
-        if (!challenge && page.equals("armor")) return armorPage(player, id);
-        if (!challenge && page.equals("utility")) return utilityPage(id);
-        if (!challenge && page.equals("weapons")) return weaponPage(player, id);
-        if (!challenge && page.equals("main")) return mainPage(id);
+        if (challengePage(id)) return id.equals(ChallengeShop.ID) ? ChallengeShop.page(player) : null;
+        String page = id.getPath().substring(PREFIX.length());
+        if (page.equals("armor")) return armorPage(player, id);
+        if (page.equals("utility")) return utilityPage(id);
+        if (page.equals("weapons")) return weaponPage(player, id);
+        if (page.equals("main")) return mainPage(id);
         if (!PAGES.contains(page)) return null;
-        var original = sourceMenu(challenge, page);
+        var original = sourceMenu(page);
         if (original == null) return null;
         var entries = new ArrayList<ShopDefinition.ShopEntry>();
         var state = ScoreHolder.forNameOnly("#state");
-        int weapon = challenge ? 0 : score(player, state, "cs2_dm_weapon");
-        if (!challenge && !page.equals("main") && weapon != 0 && weapon != weaponCategory(page)) return null;
+        int weapon = score(player, state, "cs2_dm_weapon");
+        if (weapon != 0 && weapon != weaponCategory(page)) return null;
         for (var item : original.entries()) {
             if (item.commands().isEmpty()) {
                 entries.add(item);
@@ -91,26 +88,21 @@ final class DeathmatchShop {
                 if (command.startsWith(SWITCH)) {
                     String next = normalizeSwitchTarget(command.substring(SWITCH.length()));
                     if (PAGES.contains(next)) {
-                        if (!challenge && next.equals("main")) next = "weapons";
+                        if (next.equals("main")) next = "weapons";
                         if (weapon == 0 || next.equals("main") || next.equals("weapons") || weapon == weaponCategory(next)) {
-                            entries.add(copy(item, SWITCH + prefix + next, "点击查看"));
+                            entries.add(copy(item, SWITCH + PREFIX + next, "点击查看"));
                         }
                     }
-                } else if (!page.equals("main") && !challenge && command.startsWith(TEST_ITEM)) {
+                } else if (command.startsWith(TEST_ITEM)) {
                     String gunKey = command.substring(TEST_ITEM.length());
                     entries.add(copyDeathmatchWeapon(item, DM_ITEM + gunKey));
-                } else if (!page.equals("main") && command.startsWith(SHOP_ITEM)) {
-                    entries.add(copy(item, command, challenge ? challengePrice(item) : "免费领取"));
+                } else if (command.startsWith(SHOP_ITEM)) {
+                    entries.add(copy(item, command, "免费领取"));
                 }
             }
         }
-        if (challenge && page.equals("main")) {
-            entries.add(supply(37, new ItemStack(Items.IRON_CHESTPLATE), "补给护甲", "armor", 280));
-            entries.add(supply(43, new ItemStack(Items.ARROW), "枪械弹药", "ammo", 100));
-        }
-        String label = challenge ? "挑战补给" : "死斗商店";
-        String title = page.equals("main") ? label : original.title().replaceFirst("^(?:测试)?商店", label);
-        return new ShopDefinition(id, title, original.rows(), challenge ? original.balanceSlot() : -1, entries);
+        String title = original.title().replaceFirst("^(?:测试)?商店", "死斗商店");
+        return new ShopDefinition(id, title, original.rows(), -1, entries);
     }
 
     private static ShopDefinition mainPage(ResourceLocation id) {
@@ -121,7 +113,7 @@ final class DeathmatchShop {
     }
 
     private static ShopDefinition weaponPage(ServerPlayer player, ResourceLocation id) {
-        var original = sourceMenu(false, "main");
+        var original = sourceMenu("main");
         if (original == null) return null;
         var entries = new ArrayList<ShopDefinition.ShopEntry>();
         int weapon = score(player, ScoreHolder.forNameOnly("#state"), "cs2_dm_weapon");
@@ -184,23 +176,6 @@ final class DeathmatchShop {
         return new ShopDefinition.ShopEntry(slot, icon, List.of("function cs2:deathmatch/shop/" + id), List.of(), 0, "");
     }
 
-    private static String challengePrice(ShopDefinition.ShopEntry item) {
-        var lore = item.display().get(DataComponents.LORE);
-        if (lore != null) {
-            for (var line : lore.lines()) {
-                String text = line.getString();
-                if (text.startsWith("价格 $")) return text.substring("价格 $".length()) + " 积分";
-            }
-        }
-        return "消耗挑战积分";
-    }
-
-    private static ShopDefinition.ShopEntry supply(int slot, ItemStack icon, String name, String item, int cost) {
-        icon.set(DataComponents.CUSTOM_NAME, Component.literal(name));
-        icon.set(DataComponents.LORE, new ItemLore(List.of(Component.literal(cost + " 积分"))));
-        return new ShopDefinition.ShopEntry(slot, icon, List.of("cs2challenge supply " + item), List.of(), 0, "");
-    }
-
     private static ShopDefinition.ShopEntry copyDeathmatchWeapon(ShopDefinition.ShopEntry item, String command) {
         var display = item.display().copy();
         var oldLore = display.get(DataComponents.LORE);
@@ -224,7 +199,7 @@ final class DeathmatchShop {
         return new ShopDefinition.ShopEntry(item.slot(), display, List.of(command), List.of(), 0, item.group());
     }
 
-    private static int score(ServerPlayer player, ScoreHolder holder, String name) {
+    static int score(ServerPlayer player, ScoreHolder holder, String name) {
         var board = player.getScoreboard();
         var objective = board.getObjective(name);
         var score = objective == null ? null : board.getPlayerScoreInfo(holder, objective);

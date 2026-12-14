@@ -121,7 +121,7 @@ public final class ShopCommand {
     private static ShopDefinition definition(ServerPlayer player, ResourceLocation id) {
         if (id == null) return null;
         if (DeathmatchShop.isPage(id)) return DeathmatchShop.menuAllowed(player, id) ? DeathmatchShop.page(player, id) : null;
-        return ShopLoader.get(id);
+        return DeathmatchShop.challengeRunning(player) ? null : ShopLoader.get(id);
     }
 
     static int open(ServerPlayer player, ShopDefinition def) {

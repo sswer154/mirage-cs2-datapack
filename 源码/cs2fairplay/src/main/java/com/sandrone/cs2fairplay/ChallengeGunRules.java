@@ -1,0 +1,101 @@
+package com.sandrone.cs2fairplay;
+
+import com.sandrone.cs2fairplay.ChallengePerks.Perk;
+
+/** The four challenge levels are sent together, never as cumulative item modifiers. */
+public record ChallengeGunRules(int damage, int piercing, int rate, int reload) {
+    static final ChallengeGunRules NONE = new ChallengeGunRules(0, 0, 0, 0);
+    private static final int MAX_RPM = 1600;
+    // TaCZ uses integral milliseconds. A truncated 37 ms interval would exceed the cap.
+    private static final int MIN_INTERVAL = Math.ceilDiv(60000, MAX_RPM);
+
+    public ChallengeGunRules {
+        damage = valid(damage);
+        piercing = valid(piercing);
+        rate = valid(rate);
+        reload = valid(reload);
+    }
+
+    private static int valid(int value) {
+        return value >= 0 && value <= 3 ? value : 0;
+    }
+
+    byte pack() {
+        return (byte) (damage | piercing << 2 | rate << 4 | reload << 6);
+    }
+
+    static ChallengeGunRules unpack(byte packed) {
+        return new ChallengeGunRules(packed & 3, packed >> 2 & 3, packed >> 4 & 3, packed >> 6 & 3);
+    }
+
+    // Recompute from the four synchronized levels on both sides. A missing individual
+    // card can still receive its synergy bonus (e.g. two other cards at level 3).
+    int fireTier() {
+        int pieces = (damage > 0 ? 1 : 0) + (piercing > 0 ? 1 : 0)
+                + (rate > 0 ? 1 : 0) + (reload > 0 ? 1 : 0);
+        return ChallengeStyle.FIRE.tier(pieces, damage + piercing + rate + reload);
+    }
+
+    int damageBonus() {
+        return Perk.DAMAGE.value(damage) + (fireTier() >= 2 ? 8 : 0);
+    }
+
+    int pierceBonus() {
+        return Perk.PIERCE.value(piercing) + (fireTier() >= 1 ? 5 : 0);
+    }
+
+    int reloadBonus() {
+        return Perk.RELOAD.value(reload) + (fireTier() >= 1 ? 8 : 0);
+    }
+
+    float damage(float base) {
+        int bonus = damageBonus();
+        return bonus == 0 ? base : base * (100 + bonus) / 100f;
+    }
+
+    float armorIgnore(float base) {
+        int bonus = pierceBonus();
+        return bonus == 0 ? base : Math.min(1f, base + bonus / 100f);
+    }
+
+    int rpm(int base) {
+        if (rate == 0) return base;
+        return Math.clamp((base * (100L + Perk.RPM.value(rate)) + 50) / 100, 1, MAX_RPM);
+    }
+
+    public int rateLimit(int original) {
+        return rate == 0 ? original : MAX_RPM;
+    }
+
+    public long interval(long original) {
+        return rate == 0 ? original : Math.max(MIN_INTERVAL, original);
+    }
+
+    /** Burst subshots and the next group's cooldown use distinct, non-cache clocks in TaCZ. */
+    public long burstInterval(long millis) {
+        return rate == 0 ? millis : interval(Math.round(millis * 100.0 / (100 + Perk.RPM.value(rate))));
+    }
+
+    public double burstSeconds(double seconds) {
+        if (rate == 0) return seconds;
+        // The caller immediately casts seconds * 1000 to long. Avoid losing a millisecond to FP rounding.
+        return Math.nextUp(burstInterval((long) (seconds * 1000)) / 1000.0);
+    }
+
+    public long serverCooldown(long remaining, long elapsed, boolean burst) {
+        if (rate == 0 || remaining < 0) return remaining;
+        // TaCZ subtracts its own 5 ms tolerance before returning either cooldown. Keep it once,
+        // but never let it put the actual accepted cadence above the challenge ceiling.
+        if (burst && remaining > 0) {
+            remaining = burstInterval(remaining + elapsed + 5) - elapsed - 5;
+        }
+        return Math.max(Math.max(0, remaining), MIN_INTERVAL - elapsed);
+    }
+
+    /** getReloadTime() reports elapsed time, not a duration. Zero is TaCZ's idle sentinel. */
+    public long reloadClock(long elapsed) {
+        int bonus = reloadBonus();
+        if (bonus == 0 || elapsed <= 0) return elapsed;
+        return (long) (elapsed * (100 + bonus) / 100.0);
+    }
+}

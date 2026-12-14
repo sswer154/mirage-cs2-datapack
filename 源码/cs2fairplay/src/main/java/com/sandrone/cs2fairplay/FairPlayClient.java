@@ -107,6 +107,8 @@ public final class FairPlayClient {
 
     private static void registerHud(RegisterGuiLayersEvent event) {
         event.registerAbove(VanillaGuiLayers.CROSSHAIR,
+                ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "challenge_team"), ChallengeHudClient::render);
+        event.registerAbove(VanillaGuiLayers.CROSSHAIR,
                 ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "taser_status"), TaserClient::render);
         event.registerAbove(VanillaGuiLayers.CROSSHAIR,
                 ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "spectator_crosshair"),
@@ -249,6 +251,7 @@ public final class FairPlayClient {
 
     @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
+        ChallengeHudClient.tick();
         ClientHitTrace.tickClient();
         var level = Minecraft.getInstance().level;
         if (level != null) {
@@ -656,6 +659,7 @@ public final class FairPlayClient {
 
     @SubscribeEvent
     public static void respawn(ClientPlayerNetworkEvent.Clone event) {
+        ChallengeGuns.replaceLocalPlayer(event.getOldPlayer(), event.getNewPlayer());
         scheduleClientRedraw(event.getNewPlayer());
     }
 
@@ -782,6 +786,8 @@ public final class FairPlayClient {
 
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
+        ChallengeHudClient.clear();
+        ChallengeGuns.forget(event.getPlayer());
         ClientHitTrace.clear();
         TaserClient.clear();
         castHighlight = false;

@@ -54,6 +54,7 @@ public final class Cs2FairPlay {
         modBus.addListener(ModAdmission::configure);
         NeoForge.EVENT_BUS.addListener(ModAdmission::starting);
         MatchState.register(modBus);
+        ChallengeGuns.register(modBus);
         NeoForge.EVENT_BUS.register(MatchFairPlay.class);
         NeoForge.EVENT_BUS.register(MatchAudit.class);
         NeoForge.EVENT_BUS.register(InputAuditServer.class);
@@ -91,6 +92,8 @@ public final class Cs2FairPlay {
         HitClaim.register(markers);
         Taser.registerPayload(markers);
         ProneWire.register(markers);
+        ChallengeGuns.registerPayload(markers);
+        ChallengeHud.register(markers);
         TaCZShotClock.register(markers);
         LobbyBook.register(markers);
         ModAdmission.register(markers);

@@ -20,10 +20,12 @@ abstract class LivingEntityDimensionsMixin {
     @Inject(method = "getDefaultDimensions", at = @At("RETURN"), cancellable = true)
     private void cs2coopmodels$overrideDimensions(Pose pose, CallbackInfoReturnable<EntityDimensions> cir) {
         LivingEntity self = (LivingEntity) (Object) this;
+        if (!(self instanceof net.minecraft.world.entity.monster.Zombie) || self.level() == null) return;
         if (self.level().isClientSide()) {
-            var state = ClientEnemyState.get(self.getId());
-            if (state != null && state.useCustomHitbox()) {
-                cir.setReturnValue(EntityDimensions.scalable(state.bodyWidth(), state.bodyHeight()));
+            var state = ClientEnemyState.get(self);
+            if (state != null && state.profile().useCustomHitbox()) {
+                cir.setReturnValue(EntityDimensions.scalable(state.profile().bodyWidth(), state.profile().bodyHeight())
+                        .withEyeHeight(state.profile().eyeHeight()));
             }
             return;
         }

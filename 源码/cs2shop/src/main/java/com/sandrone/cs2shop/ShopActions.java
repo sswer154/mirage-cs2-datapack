@@ -18,11 +18,11 @@ public final class ShopActions {
     private static final String HOLDER = "#cs2shop";
 
     private static final java.util.Map<ServerPlayer, java.util.Map<List<String>, Integer>>
-            DEATHMATCH_PURCHASES = new java.util.WeakHashMap<>();
+            RECENT_PURCHASES = new java.util.WeakHashMap<>();
 
-    static boolean beginDeathmatchPurchase(ServerPlayer player, List<String> commands) {
+    static boolean beginPurchase(ServerPlayer player, List<String> commands) {
         int tick = player.server.getTickCount();
-        var recent = DEATHMATCH_PURCHASES.computeIfAbsent(player, ignored -> new java.util.HashMap<>());
+        var recent = RECENT_PURCHASES.computeIfAbsent(player, ignored -> new java.util.HashMap<>());
         recent.values().removeIf(lastTick -> tick - lastTick > 1);
         return recent.putIfAbsent(List.copyOf(commands), tick) == null;
     }

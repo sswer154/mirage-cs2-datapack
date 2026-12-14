@@ -1,0 +1,291 @@
+{
+  "restSeconds": 25,
+  "perkRestSeconds": 35,
+  "credits": 1200,
+  "spawnInterval": 12,
+  "baseLimit": 5,
+  "limitPerPlayer": 4,
+  "growthPerPlayer": 5,
+  "teamHealth": [1.0, 1.48, 1.95, 2.40],
+  "pacing": {
+    "spawnIntervals": [12, 10, 8, 7],
+    "earlyGrowth": [2.0, 2.5, 3.5],
+    "reinforcementCaps": [6, 10, 14, 18],
+    "resistance": [
+      {"fromWave": 4,  "regular": [0,0,0,0], "heavy": [0,0,1,1], "elite": [0,0,1,1], "boss": [0,0,0,0]},
+      {"fromWave": 8,  "regular": [0,0,1,1], "heavy": [1,1,2,2], "elite": [1,1,2,2], "boss": [1,1,2,2]},
+      {"fromWave": 11, "regular": [1,1,1,1], "heavy": [1,1,1,1], "elite": [2,2,2,2], "boss": [2,2,2,2]},
+      {"fromWave": 18, "regular": [1,1,2,2], "heavy": [1,1,2,2], "elite": [2,2,2,2], "boss": [2,2,2,2]},
+      {"fromWave": 21, "regular": [1,1,2,2], "heavy": [1,1,2,2], "elite": [3,3,3,3], "boss": [3,3,3,3]}
+    ],
+    "endlessReinforcements": 12,
+    "endlessExtraPerCycle": 4,
+    "endlessExtraCap": 60,
+    "endlessHealthStep": 0.12,
+    "lateGrowth": 0.5,
+    "attackCapWave": 25
+  },
+  "enemies": {
+    "normal": {
+      "health": 19,
+      "perWave": 3,
+      "perPlayer": 0,
+      "speed": 0.35,
+      "damage": 3,
+      "armor": {
+        "initial": 0,
+        "perWave": 0.9,
+        "cap": 8
+      }
+    },
+    "quick": {
+      "health": 15,
+      "perWave": 2,
+      "perPlayer": 0,
+      "speed": 0.4,
+      "damage": 3,
+      "armor": {
+        "initial": 0,
+        "perWave": 0.5,
+        "cap": 4
+      }
+    },
+    "heavy": {
+      "health": 34,
+      "perWave": 5,
+      "perPlayer": 0,
+      "speed": 0.3,
+      "damage": 6,
+      "armor": {
+        "initial": 10,
+        "perWave": 1,
+        "cap": 19
+      }
+    },
+    "elite": {
+      "health": 48,
+      "perWave": 1,
+      "perPlayer": 10,
+      "speed": 0.36,
+      "damage": 8,
+      "armor": {
+        "initial": 12,
+        "perWave": 1,
+        "cap": 18
+      }
+    },
+    "boss": {
+      "health": 145,
+      "perWave": 1,
+      "perPlayer": 40,
+      "speed": 0.35,
+      "damage": 7,
+      "armor": {
+        "initial": 20,
+        "perWave": 0,
+        "cap": 20
+      }
+    },
+    "shade": {
+      "health": 16,
+      "perWave": 2,
+      "perPlayer": 0,
+      "speed": 0.39,
+      "damage": 3,
+      "armor": {
+        "initial": 0,
+        "perWave": 0.5,
+        "cap": 4
+      }
+    },
+    "screamer": {
+      "health": 20,
+      "perWave": 2,
+      "perPlayer": 0,
+      "speed": 0.325,
+      "damage": 2,
+      "armor": {
+        "initial": 0,
+        "perWave": 0.5,
+        "cap": 4
+      }
+    },
+    "healer": {
+      "health": 23,
+      "perWave": 3,
+      "perPlayer": 0,
+      "speed": 0.315,
+      "damage": 3,
+      "armor": {
+        "initial": 0,
+        "perWave": 0.9,
+        "cap": 8
+      }
+    },
+    "splitter": {
+      "health": 24,
+      "perWave": 3,
+      "perPlayer": 0,
+      "speed": 0.335,
+      "damage": 3,
+      "armor": {
+        "initial": 0,
+        "perWave": 0.9,
+        "cap": 8
+      }
+    },
+    "spore": {
+      "health": 17,
+      "perWave": 2,
+      "perPlayer": 0,
+      "speed": 0.31,
+      "damage": 2,
+      "armor": {
+        "initial": 0,
+        "perWave": 0.5,
+        "cap": 4
+      }
+    }
+  },
+  "waves": [
+    {
+      "count": 6,
+      "reward": 520,
+      "leader": "",
+      "rotation": [
+        "normal"
+      ]
+    },
+    {
+      "count": 8,
+      "reward": 590,
+      "leader": "",
+      "rotation": [
+        "normal",
+        "quick",
+        "normal",
+        "normal"
+      ]
+    },
+    {
+      "count": 10,
+      "reward": 660,
+      "leader": "",
+      "rotation": [
+        "normal",
+        "quick",
+        "heavy",
+        "normal",
+        "normal",
+        "quick",
+        "normal",
+        "heavy"
+      ]
+    },
+    {
+      "count": 12,
+      "reward": 730,
+      "leader": "",
+      "rotation": [
+        "normal",
+        "quick",
+        "heavy",
+        "splitter",
+        "spore",
+        "quick",
+        "normal",
+        "heavy"
+      ]
+    },
+    {
+      "count": 14,
+      "reward": 800,
+      "leader": "elite",
+      "rotation": [
+        "normal",
+        "quick",
+        "heavy",
+        "shade",
+        "spore",
+        "quick",
+        "normal",
+        "heavy"
+      ]
+    },
+    {
+      "count": 16,
+      "reward": 870,
+      "leader": "",
+      "rotation": [
+        "normal",
+        "quick",
+        "heavy",
+        "screamer",
+        "spore",
+        "quick",
+        "normal",
+        "heavy"
+      ]
+    },
+    {
+      "count": 18,
+      "reward": 940,
+      "leader": "",
+      "rotation": [
+        "normal",
+        "quick",
+        "heavy",
+        "healer",
+        "spore",
+        "quick",
+        "shade",
+        "heavy"
+      ]
+    },
+    {
+      "count": 20,
+      "reward": 1010,
+      "leader": "",
+      "rotation": [
+        "normal",
+        "quick",
+        "heavy",
+        "splitter",
+        "spore",
+        "quick",
+        "screamer",
+        "heavy"
+      ]
+    },
+    {
+      "count": 22,
+      "reward": 1080,
+      "leader": "",
+      "rotation": [
+        "normal",
+        "quick",
+        "heavy",
+        "shade",
+        "spore",
+        "quick",
+        "healer",
+        "heavy"
+      ]
+    },
+    {
+      "count": 24,
+      "reward": 1150,
+      "leader": "boss",
+      "rotation": [
+        "normal",
+        "quick",
+        "heavy",
+        "screamer",
+        "spore",
+        "quick",
+        "splitter",
+        "heavy"
+      ]
+    }
+  ]
+}

@@ -37,12 +37,15 @@ public class ShopLoader implements PreparableReloadListener {
                 .thenCompose(barrier::wait)
                 .thenAcceptAsync(loaded -> {
                     MENUS.clear();
-                    MENUS.putAll(loaded);
+                    MENUS.putAll(loaded.menus());
+                    ChallengeShop.install(loaded.offers());
                     Cs2Shop.LOGGER.info("[cs2shop] 已读取 {} 个商店菜单", MENUS.size());
                 }, gameExecutor);
     }
 
-    private static Map<ResourceLocation, ShopDefinition> loadAll(ResourceManager manager) {
+    private record Loaded(Map<ResourceLocation, ShopDefinition> menus, java.util.List<ChallengeCatalog.Offer> offers) {}
+
+    private static Loaded loadAll(ResourceManager manager) {
         Map<ResourceLocation, ShopDefinition> out = new HashMap<>();
         try {
             Map<ResourceLocation, Resource> found = manager.listResources(DIRECTORY,
@@ -52,6 +55,8 @@ public class ShopLoader implements PreparableReloadListener {
                 String path = fileId.getPath();
                 String name = path.substring(DIRECTORY.length() + 1, path.length() - ".json".length());
                 ResourceLocation menuId = ResourceLocation.fromNamespaceAndPath(fileId.getNamespace(), name);
+                // Old packs still contain priced challenge categories. Only the new catalogue may serve these IDs.
+                if (DeathmatchShop.challengePage(menuId)) continue;
                 try (Reader reader = e.getValue().openAsReader()) {
                     JsonObject obj = JsonParser.parseReader(reader).getAsJsonObject();
                     out.put(menuId, ShopDefinition.fromJson(menuId, obj));
@@ -62,12 +67,24 @@ public class ShopLoader implements PreparableReloadListener {
         } catch (Exception ex) {
             Cs2Shop.LOGGER.warn("扫描商店菜单失败: {}", ex.toString());
         }
-        return out;
+        try {
+            return new Loaded(out, ChallengeCatalog.load(path -> {
+                var id = ResourceLocation.fromNamespaceAndPath("cs2", path);
+                try (var reader = manager.getResourceOrThrow(id).openAsReader()) {
+                    return reader.lines().collect(java.util.stream.Collectors.joining("\n"));
+                }
+            }));
+        } catch (Exception ex) {
+            Cs2Shop.LOGGER.warn("挑战商品加载失败，仅保留基础补给: {}", ex.toString());
+            return new Loaded(out, java.util.List.of());
+        }
     }
 
     public static void ensureLoaded(MinecraftServer server) {
         if (MENUS.isEmpty()) {
-            MENUS.putAll(loadAll(server.getResourceManager()));
+            var loaded = loadAll(server.getResourceManager());
+            MENUS.putAll(loaded.menus());
+            ChallengeShop.install(loaded.offers());
             Cs2Shop.LOGGER.info("[cs2shop] 首次按需读取了 {} 个商店菜单", MENUS.size());
         }
     }

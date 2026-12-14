@@ -8,7 +8,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -22,7 +22,6 @@ import net.minecraft.world.item.Items;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
-import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
@@ -37,7 +36,7 @@ public final class CoopEnemyTracker {
     private static final ResourceLocation SCALE_MODIFIER_ID =
             ResourceLocation.fromNamespaceAndPath(Cs2CoopModels.MOD_ID, "variant_scale");
     private static final ResourceLocation SPORE_HOLD_ID =
-            ResourceLocation.fromNamespaceAndPath("cs2", "spore_hold");
+            ResourceLocation.fromNamespaceAndPath("cs2", "challenge_spore_hold");
 
     private static final Map<UUID, Tracked> TRACKED = new ConcurrentHashMap<>();
 
@@ -45,10 +44,10 @@ public final class CoopEnemyTracker {
         final LivingEntity entity;
         final String variantId;
         CoopProfile profile;
-        byte lastFlags;
+        int lastFlags;
         final Set<ServerPlayer> watchers = Collections.newSetFromMap(new ConcurrentHashMap<>());
 
-        Tracked(LivingEntity entity, String variantId, CoopProfile profile, byte flags) {
+        Tracked(LivingEntity entity, String variantId, CoopProfile profile, int flags) {
             this.entity = entity;
             this.variantId = variantId;
             this.profile = profile;
@@ -66,7 +65,6 @@ public final class CoopEnemyTracker {
         bus.addListener((ServerStoppingEvent event) -> TRACKED.clear());
         bus.addListener(CoopEnemyTracker::onEntityJoin);
         bus.addListener(CoopEnemyTracker::onEntityLeave);
-        bus.addListener(CoopEnemyTracker::onEntityDeath);
         bus.addListener(CoopEnemyTracker::onStartTracking);
         bus.addListener(CoopEnemyTracker::onStopTracking);
         bus.addListener(CoopEnemyTracker::onPlayerLogout);
@@ -76,7 +74,7 @@ public final class CoopEnemyTracker {
     public static CoopProfile profileOf(LivingEntity entity) {
         if (entity == null || entity.level().isClientSide()) return null;
         Tracked tracked = TRACKED.get(entity.getUUID());
-        return tracked != null ? tracked.profile : null;
+        return tracked != null && tracked.entity == entity ? tracked.profile : null;
     }
 
     public static boolean suppressSunBurn(LivingEntity entity) {
@@ -107,7 +105,7 @@ public final class CoopEnemyTracker {
         String cleanId = CoopVariant.normalize(variantId);
         if (cleanId.isEmpty() || entity.level().isClientSide()) return;
         CoopProfile profile = CoopProfile.get(cleanId);
-        byte flags = computeFlags(entity, cleanId);
+        int flags = computeFlags(entity, cleanId);
         Tracked tracked = TRACKED.compute(entity.getUUID(), (uuid, existing) -> {
             if (existing != null && existing.entity == entity && existing.variantId.equals(cleanId)) {
                 existing.profile = profile;
@@ -119,14 +117,7 @@ public final class CoopEnemyTracker {
             return fresh;
         });
         applyServerAttributes(entity, profile);
-        // Ensure any nearby players in the same level who are already tracking get the state immediately.
-        if (entity.level() instanceof ServerLevel serverLevel) {
-            for (ServerPlayer player : serverLevel.players()) {
-                if (player.distanceToSqr(entity) <= 128.0 * 128.0) {
-                    tracked.watchers.add(player);
-                }
-            }
-        }
+        // StartTracking is authoritative. Nearness does not imply a client knows the entity.
         broadcastState(tracked);
     }
 
@@ -140,11 +131,6 @@ public final class CoopEnemyTracker {
 
     private static void onEntityLeave(EntityLeaveLevelEvent event) {
         if (event.getLevel().isClientSide()) return;
-        removeTracked(event.getEntity());
-    }
-
-    private static void onEntityDeath(LivingDeathEvent event) {
-        if (event.getEntity().level().isClientSide()) return;
         removeTracked(event.getEntity());
     }
 
@@ -162,7 +148,7 @@ public final class CoopEnemyTracker {
         if (tracked != null) {
             tracked.watchers.add(player);
             CoopSyncWire.sendIfSupported(player,
-                    CoopSyncWire.EntityStatePayload.from(tracked.entity.getId(), tracked.profile, tracked.lastFlags));
+                    new CoopSyncWire.EntityStatePayload(tracked.entity.getId(), tracked.entity.getUUID(), tracked.profile, tracked.lastFlags));
         }
     }
 
@@ -171,7 +157,7 @@ public final class CoopEnemyTracker {
         Tracked tracked = TRACKED.get(event.getTarget().getUUID());
         if (tracked != null) {
             tracked.watchers.remove(player);
-            CoopSyncWire.sendIfSupported(player, new CoopSyncWire.ClearStatePayload(event.getTarget().getId()));
+            CoopSyncWire.sendIfSupported(player, new CoopSyncWire.ClearStatePayload(event.getTarget().getId(), event.getTarget().getUUID()));
         }
     }
 
@@ -184,17 +170,16 @@ public final class CoopEnemyTracker {
 
     private static void onServerTick(ServerTickEvent.Post event) {
         if (TRACKED.isEmpty()) return;
-        if ((event.getServer().getTickCount() & 1) != 0) return; // Check every 2 ticks (10 Hz)
         Iterator<Map.Entry<UUID, Tracked>> it = TRACKED.entrySet().iterator();
         while (it.hasNext()) {
             Tracked tracked = it.next().getValue();
             LivingEntity entity = tracked.entity;
-            if (!entity.isAlive() || entity.isRemoved()) {
+            if (entity.isRemoved()) {
                 broadcastClear(tracked);
                 it.remove();
                 continue;
             }
-            byte flags = computeFlags(entity, tracked.variantId);
+            int flags = computeFlags(entity, tracked.variantId);
             if (flags != tracked.lastFlags) {
                 tracked.lastFlags = flags;
                 broadcastState(tracked);
@@ -210,8 +195,8 @@ public final class CoopEnemyTracker {
     }
 
     private static void broadcastState(Tracked tracked) {
-        var payload = CoopSyncWire.EntityStatePayload.from(
-                tracked.entity.getId(), tracked.profile, tracked.lastFlags);
+        var payload = new CoopSyncWire.EntityStatePayload(
+                tracked.entity.getId(), tracked.entity.getUUID(), tracked.profile, tracked.lastFlags);
         tracked.watchers.removeIf(p -> p.hasDisconnected() || p.level() != tracked.entity.level());
         for (ServerPlayer watcher : tracked.watchers) {
             CoopSyncWire.sendIfSupported(watcher, payload);
@@ -219,7 +204,7 @@ public final class CoopEnemyTracker {
     }
 
     private static void broadcastClear(Tracked tracked) {
-        var payload = new CoopSyncWire.ClearStatePayload(tracked.entity.getId());
+        var payload = new CoopSyncWire.ClearStatePayload(tracked.entity.getId(), tracked.entity.getUUID());
         for (ServerPlayer watcher : tracked.watchers) {
             if (!watcher.hasDisconnected()) {
                 CoopSyncWire.sendIfSupported(watcher, payload);
@@ -244,32 +229,32 @@ public final class CoopEnemyTracker {
         return CoopVariant.inferFromChallengeProperties(customName, isHusk, hasIronChest, baseSpeed);
     }
 
-    private static byte computeFlags(LivingEntity entity, String variantId) {
+    private static int computeFlags(LivingEntity entity, String variantId) {
         CompoundTag data = entity.getPersistentData();
-        byte flags = 0;
-        if (data.contains(CoopVariant.EXPLICIT_ANIM_TAG)) {
-            flags |= data.getByte(CoopVariant.EXPLICIT_ANIM_TAG);
-        }
-        boolean isDummy = (flags & CoopVariant.FLAG_DUMMY) != 0;
-        if (entity.isInvisible()) {
-            flags |= CoopVariant.FLAG_INVISIBLE;
-        }
-        if (entity instanceof Zombie zombie) {
-            if (zombie.isNoAi() && !isDummy) {
-                flags |= CoopVariant.FLAG_FROZEN;
-            }
-            AttributeInstance speed = zombie.getAttribute(Attributes.MOVEMENT_SPEED);
-            if (speed != null && speed.hasModifier(SPORE_HOLD_ID)) {
-                flags |= CoopVariant.FLAG_CASTING;
-            }
-            if (CoopVariant.BOSS.equals(variantId)) {
-                if (zombie.getHealth() <= zombie.getMaxHealth() * 0.5f) {
-                    flags |= CoopVariant.FLAG_BOSS_PHASE2;
-                }
-                if (zombie.getDeltaMovement().horizontalDistanceSqr() >= 0.25) {
-                    flags |= CoopVariant.FLAG_CHARGING;
-                }
-            }
+        int flags = data.getInt(CoopVariant.EXPLICIT_ANIM_TAG) & CoopVariant.STATE_MASK;
+        if (entity.isInvisible()) flags |= CoopVariant.FLAG_INVISIBLE;
+        if ((flags & CoopVariant.FLAG_DUMMY) != 0) return flags;
+
+        var resistance = entity.getEffect(MobEffects.DAMAGE_RESISTANCE);
+        if (resistance != null) flags = CoopVariant.withResistance(flags, resistance.getAmplifier() + 1);
+        int tick = entity.getServer().getTickCount();
+        boolean frozen = data.contains("Cs2CoopFrozen") ? data.getBoolean("Cs2CoopFrozen")
+                : entity instanceof Zombie zombie && zombie.isNoAi();
+        if (frozen) flags |= CoopVariant.FLAG_FROZEN;
+        if (CoopVariant.SPORE.equals(variantId)) {
+            AttributeInstance speed = entity.getAttribute(Attributes.MOVEMENT_SPEED);
+            boolean casting = data.contains("Cs2CoopCasting") ? data.getBoolean("Cs2CoopCasting")
+                    : speed != null && speed.hasModifier(SPORE_HOLD_ID);
+            if (casting) flags |= CoopVariant.FLAG_CASTING;
+        } else if (CoopVariant.SCREAMER.equals(variantId) || CoopVariant.HEALER.equals(variantId)) {
+            // Do not predict a pulse from cooldowns: a heal or summon may have been blocked.
+            if (data.getInt("Cs2CoopPulseUntil") > tick) flags |= CoopVariant.FLAG_PULSE;
+        } else if (CoopVariant.BOSS.equals(variantId)) {
+            int phase = data.contains("Cs2CoopBossPhase") ? data.getInt("Cs2CoopBossPhase")
+                    : CoopVariant.bossPhase(entity.getHealth(), entity.getMaxHealth());
+            flags = CoopVariant.withPhase(flags, phase);
+            if (data.getInt("Cs2CoopLockUntil") > tick) flags |= CoopVariant.FLAG_SHIELD;
+            if (entity.getDeltaMovement().horizontalDistanceSqr() >= 0.25) flags |= CoopVariant.FLAG_CHARGING;
         }
         return flags;
     }

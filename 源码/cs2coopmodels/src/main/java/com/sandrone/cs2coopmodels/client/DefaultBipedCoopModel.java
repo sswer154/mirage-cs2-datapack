@@ -2,6 +2,7 @@ package com.sandrone.cs2coopmodels.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.sandrone.cs2coopmodels.CoopVariant;
 import net.minecraft.client.model.AnimationUtils;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelPart;
@@ -16,14 +17,14 @@ import net.minecraft.world.entity.monster.Zombie;
  * Lets artists drop standard 64x64 or 128x128 skins + optional _glow.png masks into
  * assets/cs2coopmodels/textures/entity/ and see them immediately without writing custom Java models.
  */
-public final class DefaultBipedCoopModel implements CoopEnemyModel {
-    private final ModelPart head;
+public class DefaultBipedCoopModel implements CoopEnemyModel {
+    protected final ModelPart head;
     private final ModelPart hat;
-    private final ModelPart body;
+    protected final ModelPart body;
     private final ModelPart jacket;
-    private final ModelPart rightArm;
+    protected final ModelPart rightArm;
     private final ModelPart rightSleeve;
-    private final ModelPart leftArm;
+    protected final ModelPart leftArm;
     private final ModelPart leftSleeve;
     private final ModelPart rightLeg;
     private final ModelPart rightPants;
@@ -69,9 +70,8 @@ public final class DefaultBipedCoopModel implements CoopEnemyModel {
         leftLeg.setPos(1.9F, 12.0F, 0.0F);
 
         if (state.isFrozen()) {
-            // Keep completely rigid when Time-Frozen
-            syncOverlays();
-            return;
+            // Baked models are shared: never reuse rotations from the previously rendered actor.
+            limbSwingAmount = limbSwing = ageInTicks = attackTime = headPitch = netHeadYaw = 0;
         }
 
         head.yRot = netHeadYaw * Mth.DEG_TO_RAD;
@@ -90,22 +90,47 @@ public final class DefaultBipedCoopModel implements CoopEnemyModel {
         AnimationUtils.animateZombieArms(leftArm, rightArm, aggressive, attackTime, ageInTicks);
 
         // State-driven accent animations driven by server optional sync flags
-        if (state.isCasting()) {
+        if (!state.isFrozen() && (state.isCasting() || state.isPulsing())) {
             // Spore windup / Screamer cast: raise both arms with subtle tremor
             float tremor = Mth.sin(ageInTicks * 0.9F) * 0.08F;
             rightArm.xRot = -2.35F + tremor;
             leftArm.xRot = -2.35F - tremor;
             rightArm.zRot = 0.25F;
             leftArm.zRot = -0.25F;
-            head.xRot -= 0.18F;
-        } else if (state.isCharging()) {
+            head.xRot -= CoopVariant.SCREAMER.equals(state.variantId()) ? 0.57F : 0.18F;
+        } else if (!state.isFrozen() && state.isCharging()) {
             // Boss charge: aggressive forward lean and tucked arms
             body.xRot = 0.22F;
-            head.z = -1.2F;
             rightArm.xRot = -1.95F;
             leftArm.xRot = -1.95F;
         }
 
+        if (CoopVariant.QUICK.equals(state.variantId()) && !state.isFrozen()) {
+            body.xRot = 0.16F + walkAmt * 0.13F;
+            body.z = -0.75F;
+            float stride = Mth.cos(limbSwing * 0.6662F) * walkAmt;
+            rightArm.xRot += 0.75F * stride;
+            leftArm.xRot -= 0.75F * stride;
+        }
+
+        // Pitch normally swings the head center away from the AABB. Rotate around the
+        // center instead of the neck and use the same unscaled coordinates as the resolver.
+        var p = state.profile();
+        float x = (p.headMinX() + p.headMaxX()) * 8;
+        float y = 24 - (p.headMinY() + p.headMaxY()) * 8;
+        float z = -(p.headMinZ() + p.headMaxZ()) * 8;
+        if (!p.rotateHeadWithBody() && (x != 0 || z != 0)) {
+            float yaw = entity.yBodyRot * Mth.DEG_TO_RAD;
+            float localX = x * Mth.cos(yaw) - z * Mth.sin(yaw);
+            z = x * Mth.sin(yaw) + z * Mth.cos(yaw);
+            x = localX;
+        }
+        head.xScale = Math.max(0.01F, 2 * (p.headMaxX() - p.headMinX()));
+        head.yScale = Math.max(0.01F, 2 * (p.headMaxY() - p.headMinY()));
+        head.zScale = Math.max(0.01F, 2 * (p.headMaxZ() - p.headMinZ()));
+        float neck = 4 * head.yScale;
+        head.setPos(x + neck * Mth.sin(head.yRot) * Mth.sin(head.xRot),
+                y + neck * Mth.cos(head.xRot), z + neck * Mth.cos(head.yRot) * Mth.sin(head.xRot));
         syncOverlays();
     }
 

@@ -7,6 +7,9 @@ import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraft.world.entity.Entity;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
 import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.common.NeoForge;
@@ -31,6 +34,17 @@ public final class CoopClientInit {
         NeoForge.EVENT_BUS.register(CoopClientRenderer.class);
         NeoForge.EVENT_BUS.register(CoopHitboxDebugRenderer.class);
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> ClientEnemyState.clear());
+        NeoForge.EVENT_BUS.addListener((LevelEvent.Unload event) -> {
+            if (event.getLevel().isClientSide()) ClientEnemyState.clear();
+        });
+        NeoForge.EVENT_BUS.addListener((EntityLeaveLevelEvent event) -> {
+            if (event.getLevel().isClientSide()) {
+                ClientEnemyState.remove(event.getEntity().getId(), event.getEntity().getUUID());
+            }
+        });
+        NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> {
+            if (!Minecraft.getInstance().isPaused()) ClientEnemyState.tick();
+        });
         NeoForge.EVENT_BUS.addListener(CoopClientInit::registerClientCommands);
     }
 

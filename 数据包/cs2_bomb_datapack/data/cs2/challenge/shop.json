@@ -1,0 +1,18 @@
+{
+  "stock": [
+    {"sku": "A01", "slot": 10, "cost": 550, "unlock": 1, "source": "m16"},
+    {"sku": "A02", "slot": 11, "cost": 650, "unlock": 1, "source": "zk383"},
+    {"sku": "A03", "slot": 12, "cost": 750, "unlock": 1, "source": "p90"},
+    {"sku": "A04", "slot": 19, "cost": 1250, "unlock": 3, "source": "m249"},
+    {"sku": "A05", "slot": 20, "cost": 1400, "unlock": 3, "source": "scar"},
+    {"sku": "A06", "slot": 21, "cost": 1500, "unlock": 3, "source": "fnfal"},
+    {"sku": "A07", "slot": 28, "cost": 2150, "unlock": 5, "source": "qbz191"},
+    {"sku": "A08", "slot": 29, "cost": 2250, "unlock": 5, "source": "aug"},
+    {"sku": "A09", "slot": 30, "cost": 2350, "unlock": 5, "source": "lewis"},
+    {"sku": "A10", "slot": 37, "cost": 3300, "unlock": 8, "source": "aa12"},
+    {"sku": "A11", "slot": 38, "cost": 3500, "unlock": 8, "source": "qbz95"},
+    {"sku": "A12", "slot": 39, "cost": 3900, "unlock": 8, "source": "mg42"},
+    {"sku": "B01", "slot": 14, "cost": 300, "unlock": 1, "source": "p320"},
+    {"sku": "B02", "slot": 15, "cost": 750, "unlock": 3, "source": "cz75"}
+  ]
+}
