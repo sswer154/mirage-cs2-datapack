@@ -724,6 +724,7 @@ final class ChallengeMode {
             enemies.values().removeIf(enemy -> !enemy.isAlive() || enemy.isRemoved());
             contributors.keySet().retainAll(enemies.keySet());
             variants.keySet().retainAll(enemies.keySet());
+            if (spore != null && !enemies.containsKey(spore.mob.getUUID())) spore = null;
             if (spawned < enemyCount && enemies.size() < rules.limit(teamSize) && now >= nextSpawn) {
                 nextSpawn = now + rules.spawnInterval();
                 if (!spawnEnemy(now)) {
@@ -835,6 +836,7 @@ final class ChallengeMode {
         if (path != null) navigation.moveTo(path, 1.0);
     }
 
+    private ChallengeSpore spore;
     private int extra, pending, calls;
     private final Map<UUID, String> variants = new LinkedHashMap<>();
     private void tickSpecial(int now, List<ServerPlayer> alive) {
@@ -842,6 +844,10 @@ final class ChallengeMode {
             String type = variants.get(mob.getUUID());
             if (mob == boss || "elite".equals(type)) continue;
             boolean frozen = now < freezeUntil;
+            if (spore != null && mob == spore.mob) {
+                spore.tick(now, alive, frozen);
+                continue;
+            }
             if (mob.isNoAi() != frozen) mob.setNoAi(frozen);
             if (frozen) continue;
             if (("shade".equals(type) || "迷雾".equals(eventName)) && now % 10 == 0)
@@ -893,7 +899,8 @@ final class ChallengeMode {
         double hp = rules.hp(kind, wave, teamSize, weeklyModifier == 2, mode == Mode.ENDLESS);
         spawn.moveTo(point.position().x, point.position().y, point.position().z, point.yaw(), point.pitch());
         spawn.getAttribute(Attributes.MAX_HEALTH).setBaseValue(hp);
-        spawn.getAttribute(Attributes.ATTACK_DAMAGE).setBaseValue(ChallengeRules.attack(stats.damage(), wave));
+        boolean ranged = kind.equals("spore");
+        spawn.getAttribute(Attributes.ATTACK_DAMAGE).setBaseValue(ranged ? 0 : ChallengeRules.attack(stats.damage(), wave));
         spawn.getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(stats.speed());
         spawn.setHealth((float) hp);
         spawn.setPersistenceRequired();
@@ -912,9 +919,11 @@ final class ChallengeMode {
             case "healer" -> "医疗感染体";
             case "splitter" -> "分裂者";
             case "shade" -> "隐匿者";
+            case "spore" -> "§b荧光孢子体";
             default -> "";
         };
         if (!label.isEmpty()) spawn.setCustomName(Component.literal(label));
+        if (ranged) spore = new ChallengeSpore(spawn, stats.damage());
         if (!point.level().addFreshEntity(spawn)) return false;
         variants.put(spawn.getUUID(), kind);
         enemies.put(spawn.getUUID(), spawn);
@@ -1105,6 +1114,14 @@ final class ChallengeMode {
         var mode = game(server);
         if (mode.session == null) return;
         Entity attacker = event.getSource().getEntity();
+        if (mode.spore != null && attacker == mode.spore.mob) {
+            // Suppress vanilla melee during navigation, cap difficulty scaling before shields.
+            if (!event.getSource().is(net.minecraft.world.damagesource.DamageTypes.MOB_PROJECTILE)) {
+                event.setCanceled(true);
+                return;
+            }
+            event.setAmount(Math.min(event.getAmount(), mode.spore.damage));
+        }
         if (teamDisabled(mode, attacker) || victim instanceof ServerPlayer p && mode.players.containsKey(p.getUUID())
                 && (attacker instanceof ServerPlayer && victim != attacker || !mode.expedition && mode.blockDamage(p, event))) {
             event.setCanceled(true);
@@ -1207,6 +1224,7 @@ final class ChallengeMode {
         for (var mob : enemies.values()) mob.discard();
         enemies.clear();
         variants.clear();
+        spore = null;
         contributors.clear();
         chargeHits.clear();
         players.clear();

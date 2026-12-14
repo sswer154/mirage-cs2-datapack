@@ -114,6 +114,18 @@
         "perWave": 1,
         "cap": 10
       }
+    },
+    "spore": {
+      "health": 16,
+      "perWave": 2,
+      "perPlayer": 0,
+      "speed": 0.31,
+      "damage": 2,
+      "armor": {
+        "initial": 0,
+        "perWave": 0.5,
+        "cap": 5
+      }
     }
   },
   "waves": [
@@ -160,7 +172,7 @@
         "quick",
         "heavy",
         "splitter",
-        "normal",
+        "spore",
         "quick",
         "normal",
         "heavy"
@@ -175,7 +187,7 @@
         "quick",
         "heavy",
         "shade",
-        "normal",
+        "spore",
         "quick",
         "normal",
         "heavy"
@@ -190,7 +202,7 @@
         "quick",
         "heavy",
         "screamer",
-        "normal",
+        "spore",
         "quick",
         "normal",
         "heavy"
@@ -205,7 +217,7 @@
         "quick",
         "heavy",
         "healer",
-        "normal",
+        "spore",
         "quick",
         "shade",
         "heavy"
@@ -220,7 +232,7 @@
         "quick",
         "heavy",
         "splitter",
-        "normal",
+        "spore",
         "quick",
         "screamer",
         "heavy"
@@ -235,7 +247,7 @@
         "quick",
         "heavy",
         "shade",
-        "normal",
+        "spore",
         "quick",
         "healer",
         "heavy"
@@ -250,7 +262,7 @@
         "quick",
         "heavy",
         "screamer",
-        "normal",
+        "spore",
         "quick",
         "splitter",
         "heavy"

@@ -50,7 +50,11 @@ record ChallengeRules(int restSeconds, int credits, int spawnInterval, int baseL
 
     record Wave(int count, int reward, String leader, List<String> rotation) {
         String kind(int index) {
-            return index == 0 && !leader.isEmpty() ? leader : rotation.get(index % rotation.size());
+            if (index == 0 && !leader.isEmpty()) return leader;
+            String kind = rotation.get(index % rotation.size());
+            // Repeated rotations, added players and event bonuses never add a second caster.
+            if (kind.equals("spore") && index != rotation.indexOf("spore")) return "normal";
+            return kind;
         }
     }
 
@@ -99,14 +103,14 @@ record ChallengeRules(int restSeconds, int credits, int spawnInterval, int baseL
         range(waves.size(), 1, 100);
         for (var entry : enemies.entrySet()) {
             var enemy = entry.getValue();
-            if (!List.of("normal","quick","heavy","elite","boss","healer","screamer","splitter","shade")
+            if (!List.of("normal","quick","heavy","elite","boss","healer","screamer","splitter","shade","spore")
                     .contains(entry.getKey())) throw new IllegalArgumentException(entry.getKey());
             if (enemy.armor == null)
                 throw new IllegalArgumentException("missing armor for " + entry.getKey() + "; update challenge/waves.json");
             range(enemy.health, 1, 1024);
             range(enemy.perWave, 0, 50);
             range(enemy.perPlayer, 0, 200);
-            range(enemy.damage, 1, 100);
+            range(enemy.damage, 1, entry.getKey().equals("spore") ? 2 : 100);
             if (!(enemy.speed > 0 && enemy.speed <= 0.6)) throw new IllegalArgumentException("speed");
         }
         if (!enemies.containsKey("normal")) throw new IllegalArgumentException("normal");

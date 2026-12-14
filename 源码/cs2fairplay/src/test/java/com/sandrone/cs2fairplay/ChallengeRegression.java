@@ -94,6 +94,7 @@ public final class ChallengeRegression {
                         case "heavy" -> 35 + 5 * offset;
                         case "splitter" -> 25 + 3 * offset;
                         case "shade" -> 17 + 2 * offset;
+                        case "spore" -> 16 + 2 * offset;
                         case "screamer" -> 21 + 2 * offset;
                         case "healer" -> 24 + 3 * offset;
                         case "elite" -> 42 + 12 * size + wave * wave;
@@ -102,7 +103,7 @@ public final class ChallengeRegression {
                     };
                     double armor = switch (kind) {
                         case "normal", "splitter", "healer" -> Math.min(10, offset);
-                        case "quick", "shade", "screamer" -> Math.min(5, offset * 0.5);
+                        case "quick", "shade", "screamer", "spore" -> Math.min(5, offset * 0.5);
                         case "heavy" -> Math.min(20, 8 + 2 * offset);
                         case "elite" -> Math.min(20, 10 + 2 * offset);
                         case "boss" -> 20;
@@ -148,10 +149,28 @@ public final class ChallengeRegression {
         verifyGrowth(rules);
         var speeds = java.util.Map.of(
                 "normal", 0.35, "quick", 0.40, "heavy", 0.30, "elite", 0.36, "boss", 0.35,
-                "shade", 0.39, "screamer", 0.325, "healer", 0.315, "splitter", 0.335);
+                "shade", 0.39, "screamer", 0.325, "healer", 0.315, "splitter", 0.335, "spore", 0.31);
         speeds.forEach((kind, speed) -> check(rules.enemies().get(kind).speed() == speed, kind + " speed"));
         legacy.enemies().forEach((kind, enemy) -> check(enemy.speed() == speeds.get(kind), kind + " fallback speed"));
         var custom = gson.fromJson(raw, com.google.gson.JsonObject.class);
+        check(rules.enemies().get("spore").damage() == 2, "spore damage");
+        for (int n = 1; n <= 20; n++) {
+            for (int team = 1; team <= 4; team++) {
+                int count = 0;
+                for (int i = 0; i < rules.count(n, team) + 100; i++)
+                    if (rules.at(n).kind(i).equals("spore")) count++;
+                check(count == ((n - 1) % 10 >= 3 ? 1 : 0), "spore limit");
+            }
+        }
+        var repeated = new ChallengeRules.Wave(10, 0, "", List.of("spore", "spore"));
+        check(repeated.kind(0).equals("spore") && repeated.kind(1).equals("normal")
+                && repeated.kind(2).equals("normal"), "duplicate spore slots");
+        var invalidSpore = custom.deepCopy();
+        invalidSpore.getAsJsonObject("enemies").getAsJsonObject("spore").addProperty("damage", 3);
+        try {
+            gson.fromJson(invalidSpore, ChallengeRules.class).checked();
+            throw new AssertionError("accepted excessive spore damage");
+        } catch (IllegalArgumentException expected) { }
         custom.remove("teamHealth");
         check(gson.fromJson(custom, ChallengeRules.class).checked().teamHealth().equals(legacy.teamHealth()),
                 "default multipliers for earlier data packs");
