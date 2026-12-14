@@ -1,0 +1,21 @@
+{
+  "modes": ["campaign"],
+  "teleportOnStage": false,
+  "anchorRole": "relay2",
+  "anchorOrigin": [56, 74, 111],
+  "gates": [
+    {"id": "north_bridge", "name": "北桥 · 涡轮机房闸门", "min": [59, 74, 76], "max": [65, 77, 76], "unlock": "relay:2", "style": "energy_red"},
+    {"id": "east_bridge", "name": "东桥 · 温室捷径闸门", "min": [82, 74, 110], "max": [82, 77, 116], "unlock": "relay:5", "style": "energy_red"},
+    {"id": "se_bridge", "name": "东南斜桥 · 温室西口闸门", "min": [83, 74, 76], "max": [95, 78, 76], "unlock": "relay:5", "style": "energy_red"},
+    {"id": "t_bridge_south", "name": "中央连桥 · 温室北口闸门", "min": [118, 74, 72], "max": [124, 77, 72], "unlock": "relay:5", "style": "energy_red"},
+    {"id": "t_bridge_east", "name": "中央连桥 · 反应堆西口闸门", "min": [134, 74, 40], "max": [134, 78, 48], "unlock": "relay:7", "style": "energy_red"},
+    {"id": "ne_bridge", "name": "东北斜桥 · 反应堆南口闸门", "min": [141, 74, 79], "max": [149, 78, 79], "unlock": "relay:7", "style": "energy_red"},
+    {"id": "evac_bridge", "name": "撤离桥 · 撤离门架闸门", "min": [209, 74, 96], "max": [215, 77, 96], "unlock": "evacuation", "style": "energy_red"}
+  ],
+  "zones": [
+    {"id": "area2", "name": "涡轮机房", "min": [48, 58, 19], "max": [106, 98, 71], "unlock": "relay:2"},
+    {"id": "area3", "name": "生态温室", "min": [90, 58, 81], "max": [154, 98, 137], "unlock": "relay:5"},
+    {"id": "area4", "name": "反应堆", "min": [138, 58, 6], "max": [212, 98, 79], "unlock": "relay:7"},
+    {"id": "area5", "name": "撤离平台", "min": [196, 58, 99], "max": [228, 98, 131], "unlock": "evacuation"}
+  ]
+}
