@@ -19,21 +19,33 @@ record ChallengeRules(int restSeconds, int credits, int spawnInterval, int baseL
     private static volatile ChallengeRules current = legacy();
     static ChallengeRules current() { return current; }
 
-    record Enemy(int health, int perWave, int perPlayer, double speed, int damage) {}
+    record Armor(double initial, double perWave, double cap) {
+        Armor {
+            if (!(initial >= 0 && initial <= cap && cap <= 20 && perWave >= 0 && perWave <= 20))
+                throw new IllegalArgumentException("invalid armor progression");
+        }
+
+        double at(int wave) {
+            return Math.min(cap, initial + perWave * (wave - 1));
+        }
+    }
+
+    record Enemy(int health, int perWave, int perPlayer, double speed, int damage, Armor armor) {}
 
     // Use the absolute wave number even when endless mode wraps the spawn table.
-    double hp(Enemy enemy, int wave, int team, boolean weeklyHealth, boolean endless) {
-        double base = enemy.health + enemy.perPlayer * team + (double) enemy.perWave * wave * wave;
+    double hp(String kind, int wave, int team, boolean weeklyHealth, boolean endless) {
+        var enemy = enemies.get(kind);
+        double growth = switch (kind) {
+            case "elite", "boss" -> (double) wave * wave;
+            default -> wave - 1.0;
+        };
+        double base = enemy.health + enemy.perPlayer * team + enemy.perWave * growth;
         double bonus = endless ? 1 + 0.15 * ((wave - 1) / waves.size()) : weeklyHealth ? 1.2 : 1;
         return Math.min(1024, base * teamHealth.get(team - 1) * bonus);
     }
 
     static double attack(int base, int wave) {
         return base + Math.sqrt(wave);
-    }
-
-    static double armorBase(double innate, double equipment, int wave) {
-        return Math.max(0, Math.min(innate + 2.0 * wave, 20 - equipment));
     }
 
     record Wave(int count, int reward, String leader, List<String> rotation) {
@@ -51,9 +63,11 @@ record ChallengeRules(int restSeconds, int credits, int spawnInterval, int baseL
             waves.add(new Wave(4 + 2*n, 450 + n*70, n == 10 ? "boss" : n == 5 ? "elite" : "", types));
         }
         return new ChallengeRules(15, 1200, 12, 5, 3, 3, DEFAULT_TEAM_HEALTH, Map.of(
-                "normal", new Enemy(18,1,0,0.24,3), "quick", new Enemy(14,1,0,0.33,3),
-                "heavy", new Enemy(34,1,0,0.19,5), "elite", new Enemy(42,1,12,0.24,7),
-                "boss", new Enemy(140,1,45,0.24,7)), waves);
+                "normal", new Enemy(19,3,0,0.24,3,new Armor(0,1,10)),
+                "quick", new Enemy(15,2,0,0.33,3,new Armor(0,0.5,5)),
+                "heavy", new Enemy(35,5,0,0.19,5,new Armor(8,2,20)),
+                "elite", new Enemy(42,1,12,0.24,7,new Armor(10,2,20)),
+                "boss", new Enemy(140,1,45,0.24,7,new Armor(20,0,20))), waves);
     }
 
     static void reload(ResourceManager resources) {
@@ -87,6 +101,8 @@ record ChallengeRules(int restSeconds, int credits, int spawnInterval, int baseL
             var enemy = entry.getValue();
             if (!List.of("normal","quick","heavy","elite","boss","healer","screamer","splitter","shade")
                     .contains(entry.getKey())) throw new IllegalArgumentException(entry.getKey());
+            if (enemy.armor == null)
+                throw new IllegalArgumentException("missing armor for " + entry.getKey() + "; update challenge/waves.json");
             range(enemy.health, 1, 1024);
             range(enemy.perWave, 0, 50);
             range(enemy.perPlayer, 0, 200);

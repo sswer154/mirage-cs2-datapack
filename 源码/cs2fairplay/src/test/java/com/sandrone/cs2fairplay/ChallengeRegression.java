@@ -81,32 +81,54 @@ public final class ChallengeRegression {
     }
 
     private static void verifyGrowth(ChallengeRules rules) {
-        var normal = rules.enemies().get("normal");
-        var elite = rules.enemies().get("elite");
-        var boss = rules.enemies().get("boss");
         double[] scales = {1, 1.5, 2, 2.4};
         double[] finalBoss = {285, 495, 750, 1008};
         for (int size = 1; size <= 4; size++) {
-            for (int wave = 1; wave <= 10; wave++) {
-                for (var enemy : rules.enemies().values()) {
-                    double expected = (enemy.health() + enemy.perPlayer() * size + wave * wave) * scales[size-1];
-                    check(Math.abs(rules.hp(enemy, wave, size, false, false) - expected) < 1e-6, "wave and team");
+            for (int wave = 1; wave <= 20; wave++) {
+                int offset = wave - 1;
+                for (var kind : rules.enemies().keySet()) {
+                    var enemy = rules.enemies().get(kind);
+                    double hp = switch (kind) {
+                        case "normal" -> 19 + 3 * offset;
+                        case "quick" -> 15 + 2 * offset;
+                        case "heavy" -> 35 + 5 * offset;
+                        case "splitter" -> 25 + 3 * offset;
+                        case "shade" -> 17 + 2 * offset;
+                        case "screamer" -> 21 + 2 * offset;
+                        case "healer" -> 24 + 3 * offset;
+                        case "elite" -> 42 + 12 * size + wave * wave;
+                        case "boss" -> 140 + 45 * size + wave * wave;
+                        default -> throw new AssertionError(kind);
+                    };
+                    double armor = switch (kind) {
+                        case "normal", "splitter", "healer" -> Math.min(10, offset);
+                        case "quick", "shade", "screamer" -> Math.min(5, offset * 0.5);
+                        case "heavy" -> Math.min(20, 8 + 2 * offset);
+                        case "elite" -> Math.min(20, 10 + 2 * offset);
+                        case "boss" -> 20;
+                        default -> throw new AssertionError(kind);
+                    };
+                    check(enemy.armor().at(wave) == armor, kind + " armor");
+                    double expected = Math.min(1024, hp * scales[size - 1]);
+                    check(Math.abs(rules.hp(kind, wave, size, false, false) - expected) < 1e-6, kind + " hp");
                     check(Math.abs(ChallengeRules.attack(enemy.damage(), wave) - enemy.damage()
                             - Math.sqrt(wave)) < 1e-6, "fractional attack");
                 }
-                for (int gear : List.of(2, 8))
-                    check(ChallengeRules.armorBase(2, gear, wave) + gear == Math.min(20, 2+gear+2*wave),
-                            "combined armor cap");
             }
-            check(rules.hp(boss, 10, size, false, false) == finalBoss[size-1], "boss scaling");
+            check(rules.hp("boss", 10, size, false, false) == finalBoss[size - 1], "boss scaling");
         }
-        check(rules.hp(normal, 1, 1, false, false) == 19, "wave one");
-        check(rules.hp(elite, 5, 4, false, false) == 276, "elite");
-        check(rules.hp(boss, 10, 4, true, false) == 1024, "weekly cap");
-        check(Math.abs(rules.hp(normal, 10, 2, true, false) - 212.4) < 1e-6, "weekly");
-        check(Math.abs(rules.hp(normal, 11, 2, false, true) - 239.775) < 1e-6, "endless absolute wave");
-        check(rules.hp(normal, 1000000, 4, false, true) == 1024, "no integer overflow");
-        check(ChallengeRules.armorBase(2, 8, 1000000) == 12, "endless armor cap");
+        check(rules.hp("elite", 5, 4, false, false) == 276, "elite");
+        check(rules.hp("boss", 10, 4, true, false) == 1024, "weekly cap");
+        check(Math.abs(rules.hp("normal", 10, 2, true, false) - 82.8) < 1e-6, "weekly");
+        check(Math.abs(rules.hp("normal", 11, 2, false, true) - 84.525) < 1e-6, "endless absolute wave");
+        check(rules.hp("normal", 1000000, 4, false, true) == 1024, "no integer overflow");
+        check(rules.hp("boss", 1000000, 4, false, true) == 1024, "no quadratic overflow");
+        for (int[] test : List.of(new int[]{-1,1,10}, new int[]{0,-1,10}, new int[]{8,2,7}, new int[]{0,1,21})) {
+            try {
+                new ChallengeRules.Armor(test[0],test[1],test[2]);
+                throw new AssertionError("accepted invalid armor");
+            } catch (IllegalArgumentException expected) { }
+        }
     }
 
     public static void main(String[] args) throws Exception {
