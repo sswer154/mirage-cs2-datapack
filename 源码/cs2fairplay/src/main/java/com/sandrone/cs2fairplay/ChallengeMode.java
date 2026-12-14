@@ -67,6 +67,9 @@ final class ChallengeMode {
     private static final ResourceLocation EQUIP = ResourceLocation.fromNamespaceAndPath("cs2", "challenge/equip");
     private static final ScoreHolder STATE = ScoreHolder.forNameOnly("#state");
     private static final ScoreHolder SHOP = ScoreHolder.forNameOnly("#shop");
+    private static final ScoreHolder SHOP_SESSION = ScoreHolder.forNameOnly("#shop_session");
+    private static final ScoreHolder SHOP_WAVE = ScoreHolder.forNameOnly("#shop_wave");
+    private static final ScoreHolder SHOP_END = ScoreHolder.forNameOnly("#shop_end");
     private static final Map<MinecraftServer, ChallengeMode> GAMES = new WeakHashMap<>();
     private static final DeferredRegister<AttachmentType<?>> ATTACHMENTS =
             DeferredRegister.create(NeoForgeRegistries.Keys.ATTACHMENT_TYPES, Cs2FairPlay.MOD_ID);
@@ -539,7 +542,9 @@ final class ChallengeMode {
         nextWave = expedition ? -1 : server.getTickCount() + rules.perkRestTicks();
         setScore(server, STATE, "cs2_state", PHASE);
         LobbyModeGate.consume(source);
-        setScore(server, SHOP, "cs2_pve", expedition ? 0 : 1);
+        int previous = score(server, SHOP_SESSION, "cs2_pve");
+        setScore(server, SHOP_SESSION, "cs2_pve", previous > 0 && previous < Integer.MAX_VALUE ? previous + 1 : 1);
+        publishShop(server, expedition ? 0 : 1, nextWave);
         for (var player : ready) enter(player);
         if (mode == Mode.WEEKLY) ChallengeBoard.lock(server, week, mapId);
         if (mode == Mode.WEEKLY) announce(server, "§6每周挑战 · " + week + " · "
@@ -669,7 +674,7 @@ final class ChallengeMode {
         if (run.session == null) {
             if (score(server, STATE, "cs2_state") == PHASE) {
                 setScore(server, STATE, "cs2_state", 0);
-                setScore(server, SHOP, "cs2_pve", 0);
+                publishShop(server, 0, 0);
             }
             return;
         }
@@ -905,7 +910,7 @@ final class ChallengeMode {
         spawned = 0;
         nextSpawn = now;
         nextWave = -1;
-        setScore(server, SHOP, "cs2_pve", 0);
+        publishShop(server, 0, 0);
         for (var player : online) {
             player.closeContainer();
             var row = players.get(player.getUUID());
@@ -959,7 +964,7 @@ final class ChallengeMode {
     private void rest(MinecraftServer server, List<ServerPlayer> online, int now) {
         boolean perkWave = wave % 2 == 0;
         nextWave = now + (perkWave ? rules.perkRestTicks() : rules.restTicks());
-        setScore(server, SHOP, "cs2_pve", 1);
+        publishShop(server, wave + 1, nextWave);
         int reward = rules.at(wave).reward() * ("双倍积分".equals(eventName) ? 2 : 1);
         for (var entry : players.values()) {
             var holder = ScoreHolder.forNameOnly(entry.name);
@@ -1443,8 +1448,16 @@ final class ChallengeMode {
         return true;
     }
 
+    // Shared with the server-only Shop mod. A rest sells the wave about to start.
+    private static void publishShop(MinecraftServer server, int upcoming, int deadline) {
+        setScore(server, SHOP_WAVE, "cs2_pve", upcoming);
+        setScore(server, SHOP_END, "cs2_pve", upcoming > 0 ? deadline : 0);
+        setScore(server, SHOP, "cs2_pve", upcoming > 0 ? 1 : 0);
+    }
+
     private boolean canShop(ServerPlayer player) {
-        return nextWave >= 0 && session != null && players.containsKey(player.getUUID())
+        return !expedition && nextWave >= 0 && nextWave > player.server.getTickCount()
+                && session != null && players.containsKey(player.getUUID())
                 && player.isAlive() && !player.isSpectator();
     }
 
@@ -1487,7 +1500,7 @@ final class ChallengeMode {
         bossVulnerableUntil = 0;
         nextWave = -1;
         setScore(server, STATE, "cs2_state", 0);
-        setScore(server, SHOP, "cs2_pve", 0);
+        publishShop(server, 0, 0);
     }
 
     private void recordResults(MinecraftServer server) {

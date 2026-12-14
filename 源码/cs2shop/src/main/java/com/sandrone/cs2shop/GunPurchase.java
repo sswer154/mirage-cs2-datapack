@@ -18,6 +18,8 @@ final class GunPurchase {
     private static final String PURCHASE_PRICE = "cs2_shop_purchase_price";
     private static final String PURCHASE_OWNER = "cs2_shop_purchase_owner";
 
+    private static final String PURCHASE_SESSION = "cs2_shop_session";
+
     enum Slot {
         PRIMARY("cs2_primary_gun", Set.of(
                 "bf1:chauchat", "bf1:lewis", "bf1:liu", "bf1:m2_2", "bf1:man_m95",
@@ -52,21 +54,9 @@ final class GunPurchase {
 
     private GunPurchase() {}
 
-    static int buy(ServerPlayer player, Slot slot, int price, ItemStack gun) {
-        var newData = gun.get(DataComponents.CUSTOM_DATA);
-        if (!isGun(gun) || newData == null || !newData.copyTag().getBoolean(slot.marker)) {
-            return 0;
-        }
-        var board = player.getScoreboard();
-        boolean challenge = DeathmatchShop.challengeAllowed(player);
-        var money = board.getObjective(challenge ? "cs2_pve_credit" : "cs2_money");
-        var balance = money == null ? null : board.getPlayerScoreInfo(player, money);
-        boolean free = DeathmatchShop.allowed(player);
-        if (!free && (balance == null || DeathmatchShop.isRunning(player)
-                || DeathmatchShop.challengeRunning(player) && !challenge)) {
-            return 0;
-        }
+    private record Exchange(ArrayList<Integer> replaced, int refund) {}
 
+    private static Exchange exchange(ServerPlayer player, Slot slot, int session) {
         var inventory = player.getInventory();
         var replaced = new ArrayList<Integer>();
         int refund = 0;
@@ -85,34 +75,79 @@ final class GunPurchase {
             }
             replaced.add(index);
             // The match allows one gun per slot. Legacy duplicates may be removed, but only one is refunded.
-            if (tag.getBoolean(slot.marker) && tag.contains(PURCHASE_PRICE, Tag.TAG_INT)
+            if (tag.getInt(PURCHASE_SESSION) == session && tag.getBoolean(slot.marker)
+                    && tag.contains(PURCHASE_PRICE, Tag.TAG_INT)
                     && tag.hasUUID(PURCHASE_OWNER) && player.getUUID().equals(tag.getUUID(PURCHASE_OWNER))) {
                 refund = Math.max(refund, tag.getInt(PURCHASE_PRICE));
             }
         }
 
-        long remaining = free ? 0 : (long) balance.value() + refund - price;
+        return new Exchange(replaced, refund);
+    }
+
+    static int targetSlot(java.util.List<Integer> replaced, int free) {
+        // Only a vacated inventory slot can be reused. The offhand stays reserved.
+        return !replaced.isEmpty() && replaced.getFirst() < Inventory.INVENTORY_SIZE ? replaced.getFirst() : free;
+    }
+
+    static int refund(ServerPlayer player, Slot slot, int session) {
+        return exchange(player, slot, session).refund();
+    }
+
+    static int buy(ServerPlayer player, Slot slot, int price, ItemStack gun) {
+        if (DeathmatchShop.challengeRunning(player)) return 0;
+        return buy(player, slot, price, gun, 0, 0);
+    }
+
+    static int buyChallenge(ServerPlayer player, ChallengeCatalog.Offer offer, ItemStack stack,
+                            ChallengeCatalog.Window window, int expectedRefund) {
+        if (!ChallengeShop.valid(player, window) || !offer.unlocked(window.wave())) return 0;
+        return buy(player, offer.primary() ? Slot.PRIMARY : Slot.SECONDARY, offer.cost(),
+                stack, window.session(), expectedRefund);
+    }
+
+    private static int buy(ServerPlayer player, Slot slot, int price, ItemStack gun, int session, int expectedRefund) {
+        var newData = gun.get(DataComponents.CUSTOM_DATA);
+        if (!isGun(gun) || newData == null || !newData.copyTag().getBoolean(slot.marker)) {
+            return 0;
+        }
+        var board = player.getScoreboard();
+        boolean challenge = session != 0;
+        var money = board.getObjective(challenge ? "cs2_pve_credit" : "cs2_money");
+        var balance = money == null ? null : board.getPlayerScoreInfo(player, money);
+        boolean free = DeathmatchShop.allowed(player);
+        if (!free && (balance == null || DeathmatchShop.isRunning(player)
+                || DeathmatchShop.challengeRunning(player) && !challenge)) {
+            return 0;
+        }
+
+        var inventory = player.getInventory();
+        var exchange = exchange(player, slot, session);
+        int refund = exchange.refund();
+        if (challenge && expectedRefund != refund) {
+            player.sendSystemMessage(Component.literal("已持有的装备有变化，请重新选择商品。"));
+            return 0;
+        }
+        var replaced = exchange.replaced();
+        int remaining = free ? 0 : ChallengeCatalog.balanceAfter(balance.value(), refund, price);
         if (remaining < 0) {
             player.sendSystemMessage(Component.literal(challenge
                     ? "补给积分不足，新枪需要 " + price + " 分，旧枪可退 " + refund + " 分。"
                     : "资金不足：新枪售价 $" + price + "，旧枪可退 $" + refund + "。"));
             return 0;
         }
-        int target = inventory.getFreeSlot();
-        // The match reserves the offhand for the ammo box.
-        if (!replaced.isEmpty() && replaced.getFirst() < Inventory.INVENTORY_SIZE) {
-            target = replaced.getFirst();
-        }
+        int target = targetSlot(replaced, inventory.getFreeSlot());
         if (target < 0) {
             player.sendSystemMessage(Component.literal("背包已满，无法购买枪械。"));
             return 0;
         }
-        int newBalance = Math.toIntExact(remaining);
         removeExternalAttachmentComponents(gun);
         if (free) {
             clearPurchase(gun);
         } else {
             CustomData.update(DataComponents.CUSTOM_DATA, gun, tag -> {
+                if (challenge) tag.putInt(PURCHASE_SESSION, session);
+                else tag.remove(PURCHASE_SESSION);
                 tag.putInt(PURCHASE_PRICE, price);
                 tag.putUUID(PURCHASE_OWNER, player.getUUID());
             });
@@ -123,7 +158,7 @@ final class GunPurchase {
         inventory.setItem(target, gun);
         inventory.setChanged();
         if (!free) {
-            board.getOrCreatePlayerScore(player, money).set(newBalance);
+            board.getOrCreatePlayerScore(player, money).set(remaining);
             if (refund > 0) player.sendSystemMessage(Component.literal(challenge
                     ? "旧枪退回 " + refund + " 份补给积分。" : "旧枪退款 $" + refund + "。"));
         }
@@ -158,6 +193,7 @@ final class GunPurchase {
 
     static void clearPurchase(ItemStack stack) {
         CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> {
+            tag.remove(PURCHASE_SESSION);
             tag.remove(PURCHASE_PRICE);
             tag.remove(PURCHASE_OWNER);
         });

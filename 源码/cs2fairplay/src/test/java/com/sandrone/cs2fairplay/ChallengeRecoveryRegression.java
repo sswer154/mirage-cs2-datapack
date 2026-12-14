@@ -3,7 +3,9 @@ package com.sandrone.cs2fairplay;
 import com.sandrone.cs2fairplay.ChallengeRecovery.Action;
 import com.sandrone.cs2fairplay.ChallengeMode.WaveReward;
 import com.sandrone.cs2fairplay.ChallengePerks.Perk;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
@@ -54,7 +56,7 @@ final class ChallengeRecoveryRegression {
         var old = new BlockPos(37, 74, 147);
         var bridge = List.of(new BlockPos(206, 74, 68), new BlockPos(208, 74, 68),
                 new BlockPos(206, 74, 70), new BlockPos(208, 74, 70));
-        var points = new java.util.ArrayList<>(List.of(old));
+        var points = new ArrayList<>(List.of(old));
         points.addAll(bridge);
         points.add(old);
         var near = ChallengeRecovery.candidates(points, List.of(platform), Vec3.ZERO, 0, false);
@@ -64,6 +66,27 @@ final class ChallengeRecoveryRegression {
         check(ChallengeRecovery.candidates(points, List.of(), Vec3.ZERO, 0, false).isEmpty(), "no local target");
         check(ChallengeRecovery.candidates(List.of(old), List.of(platform), Vec3.ZERO, 0, false).isEmpty(),
                 "no distant fallback");
+        var split = List.of(platform, new Vec3(40.5, 74, 137.5));
+        var ranked = ChallengeRecovery.candidates(points, split, Vec3.ZERO, 0, false);
+        var watch = new ChallengeRecovery();
+        watch.advance(Vec3.ZERO, false, false);
+        var tried = new ArrayList<BlockPos>();
+        Predicate<BlockPos> onlyDockReachable = p -> {
+            tried.add(p);
+            return p.equals(old);
+        };
+        check(!watch.probe(ranked, p -> true, onlyDockReachable) && tried.equals(bridge),
+                "four failed bridge paths use the first search budget");
+        tried.clear();
+        check(watch.probe(ranked, p -> true, onlyDockReachable) && tried.equals(List.of(old)),
+                "try the untested safe dock before repeating blocked bridge paths");
+        check(!watch.probe(near, p -> p.equals(old), p -> true), "a departed dock player invalidates that fallback");
+        check(watch.probe(ranked, p -> !p.equals(old), bridge::contains),
+                "unsafe fallback is skipped and previously blocked routes can reopen");
+        watch.advance(Vec3.ZERO, false, true);
+        check(!watch.probe(ranked, p -> true, old::equals), "engagement restores initial distance priority");
+        watch.movedTo(Vec3.ZERO);
+        check(watch.probe(ranked, old::equals, old::equals), "unsafe landing sites cost no path probes");
         var start = new BlockPos(0, 74, 0);
         var player = Vec3.atBottomCenterOf(start);
         var inside = start.offset(7, 0, 0);

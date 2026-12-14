@@ -31,6 +31,8 @@ public class ShopMenu extends AbstractContainerMenu {
 
     private ShopDefinition def;
     private final Container container;
+    private final ChallengeShop challenge;
+    private boolean packMenu;
     private final ServerPlayer owner;
     private final int shopSlots;
     private final int[] lastPurchaseState;
@@ -57,6 +59,8 @@ public class ShopMenu extends AbstractContainerMenu {
         super(typeForRows(def.rows()), id);
         this.def = def;
         this.owner = owner;
+        this.challenge = ChallengeShop.ID.equals(def.id()) ? new ChallengeShop(owner) : null;
+        this.packMenu = ShopLoader.get(def.id()) == def;
         int rows = def.rows();
         this.shopSlots = rows * 9;
         this.lastPurchaseState = new int[shopSlots];
@@ -93,10 +97,12 @@ public class ShopMenu extends AbstractContainerMenu {
 
     /** 在同一个容器里换页：不重开界面，鼠标位置不会被打回中心。 */
     public boolean switchTo(ShopDefinition next) {
-        if (next == null || next.rows() != this.def.rows()) {
+        if (next == null || next.rows() != this.def.rows() || challenge != null
+                || DeathmatchShop.challengePage(next.id())) {
             return false;
         }
         this.def = next;
+        this.packMenu = ShopLoader.get(next.id()) == next;
         this.page = 0;
         this.shown.clear();
         for (int i = 0; i < this.shopSlots; i++) {
@@ -244,7 +250,7 @@ public class ShopMenu extends AbstractContainerMenu {
                         .withStyle(s -> s.withColor(ChatFormatting.GOLD)));
         stack.set(DataComponents.LORE,
                 new ItemLore(List.of(
-                        Component.literal("本回合可用资金").withStyle(ChatFormatting.GRAY))));
+                        Component.literal(challenge == null ? "本回合可用资金" : "仅本局可用 · 个人积分").withStyle(ChatFormatting.GRAY))));
         return stack;
     }
 
@@ -316,7 +322,12 @@ public class ShopMenu extends AbstractContainerMenu {
         if (def.balanceSlot() >= 0 && def.balanceSlot() < shopSlots) {
             container.setItem(def.balanceSlot(), balanceIcon());
         }
-        if (isRegularDeathmatchPage()) {
+        if (challenge != null) {
+            container.setItem(4, challenge.timer());
+            container.setItem(45, challenge.bill());
+            container.setItem(52, challenge.confirm());
+        }
+        if (challenge != null || isRegularDeathmatchPage()) {
             // Publish a new layout revision even when two pages use identical item icons.
             broadcastFullState();
             layoutState = getStateId();
@@ -340,10 +351,29 @@ public class ShopMenu extends AbstractContainerMenu {
     }
 
 
+    void tickChallenge() {
+        if (challenge != null && owner.tickCount % 10 == 0) {
+            container.setItem(4, challenge.timer());
+            container.setItem(49, balanceIcon());
+            container.setItem(45, challenge.bill());
+        }
+    }
+
     public boolean handleDeathmatchPurchaseClick(ServerPlayer player, ServerboundContainerClickPacket packet) {
         if (player != owner || player.isSpectator() || packet.getContainerId() != containerId
                 || packet.getClickType() != ClickType.PICKUP || !stillValid(player)) return false;
         int slot = packet.getSlotNum();
+        if (challenge != null) {
+            player.resetLastActionTime();
+            if ((slot == 52 || shown.containsKey(slot))
+                    && ChallengeCatalog.currentClick(getStateId(), layoutState, packet.getStateId())) {
+                challenge.click(slot);
+                if (player.containerMenu == this) refresh();
+            } else {
+                broadcastFullState();
+            }
+            return true;
+        }
         var entry = shown.get(slot);
         if (entry == null || !isDeathmatchPurchase(entry)) return false;
 
@@ -380,7 +410,8 @@ public class ShopMenu extends AbstractContainerMenu {
 
     @Override
     public void clicked(int slotId, int button, ClickType clickType, Player player) {
-        if (!stillValid(player)) return;
+        // Challenge orders require a packet with the current layout revision.
+        if (challenge != null || !stillValid(player)) return;
         Cs2Shop.debug("点击槽位 {} 按钮 {}", slotId, button);
         if (clickType != ClickType.PICKUP) {
             return;
@@ -412,7 +443,7 @@ public class ShopMenu extends AbstractContainerMenu {
                         }
                     }
                     if (isDeathmatchPurchase(entry)) {
-                        if (!ShopActions.beginDeathmatchPurchase(sp, entry.commands())) return;
+                        if (!ShopActions.beginPurchase(sp, entry.commands())) return;
                         if (def.id().getPath().equals("deathmatch/utility") && sp.getInventory().getFreeSlot() < 0) {
                             sp.displayClientMessage(Component.literal("背包已满，无法领取投掷物"), true);
                             return;
@@ -448,6 +479,9 @@ public class ShopMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
+        if (player != owner) return false;
+        if (challenge != null) return challenge.valid();
+        if (packMenu && DeathmatchShop.challengeRunning(owner)) return false;
         return !DeathmatchShop.isPage(def.id()) || DeathmatchShop.menuAllowed(owner, def.id());
     }
 }

@@ -1,0 +1,148 @@
+"""只读核对潮汐补给站的商品来源、设计原型和发布文件（Python 3.11+）。"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+import tomllib
+from zipfile import BadZipFile, ZipFile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PACK = ROOT / "数据包/cs2_bomb_datapack"
+DATA = PACK / "data/cs2"
+PAGES = {"rifles": 1, "smg": 2, "sniper": 3, "dmr": 3, "shotguns": 4, "mg": 5, "pistols": 6}
+SLOTS = {f"A{i:02}": slot for i, slot in enumerate((10, 11, 12, 19, 20, 21, 28, 29, 30, 37, 38, 39), 1)}
+SLOTS.update(B01=14, B02=15)
+VERSIONS = {"cs2fairplay": "0.6.12", "cs2shop": "0.4.4"}
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def menu_index():
+    """按物品函数键查找来源。汇总页会重复展示同一商品，不参与索引。"""
+    index = {}
+    for page in PAGES:
+        menu = read_json(DATA / "shop" / f"test_{page}.json")
+        for entry in menu["items"]:
+            commands = entry.get("commands", [])
+            if len(commands) != 1 or not commands[0].startswith("function cs2:test_items/"):
+                continue
+            key = commands[0].removeprefix("function cs2:test_items/")
+            require(key not in index, f"死斗分类重复引用 {key}")
+            index[key] = page, menu["title"].rsplit("·", 1)[-1].strip(), entry
+    return index
+
+
+def check_delivery(sku, key, page, entry):
+    # 只读死斗实际发货行，展示栈不作为交易模板。
+    path = DATA / "function/deathmatch/shop/items" / f"{key}.mcfunction"
+    lines = [line.strip() for line in path.read_text(encoding="utf-8-sig").splitlines()]
+    gate = "execute unless score #state cs2_dm_weapon matches 0 unless score #state cs2_dm_weapon matches "
+    require(gate + f"{PAGES[page]} run return 0" in lines, f"{sku} 死斗分类与 {page} 页不符")
+    commands = [line for line in lines if "cs2shop buy_gun " in line and not line.startswith("#")]
+    require(len(commands) == 1, f"{sku} 应有且仅有一条死斗发货指令")
+    channel = "primary" if sku.startswith("A") else "secondary"
+    require((page == "pistols") == (channel == "secondary"), f"{sku} 分类与通道不符")
+    match = re.fullmatch(
+        r"execute store result score #shop_purchase cs2_counts run cs2shop buy_gun "
+        + channel + r" [0-9]+ tacz:modern_kinetic_gun\[minecraft:custom_data=\{(.+)\}\]", commands[0])
+    require(match, f"{sku} 发货指令格式或通道错误")
+    template = match.group(1)
+    require(re.findall(r"cs2_(primary|secondary)_gun:1b", template) == [channel], f"{sku} 发货通道标记错误")
+    display_id = entry["display"]["components"]["minecraft:custom_data"]["GunId"]
+    require(display_id and f'GunId:"{display_id}"' in template, f"{sku} 发货物品与菜单展示不符")
+
+
+def check_stock(prototype):
+    stock = read_json(DATA / "challenge/shop.json")["stock"]
+    require(len(stock) == len(SLOTS) and {item["sku"] for item in stock} == SLOTS.keys(),
+            "商品须覆盖 A01–A12、B01–B02，且 SKU 不得重复")
+    index = menu_index()
+    expected = {}
+    if prototype:
+        rows = [row for row in read_json(prototype)["stock"] if row["channel"] in ("A", "B")]
+        expected = {row["sku"]: row for row in rows}
+        require(len(rows) == len(SLOTS) and expected.keys() == SLOTS.keys(), "原型中的 A/B 商品缺失或重复")
+    seen = set()
+    for item in stock:
+        sku, key = item["sku"], item["source"]
+        require(type(item["slot"]) is int and item["slot"] == SLOTS[sku], f"{sku} 槽位错误")
+        for field in ("cost", "unlock"):
+            require(type(item[field]) is int and 0 < item[field] <= 2**31 - 1, f"{sku} 的 {field} 必须为正整数")
+        require(key in index and re.fullmatch(r"[a-z0-9_]+", key), f"{sku} 找不到有效的死斗来源")
+        require(key not in seen, f"{sku} 重复使用来源 {key}")
+        seen.add(key)
+        page, category, entry = index[key]
+        require(isinstance(entry.get("name"), str) and entry["name"].strip(), f"{sku} 死斗原名为空")
+        check_delivery(sku, key, page, entry)
+        if prototype:
+            digest = hashlib.sha256(f"cs2:deathmatch/shop/items/{key}".encode()).hexdigest()
+            fields = dict(slot=item["slot"], cost=item["cost"], unlock=item["unlock"], channel=sku[0],
+                          sourceHash=digest, name=entry["name"], sourceCategory=category)
+            for field, value in fields.items():
+                require(expected[sku].get(field) == value, f"{sku} 与原型的 {field} 不符")
+
+
+def check_artifacts():
+    files = {p.relative_to(PACK).as_posix(): p for p in PACK.rglob("*") if p.is_file()}
+    with ZipFile(PACK.with_suffix(".zip")) as archive:
+        names = [info.filename for info in archive.infolist() if not info.is_dir()]
+        require(len(names) == len(set(names)), "数据包 ZIP 存在重名条目")
+        diff = sorted(files.keys() ^ set(names))
+        require(not diff, f"数据包 ZIP 与目录的文件清单不同，首批差异为 {diff[:5]}")
+        for name, path in files.items():
+            require(archive.read(name) == path.read_bytes(), f"数据包 ZIP 内容不同，文件为 {name}")
+
+    mods = ROOT / "模组/mods"
+    docs = (ROOT / "源码/cs2fairplay/合作挑战.md").read_text(encoding="utf-8-sig")
+    meta = "META-INF/neoforge.mods.toml"
+    for mod, version in VERSIONS.items():
+        source = ROOT / "源码" / mod
+        build = (source / "build.gradle").read_text(encoding="utf-8-sig")
+        require(re.findall(r"""(?m)^version\s*=\s*['"]([^'"]+)['"]""", build) == [version],
+                f"{mod} Gradle 版本不符")
+        name = f"{mod}-{version}.jar"
+        require(name in docs, f"合作挑战文档未列出 {name}")
+        for side in ("服务端模组", "客户端模组"):
+            jars = list((mods / side).glob(f"{mod}*.jar"))
+            wanted = [] if side == "客户端模组" and mod == "cs2shop" else [name]
+            require([path.name for path in jars] == wanted, f"{side} 的 {mod} 缺失、多余或版本不符")
+        jar = mods / "服务端模组" / name
+        if mod == "cs2fairplay":
+            require(jar.read_bytes() == (mods / "客户端模组" / name).read_bytes(), "Fair Play 双端 JAR 不同")
+        with ZipFile(jar) as archive:
+            require(archive.testzip() is None, f"{name} 文件损坏")
+            for origin, raw in (("源码", (source / "src/main/resources" / meta).read_bytes()),
+                                ("JAR", archive.read(meta))):
+                info = tomllib.loads(raw.decode("utf-8-sig"))["mods"][0]
+                require((info["modId"], info["version"]) == (mod, version), f"{name} 的{origin}元数据不符")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prototype", type=Path, help="额外核对设计原型 JSON 中的 14 件商品")
+    parser.add_argument("--artifacts", action="store_true", help="额外核对数据包 ZIP、双端模组、构建版本和安装文档")
+    args = parser.parse_args()
+    try:
+        check_stock(args.prototype)
+        print("通过：14 件商品、死斗分类和发货模板" + ("、设计原型" if args.prototype else ""))
+        if args.artifacts:
+            check_artifacts()
+            print("通过：数据包 ZIP、模组分发、版本和安装文档")
+    except (OSError, ValueError, BadZipFile, LookupError, TypeError, AttributeError) as exc:
+        print(f"检查失败：{exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -120,7 +120,10 @@ public class Cs2Shop {
     private void onPlayerTick(PlayerTickEvent.Post event) {
         // A match can restore a saved inventory long after the player logs in.
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
-        if (player.containerMenu instanceof ShopMenu menu && !menu.stillValid(player)) player.closeContainer();
+        if (player.containerMenu instanceof ShopMenu menu) {
+            if (!menu.stillValid(player)) player.closeContainer();
+            else menu.tickChallenge();
+        }
         if ((player.tickCount + player.getId()) % 10 == 0) {
             MapBoundaryTool.heldPreview(player);
             MapPolygonTool.heldPreview(player);

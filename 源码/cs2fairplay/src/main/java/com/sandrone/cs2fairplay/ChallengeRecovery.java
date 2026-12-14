@@ -2,11 +2,13 @@ package com.sandrone.cs2fairplay;
 
 import com.sandrone.cs2fairplay.Deathmatch.Spawn;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerPlayer;
@@ -30,7 +32,7 @@ final class ChallengeRecovery {
     private int previousMobTick = -1;
     private UUID preferred;
     private int preferUntil;
-    private int nextPoint;
+    private final List<BlockPos> recentProbes = new ArrayList<>();
     private static final int MAX_PROBES = 4;
     private static final int MAX_RANGE = 160;
 
@@ -38,6 +40,7 @@ final class ChallengeRecovery {
         if (engaged || anchor == null || anchor.distanceToSqr(position) >= 4) {
             anchor = position;
             stalled = failedSearches = 0;
+            recentProbes.clear();
         }
         if (paused || engaged) return Action.NONE;
         return switch (++stalled) {
@@ -65,6 +68,7 @@ final class ChallengeRecovery {
         anchor = position;
         preferred = null;
         failedSearches = 0;
+        recentProbes.clear();
     }
 
     ServerPlayer target(Zombie mob, List<ServerPlayer> alive, int now) {
@@ -164,6 +168,24 @@ final class ChallengeRecovery {
         return preferred;
     }
 
+    // Keep distance priorities among untried points. Retry failed routes oldest first only
+    // after fresh candidates, so four blocked paths cannot starve the fallback band.
+    boolean probe(List<BlockPos> ordered, Predicate<BlockPos> safe, Predicate<BlockPos> move) {
+        if (!recentProbes.isEmpty()) {
+            ordered = new ArrayList<>(ordered);
+            ordered.sort(Comparator.comparingInt(recentProbes::indexOf));
+        }
+        int probes = 0;
+        for (var pos : ordered) {
+            if (!safe.test(pos)) continue;
+            if (move.test(pos)) return true;
+            recentProbes.remove(pos);
+            recentProbes.add(pos);
+            if (++probes == MAX_PROBES) break;
+        }
+        return false;
+    }
+
     // Search from the prospective feet without moving the live entity or spawning a probe.
     private static Path pathFrom(Zombie mob, BlockPos pos, Set<BlockPos> targets) {
         var evaluator = new WalkNodeEvaluator() {
@@ -186,32 +208,31 @@ final class ChallengeRecovery {
         var positions = points.stream().filter(p -> p.level() == level)
                 .map(p -> BlockPos.containing(p.position())).toList();
         var ordered = candidates(positions, local.stream().map(ServerPlayer::position).toList(),
-                mob.position(), nextPoint, campaign);
-        int probes = 0;
-        for (var pos : ordered) {
+                mob.position(), 0, campaign);
+        return probe(ordered, pos -> {
             var dest = Vec3.atBottomCenterOf(pos);
             if (level.isOutsideBuildHeight(pos.below()) || level.isOutsideBuildHeight(pos.above())
                     || !level.isPositionEntityTicking(pos)
-                    || !level.isAreaLoaded(pos, 1)) continue;
+                    || !level.isAreaLoaded(pos, 1)) return false;
             var box = mob.getDimensions(mob.getPose()).makeBoundingBox(dest);
-            if (!level.getWorldBorder().isWithinBounds(box)
-                    || level.players().stream().anyMatch(p -> !p.isSpectator() && p.position().distanceToSqr(dest) < 64)
-                    || !level.getBlockState(pos.below()).isFaceSturdy(level, pos.below(), Direction.UP)
-                    || WalkNodeEvaluator.getPathTypeStatic(mob, pos) != PathType.WALKABLE
-                    || !level.noCollision(mob, box) || level.containsAnyLiquid(box)
-                    || !level.getEntities(mob, box).isEmpty()) continue;
+            return level.getWorldBorder().isWithinBounds(box)
+                    && level.players().stream().noneMatch(p -> !p.isSpectator() && p.position().distanceToSqr(dest) < 64)
+                    && level.getBlockState(pos.below()).isFaceSturdy(level, pos.below(), Direction.UP)
+                    && WalkNodeEvaluator.getPathTypeStatic(mob, pos) == PathType.WALKABLE
+                    && level.noCollision(mob, box) && !level.containsAnyLiquid(box)
+                    && level.getEntities(mob, box).isEmpty();
+        }, pos -> {
+            var dest = Vec3.atBottomCenterOf(pos);
             var targets = new LinkedHashSet<BlockPos>();
             for (var player : local) {
                 if (campaign || player.position().distanceToSqr(dest) <= 64 * 64)
                     targets.add(player.blockPosition());
             }
-            if (targets.isEmpty()) continue;
-            if (++probes > MAX_PROBES) break;
-            nextPoint = (positions.indexOf(pos) + 1) % positions.size();
+            if (targets.isEmpty()) return false;
             var path = pathFrom(mob, pos, targets);
-            if (path == null || !path.canReach()) continue;
+            if (path == null || !path.canReach()) return false;
             var player = local.stream().filter(p -> p.blockPosition().equals(path.getTarget())).findFirst().orElse(null);
-            if (player == null) continue;
+            if (player == null) return false;
             mob.getNavigation().stop();
             mob.teleportTo(dest.x, dest.y, dest.z);
             mob.setDeltaMovement(Vec3.ZERO);
@@ -222,7 +243,6 @@ final class ChallengeRecovery {
             mob.setTarget(player);
             mob.getNavigation().moveTo(path, 1);
             return true;
-        }
-        return false;
+        });
     }
 }
