@@ -1,0 +1,34 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "All rights reserved"
+
+[[mods]]
+modId = "cs2coopmodels"
+version = "0.1.0"
+displayName = "CS2 Coop Models"
+description = "Optional dual-side custom 3D model, emissive glow, animation sync, and TaCZ hitbox alignment framework for CS2 Co-op Challenge enemies. Registers zero new entity types so non-installing clients can still join the server."
+displayTest = "IGNORE_ALL_VERSION"
+
+[[mixins]]
+config = "cs2coopmodels.mixins.json"
+
+[[dependencies.cs2coopmodels]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1.250,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.cs2coopmodels]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1]"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.cs2coopmodels]]
+modId = "tacz"
+type = "optional"
+versionRange = "[1.1.8-hotfix-r6,)"
+ordering = "AFTER"
+side = "SERVER"

@@ -1,0 +1,44 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.gradle.userdev' version '7.1.39'
+}
+
+version = '0.1.0'
+group = 'com.sandrone.cs2coopmodels'
+
+apply from: '../cs2-config-layout.gradle'
+
+base {
+    archivesName = 'cs2coopmodels'
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+}
+
+repositories {
+    maven {
+        name = 'CleanroomMC'
+        url = 'https://maven.cleanroommc.com'
+    }
+    mavenCentral()
+    maven {
+        name = 'Aliyun'
+        url = 'https://maven.aliyun.com/repository/public'
+    }
+}
+
+dependencies {
+    implementation 'net.neoforged:neoforge:21.1.250'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+def coopRegression = tasks.register('coopRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2coopmodels.CoopModelsRegression'
+}
+tasks.named('check') { dependsOn coopRegression }
