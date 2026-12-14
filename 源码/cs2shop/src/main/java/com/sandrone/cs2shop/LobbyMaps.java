@@ -289,6 +289,9 @@ public final class LobbyMaps {
     static List<String> scopes(MapEntry map, Point point) {
         if (!point.scopes().isEmpty()) return point.scopes();
         if (map.mode().equals("bomb") && map.submode().equals("standard")) return List.of("bomb/standard", "bomb/training");
+        if (map.mode().equals("pve") && map.submode().equals("standard")) {
+            return List.of("pve/standard", "pve/campaign", "pve/endless", "pve/weekly");
+        }
         return List.of(map.mode() + "/" + map.submode());
     }
 
@@ -555,6 +558,12 @@ public final class LobbyMaps {
             case PVE -> {
                 storePoints(server, id("challenge_points"), key + "/player", entry.points, point -> point.role.equals("player"));
                 storePoints(server, id("challenge_points"), key + "/enemy", entry.points, point -> point.role.equals("enemy"));
+                // Keep existing campaign stage/horde/relay/exit keys intact; also export any optional campaign roles defined in JSON.
+                entry.points.stream().map(Point::role)
+                        .filter(role -> role.equals("exit") || role.startsWith("stage") || role.startsWith("horde") || role.startsWith("relay"))
+                        .distinct()
+                        .forEach(role -> storePoints(server, id("challenge_points"), key + "/" + role,
+                                entry.points, point -> point.role.equals(role)));
             }
         }
     }

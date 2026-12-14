@@ -42,7 +42,8 @@ final class LobbyMenu {
         BOMB("bomb", "爆破", Items.TNT, "攻防、安包与拆包", "function cs2:match/start", "standard", TRAINING),
         TEAM_DM("team_dm", "团队死斗", Items.SHIELD, "双方争夺击杀分数", "cs2dm start_team", "standard", "infinite_he"),
         SOLO_DM("solo_dm", "个人死斗", Items.NETHERITE_SWORD, "各自争夺击杀分数", "cs2dm start", "standard"),
-        PVE("pve", "合作 PvE", Items.ZOMBIE_SPAWN_EGG, "合作挑战敌人波次", "cs2challenge start", "standard", "expedition");
+        PVE("pve", "合作 PvE", Items.ZOMBIE_SPAWN_EGG, "合作挑战敌人波次", "cs2challenge start",
+                "standard", "campaign", "endless", "weekly", "expedition");
 
         final String id;
         final String name;
@@ -119,10 +120,36 @@ final class LobbyMenu {
 
     static String submodeName(String id) {
         return switch (id) {
+            case "campaign" -> "波次战役";
+            case "endless" -> "无尽挑战";
+            case "weekly" -> "每周挑战";
             case "expedition" -> "地图探索";
             case TRAINING -> "训练";
             case "infinite_he" -> "无限高爆手雷";
             default -> "标准";
+        };
+    }
+
+    private static Item submodeIcon(Mode mode, String choice) {
+        return switch (choice) {
+            case TRAINING -> Items.TARGET;
+            case "campaign" -> Items.COMPASS;
+            case "endless" -> Items.NETHER_STAR;
+            case "weekly" -> Items.CLOCK;
+            case "expedition" -> Items.SPYGLASS;
+            default -> mode.icon;
+        };
+    }
+
+    private static String submodeDesc(Mode mode, String choice) {
+        if (TRAINING.equals(choice)) return "可单边开局，提供训练商店和训练工具";
+        if (mode != Mode.PVE) return "";
+        return switch (choice) {
+            case "campaign" -> "分阶段推进、终端同步与限时撤离（需地图配撤离点）";
+            case "endless" -> "无限循环波次与成长，冲击最高波次榜";
+            case "weekly" -> "每周一锁定地图、固定强化种子与周词条";
+            case "expedition" -> "使用 AI 编辑器配置的探索副本";
+            default -> "标准 10 波合作生存，含强化与随机事件";
         };
     }
 
@@ -247,13 +274,19 @@ final class LobbyMenu {
             case "submodes" -> {
                 title = "选择子模式";
                 entries.add(modeIcon(4, mode.icon, true, "当前模式 · " + mode.name, "", "子模式 · " + submodeName(selection.submode())));
-                int slot = 20;
-                for (String choice : mode.submodes) {
-                    Item choiceIcon = TRAINING.equals(choice) ? Items.TARGET : mode.icon;
-                    entries.add(modeIcon(slot, choiceIcon, selection.submode().equals(choice),
-                            submodeName(choice), "submode " + choice,
-                            TRAINING.equals(choice) ? "可单边开局，提供训练商店和训练工具" : ""));
-                    slot += 4;
+                int count = mode.submodes.size();
+                int[] slots = switch (count) {
+                    case 1 -> new int[]{22};
+                    case 2 -> new int[]{20, 24};
+                    case 3 -> new int[]{20, 22, 24};
+                    case 4 -> new int[]{19, 21, 23, 25};
+                    default -> new int[]{19, 21, 23, 25, 31};
+                };
+                for (int idx = 0; idx < count; idx++) {
+                    String choice = mode.submodes.get(idx);
+                    int slot = idx < slots.length ? slots[idx] : 27 + idx;
+                    entries.add(modeIcon(slot, submodeIcon(mode, choice), selection.submode().equals(choice),
+                            submodeName(choice), "submode " + choice, submodeDesc(mode, choice)));
                 }
             }
             case "maps", "edit_maps" -> {
@@ -1039,7 +1072,10 @@ final class LobbyMenu {
             }
         }
         if (source.getEntity() instanceof ServerPlayer player) player.closeContainer();
-        return run(source, mode.start);
+        String chosenSub = submode(server);
+        String launch = mode == Mode.PVE && List.of("campaign", "endless", "weekly").contains(chosenSub)
+                ? mode.start + " " + chosenSub : mode.start;
+        return run(source, launch);
     }
 
     static int run(CommandSourceStack source, String command) {

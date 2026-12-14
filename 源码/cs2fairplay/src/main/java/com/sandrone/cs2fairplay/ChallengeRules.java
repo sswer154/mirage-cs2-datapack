@@ -41,7 +41,8 @@ record ChallengeRules(int restSeconds, int credits, int spawnInterval, int baseL
         };
         double base = enemy.health + enemy.perPlayer * team + enemy.perWave * growth;
         double bonus = endless ? 1 + 0.15 * ((wave - 1) / waves.size()) : weeklyHealth ? 1.2 : 1;
-        return Math.min(1024, base * teamHealth.get(team - 1) * bonus);
+        int teamIdx = Math.clamp(team - 1, 0, teamHealth.size() - 1);
+        return Math.min(1024, base * teamHealth.get(teamIdx) * bonus);
     }
 
     static double attack(int base, int wave) {
@@ -134,4 +135,6 @@ record ChallengeRules(int restSeconds, int credits, int spawnInterval, int baseL
     int count(int wave, int team) { return at(wave).count + growthPerPlayer * (team - 1); }
     int limit(int team) { return Math.min(64, baseLimit + team * limitPerPlayer); }
     int restTicks() { return restSeconds * 20; }
+    int perkRestTicks() { return (restSeconds + 7) * 20; }
+    int perkRestSeconds() { return restSeconds + 7; }
 }

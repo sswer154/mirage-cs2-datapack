@@ -66,6 +66,7 @@ public final class ProneServer {
     }
 
     public static boolean blocksJump(ServerPlayer player) {
+        if (ChallengeMode.isDowned(player)) return true;
         var entry = ACTIVE.get(player);
         return entry != null && entry.transition.phase().low();
     }
@@ -88,6 +89,7 @@ public final class ProneServer {
     }
 
     public static boolean blocksHands(ServerPlayer player) {
+        if (ChallengeMode.isDowned(player)) return true;
         var entry = ACTIVE.get(player);
         if (entry == null) return false;
         var phase = entry.transition.phase();
@@ -199,7 +201,7 @@ public final class ProneServer {
         player.setPose(pose);
     }
 
-    private static void reset(ServerPlayer player) {
+    static void reset(ServerPlayer player) {
         var entry = ACTIVE.get(player);
         if (entry == null) return;
         applyPose(player, entry, false);

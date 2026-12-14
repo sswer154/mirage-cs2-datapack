@@ -53,17 +53,21 @@ final class ChallengePerks {
 
         int cap() { return values.length; }
         int value(int level) { return level == 0 ? 0 : values[level - 1]; }
-        String label(int level) {
+        String effectText(int level) {
             int amount = value(level);
-            String effect = switch (this) {
+            return switch (this) {
                 case STEP -> format.formatted(amount / 10.0);
                 case INTEREST -> format.formatted(amount, amount * 20);
                 default -> format.formatted(amount);
             };
-            return name + " " + level + "/" + cap() + " · " + effect;
+        }
+        String label(int level) {
+            return name + " " + level + "/" + cap() + " · " + effectText(level);
         }
     }
+
     private static final ResourceLocation BONUS = ResourceLocation.fromNamespaceAndPath("cs2", "challenge_boost");
+    private static final ResourceLocation DOWNED_SLOW = ResourceLocation.fromNamespaceAndPath("cs2", "challenge_downed");
     private final EnumMap<Perk, Integer> levels = new EnumMap<>(Perk.class);
     private List<Perk> options = List.of();
     int revives, downs, until, protectedUntil, hurtAt, saves;
@@ -73,10 +77,15 @@ final class ChallengePerks {
     int last;
     boolean freeze, medkit, barrier;
     int rechargeAt;
+    boolean downedGlow;
+
     boolean down() { return until != 0; }
     int level(Perk p) { return levels.getOrDefault(p, 0); }
     int amount(Perk p) { return p.value(level(p)); }
     boolean has(Perk p) { return level(p) > 0; }
+    boolean hasPendingOptions() { return !options.isEmpty(); }
+    List<Perk> pendingOptions() { return options; }
+    EnumMap<Perk, Integer> ownedLevels() { return levels; }
 
     boolean upgrade(Perk p) {
         int old = level(p);
@@ -92,6 +101,13 @@ final class ChallengePerks {
                 (rank == perk.cap() ? "§a满级 " : "§b") + perk.label(rank))));
     }
 
+    String activeSkillsSummary() {
+        var ready = new ArrayList<String>(3);
+        if (medkit) ready.add("急救");
+        if (barrier) ready.add("屏障");
+        if (freeze) ready.add("冻结");
+        return ready.isEmpty() ? "" : String.join("/", ready);
+    }
 
     List<Perk> draw(Random random, boolean solo) {
         var available = new ArrayList<>(List.of(Perk.values()));
@@ -104,11 +120,24 @@ final class ChallengePerks {
     void offer(ServerPlayer player, Random random, boolean solo) {
         options = draw(random, solo);
         if (options.isEmpty()) return;
-        player.sendSystemMessage(Component.literal("§6本局强化 · 点击选择一项，超时自动选择第一项"));
+        sendOfferChat(player);
+        ChallengeMenu.openPerks(player, this);
+    }
+
+    boolean reopenOffer(ServerPlayer player) {
+        if (options.isEmpty()) return false;
+        sendOfferChat(player);
+        ChallengeMenu.openPerks(player, this);
+        return true;
+    }
+
+    private void sendOfferChat(ServerPlayer player) {
+        player.sendSystemMessage(Component.literal("§6本局强化 · 点击面板或下方选项领取，超时自动选第一项 ")
+                .append(button("打开强化面板", "pick")));
         for (int i = 0; i < options.size(); i++) {
             Perk perk = options.get(i);
             String prefix = has(perk) ? "升级 " : "新选 ";
-            player.sendSystemMessage(button(prefix + perk.label(level(perk) + 1), "pick " + (i+1)));
+            player.sendSystemMessage(button(prefix + perk.label(level(perk) + 1), "pick " + (i + 1)));
         }
     }
 
@@ -125,24 +154,39 @@ final class ChallengePerks {
         int rank = level(selected);
         apply(p);
         if (selected == Perk.HEALTH) p.heal(selected.value(rank) - selected.value(rank - 1));
+        if (p.containerMenu instanceof ChallengeMenu) p.closeContainer();
         p.sendSystemMessage(Component.literal((rank == selected.cap() ? "§a已满级 · " : "§a已强化 · ") + selected.label(rank)));
         return true;
     }
 
     void begin(ServerPlayer p) {
+        begin(p, true);
+    }
+
+    void begin(ServerPlayer p, boolean fullWaveStart) {
         choose(p, 1);
         downs = 0;
-        shield = amount(Perk.SHIELD);
-        last = amount(Perk.LAST);
         int now = p.server.getTickCount();
-        if (has(Perk.OPENING)) protectedUntil = now + 20 * amount(Perk.OPENING);
         rechargeAt = now + 100;
-        medkit = has(Perk.MEDKIT);
-        barrier = has(Perk.BARRIER);
-        freeze = has(Perk.FREEZE);
-        if (medkit) p.sendSystemMessage(button("急救 +" + amount(Perk.MEDKIT) + " HP", "heal"));
-        if (barrier) p.sendSystemMessage(button("全队护盾 +" + amount(Perk.BARRIER), "barrier"));
-        if (freeze) p.sendSystemMessage(button("冻结普通敌人 " + amount(Perk.FREEZE) + " 秒", "freeze"));
+        if (fullWaveStart) {
+            shield = amount(Perk.SHIELD);
+            last = amount(Perk.LAST);
+            if (has(Perk.OPENING)) protectedUntil = now + 20 * amount(Perk.OPENING);
+            medkit = has(Perk.MEDKIT);
+            barrier = has(Perk.BARRIER);
+            freeze = has(Perk.FREEZE);
+            if (medkit || barrier || freeze) {
+                var row = Component.literal("§b本波主动技能 · ");
+                if (medkit) row.append(button("急救 +" + amount(Perk.MEDKIT) + " HP", "heal")).append(" ");
+                if (barrier) row.append(button("全队护盾 +" + amount(Perk.BARRIER), "barrier")).append(" ");
+                if (freeze) row.append(button("冻结 " + amount(Perk.FREEZE) + " 秒", "freeze")).append(" ");
+                row.append(button("技能面板", "skills"));
+                p.sendSystemMessage(row);
+            }
+        } else {
+            // Late mid-wave reconnect: grant brief safety buffer without refunding full wave actives/opening immunity.
+            protectedUntil = Math.max(protectedUntil, now + 60);
+        }
     }
 
     int reward(int base, int balance) {
@@ -173,11 +217,39 @@ final class ChallengePerks {
                 new AttributeModifier(BONUS, amount(Perk.SPEED) / 100.0, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
     }
 
+    void applyDowned(ServerPlayer p) {
+        ProneServer.reset(p);
+        p.setSprinting(false);
+        p.stopUsingItem();
+        p.setForcedPose(Pose.SWIMMING);
+        var speed = p.getAttribute(Attributes.MOVEMENT_SPEED);
+        if (speed != null) {
+            speed.addOrUpdateTransientModifier(new AttributeModifier(
+                    DOWNED_SLOW, -0.80, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+        }
+        if (!p.hasGlowingTag()) {
+            p.setGlowingTag(true);
+            downedGlow = true;
+        }
+    }
+
+    void clearDowned(ServerPlayer p) {
+        var speed = p.getAttribute(Attributes.MOVEMENT_SPEED);
+        if (speed != null) speed.removeModifier(DOWNED_SLOW);
+        if (downedGlow) {
+            p.setGlowingTag(false);
+            downedGlow = false;
+        }
+        if (p.getForcedPose() == Pose.SWIMMING) p.setForcedPose(null);
+        ProneServer.reset(p);
+    }
+
     void resetHelp() { helper = null; progress = 0; }
+
     void recover(ServerPlayer p, int now) {
         until = 0;
         resetHelp();
-        if (p.getForcedPose() == Pose.SWIMMING) p.setForcedPose(null);
+        clearDowned(p);
         protectedUntil = now + 60;
         hurtAt = now;
         p.setHealth(Math.min(has(Perk.RECOVERY) ? amount(Perk.RECOVERY) : 8, p.getMaxHealth()));
@@ -190,6 +262,8 @@ final class ChallengePerks {
         p.getAttribute(Attributes.JUMP_STRENGTH).removeModifier(BONUS);
         p.getAttribute(Attributes.MAX_HEALTH).removeModifier(BONUS);
         p.getAttribute(Attributes.MOVEMENT_SPEED).removeModifier(BONUS);
+        p.getAttribute(Attributes.MOVEMENT_SPEED).removeModifier(DOWNED_SLOW);
         if (p.getForcedPose() == Pose.SWIMMING) p.setForcedPose(null);
+        ProneServer.reset(p);
     }
 }

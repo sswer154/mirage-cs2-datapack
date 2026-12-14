@@ -135,7 +135,13 @@ public final class ChallengeRegression {
     public static void main(String[] args) throws Exception {
         verifyPerks();
         var legacy = ChallengeRules.legacy().checked();
-        check(legacy.waves().size() == 10 && legacy.restTicks() == 300, "legacy pacing");
+        check(legacy.waves().size() == 10 && legacy.restTicks() == 300 && legacy.perkRestTicks() == 440, "legacy pacing");
+        check(legacy.hp("normal", 1, 5, false, false) == legacy.hp("normal", 1, 4, false, false), "teamHealth upper clamp");
+        var skillsCheck = new ChallengePerks();
+        check(skillsCheck.activeSkillsSummary().isEmpty(), "no active skills initially");
+        skillsCheck.medkit = true;
+        skillsCheck.freeze = true;
+        check(skillsCheck.activeSkillsSummary().equals("急救/冻结"), "active skills summary");
         check(legacy.at(5).kind(0).equals("elite") && legacy.at(10).kind(0).equals("boss"), "leaders");
         for (int n = 1; n <= 10; n++) for (int size = 1; size <= 4; size++) {
             check(legacy.count(n,size) == 4+2*n+3*(size-1), "team size");

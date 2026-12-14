@@ -153,6 +153,14 @@ final class ChallengeMode {
             if (!relay.isEmpty()) relays.put(n, relay);
             var stage = readPoints(server, "stage" + n);
             var horde = readPoints(server, "horde" + n);
+            // Wave 1 allows horde1 alone without forcing a stage1 teleport.
+            if (n == 1) {
+                if (stage.stream().anyMatch(p -> p.level() != starts.getFirst().level())
+                        || horde.stream().anyMatch(p -> p.level() != starts.getFirst().level())) return false;
+                if (!stage.isEmpty()) stages.put(1, stage);
+                if (!horde.isEmpty()) hordes.put(1, horde);
+                continue;
+            }
             if (stage.isEmpty() != horde.isEmpty()) return false;
             if (stage.isEmpty()) continue;
             if (java.util.stream.Stream.concat(stage.stream(), horde.stream())
@@ -175,20 +183,30 @@ final class ChallengeMode {
             end(server, "战役失败 · 撤离超时", true);
             return;
         }
-        Spawn target = exits.stream().min(java.util.Comparator.comparingDouble(
-                point -> point.position().distanceToSqr(alive.getFirst().position()))).orElseThrow();
-        boolean together = alive.stream().allMatch(p -> p.level() == target.level()
-                && p.position().distanceToSqr(target.position()) <= 16);
-        hold = together ? hold + 1 : 0;
+        Spawn gathered = exits.stream().filter(exit -> alive.stream().allMatch(
+                p -> p.level() == exit.level() && p.position().distanceToSqr(exit.position()) <= 16))
+                .findFirst().orElse(null);
+        hold = gathered != null ? hold + 1 : 0;
         if (hold >= 100) {
             finish(server, "战役通关 · 成功撤离");
             return;
         }
         if (now % 10 == 0) {
-            Vec3 v = target.position();
-            target.level().sendParticles(ParticleTypes.HAPPY_VILLAGER, v.x, v.y+1, v.z, 20, 1, 1, 1, 0);
-            announceHud(alive, "撤离 " + (evacuation - now + 19)/20 + " 秒 · "
-                    + net.minecraft.core.BlockPos.containing(v).toShortString() + " · 集合 " + hold/20 + "/5 秒");
+            for (var exit : exits) {
+                Vec3 v = exit.position();
+                exit.level().sendParticles(ParticleTypes.HAPPY_VILLAGER, v.x, v.y + 1, v.z, 16, 1, 1, 1, 0);
+            }
+            int secondsLeft = (evacuation - now + 19) / 20;
+            for (var p : alive) {
+                Spawn nearest = gathered != null ? gathered : exits.stream()
+                        .filter(e -> e.level() == p.level())
+                        .min(java.util.Comparator.comparingDouble(e -> e.position().distanceToSqr(p.position())))
+                        .orElse(exits.getFirst());
+                Vec3 v = nearest.position();
+                p.displayClientMessage(Component.literal("撤离 " + secondsLeft + " 秒 · "
+                        + net.minecraft.core.BlockPos.containing(v).toShortString()
+                        + " (" + Math.round(p.position().distanceTo(v)) + " 格) · 集合 " + hold / 20 + "/5 秒"), true);
+            }
         }
     }
 
@@ -250,6 +268,7 @@ final class ChallengeMode {
     }
 
     private int freezeUntil;
+    private int waveStartedAt;
     private java.util.Random random;
     private int wave;
     private int nextWave;
@@ -284,6 +303,11 @@ final class ChallengeMode {
         });
         bus.addListener(ChallengeMode::onEntityJoin);
         bus.addListener(ChallengeMode::onToss);
+        bus.addListener(EventPriority.HIGHEST, (net.neoforged.neoforge.event.entity.player.PlayerInteractEvent.RightClickItem event) -> {
+            if (event.getEntity() instanceof ServerPlayer player && isDowned(player)) {
+                event.setCanceled(true);
+            }
+        });
         bus.addListener((PlayerEvent.PlayerRespawnEvent event) -> {
             if (event.getEntity() instanceof ServerPlayer player) game(player.getServer()).respawn(player);
         });
@@ -309,6 +333,24 @@ final class ChallengeMode {
         });
     }
 
+    static boolean isDowned(ServerPlayer player) {
+        if (player == null || player.getServer() == null) return false;
+        var run = GAMES.get(player.getServer());
+        if (run == null || run.session == null || run.expedition) return false;
+        var row = run.players.get(player.getUUID());
+        return row != null && row.alive && row.coop.down();
+    }
+
+    static void pickFromMenu(ServerPlayer player, int index) {
+        if (player == null || player.getServer() == null) return;
+        game(player.getServer()).action(player, "pick", index);
+    }
+
+    static void triggerSkillFromMenu(ServerPlayer player, String key) {
+        if (player == null || player.getServer() == null) return;
+        game(player.getServer()).action(player, key, 0);
+    }
+
     private static ChallengeMode game(MinecraftServer server) {
         return GAMES.computeIfAbsent(server, ignored -> new ChallengeMode());
     }
@@ -332,9 +374,29 @@ final class ChallengeMode {
                     row.coop.describe(player);
                     return 1;
                 }))
-                .then(Commands.literal("pick").then(Commands.argument("choice", IntegerArgumentType.integer(1,3))
-                        .executes(c -> game(c.getSource().getServer()).action(c.getSource().getPlayerOrException(),
-                                "pick", IntegerArgumentType.getInteger(c, "choice")))))
+                .then(Commands.literal("pick")
+                        .executes(c -> {
+                            var player = c.getSource().getPlayerOrException();
+                            var run = game(player.server);
+                            var row = run.players.get(player.getUUID());
+                            if (row == null || run.expedition || !run.canShop(player))
+                                return error(c.getSource(), "请在波间休整时选择强化。");
+                            if (!row.coop.reopenOffer(player))
+                                return error(c.getSource(), "当前没有待领取的强化选项。");
+                            return 1;
+                        })
+                        .then(Commands.argument("choice", IntegerArgumentType.integer(1,3))
+                                .executes(c -> game(c.getSource().getServer()).action(c.getSource().getPlayerOrException(),
+                                        "pick", IntegerArgumentType.getInteger(c, "choice")))))
+                .then(Commands.literal("skills").executes(c -> {
+                    var player = c.getSource().getPlayerOrException();
+                    var run = game(player.server);
+                    var row = run.players.get(player.getUUID());
+                    if (row == null || run.expedition || !run.standing(player))
+                        return error(c.getSource(), "当前无法打开主动技能面板。");
+                    ChallengeMenu.openSkills(player, row.coop);
+                    return 1;
+                }))
                 .then(Commands.literal("revive").executes(c -> game(c.getSource().getServer())
                         .action(c.getSource().getPlayerOrException(), "revive", 0)))
                 .then(Commands.literal("heal").executes(c -> game(c.getSource().getServer())
@@ -394,9 +456,11 @@ final class ChallengeMode {
 
     private int leave(ServerPlayer player) {
         if (queue.remove(player.getUUID())) return 1;
-        if (players.remove(player.getUUID()) == null) return 0;
+        var removed = players.remove(player.getUUID());
+        if (removed == null) return 0;
         ranked = false;
         bar.removePlayer(player);
+        removed.coop.clearDowned(player);
         restore(player);
         return 1;
     }
@@ -455,8 +519,8 @@ final class ChallengeMode {
         board.start(mapId, mode.name().toLowerCase(java.util.Locale.ROOT), week, ready, server.getTickCount());
         evacuation = hold = 0;
         expedition = authored;
-        playerPoints = starts;
-        enemyPoints = waves;
+        playerPoints = mode == Mode.CAMPAIGN ? stages.getOrDefault(1, starts) : starts;
+        enemyPoints = mode == Mode.CAMPAIGN ? hordes.getOrDefault(1, waves) : waves;
         session = UUID.randomUUID();
         random = new java.util.Random(mode == Mode.WEEKLY ? weeklySeed : session.getLeastSignificantBits());
         teamSize = ready.size();
@@ -465,14 +529,21 @@ final class ChallengeMode {
         wave = 0;
         spawned = 0;
         enemyCount = 0;
-        nextWave = expedition ? -1 : server.getTickCount() + rules.restTicks();
+        nextWave = expedition ? -1 : server.getTickCount() + rules.perkRestTicks();
         setScore(server, STATE, "cs2_state", PHASE);
         LobbyModeGate.consume(source);
         setScore(server, SHOP, "cs2_pve", expedition ? 0 : 1);
         for (var player : ready) enter(player);
         if (mode == Mode.WEEKLY) announce(server, "§6每周挑战 · " + week + " · "
                 + List.of("敌人数量 +25%", "起始积分减半", "敌人生命 +20%").get(weeklyModifier));
-        announce(server, expedition ? "探索开始 · 调查地图并找到撤离区。" : "挑战开始 · " + rules.restSeconds() + " 秒后进入第 1 波 · /cs2challenge shop");
+        if (!expedition) {
+            for (var player : ready) {
+                var row = players.get(player.getUUID());
+                row.coop.offer(player, mode == Mode.WEEKLY ? new java.util.Random(weeklySeed) : random, teamSize == 1);
+            }
+        }
+        announce(server, expedition ? "探索开始 · 调查地图并找到撤离区。"
+                : "挑战开始 · " + rules.perkRestSeconds() + " 秒后进入第 1 波 · /cs2challenge shop · /cs2challenge pick");
         return 1;
     }
 
@@ -507,11 +578,15 @@ final class ChallengeMode {
             row.joinedWave = wave;
             state.until = 0;
             state.resetHelp();
-            state.begin(player);
+            state.clearDowned(player);
+            boolean fullWaveStart = nextWave >= 0 || player.server.getTickCount() - waveStartedAt <= 100;
+            state.begin(player, fullWaveStart);
             activate(player);
         } else if (!row.alive) respawn(player);
-        else if (state.down() && (nextWave >= 0 || evacuation != 0))
-            state.recover(player, player.server.getTickCount());
+        else if (state.down()) {
+            if (nextWave >= 0 || evacuation != 0) state.recover(player, player.server.getTickCount());
+            else state.applyDowned(player);
+        }
     }
 
     private void respawn(ServerPlayer player) {
@@ -583,19 +658,22 @@ final class ChallengeMode {
                 || event.getSource().is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) return;
         var state = row.coop;
         if (state.down() || (state.last == 0 && state.downs >= Math.max(2, state.amount(Perk.GRIT)))) return;
-        event.setCanceled(true);
-        p.setHealth(1);
         if (state.last > 0) {
+            event.setCanceled(true);
+            p.setHealth(1);
             state.last--;
             state.protectedUntil = p.server.getTickCount() + 20;
             p.sendSystemMessage(Component.literal("§e不屈意志已触发 · 本波还剩 " + state.last + " 次"));
             return;
         }
+        boolean canBeSaved = state.revives > 0 || run.online(p.server).stream().anyMatch(ally -> ally != p && run.standing(ally));
+        if (!canBeSaved) return;
+        event.setCanceled(true);
+        p.setHealth(1);
         state.downs++;
         state.until = p.server.getTickCount() + 600;
-        p.setForcedPose(net.minecraft.world.entity.Pose.SWIMMING);
-        p.stopUsingItem();
-        run.announce(p.server, "§c" + row.name + " 倒地 · 2.5 格内持续潜行救援");
+        state.applyDowned(p);
+        run.announce(p.server, "§c" + row.name + " 倒地（已高亮标记）· 2.5 格内持续潜行救援");
         if (state.revives > 0) p.sendSystemMessage(ChallengePerks.button("使用一次自救", "revive"));
     }
 
@@ -659,13 +737,15 @@ final class ChallengeMode {
             if (now >= s.until) {
                 s.until = 0;
                 s.resetHelp();
+                s.clearDowned(p);
                 row.alive = false;
                 row.deaths++;
-                p.setForcedPose(null);
                 p.setGameMode(GameType.SPECTATOR);
                 continue;
             }
-            p.setForcedPose(net.minecraft.world.entity.Pose.SWIMMING);
+            if (p.getForcedPose() != net.minecraft.world.entity.Pose.SWIMMING)
+                p.setForcedPose(net.minecraft.world.entity.Pose.SWIMMING);
+            p.setSprinting(false);
             p.setHealth(1);
             var helper = online.stream().filter(q -> standing(q) && q.isShiftKeyDown() && !busy.contains(q.getUUID())
                     && p.level() == q.level() && p.distanceToSqr(q) <= 6.25 && q.hasLineOfSight(p))
@@ -724,10 +804,10 @@ final class ChallengeMode {
             enemies.values().removeIf(enemy -> !enemy.isAlive() || enemy.isRemoved());
             contributors.keySet().retainAll(enemies.keySet());
             variants.keySet().retainAll(enemies.keySet());
-            if (spore != null && !enemies.containsKey(spore.mob.getUUID())) spore = null;
+            spores.keySet().retainAll(enemies.keySet());
             if (spawned < enemyCount && enemies.size() < rules.limit(teamSize) && now >= nextSpawn) {
                 nextSpawn = now + rules.spawnInterval();
-                if (!spawnEnemy(now)) {
+                if (!spawnEnemy(now, alive)) {
                     end(server, "刷怪失败，挑战已停止。请检查刷怪点。", false);
                     return;
                 }
@@ -762,13 +842,23 @@ final class ChallengeMode {
         if (now % 20 == 0 && online.stream().noneMatch(p -> players.get(p.getUUID()).coop.down())) {
             String status = nextWave >= 0 ? "休整 " + Math.max(0, (nextWave - now + 19) / 20) + " 秒"
                     : "剩余敌人 " + (enemyCount - spawned + enemies.size());
-            for (var player : online) player.displayClientMessage(Component.literal(
-                    "挑战 · 第 " + Math.max(1, wave) + "/" + (mode == Mode.ENDLESS ? "∞" : rules.waves().size()) + " 波 · " + status), true);
+            String baseText = "挑战 · 第 " + Math.max(1, wave) + "/" + (mode == Mode.ENDLESS ? "∞" : rules.waves().size()) + " 波 · " + status;
+            for (var player : online) {
+                var coop = players.get(player.getUUID()).coop;
+                String suffix = "";
+                if (nextWave >= 0 && coop.hasPendingOptions()) suffix = " · §e待选强化 (/cs2challenge pick)";
+                else if (nextWave < 0) {
+                    String ready = coop.activeSkillsSummary();
+                    if (!ready.isEmpty()) suffix = " · §b技能 " + ready + " (/cs2challenge skills)";
+                }
+                player.displayClientMessage(Component.literal(baseText + suffix), true);
+            }
         }
     }
 
     private void beginWave(MinecraftServer server, List<ServerPlayer> online, int now) {
         wave++;
+        waveStartedAt = now;
         activeRelay = null;
         syncTicks = 0;
         freezeUntil = extra = pending = calls = 0;
@@ -783,10 +873,10 @@ final class ChallengeMode {
             player.closeContainer();
             var row = players.get(player.getUUID());
             row.joinedWave = wave;
-            row.coop.begin(player);
+            row.coop.begin(player, true);
             if (player.isAlive() && !players.get(player.getUUID()).alive) activate(player);
         }
-        if (stages.containsKey(wave)) {
+        if (wave > 1 && stages.containsKey(wave)) {
             playerPoints = stages.get(wave);
             enemyPoints = hordes.get(wave);
             int i = 0;
@@ -798,7 +888,8 @@ final class ChallengeMode {
     }
 
     private void rest(MinecraftServer server, List<ServerPlayer> online, int now) {
-        nextWave = now + rules.restTicks();
+        boolean perkWave = wave % 2 == 0;
+        nextWave = now + (perkWave ? rules.perkRestTicks() : rules.restTicks());
         setScore(server, SHOP, "cs2_pve", 1);
         int reward = rules.at(wave).reward() * ("双倍积分".equals(eventName) ? 2 : 1);
         for (var entry : players.values()) {
@@ -816,9 +907,10 @@ final class ChallengeMode {
         for (var p : online) {
             var s = players.get(p.getUUID()).coop;
             if (s.down()) s.recover(p, now);
-            if (wave % 2 == 0) s.offer(p, mode == Mode.WEEKLY ? new java.util.Random(weeklySeed + wave) : random, teamSize == 1);
+            if (perkWave) s.offer(p, mode == Mode.WEEKLY ? new java.util.Random(weeklySeed + wave) : random, teamSize == 1);
         }
-        announce(server, "第 " + wave + " 波已清除 · 全员 +" + reward + " 补给积分 · /cs2challenge shop");
+        announce(server, "第 " + wave + " 波已清除 · 全员 +" + reward + " 补给积分 · /cs2challenge shop"
+                + (perkWave ? " · /cs2challenge pick" : ""));
     }
 
     // A moving player can leave the last path node before the vanilla melee goal repaths.
@@ -836,7 +928,7 @@ final class ChallengeMode {
         if (path != null) navigation.moveTo(path, 1.0);
     }
 
-    private ChallengeSpore spore;
+    private final Map<UUID, ChallengeSpore> spores = new LinkedHashMap<>();
     private int extra, pending, calls;
     private final Map<UUID, String> variants = new LinkedHashMap<>();
     private void tickSpecial(int now, List<ServerPlayer> alive) {
@@ -844,8 +936,9 @@ final class ChallengeMode {
             String type = variants.get(mob.getUUID());
             if (mob == boss || "elite".equals(type)) continue;
             boolean frozen = now < freezeUntil;
-            if (spore != null && mob == spore.mob) {
-                spore.tick(now, alive, frozen);
+            var caster = spores.get(mob.getUUID());
+            if (caster != null) {
+                caster.tick(now, alive, frozen);
                 continue;
             }
             if (mob.isNoAi() != frozen) mob.setNoAi(frozen);
@@ -887,8 +980,34 @@ final class ChallengeMode {
         return stack;
     }
 
-    private boolean spawnEnemy(int now) {
-        var point = enemyPoints.get((spawned + wave - 1) % enemyPoints.size());
+    private Spawn pickEnemySpawn(List<ServerPlayer> alive) {
+        if (mode == Mode.CAMPAIGN || alive.isEmpty() || enemyPoints.size() <= 4) {
+            return enemyPoints.get((spawned + wave - 1) % enemyPoints.size());
+        }
+        // On large multi-zone maps in non-campaign modes, prefer spawn points near active players so mobs don't stall across the map.
+        var inBand = new ArrayList<Spawn>();
+        for (var point : enemyPoints) {
+            double minDistSqr = Double.POSITIVE_INFINITY;
+            for (var player : alive) {
+                if (player.level() != point.level()) continue;
+                minDistSqr = Math.min(minDistSqr, point.position().distanceToSqr(player.position()));
+            }
+            if (minDistSqr >= 16 * 16 && minDistSqr <= 64 * 64) inBand.add(point);
+        }
+        if (!inBand.isEmpty()) {
+            return inBand.get((spawned + wave - 1) % inBand.size());
+        }
+        var nearest = enemyPoints.stream()
+                .sorted(java.util.Comparator.comparingDouble(point -> alive.stream()
+                        .filter(p -> p.level() == point.level())
+                        .mapToDouble(p -> point.position().distanceToSqr(p.position()))
+                        .min().orElse(Double.POSITIVE_INFINITY)))
+                .limit(4).toList();
+        return nearest.get((spawned + wave - 1) % nearest.size());
+    }
+
+    private boolean spawnEnemy(int now, List<ServerPlayer> alive) {
+        var point = pickEnemySpawn(alive);
         String kind = pending > 0 ? "normal" : rules.at(wave).kind(spawned - extra);
         if (pending > 0) pending--;
         var stats = rules.enemies().get(kind);
@@ -899,6 +1018,7 @@ final class ChallengeMode {
         double hp = rules.hp(kind, wave, teamSize, weeklyModifier == 2, mode == Mode.ENDLESS);
         spawn.moveTo(point.position().x, point.position().y, point.position().z, point.yaw(), point.pitch());
         spawn.getAttribute(Attributes.MAX_HEALTH).setBaseValue(hp);
+        spawn.getAttribute(Attributes.FOLLOW_RANGE).setBaseValue(160.0);
         boolean ranged = kind.equals("spore");
         spawn.getAttribute(Attributes.ATTACK_DAMAGE).setBaseValue(ranged ? 0 : ChallengeRules.attack(stats.damage(), wave));
         spawn.getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(stats.speed());
@@ -923,8 +1043,8 @@ final class ChallengeMode {
             default -> "";
         };
         if (!label.isEmpty()) spawn.setCustomName(Component.literal(label));
-        if (ranged) spore = new ChallengeSpore(spawn, stats.damage());
         if (!point.level().addFreshEntity(spawn)) return false;
+        if (ranged) spores.put(spawn.getUUID(), new ChallengeSpore(spawn, stats.damage()));
         variants.put(spawn.getUUID(), kind);
         enemies.put(spawn.getUUID(), spawn);
         if (kind.equals("boss")) {
@@ -1044,6 +1164,7 @@ final class ChallengeMode {
             if (entry != null && entry.alive) {
                 entry.coop.until = 0;
                 entry.coop.resetHelp();
+                entry.coop.clearDowned(player);
                 entry.deaths++;
                 entry.alive = false;
             }
@@ -1114,13 +1235,14 @@ final class ChallengeMode {
         var mode = game(server);
         if (mode.session == null) return;
         Entity attacker = event.getSource().getEntity();
-        if (mode.spore != null && attacker == mode.spore.mob) {
+        var caster = attacker == null ? null : mode.spores.get(attacker.getUUID());
+        if (caster != null) {
             // Suppress vanilla melee during navigation, cap difficulty scaling before shields.
             if (!event.getSource().is(net.minecraft.world.damagesource.DamageTypes.MOB_PROJECTILE)) {
                 event.setCanceled(true);
                 return;
             }
-            event.setAmount(Math.min(event.getAmount(), mode.spore.damage));
+            event.setAmount(Math.min(event.getAmount(), caster.damage));
         }
         if (teamDisabled(mode, attacker) || victim instanceof ServerPlayer p && mode.players.containsKey(p.getUUID())
                 && (attacker instanceof ServerPlayer && victim != attacker || !mode.expedition && mode.blockDamage(p, event))) {
@@ -1211,6 +1333,7 @@ final class ChallengeMode {
             board.record(server, completed, server.getTickCount());
         for (var player : online(server)) {
             var entry = players.get(player.getUUID());
+            entry.coop.clearDowned(player);
             player.sendSystemMessage(Component.literal("本场击杀 " + entry.kills + " · 助攻 " + entry.assists
                     + " · 救援 " + entry.coop.saves + " · 首领伤害 " + Math.round(entry.bossDamage)));
             restore(player);
@@ -1224,7 +1347,7 @@ final class ChallengeMode {
         for (var mob : enemies.values()) mob.discard();
         enemies.clear();
         variants.clear();
-        spore = null;
+        spores.clear();
         contributors.clear();
         chargeHits.clear();
         players.clear();
