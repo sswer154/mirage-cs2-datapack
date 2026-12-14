@@ -44,9 +44,14 @@ record GrenadeSoundPayload(String event, Vec3 position, float volume, float pitc
         event.registrar("1").optional().playToClient(TYPE, CODEC, (packet, context) -> {});
     }
 
+    static boolean supports(net.minecraft.server.level.ServerPlayer player, ResourceLocation id) {
+        return player.connection != null && player.connection.getConnection().channel() != null
+                && net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(player.connection, id);
+    }
+
     static boolean send(net.minecraft.server.level.ServerPlayer player, String event, Vec3 origin,
                         float volume, float pitch, long seed, GrenadeAudioConfig.Profile profile, boolean stone) {
-        if (player.connection == null || !net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(player.connection, TYPE.id())) {
+        if (!supports(player, TYPE.id())) {
             return false;
         }
         net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player, new GrenadeSoundPayload(event, origin,

@@ -275,17 +275,28 @@ public final class GrenadeManager {
         if (data == null || !data.contains("cs2_util")) {
             return false;
         }
-        String kind = data.copyTag().getString("cs2_util");
+        var tags = data.copyTag();
+        boolean raid = RaidGrenades.participant(player);
+        if (tags.getBoolean("cs2_raid") && !raid) return false;
+        String kind = tags.getString("cs2_util");
         ResourceLocation typeId = kind.contains(":") ? ResourceLocation.parse((String)kind) : ResourceLocation.fromNamespaceAndPath((String)"cs2", (String)kind);
+        if (raid && "cs2:he_impact".equals(typeId.toString())) {
+            typeId = ResourceLocation.fromNamespaceAndPath("cs2", "impact");
+        }
+        boolean exclusive = RaidGrenadeRules.exclusive(typeId.toString());
+        if (exclusive && !raid) return false;
         GrenadeLoader.ensureLoaded(player.getServer());
         GrenadeType type = GrenadeLoader.get(typeId);
+        if (exclusive && (type == null || !type.id().getPath().equals(type.effect()))) return false;
         if (type == null) {
             Cs2Grenade.LOGGER.warn("\u6ca1\u6709\u627e\u5230\u6295\u63b7\u7269\u914d\u7f6e {}\uff0c\u6309\u9ed8\u8ba4\u53c2\u6570\u6295\u51fa", (Object)typeId);
             type = GrenadeType.fallback(typeId);
         }
         Vec3 look = player.getLookAngle();
         double speed = throwSpeed(type, player.isShiftKeyDown());
-        Vec3 pos = player.getEyePosition().add(look.scale(0.4));
+        // Include the first 0.4 blocks in collision detection for a point-blank impact.
+        Vec3 pos = raid && "impact".equals(type.effect()) ? player.getEyePosition()
+                : player.getEyePosition().add(look.scale(0.4));
         Vec3 velocity = look.scale(speed).add(player.getDeltaMovement().scale(type.inheritVelocity()));
         int fuse = throwFuse(type, heldTicks);
         var launch = new PracticeGrenadeReplay.Launch(level2, pos, velocity, fuse, type);
@@ -293,7 +304,7 @@ public final class GrenadeManager {
 
         consumeThrow(stack, player.isCreative());
         if (player instanceof ServerPlayer thrower) {
-            PracticeGrenadeReplay.remember(thrower, launch);
+            if (!raid) PracticeGrenadeReplay.remember(thrower, launch);
             net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new GrenadeThrownEvent(thrower, type.id(), "flash".equals(type.effect())));
         }
         return true;
@@ -318,6 +329,8 @@ public final class GrenadeManager {
     }
 
     public static boolean throwBotGrenade(LivingEntity bot, ItemStack stack, int heldTicks, boolean lowThrow) {
+        var data = stack.get(DataComponents.CUSTOM_DATA);
+        if (data != null && data.contains("cs2_raid") && !RaidGrenades.participant(bot)) return false;
         ResourceLocation id = utilityGrenadeId(stack);
         if (id == null || !throwBotGrenade(bot, id, heldTicks, lowThrow)) return false;
         consumeThrow(stack, false);
@@ -332,7 +345,8 @@ public final class GrenadeManager {
         if (!(bot.level() instanceof ServerLevel level) || !bot.getTags().contains("cs2_training_bot")) return false;
         GrenadeLoader.ensureLoaded(level.getServer());
         var type = GrenadeLoader.get(grenadeId);
-        if (type == null) return false;
+        if (type == null || !RaidGrenadeRules.botAllowed(RaidGrenades.participant(bot),
+                grenadeId.toString(), type.effect())) return false;
         var look = bot.getLookAngle();
         var origin = bot.getEyePosition().add(look.scale(.4));
         var velocity = look.scale(throwSpeed(type, lowThrow)).add(bot.getDeltaMovement().scale(type.inheritVelocity()));
@@ -343,6 +357,9 @@ public final class GrenadeManager {
         var level = launch.level();
         var pos = launch.origin();
         var type = launch.type();
+        boolean raid = RaidGrenades.participant(player);
+        if (RaidGrenadeRules.exclusive(type.id().toString()) && !raid) return false;
+        if (raid && "impact".equals(type.effect()) && !(player instanceof Player)) return false;
         ItemStack model = new ItemStack(Items.SNOWBALL);
         model.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(type.displayCmd() > 0 ? type.displayCmd() : type.modelCmd()));
         Display.ItemDisplay display = new Display.ItemDisplay(EntityType.ITEM_DISPLAY, level);
@@ -351,7 +368,9 @@ public final class GrenadeManager {
         display.addTag(GRENADE_TAG);
         if (!level.addFreshEntity(display)) return false;
 
-        ACTIVE.add(new Grenade(display, level, player, launch.velocity(), launch.fuse(), type));
+        Grenade grenade = new Grenade(display, level, player, launch.velocity(), launch.fuse(), type);
+        if (raid) grenade.lastPos = pos; // the display offset is visual only
+        ACTIVE.add(grenade);
         level.sendParticles(ParticleTypes.SMOKE, pos.x, pos.y, pos.z, 2, 0.05, 0.05, 0.05, 0.01);
         return true;
     }
@@ -466,7 +485,7 @@ public final class GrenadeManager {
         if (mask == null || mask.immediate() || !canReceiveFlash(player)
                 || player.connection == null
                 || !(usesFairPlayFlash(player)
-                || net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(player.connection, MEDIA_MASK_CHANNEL))) {
+                || GrenadeSoundPayload.supports(player, MEDIA_MASK_CHANNEL))) {
             return null;
         }
         return mask.view();
@@ -505,6 +524,7 @@ public final class GrenadeManager {
 
     private static boolean canReceiveFlash(ServerPlayer player) {
         if (!player.isAlive() || player.isSpectator()) return false;
+        if (RaidGrenades.participant(player)) return true;
         var board = player.getScoreboard();
         var phase = board.getObjective("cs2_state");
         var state = phase == null ? null : board.getPlayerScoreInfo(ScoreHolder.forNameOnly("#state"), phase);
@@ -515,8 +535,7 @@ public final class GrenadeManager {
     }
 
     private static boolean usesFairPlayFlash(ServerPlayer player) {
-        return player.connection != null && net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(
-                player.connection, FAIRPLAY_FLASH_CHANNEL);
+        return GrenadeSoundPayload.supports(player, FAIRPLAY_FLASH_CHANNEL);
     }
 
     static void tick(boolean paused) {
@@ -525,6 +544,7 @@ public final class GrenadeManager {
         GrenadeManager.tickSmoke();
         GrenadeManager.tickSmokeHiss(paused, Util.getMillis());
         GrenadeManager.tickFires();
+        TeargasCloud.tick();
         if (++sweepTimer >= 40) {
             sweepTimer = 0;
             GrenadeManager.sweepOrphans();
@@ -532,20 +552,56 @@ public final class GrenadeManager {
         if (ACTIVE.isEmpty()) {
             return;
         }
-        ACTIVE.removeIf(g -> {
-            GrenadeManager.step(g);
-            return g.fuse <= 0;
-        });
+        // A death callback may end the raid while a blast is being resolved.
+        for (var g : List.copyOf(ACTIVE)) {
+            if (g.fuse > 0) GrenadeManager.step(g);
+        }
+        ACTIVE.removeIf(g -> g.fuse <= 0);
     }
 
     public record BotThreat(UUID id, Vec3 position, int ticks, boolean flash,
                             Vec3 projectile, double radius, boolean audible) {}
 
+    /** Server thread, dimension-local snapshot. Only delayed raid HE, never impact, flash or gas. */
+    public static List<BotThreat> raidThreats(ServerLevel level) {
+        if (ACTIVE.isEmpty()) return List.of();
+        var result = new ArrayList<BotThreat>();
+        for (var grenade : ACTIVE) {
+            if (!grenade.raid || grenade.level != level || grenade.fuse <= 0
+                    || grenade.display.isRemoved() || !"he".equals(grenade.type.effect())) continue;
+            if (!RaidGrenadeRules.warn(grenade.thrower instanceof Player, grenade.age, grenade.bounces)) continue;
+            result.add(new BotThreat(grenade.display.getUUID(), botImpactPoint(grenade), grenade.fuse,
+                    false, grenade.lastPos, RaidGrenadeRules.WARNING_RADIUS,
+                    level.getServer().getTickCount() - grenade.lastSoundTick <= 12));
+        }
+        return List.copyOf(result);
+    }
+
+    public static ItemStack raidItem(String kind, int count) {
+        return RaidGrenades.item(kind, count);
+    }
+
+    public static boolean inTeargas(LivingEntity entity) {
+        return TeargasCloud.affects(entity);
+    }
+
+    /** Clear this raid's projectiles and tear gas without touching legacy match state. */
+    public static void clearRaid(ServerLevel level) {
+        TeargasCloud.clear(level);
+        ACTIVE.removeIf(grenade -> {
+            if (!grenade.raid || grenade.level != level) return false;
+            grenade.fuse = 0;
+            grenade.display.discard();
+            return true;
+        });
+        PENDING_THROW.entrySet().removeIf(entry -> entry.getValue().raidLevel() == level);
+    }
+
     public static BotThreat nearbyBotThreat(ServerLevel level, Vec3 observer) {
         BotThreat closest = null;
         double closestDistance = Double.POSITIVE_INFINITY;
         for (var grenade : ACTIVE) {
-            if (grenade.level != level || grenade.display.isRemoved() || grenade.fuse <= 0) continue;
+            if (grenade.raid || grenade.level != level || grenade.display.isRemoved() || grenade.fuse <= 0) continue;
             boolean flash = "flash".equals(grenade.type.effect());
             if (!flash && !"he".equals(grenade.type.effect()) && !"fire".equals(grenade.type.effect()) && !"impact".equals(grenade.type.effect())) continue;
             var projectile = grenade.display.position();
@@ -566,8 +622,9 @@ public final class GrenadeManager {
     private static Vec3 botImpactPoint(Grenade grenade) {
         int now = grenade.level.getServer().getTickCount();
         if (grenade.botImpactTick == now) return grenade.botImpact;
-        var position = grenade.display.position();
+        var position = grenade.raid ? grenade.lastPos : grenade.display.position();
         var velocity = grenade.vel;
+        if (grenade.raid) velocity = velocity.add(0, -grenade.type.gravity(), 0).scale(grenade.type.drag());
         for (int ticks = 0; ticks < Math.min(grenade.fuse, 16); ticks++) {
             if (velocity.lengthSqr() < .0025) break;
             var next = position.add(velocity);
@@ -614,7 +671,8 @@ public final class GrenadeManager {
         if (pt == null) {
             return;
         }
-        if (!isGrenade || player.getInventory().selected != pt.slot() || !pt.util().equals(held)) {
+        if (!isGrenade || player.getInventory().selected != pt.slot() || !pt.util().equals(held)
+                || pt.raidLevel() != (RaidGrenades.participant(player) ? player.serverLevel() : null)) {
             PENDING_THROW.remove(player.getUUID());
             resyncThrowInventory(player);
             return;
@@ -651,7 +709,8 @@ public final class GrenadeManager {
         if (util == null) {
             return false;
         }
-        PENDING_THROW.put(player.getUUID(), new PendingThrow(now + 6, player.getInventory().selected, util));
+        PENDING_THROW.put(player.getUUID(), new PendingThrow(now + 6, player.getInventory().selected, util,
+                RaidGrenades.participant(player) ? player.serverLevel() : null));
         GrenadeAudio.burst(player.serverLevel(), player.position(), GrenadeAudioConfig.get("pin", grenadeAudioType(util)), .7f, 1f, "grenade.pin");
         return true;
     }
@@ -659,12 +718,13 @@ public final class GrenadeManager {
     static void clearRoundGrenades(MinecraftServer server) {
         PENDING_MASKS.replaceAll((id, mask) -> mask.clearNow());
         for (Grenade grenade : ACTIVE) {
+            if (grenade.raid) continue;
             if (grenade.display != null) {
                 grenade.display.discard();
             }
         }
-        ACTIVE.clear();
-        PENDING_THROW.clear();
+        ACTIVE.removeIf(grenade -> !grenade.raid);
+        PENDING_THROW.entrySet().removeIf(entry -> entry.getValue().raidLevel() == null);
         FIRE_ZONES.forEach(GrenadeManager::extinguish);
         FIRE_ZONES.clear();
         FIRE_VICTIMS.clear();
@@ -966,8 +1026,18 @@ public final class GrenadeManager {
         // 燃烧弹把水也当成碰撞面：落水时在水面爆开，而不是一路沉到水底才炸
         ClipContext.Fluid fluidClip = "fire".equals(g.type.effect()) ? ClipContext.Fluid.WATER : ClipContext.Fluid.NONE;
         boolean smoke = "smoke".equals(g.type.effect());
-        BlockHitResult hit = smoke ? clipSmoke(g.level, g.thrower, from, to)
+        boolean raidImpact = g.raid && "impact".equals(g.type.effect());
+        BlockHitResult hit = smoke || raidImpact ? clipSmoke(g.level, g.thrower, from, to)
                 : g.level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, fluidClip, g.thrower));
+        if (raidImpact) {
+            // Sweep actual voxel shapes (including protruding fences) and entity hit boxes before bounce.
+            Vec3 contact = RaidGrenades.impact(g.level, g.thrower, from, to, hit);
+            if (contact != null) {
+                g.fuse = 0;
+                explode(g, contact);
+                return;
+            }
+        }
         if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
             Vec3 normal = Vec3.atLowerCornerOf((Vec3i)hit.getDirection().getNormal());
             // 只对法向做反弹、切向按摩擦保留：以前整条速度一起乘 bounce，落地一脚就趴下
@@ -1454,6 +1524,7 @@ public final class GrenadeManager {
     }
 
     public static boolean hasActiveSmoke(ServerLevel level) {
+        if (TeargasCloud.active(level)) return true;
         if (SMOKE_ZONES.isEmpty() || serverRef == null || level == null) {
             return false;
         }
@@ -1467,11 +1538,12 @@ public final class GrenadeManager {
     }
 
     public static List<SmokeVolume> activeSmokeVolumes(ServerLevel level) {
-        if (SMOKE_ZONES.isEmpty() || serverRef == null || level == null) {
+        if ((SMOKE_ZONES.isEmpty() && !TeargasCloud.active(level)) || serverRef == null || level == null) {
             return List.of();
         }
         int now = serverRef.getTickCount();
         ArrayList<SmokeVolume> result = new ArrayList<>();
+        TeargasCloud.volumes(level, result);
         for (SmokeZone s : SMOKE_ZONES) {
             if (s.level != level) continue;
             int remaining = s.lifeTicks - (now - s.startTick);
@@ -1489,6 +1561,7 @@ public final class GrenadeManager {
      * 淡出阶段（剩余 <= 60 tick）按保守放行处理，保证烟散前恢复同步。
      */
     public static boolean isRayOccludedBySmoke(ServerLevel level, Vec3 start, Vec3 end) {
+        if (TeargasCloud.obscures(level, start, end)) return true;
         if (SMOKE_ZONES.isEmpty() || serverRef == null || level == null) {
             return false;
         }
@@ -1889,7 +1962,7 @@ public final class GrenadeManager {
         ServerLevel level = g.level;
         double range = g.type.radius() > 0.0 ? g.type.radius() : 50.0;
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(
-                new FlashDetonatedEvent(level, pos, range, g.type.maskSeconds()));
+                new FlashDetonatedEvent(level, pos, range, g.type.maskSeconds(), g.raid));
         double fullDist = Math.max(5.0, range * 0.125);
         double falloffSpan = Math.max(1.0, range - fullDist);
         for (ServerPlayer p : level.players()) {
@@ -1899,7 +1972,7 @@ public final class GrenadeManager {
         java.util.Map<java.util.UUID, Double> flashPower = new java.util.HashMap<>();
         for (ServerPlayer pp : level.players()) {
             double dd = pp.position().distanceTo(pos);
-            if (!canReceiveFlash(pp) || dd > range) {
+            if (g.raid != RaidGrenades.participant(pp) || !canReceiveFlash(pp) || dd > range) {
                 continue;
             }
             BlockHitResult h0 = level.clip(new ClipContext(pp.getEyePosition(), pos,
@@ -1926,6 +1999,11 @@ public final class GrenadeManager {
             int alpha = 255;
             int ticks = Math.max(6, (int)Math.round((double)(g.type.maskSeconds() * 20) * intensity));
             int fadeTicks = Math.max(6, (int)Math.round(100.0 * intensity));
+            if (g.raid && !usesFairPlayFlash(p) && !GrenadeSoundPayload.supports(p, MEDIA_MASK_CHANNEL)) {
+                p.addEffect(new net.minecraft.world.effect.MobEffectInstance(
+                        net.minecraft.world.effect.MobEffects.BLINDNESS, ticks, 0, false, false));
+                continue;
+            }
             // 同一玩家同一时刻只保留一条耳鸣声：先停掉上一颗闪光留下的实例，再登记新的。
             // 与黑屏遮罩一致——更弱/更短的一颗不覆盖当前这条，免得把长耳鸣截短。
             int ringNow = serverRef == null ? 0 : serverRef.getTickCount();
@@ -1977,6 +2055,16 @@ public final class GrenadeManager {
 
     private static void explode(Grenade g, Vec3 pos) {
         ServerLevel level = g.level;
+        if (g.raid && "teargas".equals(g.type.effect())) {
+            if (g.display != null) g.display.discard();
+            TeargasCloud.release(level, pos, g.type);
+            return;
+        }
+        if (g.raid && ("he".equals(g.type.effect()) || "impact".equals(g.type.effect()))) {
+            if (g.display != null) g.display.discard();
+            RaidGrenades.blast(level, pos, g.thrower, g.type);
+            return;
+        }
         if ("flash".equals(g.type.effect())) {
             GrenadeManager.flashExplode(g, pos);
             return;
@@ -2068,6 +2156,7 @@ public final class GrenadeManager {
         final ServerLevel level;
         final LivingEntity thrower;
         final GrenadeType type;
+        final boolean raid;
         Vec3 vel;
         Vec3 lastPos;
         int fuse;
@@ -2087,6 +2176,7 @@ public final class GrenadeManager {
             this.level = level;
             this.thrower = thrower;
             this.type = type;
+            this.raid = RaidGrenades.participant(thrower);
             this.vel = vel;
             this.lastPos = display == null ? Vec3.ZERO : display.position();
             this.fuse = fuse;
@@ -2101,7 +2191,7 @@ public final class GrenadeManager {
         }
     }
 
-    private record PendingThrow(int endTick, int slot, String util) {
+    private record PendingThrow(int endTick, int slot, String util, ServerLevel raidLevel) {
     }
 
     private static final class SmokeZone {

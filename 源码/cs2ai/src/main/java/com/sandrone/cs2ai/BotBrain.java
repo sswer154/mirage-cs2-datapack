@@ -326,6 +326,8 @@ final class BotBrain {
         }
     }
 
+    List<Vec3> raidCover() { return cover; }
+
     boolean addPoint(Vec3 point, boolean isCover) {
         List<Vec3> points = isCover ? cover : patrol;
         BlockPos floor = BlockPos.containing(point).below();
@@ -490,6 +492,10 @@ final class BotBrain {
 
     void hear(Vec3 origin, double range, Cs2Ai.NoiseKind kind, LivingEntity source, int now,
               int emitted, Vec3 eye, double distance, double facing) {
+        if (bot.raid != null) {
+            if (kind == Cs2Ai.NoiseKind.SHOT && source != null) bot.raid.alert(source, origin);
+            return;
+        }
         if (alreadySeen(source, emitted)) return;
         boolean gunshot = kind == Cs2Ai.NoiseKind.SHOT;
         boolean quiet = kind == Cs2Ai.NoiseKind.DOOR || kind == Cs2Ai.NoiseKind.RELOAD;
@@ -809,6 +815,7 @@ final class BotBrain {
         Vec3 eye = bot.getEyePosition();
         double distance = eye.distanceTo(origin);
         if (distance >= range || !canSee(eye, origin)) return;
+        if (bot.raid != null) bot.raid.interrupt();
         double angle = Math.max(0, bot.getLookAngle().dot(origin.subtract(eye).normalize()));
         double power = (1 - distance / range) * Math.max(0.03, angle * angle);
         bot.addEffect(new MobEffectInstance(MobEffects.BLINDNESS,

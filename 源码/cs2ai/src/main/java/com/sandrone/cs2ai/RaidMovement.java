@@ -1,0 +1,115 @@
+package com.sandrone.cs2ai;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.phys.Vec3;
+
+/** Short local moves use actual travel and collision, never a teleport or a
+ * navigation shortcut through an unexamined doorway in front of the player. */
+final class RaidMovement {
+    record Post(Vec3 hide, Vec3 peek, boolean covered) {}
+
+    private RaidMovement() {}
+
+    static Vec3 horizontal(Vec3 offset) {
+        Vec3 unit = offset.multiply(1, 0, 1).normalize();
+        return unit.lengthSqr() < .01 ? new Vec3(1, 0, 0) : unit;
+    }
+
+    static Vec3 side(Vec3 forward) { return new Vec3(-forward.z, 0, forward.x); }
+
+    static boolean clear(TrainingBot bot, Vec3 point) {
+        return bot.brain.inArea(point) && BotNavigation.blockStandable(bot, point)
+                && !BotNavigation.fireDanger((ServerLevel) bot.level(), point);
+    }
+
+    private static boolean lane(TrainingBot bot, Vec3 start, Vec3 end) {
+        if (Math.abs(start.y - end.y) > .05) return false;
+        int n = (int) Math.ceil(start.distanceTo(end) / .3);
+        for (int i = 1; i <= n; i++) {
+            if (!clear(bot, start.lerp(end, i / (double) n))) return false;
+        }
+        return true;
+    }
+
+    static boolean concealed(TrainingBot bot, Vec3 feet, Vec3 threat) {
+        var eye = threat.add(0, 1.5, 0);
+        return !bot.brain.blocksClear(eye, feet.add(0, bot.getEyeHeight(), 0))
+                && !bot.brain.blocksClear(eye, feet.add(0, .9, 0));
+    }
+
+    static Post post(TrainingBot bot, RaidSquad squad, Vec3 threat, boolean rotate) {
+        Vec3 start = bot.position();
+        Vec3 forward = horizontal(threat.subtract(start));
+        var points = new ArrayList<>(bot.brain.raidCover());
+        points.add(start);
+        // Prefer nearby authored points and inspect the adjacent lateral/rear lanes.
+        for (int i = -4; i <= 4; i++) {
+            for (int j = -4; j <= 4; j++) {
+                if (i * i + j * j > 0 && i * i + j * j <= 20) points.add(start.add(i, 0, j));
+            }
+        }
+        points.sort(Comparator.comparingDouble(point -> {
+            double distance = point.distanceToSqr(start);
+            return rotate && distance < 2 ? distance + 40 : distance;
+        }));
+        int sign = bot.getRandom().nextBoolean() ? 1 : -1;
+        for (Vec3 hide : points) {
+            if (start.distanceToSqr(hide) > 49 || !RaidSquad.nonFrontal(hide.subtract(start), forward)
+                    || squad.occupied(bot.getUUID(), hide) || !clear(bot, hide)
+                    || !concealed(bot, hide, threat) || !lane(bot, start, hide)) continue;
+            Vec3 side = side(horizontal(threat.subtract(hide))).scale(sign);
+            for (double amount : new double[]{1.35, -1.35, 1.5, -1.5, 1.2, -1.2}) {
+                Vec3 peek = hide.add(side.scale(amount));
+                if (squad.occupied(bot.getUUID(), peek)
+                        || !bot.brain.blocksClear(peek.add(0, bot.getEyeHeight(), 0), threat.add(0, 1.2, 0))
+                        || !lane(bot, hide, peek)) continue;
+                return new Post(hide, peek, true);
+            }
+        }
+        // No usable corner: strafe across the lane rather than closing range.
+        for (double amount : new double[]{1.35, -1.35, 1.2, -1.2}) {
+            Vec3 peek = start.add(side(forward).scale(sign * amount));
+            if (!squad.occupied(bot.getUUID(), peek) && lane(bot, start, peek)) {
+                return new Post(start, peek, false);
+            }
+        }
+        return new Post(start, start, false);
+    }
+
+    static Vec3 flank(TrainingBot bot, RaidSquad squad, Vec3 threat) {
+        Vec3 start = bot.position();
+        Vec3 forward = horizontal(threat.subtract(start));
+        Vec3 side = side(forward).scale(bot.getRandom().nextBoolean() ? 1 : -1);
+        for (double distance : new double[]{5, -5, 4, -4, 3, -3}) {
+            Vec3 delta = side.scale(distance).add(forward.scale(Math.abs(distance) * .25));
+            Vec3 end = start.add(delta);
+            if (RaidSquad.nonFrontal(delta, forward) && end.distanceToSqr(threat) > 16
+                    && !squad.occupied(bot.getUUID(), end) && lane(bot, start, end)
+                    && bot.brain.blocksClear(end.add(0, bot.getEyeHeight(), 0), threat.add(0, 1.2, 0))) {
+                return end;
+            }
+        }
+        return null;
+    }
+
+    static void brake(TrainingBot bot) {
+        bot.brain.stop();
+        bot.setXxa(0);
+        bot.setZza(0);
+        bot.setDeltaMovement(0, bot.getDeltaMovement().y, 0);
+    }
+
+    enum Move { ARRIVED, MOVING, BLOCKED }
+
+    static Move approach(TrainingBot bot, Vec3 end, double speed, int now) {
+        brake(bot);
+        Vec3 offset = end.subtract(bot.position()).multiply(1, 0, 1);
+        if (offset.lengthSqr() <= .0025) return Move.ARRIVED;
+        Vec3 step = offset.normalize().scale(Math.min(offset.length(), speed * bot.postureMovement(now)));
+        if (!clear(bot, bot.position().add(step))) return Move.BLOCKED;
+        bot.setDeltaMovement(step.x, bot.getDeltaMovement().y, step.z);
+        return Move.MOVING;
+    }
+}

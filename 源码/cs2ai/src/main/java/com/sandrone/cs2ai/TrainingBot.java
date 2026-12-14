@@ -42,6 +42,17 @@ final class TrainingBot extends Vindicator {
     enum Mode { TRAINING, DEATHMATCH, EXPEDITION }
 
     final BotBrain brain;
+    RaidCombat raid;
+
+    void configureRaid(net.minecraft.nbt.CompoundTag config, int players) {
+        if (mode != Mode.EXPEDITION || raid != null) throw new IllegalStateException("Not a fresh expedition bot");
+        raid = new RaidCombat(this, config);
+        addTag("cs2_icebreaker");
+        addTag(RaidCombat.PREFIX + raid.zoneId);
+        getAttribute(Attributes.MAX_HEALTH).setBaseValue(raid.role.health(players));
+        setHealth(getMaxHealth());
+        if (utilities.stream().allMatch(ItemStack::isEmpty)) CorpseLoot.equipDefaults(this, raid.role);
+    }
     Mode mode = Mode.TRAINING;
     String expeditionGroup = "";
     BotPolicy expeditionPolicy = BotPolicy.DEFAULT;
@@ -593,6 +604,7 @@ final class TrainingBot extends Vindicator {
     }
 
     @Override public boolean isAlliedTo(net.minecraft.world.entity.Entity other) {
+        if (raid != null && other instanceof TrainingBot peer && raid.sameZone(peer)) return true;
         if (other instanceof TrainingBot && getTeam() == null && other.getTeam() == null) return other == this;
         return super.isAlliedTo(other);
     }
@@ -645,6 +657,7 @@ final class TrainingBot extends Vindicator {
         released = true;
         releaseEditorChunk();
         releasePvpChunk();
+        if (raid != null) raid.tactics.release();
         brain.release();
         expeditionGroup = "";
         escort = null;
@@ -676,5 +689,9 @@ final class TrainingBot extends Vindicator {
     @Override public boolean shouldBeSaved() { return false; }
     @Override public boolean removeWhenFarAway(double distance) { return false; }
     @Override protected boolean shouldDespawnInPeaceful() { return false; }
-    @Override protected void dropAllDeathLoot(ServerLevel level, DamageSource source) {}
+    @Override protected void dropAllDeathLoot(ServerLevel level, DamageSource source) {
+        if (raid != null && raid.role.blackFox()) {
+            CorpseLoot.onDeath(this, raid.role, raid.zoneId, utilities, ammoId(getMainHandItem()), reserve(getMainHandItem()));
+        }
+    }
 }
