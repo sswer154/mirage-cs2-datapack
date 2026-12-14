@@ -146,6 +146,11 @@ public final class ChallengeRegression {
         var rules = gson.fromJson(raw, ChallengeRules.class).checked();
         verifyGrowth(legacy);
         verifyGrowth(rules);
+        var speeds = java.util.Map.of(
+                "normal", 0.35, "quick", 0.40, "heavy", 0.30, "elite", 0.36, "boss", 0.35,
+                "shade", 0.39, "screamer", 0.325, "healer", 0.315, "splitter", 0.335);
+        speeds.forEach((kind, speed) -> check(rules.enemies().get(kind).speed() == speed, kind + " speed"));
+        legacy.enemies().forEach((kind, enemy) -> check(enemy.speed() == speeds.get(kind), kind + " fallback speed"));
         var custom = gson.fromJson(raw, com.google.gson.JsonObject.class);
         custom.remove("teamHealth");
         check(gson.fromJson(custom, ChallengeRules.class).checked().teamHealth().equals(legacy.teamHealth()),

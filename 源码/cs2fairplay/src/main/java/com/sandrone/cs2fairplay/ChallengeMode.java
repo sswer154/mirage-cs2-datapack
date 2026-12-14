@@ -732,15 +732,16 @@ final class ChallengeMode {
                 }
                 spawned++;
             }
-            if (now % 10 == 0) {
-                for (var enemy : enemies.values()) {
-                    if (enemy == boss && (bossStrike != null || chargeUntil != 0)) continue;
+            tickSpecial(now, alive);
+            for (var enemy : enemies.values()) {
+                if (enemy.isNoAi() || enemy == boss && (bossStrike != null || chargeUntil != 0)) continue;
+                if (now % 10 == 0 || enemy.tickCount == 0) {
                     var target = alive.stream().filter(player -> player.level() == enemy.level())
                             .min(java.util.Comparator.comparingDouble(enemy::distanceToSqr)).orElse(null);
                     enemy.setTarget(target);
                 }
+                pursueNearby(enemy, alive);
             }
-            tickSpecial(now, alive);
             tickBoss(now);
             if (spawned == enemyCount && enemies.isEmpty()) {
                 if (!synchronizedRelay(alive, now)) return;
@@ -817,6 +818,21 @@ final class ChallengeMode {
             if (wave % 2 == 0) s.offer(p, mode == Mode.WEEKLY ? new java.util.Random(weeklySeed + wave) : random, teamSize == 1);
         }
         announce(server, "第 " + wave + " 波已清除 · 全员 +" + reward + " 补给积分 · /cs2challenge shop");
+    }
+
+    // A moving player can leave the last path node before the vanilla melee goal repaths.
+    // Stagger short path refreshes and keep vanilla collision, reach and attack cooldowns.
+    private static void pursueNearby(Zombie enemy, List<ServerPlayer> alive) {
+        if ((enemy.tickCount + enemy.getId()) % 3 != 0) return;
+        if (!(enemy.getTarget() instanceof ServerPlayer player) || !alive.contains(player)
+                || player.level() != enemy.level() || enemy.distanceToSqr(player) > 36
+                || enemy.isWithinMeleeAttackRange(player)) return;
+        var navigation = enemy.getNavigation();
+        if (!navigation.isDone() && player.blockPosition().equals(navigation.getTargetPos())) return;
+        if (!enemy.hasLineOfSight(player)) return;
+        // moveTo(entity, speed) accepts a one-block gap, leaving a fleeing target out of reach.
+        var path = navigation.createPath(player.blockPosition(), 0);
+        if (path != null) navigation.moveTo(path, 1.0);
     }
 
     private int extra, pending, calls;

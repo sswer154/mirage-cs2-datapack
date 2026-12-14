@@ -11,7 +11,7 @@
       "health": 19,
       "perWave": 3,
       "perPlayer": 0,
-      "speed": 0.24,
+      "speed": 0.35,
       "damage": 3,
       "armor": {
         "initial": 0,
@@ -23,7 +23,7 @@
       "health": 15,
       "perWave": 2,
       "perPlayer": 0,
-      "speed": 0.33,
+      "speed": 0.40,
       "damage": 3,
       "armor": {
         "initial": 0,
@@ -35,7 +35,7 @@
       "health": 35,
       "perWave": 5,
       "perPlayer": 0,
-      "speed": 0.19,
+      "speed": 0.3,
       "damage": 5,
       "armor": {
         "initial": 8,
@@ -47,7 +47,7 @@
       "health": 42,
       "perWave": 1,
       "perPlayer": 12,
-      "speed": 0.24,
+      "speed": 0.36,
       "damage": 7,
       "armor": {
         "initial": 10,
@@ -59,7 +59,7 @@
       "health": 140,
       "perWave": 1,
       "perPlayer": 45,
-      "speed": 0.24,
+      "speed": 0.35,
       "damage": 7,
       "armor": {
         "initial": 20,
@@ -71,7 +71,7 @@
       "health": 17,
       "perWave": 2,
       "perPlayer": 0,
-      "speed": 0.29,
+      "speed": 0.39,
       "damage": 3,
       "armor": {
         "initial": 0,
@@ -83,7 +83,7 @@
       "health": 21,
       "perWave": 2,
       "perPlayer": 0,
-      "speed": 0.21,
+      "speed": 0.325,
       "damage": 2,
       "armor": {
         "initial": 0,
@@ -95,7 +95,7 @@
       "health": 24,
       "perWave": 3,
       "perPlayer": 0,
-      "speed": 0.22,
+      "speed": 0.315,
       "damage": 3,
       "armor": {
         "initial": 0,
@@ -107,7 +107,7 @@
       "health": 25,
       "perWave": 3,
       "perPlayer": 0,
-      "speed": 0.23,
+      "speed": 0.335,
       "damage": 3,
       "armor": {
         "initial": 0,
