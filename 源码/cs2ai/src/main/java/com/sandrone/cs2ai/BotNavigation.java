@@ -11,13 +11,40 @@ import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.PathNavigationRegion;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.level.pathfinder.PathFinder;
+import net.minecraft.world.level.pathfinder.PathType;
+import net.minecraft.world.level.pathfinder.PathfindingContext;
 import net.minecraft.world.level.pathfinder.WalkNodeEvaluator;
 import net.minecraft.world.phys.Vec3;
 
 final class BotNavigation {
     private BotNavigation() {}
+
+    // null delegates ordinary terrain to the vanilla evaluator. Vanilla DOOR_OPEN
+    // alone loses the distinction between a hand-openable door and an iron one.
+    static PathType doorType(BlockState state, boolean gate, boolean canOpen) {
+        if (gate) return PathType.BLOCKED;
+        if (!(state.getBlock() instanceof DoorBlock)) return null;
+        if (!RaidDoors.handOpenable(state)) return PathType.BLOCKED;
+        if (state.getValue(DoorBlock.OPEN)) return PathType.DOOR_OPEN;
+        return canOpen ? PathType.WALKABLE_DOOR : PathType.BLOCKED;
+    }
+
+    static PathType doorType(Level level, BlockPos pos, BlockState state, boolean canOpen) {
+        boolean gate = RaidLoop.isGateBlock(level, pos);
+        if (!gate && RaidDoors.handOpenable(state)) {
+            gate = RaidLoop.reservedDoor(level, RaidDoors.lowerPos(pos, state));
+        }
+        return doorType(state, gate, canOpen);
+    }
+
+    // Short combat strafes and early waypoint advances can bypass the node evaluator.
+    private static boolean blockedDoor(Level level, BlockPos pos) {
+        return doorType(level, pos, level.getBlockState(pos), true) == PathType.BLOCKED;
+    }
 
     static final class Ground extends GroundPathNavigation {
         private boolean lowClearance;
@@ -29,11 +56,21 @@ final class BotNavigation {
         @Override
         protected PathFinder createPathFinder(int limit) {
             nodeEvaluator = new WalkNodeEvaluator() {
+                private final BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
+
                 @Override
                 public void prepare(PathNavigationRegion region, Mob mob) {
                     super.prepare(region, mob);
                     // Path planning must not change the entity's live collision box.
                     entityHeight = lowClearance ? 1 : 2;
+                }
+
+                @Override
+                public PathType getPathType(PathfindingContext context, int x, int y, int z) {
+                    probe.set(x, y, z);
+                    PathType door = doorType(Ground.this.level, probe, context.getBlockState(probe),
+                            canOpenDoors() && canPassDoors());
+                    return door == null ? super.getPathType(context, x, y, z) : door;
                 }
             };
             nodeEvaluator.setCanPassDoors(true);
@@ -95,7 +132,8 @@ final class BotNavigation {
         private boolean boxClear(ServerLevel serverLevel, net.minecraft.world.entity.EntityDimensions dimensions,
                                  double x, double y, double z) {
             BlockPos pos = BlockPos.containing(x, y, z);
-            if (!serverLevel.hasChunkAt(pos)) return false;
+            if (!serverLevel.hasChunkAt(pos) || blockedDoor(serverLevel, pos)) return false;
+            if (doorType(serverLevel, pos, serverLevel.getBlockState(pos), false) == PathType.BLOCKED) return false;
             var box = dimensions.makeBoundingBox(x, y, z).deflate(0.01, 0.0, 0.01);
             return serverLevel.getWorldBorder().isWithinBounds(box)
                     && !serverLevel.getBlockCollisions(mob, box).iterator().hasNext();
@@ -114,7 +152,8 @@ final class BotNavigation {
     static boolean clears(TrainingBot bot, Pose pose, Vec3 feet) {
         var level = (ServerLevel) bot.level();
         var box = bot.getDimensions(pose).makeBoundingBox(feet);
-        return level.hasChunkAt(BlockPos.containing(feet)) && level.getWorldBorder().isWithinBounds(box)
+        var pos = BlockPos.containing(feet);
+        return level.hasChunkAt(pos) && !blockedDoor(level, pos) && level.getWorldBorder().isWithinBounds(box)
                 && !level.getBlockCollisions(bot, box).iterator().hasNext();
     }
 
@@ -158,6 +197,7 @@ final class BotNavigation {
         var feet = BlockPos.containing(point);
         var ground = feet.below();
         return level.hasChunkAt(feet) && level.getWorldBorder().isWithinBounds(feet)
+                && doorType(level, feet, level.getBlockState(feet), true) != PathType.BLOCKED
                 && level.getBlockState(ground).isFaceSturdy(level, ground, Direction.UP)
                 && level.getFluidState(feet).isEmpty();
     }

@@ -8,4 +8,7 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 @Mixin(value = EntityKineticBullet.class, remap = false)
 public interface RaidBulletAccess {
     @Accessor("armorIgnore") float cs2ai$penetration();
+    @Accessor("armorIgnore") void cs2ai$setPenetration(float value);
+    // EntityKineticBullet.applyShotgunDamageSpread stores 1 / pellet count here.
+    @Accessor("damageModifier") float cs2ai$pelletWeight();
 }

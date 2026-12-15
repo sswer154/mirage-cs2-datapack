@@ -1,0 +1,9 @@
+{
+  "minRolls": 1,
+  "maxRolls": 2,
+  "pools": {
+    "medical": ["medkit", "bandage", "bandage"],
+    "supply": ["ammo", "ammo", "he", "impact", "flash", "smoke", "teargas", "repair_kit"],
+    "potion": ["speed", "regeneration"]
+  }
+}

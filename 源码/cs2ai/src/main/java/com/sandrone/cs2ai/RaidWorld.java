@@ -1,0 +1,342 @@
+package com.sandrone.cs2ai;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtUtils;
+import net.minecraft.nbt.Tag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.server.packs.resources.ResourceProvider;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.alchemy.PotionContents;
+import net.minecraft.world.item.alchemy.Potions;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.saveddata.SavedData;
+import net.neoforged.neoforge.common.IOUtilities;
+
+/** Overworld write-ahead snapshot. Recovery does not need the original data pack. */
+final class RaidWorld extends SavedData {
+    private static final String NAME = "cs2ai_icebreaker_raid";
+    private static final TicketType<ChunkPos> TICKET = TicketType.create(NAME, Comparator.comparingLong(ChunkPos::toLong));
+    private static final int FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS;
+    private final CompoundTag players;
+    private final Set<BlockPos> gateBlocks = new HashSet<>();
+    private ListTag blocks;
+    private ListTag doors;
+    private RaidWorldPlan.ChunkTickets chunkTickets;
+    JsonObject map;
+
+    RaidWorld(CompoundTag root) {
+        players = root.getCompound("players");
+        blocks = root.getList("blocks", Tag.TAG_COMPOUND);
+        doors = root.getList("doors", Tag.TAG_COMPOUND);
+        var range = root.getCompound("chunkTickets");
+        chunkTickets = range.isEmpty() ? RaidWorldPlan.ChunkTickets.DEFAULT : new RaidWorldPlan.ChunkTickets(
+                range.getInt("minChunkX"), range.getInt("maxChunkX"), range.getInt("minChunkZ"), range.getInt("maxChunkZ"));
+    }
+
+    static RaidWorld get(ServerLevel level) {
+        return level.getServer().overworld().getDataStorage().computeIfAbsent(
+                new SavedData.Factory<>(() -> new RaidWorld(new CompoundTag()), (root, provider) -> new RaidWorld(root)),
+                NAME);
+    }
+
+    @Override public CompoundTag save(CompoundTag root, HolderLookup.Provider registries) {
+        root.put("players", players.copy());
+        root.put("blocks", blocks.copy());
+        root.put("doors", doors.copy());
+        var range = new CompoundTag();
+        range.putInt("minChunkX", chunkTickets.minChunkX());
+        range.putInt("maxChunkX", chunkTickets.maxChunkX());
+        range.putInt("minChunkZ", chunkTickets.minChunkZ());
+        range.putInt("maxChunkZ", chunkTickets.maxChunkZ());
+        root.put("chunkTickets", range);
+        return root;
+    }
+
+    // Vanilla NeoForge queues SavedData writes. The first world mutation must wait for a successful atomic rename.
+    @Override public void save(File file, HolderLookup.Provider registries) {
+        if (!isDirty()) return;
+        var root = new CompoundTag();
+        root.put("data", save(new CompoundTag(), registries));
+        try {
+            IOUtilities.writeNbtCompressed(NbtUtils.addCurrentDataVersion(root), file.toPath());
+            setDirty(false);
+        } catch (IOException failure) {
+            throw new UncheckedIOException("Failed to save Icebreaker recovery journal", failure);
+        }
+    }
+
+    private void checkpoint(ServerLevel level) {
+        setDirty();
+        level.getDataStorage().save();
+    }
+
+    boolean active() {
+        return !blocks.isEmpty() || !doors.isEmpty();
+    }
+
+    boolean isGateBlock(BlockPos pos) {
+        return gateBlocks.contains(pos);
+    }
+
+    boolean pending(UUID player) {
+        return players.contains(player.toString());
+    }
+
+    private static ResourceLocation key(String file) {
+        return ResourceLocation.fromNamespaceAndPath("cs2", "icebreaker/" + file + ".json");
+    }
+
+    static JsonObject manifest(ResourceProvider resources) {
+        var v3 = key("raid_v3");
+        // A present but malformed V3 must fail before acquiring tickets or writing the world.
+        return read(resources, resources.getResource(v3).isPresent() ? v3 : key("raid_v4"));
+    }
+
+    private static JsonObject read(ResourceProvider resources, ResourceLocation key) {
+        try (var reader = resources.openAsReader(key)) {
+            return JsonParser.parseReader(reader).getAsJsonObject();
+        } catch (IOException failure) {
+            throw new UncheckedIOException("Cannot read " + key, failure);
+        }
+    }
+
+    private static BarrelBlockEntity barrel(ServerLevel level, BlockPos pos) {
+        if (level.getBlockEntity(pos) instanceof BarrelBlockEntity barrel) return barrel;
+        throw new IllegalStateException("Expected raid barrel " + pos);
+    }
+
+    private static CompoundTag cell(ServerLevel level, BlockPos pos) {
+        var data = new CompoundTag();
+        data.putLong("pos", pos.asLong());
+        data.put("state", NbtUtils.writeBlockState(level.getBlockState(pos)));
+        return data;
+    }
+
+    private static ListTag snapshot(ServerLevel level, RaidWorldPlan plan) {
+        var result = new ListTag();
+        for (var face : plan.faces()) {
+            var pos = face.pos();
+            var data = cell(level, pos);
+            var state = data.getCompound("state");
+            if (!face.state().equals(state.getString("Name")) || level.getBlockEntity(pos) != null) {
+                throw new IllegalStateException("Raid gate mismatch " + face.gate() + " " + pos);
+            }
+            data.putString("gate", face.gate());
+            result.add(data);
+        }
+        for (var cache : plan.caches()) {
+            var pos = cache.pos();
+            var barrel = barrel(level, pos);
+            if (barrel.getLootTable() != null || !barrel.isEmpty()) {
+                throw new IllegalStateException("Raid barrel already occupied " + pos);
+            }
+            var data = cell(level, pos);
+            data.put("barrel", barrel.saveWithoutMetadata(level.registryAccess()));
+            result.add(data);
+        }
+        return result;
+    }
+
+    private static ItemStack supply(String id) {
+        if (!id.equals("speed") && !id.equals("regeneration")) return RaidKit.supply(id);
+        var potion = new ItemStack(Items.POTION);
+        potion.set(DataComponents.POTION_CONTENTS,
+                new PotionContents(id.equals("speed") ? Potions.SWIFTNESS : Potions.REGENERATION));
+        return potion;
+    }
+
+    private static void stock(ServerLevel level, RaidWorldPlan plan) {
+        var random = new Random(level.getRandom().nextLong());
+        for (var cache : plan.caches()) {
+            var barrel = barrel(level, cache.pos());
+            for (var id : plan.roll(cache, random)) {
+                var item = supply(id);
+                if (item.isEmpty()) throw new IllegalStateException("Missing raid supply " + id);
+                int slot = random.nextInt(barrel.getContainerSize());
+                while (!barrel.getItem(slot).isEmpty()) slot = (slot + 1) % barrel.getContainerSize();
+                barrel.setItem(slot, item);
+            }
+            barrel.setChanged();
+        }
+    }
+
+    // Transient, raid-specific tickets cover the ship without changing any persistent /forceload ownership.
+    private void tickets(ServerLevel level, boolean add) {
+        var chunks = level.getChunkSource();
+        for (int x = chunkTickets.minChunkX(); x <= chunkTickets.maxChunkX(); ++x) {
+            for (int z = chunkTickets.minChunkZ(); z <= chunkTickets.maxChunkZ(); ++z) {
+                var chunk = new ChunkPos(x, z);
+                if (add) chunks.addRegionTicket(TICKET, chunk, 2, chunk, true);
+                else chunks.removeRegionTicket(TICKET, chunk, 2, chunk, true);
+            }
+        }
+    }
+
+    void begin(ServerLevel level, List<ServerPlayer> party) {
+        if (level.dimension() != Level.OVERWORLD || active()) throw new IllegalStateException("Raid unavailable");
+        var resources = level.getServer().getResourceManager();
+        map = manifest(resources);
+        var plan = RaidWorldPlan.parse(map, read(resources, key("loot")));
+        var snapshots = snapshot(level, plan);
+        Map<String, CompoundTag> roster = new LinkedHashMap<>();
+        for (var player : party) {
+            if (pending(player.getUUID()) || roster.containsKey(player.getStringUUID())) {
+                throw new IllegalStateException("Pending player recovery " + player.getStringUUID());
+            }
+            roster.put(player.getStringUUID(), RaidWorldPlayer.capture(player));
+        }
+        blocks = snapshots;
+        chunkTickets = plan.chunkTickets();
+        roster.forEach(players::put);
+        try {
+            checkpoint(level);
+        } catch (RuntimeException failure) {
+            blocks = new ListTag();
+            roster.keySet().forEach(players::remove);
+            throw failure;
+        }
+        for (var face : plan.faces()) gateBlocks.add(face.pos());
+        tickets(level, true);
+        stock(level, plan);
+    }
+
+    private static void write(ServerLevel level, BlockPos pos, BlockState state) {
+        if (level.getBlockState(pos) != state && !level.setBlock(pos, state, FLAGS)) {
+            throw new IllegalStateException("Could not set raid block " + pos);
+        }
+    }
+
+    void open(ServerLevel level, String gateId) {
+        boolean found = false;
+        for (int i = 0; i < blocks.size(); i++) {
+            var cell = blocks.getCompound(i);
+            if (cell.contains("gate") && cell.getString("gate").equals(gateId)) {
+                var pos = BlockPos.of(cell.getLong("pos"));
+                write(level, pos, Blocks.AIR.defaultBlockState());
+                gateBlocks.remove(pos);
+                found = true;
+            }
+        }
+        if (!found) throw new IllegalArgumentException("Unknown or inactive gate " + gateId);
+    }
+
+    void recordDoor(ServerLevel level, BlockPos lowerPos, boolean initialOpen) {
+        recordDoor(lowerPos, initialOpen, () -> checkpoint(level));
+    }
+
+    // Journal before setBlock. A failed checkpoint must not suppress a later retry.
+    void recordDoor(BlockPos lowerPos, boolean initialOpen, Runnable checkpoint) {
+        long key = lowerPos.asLong();
+        for (int i = 0; i < doors.size(); i++) {
+            if (doors.getCompound(i).getLong("pos") == key) return;
+        }
+        var door = new CompoundTag();
+        door.putLong("pos", key);
+        door.putBoolean("open", initialOpen);
+        doors.add(door);
+        try {
+            checkpoint.run();
+        } catch (RuntimeException failure) {
+            doors.remove(doors.size() - 1);
+            throw failure;
+        }
+    }
+
+    void restoreDoors(Function<BlockPos, BlockState> read, BiConsumer<BlockPos, BlockState> write) {
+        for (int i = 0; i < doors.size(); i++) {
+            var entry = doors.getCompound(i);
+            var pos = BlockPos.of(entry.getLong("pos"));
+            var lower = read.apply(pos);
+            if (!RaidDoors.handOpenable(lower) || lower.getValue(DoorBlock.HALF) != DoubleBlockHalf.LOWER) continue;
+            boolean open = entry.getBoolean("open");
+            // Recovery writes suppress shape updates. Replay both halves even after a partial rollback.
+            write.accept(pos, lower.setValue(DoorBlock.OPEN, open));
+            var upper = read.apply(pos.above());
+            if (upper.is(lower.getBlock()) && upper.getValue(DoorBlock.HALF) == DoubleBlockHalf.UPPER) {
+                write.accept(pos.above(), upper.setValue(DoorBlock.OPEN, open));
+            }
+        }
+    }
+
+    void restore(ServerPlayer player) {
+        String id = player.getStringUUID();
+        if (!players.contains(id)) return;
+        var server = player.serverLevel().getServer();
+        RaidWorldPlayer.restore(player, players.getCompound(id));
+        // The logout event precedes vanilla's player save. Persist the restored inventory before forgetting it.
+        if (server.getPlayerList().getPlayer(player.getUUID()) == player) server.getPlayerList().saveAll();
+        players.remove(id);
+        checkpoint(server.overworld());
+    }
+
+    void reset(ServerLevel level) {
+        if (!active()) return;
+        try {
+            for (int i = 0; i < blocks.size(); i++) {
+                var cell = blocks.getCompound(i);
+                var pos = BlockPos.of(cell.getLong("pos"));
+                var state = NbtUtils.readBlockState(BuiltInRegistries.BLOCK.asLookup(), cell.getCompound("state"));
+                write(level, pos, state);
+                if (cell.contains("barrel")) {
+                    var barrel = barrel(level, pos);
+                    barrel.clearContent();
+                    barrel.loadWithComponents(cell.getCompound("barrel"), level.registryAccess());
+                    barrel.setChanged();
+                }
+            }
+            restoreDoors(level::getBlockState, (pos, state) -> write(level, pos, state));
+            finishReset(() -> level.getChunkSource().save(true), () -> checkpoint(level));
+        } finally {
+            tickets(level, false);
+        }
+    }
+
+    void finishReset(Runnable flushChunks, Runnable checkpoint) {
+        // A second crash during rollback must replay the same snapshot until chunk files are durable.
+        flushChunks.run();
+        var oldBlocks = blocks;
+        var oldDoors = doors;
+        blocks = new ListTag();
+        doors = new ListTag();
+        try {
+            checkpoint.run();
+            gateBlocks.clear();
+            map = null;
+        } catch (RuntimeException failure) {
+            blocks = oldBlocks;
+            doors = oldDoors;
+            throw failure;
+        }
+    }
+}

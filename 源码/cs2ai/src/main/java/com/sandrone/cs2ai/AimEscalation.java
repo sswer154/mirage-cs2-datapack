@@ -12,17 +12,47 @@ final class AimEscalation {
     private int progress;
     private Stage stage = Stage.ACQUIRING;
     private Object tracking;
+    private boolean awaitingSwitch;
 
     void reset() {
         tracking = null;
+        awaitingSwitch = false;
         progress = 0;
         stage = Stage.ACQUIRING;
+    }
+
+    /** Wedge keeps the level, but neither the old player nor permission to fire. */
+    boolean releaseTarget(boolean wedgeDown, boolean inRange, boolean blind, boolean evading) {
+        if (!wedgeDown || tracking == null || !inRange || blind || evading) {
+            reset();
+            return false;
+        }
+        tracking = null;
+        awaitingSwitch = true;
+        return true;
+    }
+
+    boolean ready(int now) { return tracking != null && stage != Stage.ACQUIRING && now >= readyAt; }
+
+    /** Share the remaining turn over the switch buffer instead of snapping to the new heading. */
+    float turnFraction(int now) {
+        return tracking != null && stage != Stage.ACQUIRING && now < readyAt
+                ? 1f / (readyAt - now + 1) : 1f;
     }
 
     Stage stage() { return stage; }
     int progress() { return progress; }
 
     void tick(Object target, int now, boolean visible, boolean fast, int delay) {
+        if (awaitingSwitch) {
+            // Reports and empty ticks cannot pay the five-tick switch cost.
+            if (target == null || !visible) return;
+            awaitingSwitch = false;
+            tracking = target;
+            lastTick = now;
+            readyAt = now + 5;
+            return;
+        }
         if (target == null) {
             reset();
             return;

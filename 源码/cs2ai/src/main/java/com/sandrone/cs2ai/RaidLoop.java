@@ -1,0 +1,920 @@
+package com.sandrone.cs2ai;
+
+import com.mojang.logging.LogUtils;
+import com.tacz.guns.api.event.common.GunFireEvent;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Function;
+import net.minecraft.commands.Commands;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.scores.ScoreHolder;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.ICancellableEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.entity.item.ItemTossEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.event.entity.living.LivingEntityUseItemEvent;
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
+import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.server.ServerStartedEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+/** One physical ship per overworld. All transitions, including menu callbacks, run on its server thread. */
+final class RaidLoop {
+    private static final String MASK = "cs2_gasmask_active", DOWN = "cs2_raid_down", TOKEN = "cs2ai_raid_item";
+    private static final Map<UUID, Member> squad = new LinkedHashMap<>();
+    private static ServerLevel level;
+    private static RaidWorld world;
+    private static RaidRules run;
+    private static RaidZones zones;
+    private static boolean closing;
+
+    // A null hand denotes the free bench. The exact held stack must survive the entire kit action.
+    record Repair(Vec3 origin, InteractionHand hand, ItemStack kit) {
+        boolean bench() { return hand == null; }
+    }
+
+    static final class Member {
+        final ServerPlayer player;
+        final RaidKit.Cart cart = new RaidKit.Cart();
+        boolean voted, supplied, repaired, dead;
+        int bleed, stay, progress, slot, noticeTicks;
+        long benchClick = Long.MIN_VALUE;
+        Vec3 anchor;
+        RaidRules.Gate gate;
+        RaidDoors.Action door;
+        Repair repair;
+        Member target;
+        Member(ServerPlayer player) { this.player = player; }
+        boolean up() { return !dead && bleed == 0; }
+        void cancel() {
+            var active = repair;
+            progress = 0;
+            gate = null;
+            door = null;
+            target = null;
+            repair = null;
+            if (active != null && !active.bench() && player != null && player.getUseItem() == active.kit()) {
+                player.stopUsingItem();
+            }
+        }
+        void tell(String text) { player.sendSystemMessage(Component.literal(text)); }
+
+        void notice(String text) {
+            noticeTicks = 40;
+            player.displayClientMessage(Component.literal(text), true);
+        }
+
+        String startRepair(RaidRules rules, Repair action, int selected, Function<EquipmentSlot, ItemStack> equipped) {
+            if (!up()) return "倒地时无法修补";
+            if (action.bench()) {
+                if (rules.stage < 2) return "尚未到达此阶段";
+                if (!rules.nearRepairBench(action.origin())) return "请靠近护甲检修台";
+                if (repaired) return "本局已使用免费护甲检修台";
+            } else if (!RaidKit.isRepairKit(action.kit())) return "请手持护甲维修套件";
+            if (!RaidArmor.damaged(equipped)) return "§7当前护甲完好，无需修补";
+            cancel();
+            noticeTicks = 0;
+            slot = selected;
+            repair = action;
+            return null;
+        }
+
+        boolean stepRepair(RaidRules rules, int selected, Vec3 position, ItemStack using,
+                           Function<EquipmentSlot, ItemStack> equipped) {
+            if (repair == null) return false;
+            boolean valid = repair.bench() ? !repaired && rules.stage >= 2 && rules.nearRepairBench(position)
+                    : using == repair.kit() && RaidKit.isRepairKit(using) && position.distanceToSqr(repair.origin()) <= 4;
+            if (!valid || !up() || slot != selected) {
+                cancel();
+                return false;
+            }
+            if (++progress < RaidRules.REPAIR_TICKS) return false;
+            boolean free = repair.bench();
+            cancel();
+            if (!RaidArmor.damaged(equipped)) return false;
+            RaidArmor.repair(equipped);
+            if (free) repaired = true;
+            else using.shrink(1);
+            return true;
+        }
+
+        void startDoor(RaidRules rules, BlockPos lower, BlockState state, int selected) {
+            if (!up() || !RaidDoors.handOpenable(state) || state.getValue(DoorBlock.HALF) != DoubleBlockHalf.LOWER
+                    || door != null && door.pos().equals(lower)) return;
+            cancel();
+            slot = selected;
+            boolean open = !state.getValue(DoorBlock.OPEN);
+            door = new RaidDoors.Action(lower.immutable(), open,
+                    open ? rules.normalDoorOpenTicks : rules.normalDoorCloseTicks);
+        }
+
+        RaidDoors.Action stepDoor(int selected, Vec3 from, BlockState state, double reach) {
+            if (door == null) return null;
+            if (!up() || slot != selected || !door.valid(state, from, reach)) {
+                cancel();
+                return null;
+            }
+            if (++progress < door.ticks()) return null;
+            var completed = door;
+            cancel();
+            return completed;
+        }
+    }
+
+    static void interrupt(Member m, ICancellableEvent e) {
+        if (m == null) return;
+        m.cancel();
+        if (!m.up()) e.setCanceled(true);
+    }
+
+    static void register() {
+        var bus = NeoForge.EVENT_BUS;
+        bus.addListener((ServerStartedEvent e) -> {
+            level = e.getServer().overworld();
+            world = RaidWorld.get(level);
+            if (world.active()) {
+                RaidZones.recover(level);
+                world.reset(level);
+                LogUtils.getLogger().info("[cs2raid] restored interrupted raid");
+            }
+        });
+        bus.addListener(EventPriority.HIGHEST, (ServerStoppingEvent e) -> finish("停服，已结束对局"));
+        bus.addListener((PlayerEvent.PlayerLoggedInEvent e) -> {
+            if (e.getEntity() instanceof ServerPlayer p && world != null && world.pending(p.getUUID())) world.restore(p);
+        });
+        bus.addListener(EventPriority.HIGHEST, (PlayerEvent.PlayerLoggedOutEvent e) -> {
+            if (e.getEntity() instanceof ServerPlayer p) leave(p);
+        });
+        bus.addListener((RegisterCommandsEvent e) -> {
+            var root = Commands.literal("cs2raid").executes(c -> command(c.getSource().getPlayerOrException(), "join"));
+            for (String action : List.of("join", "shop", "ready", "leave", "status", "mask", "use",
+                    "rescue", "cancel", "extract", "forfeit")) {
+                root.then(Commands.literal(action).executes(c -> command(c.getSource().getPlayerOrException(), action)));
+            }
+            root.then(Commands.literal("stop").requires(c -> c.hasPermission(2)).executes(c -> {
+                finish("管理终止，撤离失败");
+                return 1;
+            }));
+            e.getDispatcher().register(root);
+        });
+        bus.addListener((ServerTickEvent.Post e) -> {
+            if (run == null) return;
+            try { tick(); }
+            catch (RuntimeException failure) {
+                LogUtils.getLogger().error("[cs2raid] aborting raid", failure);
+                finish("运行异常，撤离失败");
+            }
+        });
+        bus.addListener(EventPriority.HIGHEST, RaidLoop::block);
+        // Iron ingots have no built-in use timer. Keep vanilla's use/release packets
+        // and stop using explicitly on completion, before the item timer can expire.
+        bus.addListener((LivingEntityUseItemEvent.Start e) -> {
+            Member m = member(e.getEntity());
+            if (m != null && m.repair != null && e.getItem() == m.repair.kit() && !m.repair.bench())
+                e.setDuration(RaidRules.REPAIR_TICKS + 2);
+        });
+        bus.addListener(EventPriority.HIGHEST, (PlayerInteractEvent.RightClickItem e) -> {
+            Member m = member(e.getEntity());
+            if (m == null) return;
+            // A vanilla iron block can produce both use-on and use-item for the same click.
+            // Never turn a rejected free repair into a paid repair or a flare launch.
+            boolean bench = m.benchClick == level.getGameTime();
+            boolean kit = RaidKit.isRepairKit(e.getItemStack());
+            if (!m.up() || bench || kit || "green_flare".equals(token(e.getItemStack()))) {
+                e.setCanceled(true);
+                e.setCancellationResult(InteractionResult.SUCCESS);
+                if (!m.up() || bench) return;
+                if (kit) startRepair(m, e.getHand());
+                else extract(m);
+            } else if (m.repair == null) m.cancel();
+        });
+        bus.addListener(EventPriority.HIGHEST, (PlayerInteractEvent.EntityInteractSpecific e) -> {
+            Member m = member(e.getEntity());
+            if (m != null && !m.up()) e.setCanceled(true);
+        });
+        bus.addListener(EventPriority.HIGHEST, (PlayerInteractEvent.EntityInteract e) -> {
+            Member m = member(e.getEntity()), other = member(e.getTarget());
+            if (m == null) return;
+            if (!m.up() || other != null && other.bleed > 0) {
+                e.setCanceled(true);
+                e.setCancellationResult(InteractionResult.SUCCESS);
+                if (m.up() && other != null && e.getHand() == InteractionHand.MAIN_HAND) rescue(m, other);
+            }
+        });
+        bus.addListener(EventPriority.HIGHEST, (GunFireEvent e) -> interrupt(member(e.getShooter()), e));
+        bus.addListener(EventPriority.HIGHEST, (AttackEntityEvent e) -> interrupt(member(e.getEntity()), e));
+        bus.addListener(EventPriority.HIGHEST, (LivingIncomingDamageEvent e) -> interrupt(member(e.getEntity()), e));
+        bus.addListener(EventPriority.HIGHEST, (LivingDeathEvent e) -> {
+            Member m = member(e.getEntity());
+            if (m == null) return;
+            e.setCanceled(true);
+            down(m);
+        });
+        bus.addListener((net.neoforged.neoforge.event.entity.EntityJoinLevelEvent e) -> {
+            if (e.loadedFromDisk() && e.getEntity().getTags().contains("cs2_raid_drop")) e.setCanceled(true);
+        });
+        bus.addListener(EventPriority.HIGHEST, (ItemTossEvent e) -> {
+            Member m = member(e.getPlayer());
+            if (m == null) return;
+            ItemStack stack = e.getEntity().getItem();
+            if (!token(stack).isEmpty() || !m.up()) {
+                e.setCanceled(true);
+                if (!RaidKit.give(m.player, stack.copy())) {
+                    // No re-toss recursion when a mod has locked the originating slot mid-click.
+                    e.setCanceled(false);
+                    e.getEntity().addTag("cs2_raid_drop");
+                }
+            } else e.getEntity().addTag("cs2_raid_drop");
+        });
+    }
+
+    private static Member member(Object entity) {
+        if (run == null || closing || !(entity instanceof ServerPlayer p)) return null;
+        var m = squad.get(p.getUUID());
+        return m != null && m.player == p ? m : null;
+    }
+
+    static void lowArmor(ServerPlayer player) {
+        var m = member(player);
+        if (m != null) m.notice("§c护甲耐久不足 25%，建议使用维修套件或搜刮敌人护甲更换");
+    }
+
+    private static int score(ScoreHolder holder, String name) {
+        var board = level.getServer().getScoreboard();
+        var objective = board.getObjective(name);
+        if (objective == null) return 0;
+        var s = board.getPlayerScoreInfo(holder, objective);
+        return s == null ? 0 : s.value();
+    }
+
+    private static boolean eligible(ServerPlayer p) {
+        if (p.getTeam() != null && List.of("cs2_t", "cs2_ct", "cs2_cast").contains(p.getTeam().getName())) return false;
+        return p.isAlive() && p.level() == level && !p.hasDisconnected()
+                && score(p, "cs2_inmatch") == 0 && score(p, "cs2_dm") == 0 && score(p, "cs2_pve") == 0
+                && score(ScoreHolder.forNameOnly("#state"), "cs2_state") == 0;
+    }
+
+    private static int command(ServerPlayer p, String action) {
+        if (action.equals("leave")) { leave(p); return 1; }
+        var m = squad.get(p.getUUID());
+        if (run == null && (action.equals("join") || action.equals("shop"))) {
+            if (m == null) {
+                if (world == null || squad.size() >= 4 || !eligible(p) || world.active() || world.pending(p.getUUID())) {
+                    p.sendSystemMessage(Component.literal("无法加入，需在主世界大厅空闲且队伍未满。"));
+                    return 0;
+                }
+                try {
+                    if (squad.isEmpty()) RaidKit.load(level.getServer());
+                } catch (RuntimeException ex) {
+                    LogUtils.getLogger().warn("[cs2raid] loadout unavailable", ex);
+                    p.sendSystemMessage(Component.literal("请检查破冰船数据包与装备配置。"));
+                    return 0;
+                }
+                squad.put(p.getUUID(), new Member(p));
+                resize();
+            } else RaidKit.open(p, m.cart, RaidRules.budget(squad.size()));
+            return 1;
+        }
+        if (m == null) {
+            p.sendSystemMessage(Component.literal(run != null ? "对局进行中" : "使用 /cs2raid join 加入战前配装"));
+            return 0;
+        }
+        if (run == null) {
+            if (action.equals("ready")) ready(p);
+            else m.tell("准备中 " + squad.size() + " 人 · 每人 " + RaidRules.budget(squad.size()) + " 分");
+            return 1;
+        }
+        if (action.equals("forfeit") && !m.dead) {
+            m.voted = true;
+            for (var voter : squad.values()) if (!voter.dead && !voter.voted)
+                voter.player.sendSystemMessage(button("放弃即团灭失败 [同意放弃]", "forfeit"));
+            checkTeam();
+        } else if (!m.up() || action.equals("status")) m.tell(status(m));
+        else switch (action) {
+            case "cancel" -> m.cancel();
+            case "mask" -> {
+                if (!RaidKit.mask(m.cart)) m.tell("未购买防毒面具");
+                else {
+                    if (!p.removeTag(MASK)) p.addTag(MASK);
+                    m.tell(p.getTags().contains(MASK) ? "已佩戴防毒面具" : "已摘下面具");
+                }
+            }
+            case "extract" -> extract(m);
+            case "rescue" -> {
+                var other = squad.values().stream().filter(t -> canRescue(m, t))
+                        .min(java.util.Comparator.comparingDouble(t -> t.player.distanceToSqr(p))).orElse(null);
+                if (other == null) m.tell("请靠近倒地队友"); else rescue(m, other);
+            }
+            case "use" -> nearest(m);
+            default -> m.tell(status(m));
+        }
+        return 1;
+    }
+
+    private static Component button(String text, String action) {
+        return Component.literal("§e" + text).withStyle(style ->
+                style.withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/cs2raid " + action)));
+    }
+
+    private static void resize() {
+        for (var m : squad.values()) {
+            m.cart.warned = m.cart.ready = false;
+            RaidKit.open(m.player, m.cart, RaidRules.budget(squad.size()));
+        }
+    }
+
+    static void changed(ServerPlayer p) {
+        if (run != null || !squad.containsKey(p.getUUID())) return;
+        for (var m : squad.values()) {
+            m.cart.warned = false;
+            if (m.player == p || squad.values().stream().noneMatch(t -> RaidKit.c4(t.cart))) {
+                if (m.cart.ready && m.player != p) m.tell("队伍配装变更，请重新准备");
+                m.cart.ready = false;
+            }
+        }
+    }
+
+    static void ready(ServerPlayer p) {
+        var m = squad.get(p.getUUID());
+        if (run != null || m == null || m.player != p) return;
+        int budget = RaidRules.budget(squad.size());
+        if (!valid(m, budget)) return;
+        if (!m.cart.warned && squad.values().stream().noneMatch(t -> RaidKit.c4(t.cart))) {
+            m.cart.warned = true;
+            m.tell("§c" + RaidRules.WARNING);
+            p.displayClientMessage(Component.literal("§c全队无 C4，无法挑战 Wedge！再点确认"), true);
+            return;
+        }
+        m.cart.ready = true;
+        m.tell("已准备，等待全员确认");
+        if (squad.values().stream().anyMatch(t -> !t.cart.ready || !valid(t, budget))) return;
+        var party = squad.values().stream().map(t -> t.player).toList();
+        int reserve = squad.values().stream().mapToInt(t -> budget - RaidKit.cost(t.cart)).sum();
+        try {
+            party.forEach(ServerPlayer::closeContainer);
+            world.begin(level, party);
+            run = new RaidRules(world.map, reserve);
+            zones = new RaidZones(level, world.map, party.size());
+            var spawn = world.map.getAsJsonObject("spawn");
+            int i = 0;
+            for (var t : squad.values()) {
+                ServerPlayer player = t.player;
+                player.stopUsingItem();
+                player.getInventory().clearContent();
+                player.removeAllEffects();
+                player.setAbsorptionAmount(0);
+                player.clearFire();
+                player.stopRiding();
+                player.setGameMode(GameType.ADVENTURE);
+                player.setHealth(player.getMaxHealth());
+                player.getFoodData().setFoodLevel(20);
+                player.removeTag(MASK);
+                player.removeTag(DOWN);
+                player.addTag("cs2_icebreaker");
+                RaidDoorWire.sync(player, true);
+                RaidKit.equip(player, t.cart);
+                var v = spawn.getAsJsonArray("party").get(i++).getAsJsonArray();
+                player.teleportTo(level, v.get(0).getAsDouble(), v.get(1).getAsDouble(), v.get(2).getAsDouble(),
+                        spawn.get("yaw").getAsFloat(), spawn.get("pitch").getAsFloat());
+                player.fallDistance = 0;
+                player.inventoryMenu.broadcastChanges();
+                if (RaidKit.mask(t.cart)) player.sendSystemMessage(button("[切换防毒面具]", "mask"));
+            }
+            stage(1);
+        } catch (Exception error) {
+            LogUtils.getLogger().warn("[cs2raid] rejected start", error);
+            finish("出击中止，请检查破冰船世界、配置与装备");
+        }
+    }
+
+    private static boolean valid(Member m, int budget) {
+        String reason = !eligible(m.player) ? "当前无法出击" : RaidKit.cost(m.cart) > budget ? "超出预算"
+                : RaidKit.used(m.cart) > RaidKit.capacity(m.player, m.cart) ? "格数不足，请升级背包或减少道具" : null;
+        if (reason == null) return true;
+        m.cart.ready = false;
+        m.tell(reason);
+        return false;
+    }
+
+    static ItemStack item(String id) {
+        var stack = new ItemStack(switch (id) {
+            case "green_flare" -> Items.LIME_CANDLE;
+            case "engine_keycard" -> Items.PAPER;
+            case "blowtorch" -> Items.BLAZE_ROD;
+            case "c4" -> Items.BRICK;
+            default -> throw new IllegalArgumentException(id);
+        });
+        var data = new CompoundTag();
+        data.putString(TOKEN, id);
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+        stack.set(DataComponents.ITEM_NAME, Component.literal(switch (id) {
+            case "green_flare" -> "§a绿色信号棒 · H 区右键撤离";
+            case "engine_keycard" -> "轮机舱钥匙卡";
+            case "blowtorch" -> "酒精喷灯";
+            default -> "C4 爆破装药";
+        }));
+        return stack;
+    }
+
+    private static String token(ItemStack stack) {
+        var data = stack.get(DataComponents.CUSTOM_DATA);
+        return stack.isEmpty() || data == null ? "" : data.copyTag().getString(TOKEN);
+    }
+
+    private static ItemStack find(Member m, String id) {
+        var inv = m.player.getInventory();
+        for (int i = 0; i < inv.getContainerSize(); i++) {
+            var item = inv.getItem(i);
+            if (id.equals(token(item))) return item;
+        }
+        return ItemStack.EMPTY;
+    }
+
+    static boolean isGateBlock(Level source, BlockPos pos) {
+        return run != null && source == level && world.isGateBlock(pos);
+    }
+
+    private static RaidRules.Gate gateAt(BlockPos pos) {
+        for (var gate : run.gates.values()) if (gate.matches(pos)) return gate;
+        return null;
+    }
+
+    static boolean reservedDoor(Level source, BlockPos lower) {
+        if (run == null || source != level) return false;
+        var upper = lower.above();
+        return run.stations.containsKey(lower) || run.stations.containsKey(upper)
+                || gateAt(lower) != null || gateAt(upper) != null;
+    }
+
+    static void onBotDoorOpened(ServerLevel source, BlockPos lowerPos, boolean initialOpen) {
+        if (run != null && source == level) world.recordDoor(source, lowerPos, initialOpen);
+    }
+
+    private static void block(PlayerInteractEvent.RightClickBlock e) {
+        Member m = member(e.getEntity());
+        if (m == null || m.player.level() != level) return;
+        var pos = e.getPos();
+        var state = level.getBlockState(pos);
+        var station = run.stations.get(pos);
+        boolean bench = station != null && station.id().equals("repair_bench");
+        if (bench || RaidKit.isRepairKit(e.getItemStack())) {
+            if (bench) m.benchClick = level.getGameTime();
+            e.setCanceled(true);
+            e.setCancellationResult(InteractionResult.SUCCESS);
+            if (m.up()) startRepair(m, bench ? null : e.getHand());
+            return;
+        }
+        var gate = gateAt(pos);
+        boolean normal = RaidDoors.handOpenable(state);
+        String locked = RaidDoors.lockedMessage(state);
+        BlockPos lower = null;
+        if (normal || locked != null) {
+            lower = RaidDoors.lowerPos(pos, state);
+            var otherHalf = pos.equals(lower) ? lower.above() : lower;
+            if (station == null) station = run.stations.get(otherHalf);
+            if (gate == null) gate = gateAt(otherHalf);
+        }
+        boolean flare = "green_flare".equals(token(e.getItemStack()));
+        if (m.up() && station == null && gate == null && lower == null && !flare) {
+            if (run.caches.contains(pos)) {
+                if (m.target != null || m.door != null || m.repair != null) m.cancel();
+                return;
+            }
+            if (level.getBlockEntity(pos) == null && token(e.getItemStack()).isEmpty()) return;
+        }
+        e.setCanceled(true);
+        e.setCancellationResult(InteractionResult.SUCCESS);
+        if (!m.up() || e.getHand() != InteractionHand.MAIN_HAND) return;
+        if (m.target != null) m.cancel();
+        if (station == null && gate == null && locked != null) {
+            m.tell(locked);
+            return;
+        }
+        if (m.player.position().distanceToSqr(Vec3.atCenterOf(lower == null ? pos : lower))
+                > run.interactReach * run.interactReach) return;
+        if (station != null) collect(m, station);
+        else if (gate != null) startGate(m, gate);
+        else if (normal) startDoor(m, lower);
+        else if (flare) extract(m);
+    }
+
+    private static void startDoor(Member m, BlockPos lower) {
+        m.startDoor(run, lower, level.getBlockState(lower), m.player.getInventory().selected);
+        if (m.door != null) m.player.displayClientMessage(Component.literal(status(m)), true);
+    }
+
+    // Accessible alternative when a mod intercepts use or a marker is in air.
+    private static void nearest(Member m) {
+        var p = m.player;
+        if (run.pad.has(p.blockPosition())) { extract(m); return; }
+        double best = Math.nextUp(run.interactReach * run.interactReach);
+        RaidRules.Station station = null;
+        RaidRules.Gate gate = null;
+        for (var e : run.stations.entrySet()) {
+            double d = p.position().distanceToSqr(Vec3.atCenterOf(e.getKey()));
+            if (d < best) { best = d; station = e.getValue(); }
+        }
+        for (var g : run.gates.values()) {
+            if (run.opened.contains(g.id())) continue;
+            double d = g.distanceToSqr(p.position());
+            if (d < best) { best = d; gate = g; }
+        }
+        if (gate != null) startGate(m, gate);
+        else if (station != null) collect(m, station);
+        else {
+            // Only scan on explicit /use. Never load chunks or search beyond the player's use range.
+            double reach = Math.min(run.interactReach, p.blockInteractionRange() + 1);
+            int radius = (int) Math.ceil(reach);
+            best = Math.nextUp(reach * reach);
+            var here = p.blockPosition();
+            BlockPos door = null;
+            for (var pos : BlockPos.betweenClosed(here.offset(-radius, -radius, -radius),
+                    here.offset(radius, radius, radius))) {
+                double d = p.position().distanceToSqr(Vec3.atCenterOf(pos));
+                if (d >= best || !level.hasChunkAt(pos)) continue;
+                var state = level.getBlockState(pos);
+                if (RaidDoors.handOpenable(state) && state.getValue(DoorBlock.HALF) == DoubleBlockHalf.LOWER
+                        && !reservedDoor(level, pos)) {
+                    var hit = level.clip(new ClipContext(p.getEyePosition(), Vec3.atCenterOf(pos).add(0, .5, 0),
+                            ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, p));
+                    if (hit.getType() != HitResult.Type.MISS && !hit.getBlockPos().equals(pos)
+                            && !hit.getBlockPos().equals(pos.above())) continue;
+                    best = d;
+                    door = pos.immutable();
+                }
+            }
+            if (door == null) m.tell("请靠近交互点");
+            else startDoor(m, door);
+        }
+    }
+
+    private static void collect(Member m, RaidRules.Station s) {
+        if (s.id().equals("repair_bench")) {
+            startRepair(m, null);
+            return;
+        }
+        m.cancel();
+        if (run.stage < s.stage()) { m.tell("尚未到达此阶段"); return; }
+        if (s.id().equals("armory")) {
+            if (m.supplied) m.tell("本局已使用补给柜");
+            else if (RaidKit.refill(m.player)) {
+                m.supplied = true;
+                m.tell("同口径备弹已补至五组");
+            } else m.tell("需要武器及对应弹药盒或空位");
+        } else if (run.taken.contains(s.id())) m.tell("本局已领取");
+        else if (RaidKit.give(m.player, item(s.item()))) {
+            run.taken.add(s.id());
+            m.tell("获得 " + s.name());
+        } else m.tell("请腾出一个背包格");
+    }
+
+    private static void startRepair(Member m, InteractionHand hand) {
+        // Repeated block/item packets from one held click must not restart the timer.
+        if (m.repair != null) return;
+        var p = m.player;
+        var action = new Repair(p.position(), hand, hand == null ? ItemStack.EMPTY : p.getItemInHand(hand));
+        String error = m.startRepair(run, action, p.getInventory().selected, p::getItemBySlot);
+        if (error != null) {
+            m.notice(error);
+            return;
+        }
+        if (!action.bench()) p.startUsingItem(hand);
+        p.displayClientMessage(Component.literal(status(m)), true);
+    }
+
+    private static String denied(Member m, RaidRules.Gate g) {
+        if (g.distanceToSqr(m.player.position()) > run.interactReach * run.interactReach) return "请靠近门禁";
+        return run.denied(g, m.player.blockPosition(), !find(m, "engine_keycard").isEmpty(),
+                !find(m, "c4").isEmpty(), !find(m, "blowtorch").isEmpty(), zones.roomsClear());
+    }
+
+    private static void startGate(Member m, RaidRules.Gate g) {
+        String error = denied(m, g);
+        if (error != null) { m.tell(error); return; }
+        if (g.equals(m.gate)) return;
+        m.cancel();
+        if (g.id().equals("chain")) {
+            find(m, "c4").shrink(1);
+            run.blast = g.ticks();
+            announce("§cC4 已安放，" + Math.ceilDiv(run.blast, 20) + " 秒后爆炸！退到 5 格以外！");
+        } else {
+            m.gate = g;
+            m.slot = m.player.getInventory().selected;
+            m.tell(g.name() + " · 保持靠近，切换物品或 /cs2raid cancel 中止");
+        }
+    }
+
+    static List<Integer> stagesToSpawn(int stage) {
+        return switch (stage) {
+            case 1, 4, 5, 6 -> List.of(stage);
+            case 2 -> List.of(2, 3);
+            case 3 -> List.of(3, 4);
+            default -> List.of();
+        };
+    }
+
+    private static void stage(int n) {
+        for (int s : stagesToSpawn(n)) zones.spawn(s);
+        run.stage = n;
+        announce("阶段 " + n + " · " + run.objective());
+    }
+
+    private static void open(String id) {
+        if (!run.opened.add(id)) return;
+        world.open(level, id);
+        announce(run.gates.get(id).name() + " 已开启");
+        switch (id) {
+            case "engine" -> stage(2);
+            case "chain" -> stage(5);
+            case "code_1" -> stage(6);
+            case "return" -> stage(7);
+        }
+    }
+
+    private static void countdown() {
+        var center = run.gates.get("chain").center();
+        BlockPos pos = BlockPos.containing(center);
+        int ticks = --run.blast;
+        if (ticks > 0) {
+            if (ticks % (ticks > 80 ? 20 : ticks > 40 ? 10 : ticks > 20 ? 5 : 2) == 0)
+                level.playSound(null, pos, SoundEvents.NOTE_BLOCK_HAT.value(), SoundSource.BLOCKS, 2, 1.8f);
+            return;
+        }
+        level.playSound(null, pos, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.BLOCKS, 3, 1);
+        level.sendParticles(ParticleTypes.EXPLOSION_EMITTER, center.x, center.y, center.z, 1, 0, 0, 0, 0);
+        open("chain");
+        for (var m : squad.values()) {
+            if (!m.up()) continue;
+            var p = m.player;
+            float damage = RaidRules.blastDamage(p.getBoundingBox().getCenter().distanceTo(center));
+            if (damage <= 0) continue;
+            m.cancel();
+            if (damage >= p.getHealth()) down(m);
+            else p.setHealth(p.getHealth() - damage);
+            m.tell("§c锁链门爆炸，受到 " + Math.round(damage) + " 点伤害");
+        }
+    }
+
+    private static void extract(Member m) {
+        if (!run.pad.has(m.player.blockPosition())) { m.tell("请到停机坪 H 区"); return; }
+        var flare = find(m, "green_flare");
+        if (run.paid) { m.tell("已呼叫撤离，请留在 H 区"); return; }
+        if (!run.signal(true, !flare.isEmpty())) {
+            m.tell("需要绿色信号棒和 " + run.fee + " 共享积分");
+            return;
+        }
+        flare.shrink(1);
+        var v = m.player.position();
+        level.sendParticles(ParticleTypes.HAPPY_VILLAGER, v.x, v.y + 3, v.z, 60, .5, 1.8, .5, .1);
+        announce("已发射绿色信号棒，扣除 " + run.fee + " 分。留在 H 区 "
+                + Math.ceilDiv(run.extractTicks, 20) + " 秒，离开将重新计时。");
+    }
+
+    private static void down(Member m) {
+        var p = m.player;
+        p.setHealth(1);
+        if (!m.up()) return;
+        m.cancel();
+        m.bleed = RaidRules.BLEED;
+        m.anchor = p.position();
+        m.stay = 0;
+        p.stopUsingItem();
+        p.closeContainer();
+        p.stopRiding();
+        p.addTag(DOWN);
+        zones.onDown(p);
+        zones.update(p);
+        announce("§c" + p.getScoreboardName() + " 倒地！靠近右键持续救援 20 秒");
+    }
+
+    private static boolean canRescue(Member m, Member t) {
+        return t != m && t.bleed > 0 && squad.get(t.player.getUUID()) == t
+                && m.player.distanceToSqr(t.player) <= 9 && m.player.hasLineOfSight(t.player);
+    }
+
+    private static void rescue(Member m, Member t) {
+        if (m.target == t || !canRescue(m, t)) return;
+        m.cancel();
+        m.target = t;
+        m.slot = m.player.getInventory().selected;
+        m.tell("开始救援，保持 3 格内且视线畅通");
+    }
+
+    private static void channel(Member m) {
+        if (m.repair != null) {
+            var p = m.player;
+            var action = m.repair;
+            var using = !action.bench() && p.isUsingItem() && p.getUsedItemHand() == action.hand()
+                    && p.getUseItem() == p.getItemInHand(action.hand()) ? p.getUseItem() : ItemStack.EMPTY;
+            if (m.stepRepair(run, p.getInventory().selected, p.position(), using, p::getItemBySlot)) {
+                p.getInventory().setChanged();
+                p.containerMenu.broadcastChanges();
+                level.playSound(null, p.blockPosition(), SoundEvents.ANVIL_USE, SoundSource.PLAYERS, 1, 1);
+                m.notice("§a全身护甲已修补至满耐久");
+            } else if (m.repair == null) m.notice("§7修补中断，未消耗套件或免费次数");
+            return;
+        }
+        if (m.door != null) {
+            var action = m.stepDoor(m.player.getInventory().selected, m.player.position(),
+                    level.getBlockState(m.door.pos()), run.interactReach);
+            if (action != null) {
+                RaidDoors.setOpen(level, action.pos(), action.targetOpen(),
+                        (pos, initial) -> world.recordDoor(level, pos, initial));
+            } else if (m.door == null) m.tell("交互中断，进度已清零");
+            return;
+        }
+        if (m.gate == null && m.target == null) return;
+        if (m.slot != m.player.getInventory().selected || m.gate != null && denied(m, m.gate) != null
+                || m.target != null && !canRescue(m, m.target)) {
+            m.cancel();
+            m.tell("交互中断，进度已清零");
+        } else if (m.gate != null) {
+            if (++m.progress >= m.gate.ticks()) {
+                open(m.gate.id());
+                m.cancel();
+            }
+        } else if (++m.progress >= RaidRules.RESCUE) {
+            var t = m.target;
+            t.bleed = 0;
+            t.player.removeTag(DOWN);
+            t.player.setHealth(Math.min(8, t.player.getMaxHealth()));
+            t.player.invulnerableTime = 20;
+            announce(t.player.getScoreboardName() + " 已被救起");
+            m.cancel();
+        }
+    }
+
+    private static void bleed(Member m) {
+        var p = m.player;
+        p.setDeltaMovement(Vec3.ZERO);
+        if (m.anchor.distanceToSqr(p.position()) > .01) p.teleportTo(m.anchor.x, m.anchor.y, m.anchor.z);
+        p.setHealth(1);
+        if (--m.bleed > 0) return;
+        m.dead = true;
+        p.removeTag(DOWN);
+        p.setGameMode(GameType.SPECTATOR);
+        transfer(m);
+        p.sendSystemMessage(button("阵亡 [退出返回大厅]", "leave"));
+    }
+
+    private static void transfer(Member m) {
+        for (String id : List.of("green_flare", "engine_keycard", "blowtorch", "c4")) {
+            var item = find(m, id);
+            if (item.isEmpty()) continue;
+            for (var other : squad.values()) {
+                if (other != m && other.up() && RaidKit.give(other.player, item.copy())) {
+                    other.tell("收到队友移交的 " + item.getHoverName().getString());
+                    item.setCount(0);
+                    break;
+                }
+            }
+            if (!item.isEmpty() && !id.equals("c4")) {
+                String stock = id.equals("blowtorch") ? (run.taken.contains("blowtorch_crew") ? "blowtorch_crew" : "blowtorch_engine") : id;
+                run.taken.remove(stock);
+                item.setCount(0);
+            }
+        }
+    }
+
+    private static void tick() {
+        if (--run.left <= 0) { finish("50 分钟超时，撤离失败"); return; }
+        if (run.blast > 0) countdown();
+        if (!run.reward && zones.wedgeDead()) {
+            run.award(true);
+            if (run.reward) announce("Wedge 已击败，全队 +2000 积分");
+        }
+        for (var m : squad.values()) {
+            var p = m.player;
+            if (p.level() != level) { finish("队员离开地图，撤离失败"); return; }
+            if (!m.up()) {
+                m.stay = 0;
+                if (!m.dead) bleed(m);
+            } else {
+                int next = run.walk(p.blockPosition());
+                if (next != run.stage) stage(next);
+                zones.update(p);
+                channel(m);
+                if (run.paid && run.pad.has(p.blockPosition())) {
+                    if (++m.stay >= run.extractTicks) { finish("撤离成功，破冰船通关！"); return; }
+                } else m.stay = 0;
+            }
+            if (m.noticeTicks > 0) m.noticeTicks--;
+            if (m.door != null || m.repair != null || run.left % 5 == 0 && (m.noticeTicks == 0 || !m.up() || run.blast > 0))
+                p.displayClientMessage(Component.literal(status(m)), true);
+        }
+        checkTeam();
+    }
+
+    private static String bar(String label, int elapsed, int ticks) {
+        int filled = (int) (10L * elapsed / ticks);
+        int remaining = ticks - elapsed;
+        String time = remaining <= 18 ? "0." + Math.ceilDiv(remaining, 2)
+                : Integer.toString(Math.ceilDiv(remaining, 20));
+        return label + " §a" + "▰".repeat(filled) + "§7" + "▱".repeat(10 - filled)
+                + " §f" + time + "s";
+    }
+
+    private static String status(Member m) {
+        int sec = (run.left + 19) / 20;
+        String goal = m.dead ? "观战 · /cs2raid leave"
+                : m.bleed > 0 ? "§c倒地 " + ((m.bleed + 19) / 20) + "s"
+                : m.door != null ? bar(m.door.label(), m.progress, m.door.ticks())
+                : m.repair != null ? bar("修补护甲", m.progress, RaidRules.REPAIR_TICKS)
+                : run.blast > 0 ? "§c立即后退！" + Math.ceilDiv(run.blast, 20) + "s"
+                : m.target != null ? bar("救援", m.progress, RaidRules.RESCUE)
+                : m.gate != null ? bar(m.gate.name(), m.progress, m.gate.ticks())
+                : m.stay > 0 ? bar("撤离", m.stay, run.extractTicks) : run.objective();
+        return "%02d:%02d · 共享 %d 分 · %s".formatted(sec / 60, sec % 60, run.points, goal);
+    }
+
+    private static void checkTeam() {
+        if (squad.values().stream().noneMatch(Member::up)) finish("小队团灭，撤离失败");
+        else if (squad.values().stream().allMatch(t -> t.dead || t.voted)) finish("全队同意放弃，团灭失败");
+    }
+
+    private static void announce(String message) {
+        for (var m : squad.values()) m.tell(message);
+    }
+
+    private static void leave(ServerPlayer p) {
+        if (closing) return;
+        var m = squad.remove(p.getUUID());
+        if (m == null) return;
+        m.cancel();
+        if (run == null) {
+            p.closeContainer();
+            resize();
+        } else {
+            transfer(m);
+            restore(p);
+            checkTeam();
+        }
+    }
+
+    private static void restore(ServerPlayer p) {
+        try {
+            if (world.pending(p.getUUID())) world.restore(p);
+            else p.closeContainer();
+            RaidDoorWire.sync(p, false);
+        } catch (RuntimeException ex) {
+            LogUtils.getLogger().error("[cs2raid] pending login recovery for {}", p.getUUID(), ex);
+        }
+    }
+
+    private static void finish(String result) {
+        if (closing || squad.isEmpty() && run == null && (world == null || !world.active())) return;
+        closing = true;
+        try {
+            LogUtils.getLogger().info("[cs2raid] {} | stage={} points={}", result, run == null ? 0 : run.stage,
+                    run == null ? 0 : run.points);
+            announce(result);
+            for (var m : squad.values()) {
+                m.cancel();
+                restore(m.player);
+            }
+            try {
+                if (zones != null) zones.clear();
+                var drops = new java.util.ArrayList<net.minecraft.world.entity.Entity>();
+                for (var entity : level.getAllEntities()) if (entity.getTags().contains("cs2_raid_drop")) drops.add(entity);
+                drops.forEach(net.minecraft.world.entity.Entity::discard);
+            } finally {
+                if (world.active()) world.reset(level);
+            }
+        } finally {
+            squad.clear();
+            run = null;
+            zones = null;
+            closing = false;
+        }
+    }
+}

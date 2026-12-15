@@ -99,12 +99,23 @@ final class CorpseLoot {
         return stack;
     }
 
+    static void packArmor(ItemStack piece, ArrayDeque<ItemStack> stock) {
+        if (!piece.isEmpty() && RaidArmor.tier(piece) > 0 && piece.getDamageValue() < piece.getMaxDamage()) {
+            stock.add(piece.copyAndClear());
+        }
+    }
+
     /** Called inside TrainingBot.dropAllDeathLoot, after NeoForge's cancellable death event. */
     static void onDeath(TrainingBot bot, BotRole role, String zoneId, List<ItemStack> utilities,
                         ResourceLocation ammoId, int reserve) {
-        if (!role.blackFox() || bot.raid == null || !(bot.level() instanceof ServerLevel level)) return;
-        BotVoice.emit(bot, zoneId, BotVoice.Cue.DEATH);
+        if (bot.raid == null || !(bot.level() instanceof ServerLevel level)) return;
+        BotVoice.emit(bot, zoneId, BotVoice.deathCue(role));
+        if (!role.blackFox()) return;
         var stock = new ArrayDeque<ItemStack>();
+        for (var slot : RaidArmor.SLOTS) {
+            packArmor(bot.getItemBySlot(slot), stock);
+            bot.setItemSlot(slot, ItemStack.EMPTY);
+        }
         for (var item : utilities) {
             if (item.isEmpty() || SurgeryKit.profileOf(item) != null && SurgeryKit.remainingUses(item) <= 0) continue;
             var id = GrenadeManager.utilityGrenadeId(item);

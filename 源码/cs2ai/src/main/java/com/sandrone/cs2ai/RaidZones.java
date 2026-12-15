@@ -1,0 +1,199 @@
+package com.sandrone.cs2ai;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.sandrone.cs2grenade.GrenadeManager;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec2;
+import net.minecraft.world.phys.Vec3;
+
+/** Per-match ownership is independent of the legacy expedition's global scoreboard. */
+final class RaidZones {
+    static final String SHOT = "cs2_raid_bot_shot";
+    private static final String BOT = "cs2_raid_bot";
+    private static final String ROOMS = "BotZoneRooms";
+    private final ServerLevel level;
+    private final int partySize;
+    private final List<Zone> zones;
+    private final Set<Integer> spawned = new HashSet<>();
+    private final List<TrainingBot> units = new ArrayList<>();
+    private final Set<ServerPlayer> players = new HashSet<>();
+
+    record Placement(BotRole role, Vec3 pos, float yaw) {}
+    record Zone(String id, int stage, AABB bounds, List<Placement> placements) {}
+
+    RaidZones(ServerLevel level, JsonObject map, int partySize) {
+        this.level = level;
+        this.partySize = partySize;
+        zones = read(map, partySize);
+    }
+
+    private static Vec3 xyz(JsonArray coords) {
+        return new Vec3(coords.get(0).getAsDouble(), coords.get(1).getAsDouble(), coords.get(2).getAsDouble());
+    }
+
+    static List<Zone> read(JsonObject map, int partySize) {
+        if (partySize < 1 || partySize > 4) throw new IllegalArgumentException("破冰船仅支持 1–4 人");
+        var zones = new ArrayList<Zone>();
+        var ids = new HashSet<String>();
+        var points = new HashSet<Vec3>();
+        int bosses = 0;
+        for (var raw : map.getAsJsonArray("botZones")) {
+            var zone = raw.getAsJsonObject();
+            String id = zone.get("zoneId").getAsString();
+            int stage = zone.get("stage").getAsInt();
+            var box = new RaidRules.Box(zone.getAsJsonObject("aabb"));
+            var bounds = AABB.encapsulatingFullBlocks(box.min(), box.max());
+            var spawns = zone.getAsJsonArray("spawns");
+            int count = zone.getAsJsonArray("counts").get(partySize - 1).getAsInt();
+            if (!RaidCombat.validZone(id) || !ids.add(id) || count < 1 || count > spawns.size()
+                    || stage < 1 || stage > 6 || zones.stream().anyMatch(z -> z.bounds.intersects(bounds))) {
+                throw new IllegalArgumentException("无效或重叠的破冰船战区 " + id);
+            }
+            var selected = new ArrayList<Placement>();
+            for (int i = 0; i < count; i++) {
+                var entry = spawns.get(i).getAsJsonObject();
+                var role = switch (entry.get("role").getAsString()) {
+                    case "black_division" -> BotRole.BLACK_DIV;
+                    case "elite" -> BotRole.BLACK_DIV_ELITE;
+                    case "rogue" -> BotRole.ROGUE;
+                    case "knight" -> BotRole.KNIGHT;
+                    case "wedge" -> BotRole.WEDGE;
+                    default -> throw new IllegalArgumentException("未知破冰船兵种 " + entry);
+                };
+                if (role == BotRole.WEDGE) bosses++;
+                var pos = xyz(entry.getAsJsonArray("pos"));
+                if (!bounds.contains(pos) || !points.add(pos)) throw new IllegalArgumentException("无效生成点 " + entry);
+                selected.add(new Placement(role, pos, entry.get("yaw").getAsFloat()));
+            }
+            zones.add(new Zone(id, stage, bounds, List.copyOf(selected)));
+        }
+        if (!ids.contains(ROOMS) || bosses != 1
+                || points.size() != map.getAsJsonArray("enemyTotals").get(partySize - 1).getAsInt()) {
+            throw new IllegalArgumentException("破冰船战区、首领或总人数配置不完整");
+        }
+        return List.copyOf(zones);
+    }
+
+    static ItemStack spawnArmor(BotRole role, EquipmentSlot slot, HolderLookup.Provider registries) {
+        if (role.armorTier == 0) return ItemStack.EMPTY;
+        var piece = RaidArmor.create(role.armorTier, slot, registries);
+        piece.setDamageValue((int) Math.round(piece.getMaxDamage() * .15));
+        return piece;
+    }
+
+    void spawn(int stage) {
+        if (spawned.contains(stage)) return;
+        var added = new ArrayList<TrainingBot>();
+        try {
+            for (var zone : zones) {
+                if (zone.stage != stage) continue;
+                for (var point : zone.placements) {
+                    level.getChunkAt(BlockPos.containing(point.pos));
+                    var source = level.getServer().createCommandSourceStack().withLevel(level)
+                            .withRotation(new Vec2(0, point.yaw)).withSuppressedOutput();
+                    var setup = new BotAuthoring.Setup(point.role.name(), BotProfile.HARD, point.role.health(partySize),
+                            0, ResourceLocation.parse("tacz:m4a1"));
+                    var bot = Cs2Ai.spawnRaid(source, point.pos, setup);
+                    added.add(bot);
+                    if (!zone.bounds.contains(bot.position())) {
+                        throw new IllegalStateException("避让后离开战区 " + zone.id + " " + bot.position());
+                    }
+                    var config = new CompoundTag();
+                    config.putString("zoneId", zone.id);
+                    config.putString("botRole", point.role.name());
+                    bot.raidMatch = this;
+                    bot.brain.setExpeditionBounds(zone.bounds);
+                    bot.configureRaid(config, partySize);
+                    for (var slot : RaidArmor.SLOTS) {
+                        var piece = spawnArmor(point.role, slot, level.registryAccess());
+                        if (piece.isEmpty()) continue;
+                        bot.setItemSlot(slot, piece);
+                        bot.setDropChance(slot, 0);
+                    }
+                    bot.addTag(BOT);
+                    bot.addTag("cs2_role." + point.role.name());
+                }
+            }
+        } catch (RuntimeException failure) {
+            added.forEach(Entity::discard);
+            throw failure;
+        }
+        units.addAll(added);
+        spawned.add(stage);
+    }
+
+    static boolean standing(ServerPlayer player) {
+        return player.isAlive() && !player.isSpectator() && player.getTags().contains("cs2_icebreaker")
+                && !player.getTags().contains("cs2_raid_down");
+    }
+
+    boolean participating(ServerPlayer player) {
+        return players.contains(player) && standing(player);
+    }
+
+    void onDown(ServerPlayer player) {
+        for (var bot : units) if (bot.isAlive()) bot.raid.forget(player);
+    }
+
+    void update(ServerPlayer player) {
+        players.add(player);
+        String current = "";
+        if (player.level() == level && standing(player)) {
+            for (var zone : zones) {
+                if (spawned.contains(zone.stage) && zone.bounds.contains(player.position())) {
+                    current = RaidCombat.PREFIX + zone.id;
+                    break;
+                }
+            }
+        }
+        String wanted = current;
+        player.getTags().removeIf(tag -> tag.startsWith(RaidCombat.PREFIX) && !tag.equals(wanted));
+        if (!wanted.isEmpty()) player.addTag(wanted);
+    }
+
+    boolean wedgeDead() {
+        return units.stream().anyMatch(bot -> bot.raid.role == BotRole.WEDGE && bot.confirmedDeath());
+    }
+
+    boolean roomsClear() {
+        return spawned.contains(6) && units.stream()
+                .filter(bot -> ROOMS.equals(bot.raid.zoneId)).allMatch(TrainingBot::confirmedDeath);
+    }
+
+    void clear() {
+        players.clear();
+        units.forEach(bot -> { if (!bot.isRemoved()) bot.discard(); });
+        units.clear();
+        spawned.clear();
+        for (var zone : zones) CorpseLoot.clear(level, zone.id);
+        recover(level);
+    }
+
+    static void recover(ServerLevel level) {
+        // TrainingBot, corpse interaction and display all override shouldBeSaved to return false.
+        // Remove live remnants (including projectiles) before the map releases its chunk tickets.
+        var remnants = new ArrayList<Entity>();
+        for (var entity : level.getAllEntities()) {
+            var tags = entity.getTags();
+            if (entity instanceof TrainingBot && tags.contains(BOT)
+                    || entity instanceof Projectile && tags.contains(SHOT)) remnants.add(entity);
+        }
+        remnants.forEach(Entity::discard);
+        GrenadeManager.clearRaid(level);
+    }
+}

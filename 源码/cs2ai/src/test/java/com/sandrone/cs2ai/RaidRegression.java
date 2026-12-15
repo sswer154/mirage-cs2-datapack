@@ -2,6 +2,7 @@ package com.sandrone.cs2ai;
 
 import java.util.List;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import static com.sandrone.cs2ai.AimEscalation.Stage.*;
@@ -59,24 +60,44 @@ public final class RaidRegression {
         check(!RaidCombat.inZone(List.of("cs2_zone.pad"), "hold"), "cross");
         check(!RaidCombat.inZone(List.of("cs2_zone.pad", "cs2_zone.hold"), "hold"), "ambiguous");
         check(!RaidCombat.inZone(List.of(), "hold") && !RaidCombat.validZone(""), "unassigned");
-        check(BotRole.KNIGHT.health(1) == 42 && BotRole.KNIGHT.health(4) == 61, "knight");
+        var rifle = ResourceLocation.parse("tacz:m4a1");
+        var awm = ResourceLocation.parse("tacz:ai_awp");
+        for (int n = 1; n <= 4; n++)
+            check(BotRole.KNIGHT.health(n) == List.of(28, 32, 36, 41).get(n - 1), "knight " + n);
+        int[] health = {20, 28, 24, 34, 140};
         double[] scales = {.60, .80, .85, 1, 1.10};
-        int[] caps = {9, 10, 10, 11, 12};
+        int[] caps = {10, 12, 12, 15, 19};
+        float[] bonus = {0, 0, .1f, .2f, .2f};
+        check(RaidDamage.botDamage(6, true) == 15 && RaidDamage.botDamage(6, false) == 6, "AI head/body");
         for (var role : BotRole.values()) {
             var config = new CompoundTag();
             config.putDouble("shotCap", 100);
             var rules = RaidDamage.read(config, role);
             check(rules.cap() == caps[role.ordinal()] && rules.outgoing() == scales[role.ordinal()], "outgoing");
+            check(role.health == health[role.ordinal()] && role.apBonus == bonus[role.ordinal()], "role " + role);
+            check(RaidDamage.baseAp(.2f, role.apBonus) == .2f + bonus[role.ordinal()], "AP bonus " + role);
+            check(RaidDamage.baseAp(.98f, .2f) == 1 && RaidDamage.baseAp(-.1f, 0) == 0, "AP clamp");
+            check(rules.bounded(RaidDamage.botDamage(3, true), 0) == 7.5 * role.damage, "scaled head");
+            check(rules.bounded(RaidDamage.botDamage(3, false), 0) == 3 * role.damage, "scaled body");
+            check(rules.bounded(100, 0) == role.cap && rules.bounded(100, role.cap - .25) == .25
+                    && rules.bounded(100, role.cap) == 0, "shared trigger budget " + role);
+            check(rules.playerDamage(40, .6, true, awm) == 150 && rules.playerDamage(40, .6, true, rifle) == 48
+                    && rules.playerDamage(40, .6, true, ResourceLocation.parse("other:ai_awp")) == 48, "AWM only");
+            check(rules.playerDamage(4, .3, true, awm) == 32.01 && rules.playerDamage(4, .3, true, rifle) == 32.01,
+                    "same high penetration minimum");
+            check(rules.playerDamage(12, .25, true, awm) == rules.playerDamage(12, .25, true, rifle)
+                    && rules.playerDamage(40, .6, false, awm) == rules.playerDamage(40, .6, false, rifle),
+                    "no special low AP or body handling");
             for (double base : new double[]{4, 6.5, 7.5, 10, 13, 16, 28}) {
                 for (double ap : new double[]{.30, .4, .5, .75}) {
-                    double damage = rules.playerDamage(base, ap, true);
+                    double damage = rules.playerDamage(base, ap, true, rifle);
                     int hits = (int) Math.ceil(role.health / damage);
                     if (role == BotRole.BLACK_DIV) check(hits == 1, "ordinary");
                     if (role == BotRole.BLACK_DIV_ELITE) check(hits <= 2, "elite");
-                    if (role == BotRole.WEDGE) check(hits >= 4 && hits <= 6, "boss");
+                    if (role == BotRole.WEDGE) check(hits >= 3 && hits <= 5, "boss");
                 }
             }
-            check(rules.playerDamage(1, .5, true) < 10 && rules.playerDamage(6, .3, false) < 10, "pellet/body");
+            check(rules.playerDamage(1, .5, true, rifle) < 10 && rules.playerDamage(6, .3, false, rifle) < 10, "pellet/body");
         }
         System.out.println("Raid aim, zone and damage regression passed");
     }

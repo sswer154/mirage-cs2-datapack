@@ -1,0 +1,269 @@
+{
+  "baseGroups": 2,
+  "items": [
+    {
+      "slot": 0,
+      "id": "tacz:m16a4",
+      "name": "满改 M16A4",
+      "price": 1000,
+      "source": "cs2:shop/items/m16_full",
+      "customData": "{cs2_primary_gun:1b,AttachmentEXTENDED_MAG:{components:{\"minecraft:custom_data\":{AttachmentId:\"huanmeng:m856a1_556_mag\"}},count:1,id:\"tacz:attachment\"},AttachmentGRIP:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:grip_se_5\"}},count:1,id:\"tacz:attachment\"},AttachmentMUZZLE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:muzzle_silencer_ursus\"}},count:1,id:\"tacz:attachment\"},AttachmentSCOPE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:scope_hamr\"}},count:1,id:\"tacz:attachment\"},AttachmentSTOCK:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:stock_carbon_bone_c5\"}},count:1,id:\"tacz:attachment\"},GunCurrentAmmoCount:30,GunFireMode:\"BURST\",GunId:\"tacz:m16a4\",HasBulletInBarrel:1b}"
+    },
+    {
+      "slot": 1,
+      "id": "tacz:scar_l",
+      "name": "满改 SCAR-L",
+      "price": 1100,
+      "source": "cs2:shop/items/scar_full",
+      "customData": "{cs2_primary_gun:1b,AttachmentGRIP:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:grip_se_5\"}},count:1,id:\"tacz:attachment\"},AttachmentMUZZLE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:muzzle_brake_cthulhu\"}},count:1,id:\"tacz:attachment\"},AttachmentSCOPE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:scope_hamr\"}},count:1,id:\"tacz:attachment\"},AttachmentSTOCK:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:stock_tactical_ar\"}},count:1,id:\"tacz:attachment\"},AttachmentEXTENDED_MAG:{components:{\"minecraft:custom_data\":{AttachmentId:\"huanmeng:m856a1_556_mag\"}},count:1,id:\"tacz:attachment\"},GunCurrentAmmoCount:30,GunFireMode:\"AUTO\",GunId:\"tacz:scar_l\",HasBulletInBarrel:1b}"
+    },
+    {
+      "slot": 2,
+      "id": "tacz:ak47",
+      "name": "满改 AKM",
+      "price": 1200,
+      "source": "cs2:shop/items/ak_full",
+      "customData": "{cs2_primary_gun:1b,AttachmentEXTENDED_MAG:{components:{\"minecraft:custom_data\":{AttachmentId:\"huanmeng:ps_762x39_mag\"}},count:1,id:\"tacz:attachment\"},AttachmentMUZZLE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:muzzle_brake_cyclone_d2\"}},count:1,id:\"tacz:attachment\"},AttachmentSCOPE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:scope_hamr\"}},count:1,id:\"tacz:attachment\"},AttachmentSTOCK:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:oem_stock_tactical\"}},count:1,id:\"tacz:attachment\"},GunCurrentAmmoCount:30,GunFireMode:\"AUTO\",GunId:\"tacz:ak47\",HasBulletInBarrel:1b}"
+    },
+    {
+      "slot": 3,
+      "id": "tacz:m4a1",
+      "name": "满改 M4A1",
+      "price": 1350,
+      "source": "cs2:shop/items/m4a1_full",
+      "customData": "{cs2_primary_gun:1b,AttachmentEXTENDED_MAG:{components:{\"minecraft:custom_data\":{AttachmentId:\"huanmeng:m856a1_556_mag\"}},count:1,id:\"tacz:attachment\"},AttachmentGRIP:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:grip_se_5\"}},count:1,id:\"tacz:attachment\"},AttachmentMUZZLE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:muzzle_brake_cthulhu\"}},count:1,id:\"tacz:attachment\"},AttachmentSCOPE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:scope_hamr\"}},count:1,id:\"tacz:attachment\"},AttachmentSTOCK:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:stock_carbon_bone_c5\"}},count:1,id:\"tacz:attachment\"},GunCurrentAmmoCount:30,GunFireMode:\"AUTO\",GunId:\"tacz:m4a1\",HasBulletInBarrel:1b}"
+    },
+    {
+      "slot": 4,
+      "id": "tacz:hk416d",
+      "name": "HK416",
+      "price": 1450,
+      "source": "cs2:shop/items/hk416",
+      "customData": "{cs2_primary_gun:1b,AttachmentEXTENDED_MAG:{components:{\"minecraft:custom_data\":{AttachmentId:\"huanmeng:m856a1_556_mag\"}},count:1,id:\"tacz:attachment\"},AttachmentGRIP:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:grip_se_5\"}},count:1,id:\"tacz:attachment\"},AttachmentMUZZLE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:muzzle_brake_cthulhu\"}},count:1,id:\"tacz:attachment\"},AttachmentSCOPE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:scope_hamr\"}},count:1,id:\"tacz:attachment\"},AttachmentSTOCK:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:stock_carbon_bone_c5\"}},count:1,id:\"tacz:attachment\"},GunCurrentAmmoCount:30,GunFireMode:\"AUTO\",GunId:\"tacz:hk416d\",HasBulletInBarrel:1b}"
+    },
+    {
+      "slot": 5,
+      "id": "tacz:fn_fal",
+      "name": "FN FAL",
+      "price": 1650,
+      "source": "cs2:shop/items/fnfal",
+      "customData": "{cs2_primary_gun:1b,AttachmentSCOPE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:scope_hamr\"}},count:1,id:\"tacz:attachment\"},AttachmentEXTENDED_MAG:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:ammo_mod_fmj\"}},count:1,id:\"tacz:attachment\"},AttachmentGRIP:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:grip_vertical_talon\"}},count:1,id:\"tacz:attachment\"},AttachmentMUZZLE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:muzzle_brake_cthulhu\"}},count:1,id:\"tacz:attachment\"},GunCurrentAmmoCount:35,GunFireMode:\"AUTO\",GunId:\"tacz:fn_fal\",HasBulletInBarrel:1b}"
+    },
+    {
+      "slot": 6,
+      "id": "tacz:qbz_191",
+      "name": "191式突击步枪",
+      "price": 1700,
+      "source": "cs2:shop/items/qbz191",
+      "customData": "{cs2_primary_gun:1b,AttachmentEXTENDED_MAG:{components:{\"minecraft:custom_data\":{AttachmentId:\"huanmeng:dbp191_58_mag\"}},count:1,id:\"tacz:attachment\"},AttachmentGRIP:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:grip_vertical_ranger\"}},count:1,id:\"tacz:attachment\"},AttachmentMUZZLE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:muzzle_brake_cthulhu\"}},count:1,id:\"tacz:attachment\"},AttachmentSCOPE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:scope_hamr\"}},count:1,id:\"tacz:attachment\"},AttachmentSTOCK:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:stock_carbon_bone_c5\"}},count:1,id:\"tacz:attachment\"},GunCurrentAmmoCount:30,GunFireMode:\"AUTO\",GunId:\"tacz:qbz_191\",HasBulletInBarrel:1b}"
+    },
+    {
+      "slot": 7,
+      "id": "tacz:sks_tactical",
+      "name": "满改 SKS",
+      "price": 1100,
+      "source": "cs2:shop/items/sks",
+      "customData": "{cs2_primary_gun:1b,AttachmentEXTENDED_MAG:{components:{\"minecraft:custom_data\":{AttachmentId:\"huanmeng:pp_762_mag\"}},count:1,id:\"tacz:attachment\"},AttachmentSCOPE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:scope_elcan_4x\"}},count:1,id:\"tacz:attachment\"},AttachmentGRIP:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:grip_se_5\"}},count:1,id:\"tacz:attachment\"},AttachmentMUZZLE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:muzzle_brake_cthulhu\"}},count:1,id:\"tacz:attachment\"},AttachmentSTOCK:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:stock_carbon_bone_c5\"}},count:1,id:\"tacz:attachment\"},GunCurrentAmmoCount:20,GunFireMode:\"SEMI\",GunId:\"tacz:sks_tactical\",HasBulletInBarrel:1b}"
+    },
+    {
+      "slot": 8,
+      "id": "tacz:spr15hb",
+      "name": "SPR-15 HB",
+      "price": 1250,
+      "source": "cs2:shop/items/spr15",
+      "customData": "{cs2_primary_gun:1b,AttachmentEXTENDED_MAG:{components:{\"minecraft:custom_data\":{AttachmentId:\"huanmeng:m856a1_556_mag\"}},count:1,id:\"tacz:attachment\"},AttachmentSCOPE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:scope_contender\"}},count:1,id:\"tacz:attachment\"},AttachmentGRIP:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:grip_se_5\"}},count:1,id:\"tacz:attachment\"},AttachmentMUZZLE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:muzzle_brake_cthulhu\"}},count:1,id:\"tacz:attachment\"},AttachmentSTOCK:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:stock_carbon_bone_c5\"}},count:1,id:\"tacz:attachment\"},GunCurrentAmmoCount:15,GunFireMode:\"SEMI\",GunId:\"tacz:spr15hb\",HasBulletInBarrel:1b}"
+    },
+    {
+      "slot": 9,
+      "id": "tacz:mk14",
+      "name": "MK14 EBR",
+      "price": 1750,
+      "source": "cs2:shop/items/mk14",
+      "customData": "{cs2_primary_gun:1b,AttachmentSCOPE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:scope_elcan_4x\"}},count:1,id:\"tacz:attachment\"},AttachmentEXTENDED_MAG:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:ammo_mod_fmj\"}},count:1,id:\"tacz:attachment\"},AttachmentGRIP:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:grip_se_5\"}},count:1,id:\"tacz:attachment\"},AttachmentMUZZLE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:muzzle_brake_cthulhu\"}},count:1,id:\"tacz:attachment\"},AttachmentSTOCK:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:stock_carbon_bone_c5\"}},count:1,id:\"tacz:attachment\"},GunCurrentAmmoCount:20,GunFireMode:\"SEMI\",GunId:\"tacz:mk14\",HasBulletInBarrel:1b}"
+    },
+    {
+      "slot": 10,
+      "id": "tacz:ai_awp",
+      "name": "AWM",
+      "price": 1850,
+      "source": "cs2:shop/items/awm",
+      "customData": "{cs2_primary_gun:1b,AttachmentSCOPE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:scope_standard_8x\"}},count:1,id:\"tacz:attachment\"},AttachmentEXTENDED_MAG:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:ammo_mod_fmj\"}},count:1,id:\"tacz:attachment\"},AttachmentMUZZLE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:muzzle_silencer_ursus\"}},count:1,id:\"tacz:attachment\"},GunCurrentAmmoCount:8,GunFireMode:\"SEMI\",GunId:\"tacz:ai_awp\",HasBulletInBarrel:1b}"
+    },
+    {
+      "slot": 11,
+      "id": "tacz:hk_mp5a5",
+      "name": "MP5A5 7N31",
+      "price": 900,
+      "source": "cs2:shop/items/mp5",
+      "customData": "{cs2_primary_gun:1b,AttachmentEXTENDED_MAG:{components:{\"minecraft:custom_data\":{AttachmentId:\"huanmeng:n7n31_9x19_mag\"}},count:1,id:\"tacz:attachment\"},AttachmentSCOPE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:sight_coyote\"}},count:1,id:\"tacz:attachment\"},AttachmentGRIP:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:grip_se_5\"}},count:1,id:\"tacz:attachment\"},AttachmentMUZZLE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:muzzle_silencer_ursus\"}},count:1,id:\"tacz:attachment\"},AttachmentSTOCK:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:stock_carbon_bone_c5\"}},count:1,id:\"tacz:attachment\"},GunCurrentAmmoCount:60,GunFireMode:\"AUTO\",GunId:\"tacz:hk_mp5a5\",HasBulletInBarrel:1b}"
+    },
+    {
+      "slot": 12,
+      "id": "tacz:m1014",
+      "name": "满改 M1014 FMJ",
+      "price": 1250,
+      "source": "cs2:shop/items/xm1014_full",
+      "customData": "{cs2_primary_gun:1b,AttachmentEXTENDED_MAG:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:ammo_mod_fmj\"}},count:1,id:\"tacz:attachment\"},AttachmentMUZZLE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:muzzle_brake_mastiff_sg\"}},count:1,id:\"tacz:attachment\"},AttachmentSCOPE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:sight_coyote\"}},count:1,id:\"tacz:attachment\"},GunCurrentAmmoCount:12,GunFireMode:\"SEMI\",GunId:\"tacz:m1014\",HasBulletInBarrel:1b}"
+    },
+    {
+      "slot": 13,
+      "id": "tacz:m249",
+      "name": "M249",
+      "price": 1600,
+      "source": "cs2:shop/items/m249",
+      "customData": "{cs2_primary_gun:1b,AttachmentGRIP:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:grip_vertical_talon\"}},count:1,id:\"tacz:attachment\"},AttachmentMUZZLE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:muzzle_brake_cyclone_d2\"}},count:1,id:\"tacz:attachment\"},AttachmentSCOPE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:scope_hamr\"}},count:1,id:\"tacz:attachment\"},AttachmentEXTENDED_MAG:{components:{\"minecraft:custom_data\":{AttachmentId:\"huanmeng:m856a1_556_mag\"}},count:1,id:\"tacz:attachment\"},GunCurrentAmmoCount:75,GunFireMode:\"AUTO\",GunId:\"tacz:m249\",HasBulletInBarrel:1b}"
+    },
+    {
+      "slot": 14,
+      "id": "tacz:qbz_95",
+      "name": "95式班用机枪",
+      "price": 1700,
+      "source": "cs2:shop/items/qbz95",
+      "customData": "{cs2_primary_gun:1b,AttachmentEXTENDED_MAG:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:ammo_mod_fmj\"}},count:1,id:\"tacz:attachment\"},AttachmentGRIP:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:grip_rk1_b25u\"}},count:1,id:\"tacz:attachment\"},AttachmentSCOPE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:scope_hamr\"}},count:1,id:\"tacz:attachment\"},AttachmentMUZZLE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:muzzle_brake_cthulhu\"}},count:1,id:\"tacz:attachment\"},GunCurrentAmmoCount:75,GunFireMode:\"AUTO\",GunId:\"tacz:qbz_95\",HasBulletInBarrel:1b}"
+    },
+    {
+      "slot": 15,
+      "id": "bf1:mg42",
+      "name": "MG42",
+      "price": 2000,
+      "source": "cs2:shop/items/mg42",
+      "customData": "{cs2_primary_gun:1b,AttachmentEXTENDED_MAG:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:extended_mag_3\"}},count:1,id:\"tacz:attachment\"},AttachmentGRIP:{components:{\"minecraft:custom_data\":{AttachmentId:\"bf1:grip_light_bipods\"}},count:1,id:\"tacz:attachment\"},AttachmentSCOPE:{components:{\"minecraft:custom_data\":{AttachmentId:\"bf1:sight_reflector\"}},count:1,id:\"tacz:attachment\"},GunCurrentAmmoCount:250,GunFireMode:\"AUTO\",GunId:\"bf1:mg42\",HasBulletInBarrel:0b}"
+    },
+    {
+      "slot": 16,
+      "id": "tacz:cz75",
+      "name": "CZ75 7N31",
+      "price": 350,
+      "source": "cs2:shop/items/cz75",
+      "customData": "{cs2_secondary_gun:1b,AttachmentEXTENDED_MAG:{components:{\"minecraft:custom_data\":{AttachmentId:\"huanmeng:n7n31_9x19_mag\"}},count:1,id:\"tacz:attachment\"},AttachmentSCOPE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:sight_sro_dot\"}},count:1,id:\"tacz:attachment\"},GunCurrentAmmoCount:27,GunFireMode:\"AUTO\",GunId:\"tacz:cz75\",HasBulletInBarrel:1b}"
+    },
+    {
+      "slot": 17,
+      "id": "tacz:deagle",
+      "name": "沙漠之鹰",
+      "price": 500,
+      "source": "cs2:shop/items/deagle",
+      "customData": "{cs2_secondary_gun:1b,AttachmentEXTENDED_MAG:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:ammo_mod_fmj\"}},count:1,id:\"tacz:attachment\"},AttachmentSCOPE:{components:{\"minecraft:custom_data\":{AttachmentId:\"tacz:sight_t1\"}},count:1,id:\"tacz:attachment\"},GunCurrentAmmoCount:12,GunFireMode:\"SEMI\",GunId:\"tacz:deagle\",HasBulletInBarrel:1b}"
+    },
+    {
+      "slot": 18,
+      "id": "armor_0",
+      "name": "无甲",
+      "price": 0
+    },
+    {
+      "slot": 19,
+      "id": "armor_4",
+      "name": "4 级轻甲",
+      "price": 300
+    },
+    {
+      "slot": 20,
+      "id": "armor_5",
+      "name": "5 级中甲",
+      "price": 650
+    },
+    {
+      "slot": 21,
+      "id": "armor_6",
+      "name": "6 级重甲",
+      "price": 1100
+    },
+    {
+      "slot": 23,
+      "id": "pack_9",
+      "name": "默认 9 格",
+      "price": 0
+    },
+    {
+      "slot": 24,
+      "id": "pack_12",
+      "name": "轻弹挂 12 格",
+      "price": 200
+    },
+    {
+      "slot": 25,
+      "id": "pack_18",
+      "name": "战术弹挂 18 格",
+      "price": 450
+    },
+    {
+      "slot": 26,
+      "id": "pack_27",
+      "name": "大容量战术包 27 格",
+      "price": 800
+    },
+    {
+      "slot": 27,
+      "id": "mask",
+      "name": "防毒面具",
+      "price": 350
+    },
+    {
+      "slot": 28,
+      "id": "c4",
+      "name": "C4 爆破装药",
+      "price": 400
+    },
+    {
+      "slot": 29,
+      "id": "cs2:he",
+      "name": "破片雷",
+      "price": 200
+    },
+    {
+      "slot": 30,
+      "id": "cs2:impact",
+      "name": "碰炸手雷",
+      "price": 250
+    },
+    {
+      "slot": 31,
+      "id": "cs2:flash",
+      "name": "闪光弹",
+      "price": 100
+    },
+    {
+      "slot": 32,
+      "id": "cs2:smoke",
+      "name": "烟雾弹",
+      "price": 100
+    },
+    {
+      "slot": 33,
+      "id": "cs2:teargas",
+      "name": "催泪弹",
+      "price": 200
+    },
+    {
+      "slot": 34,
+      "id": "medkit",
+      "name": "医疗包 · 3 次",
+      "price": 250
+    },
+    {
+      "slot": 35,
+      "id": "bandage",
+      "name": "绷带 · 1 次",
+      "price": 80
+    },
+    {
+      "slot": 36,
+      "id": "primary_ammo",
+      "name": "主武器备弹盒加购 · 1 组",
+      "price": 150
+    },
+    {
+      "slot": 37,
+      "id": "secondary_ammo",
+      "name": "副武器备弹盒加购 · 1 组",
+      "price": 100
+    },
+    {
+      "slot": 38,
+      "id": "repair_kit",
+      "name": "护甲维修套件",
+      "price": 350
+    }
+  ]
+}

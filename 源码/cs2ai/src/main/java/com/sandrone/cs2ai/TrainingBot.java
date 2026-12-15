@@ -25,10 +25,10 @@ import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.monster.Vindicator;
-import net.minecraft.world.entity.ai.goal.OpenDoorGoal;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.pathfinder.PathType;
 import net.minecraft.world.phys.Vec3;
 
 final class TrainingBot extends Vindicator {
@@ -43,6 +43,10 @@ final class TrainingBot extends Vindicator {
 
     final BotBrain brain;
     RaidCombat raid;
+    RaidZones raidMatch;
+
+    // LivingEntity sets this flag only after NeoForge accepts the death. Discard is not a kill.
+    boolean confirmedDeath() { return dead; }
 
     void configureRaid(net.minecraft.nbt.CompoundTag config, int players) {
         if (mode != Mode.EXPEDITION || raid != null) throw new IllegalStateException("Not a fresh expedition bot");
@@ -186,8 +190,8 @@ final class TrainingBot extends Vindicator {
     }
 
     @Override protected void hurtArmor(DamageSource source, float damage) {
-        if (mode != Mode.EXPEDITION) return;
-        for (var slot : java.util.List.of(EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET)) {
+        if (mode != Mode.EXPEDITION || RaidDamage.resolving(this, source)) return;
+        for (var slot : RaidArmor.SLOTS) {
             var item = getItemBySlot(slot);
             if (item.getItem() instanceof net.minecraft.world.item.ArmorItem) {
                 item.hurtAndBreak(Math.max(1, (int) (damage / 4)), this, slot);
@@ -370,6 +374,16 @@ final class TrainingBot extends Vindicator {
     }
 
     @Override
+    protected void customServerAiStep() {
+        // Vindicator replaces this flag with the vanilla village raid state each
+        // tick. Preserve our own setting, including the disabled editor preview.
+        var evaluator = getNavigation().getNodeEvaluator();
+        boolean canOpen = evaluator.canOpenDoors();
+        super.customServerAiStep();
+        evaluator.setCanOpenDoors(canOpen);
+    }
+
+    @Override
     protected EntityDimensions getDefaultDimensions(Pose pose) {
         return switch (pose) {
             case CROUCHING -> CROUCH_DIMENSIONS;
@@ -386,12 +400,12 @@ final class TrainingBot extends Vindicator {
             BlockPos nextPos = path.getNextNodePos();
             Vec3 next = Vec3.atBottomCenterOf(nextPos);
             if (distanceToSqr(next) <= 1.7 * 1.7 && Math.abs(next.y - getY()) <= .4) {
+                PathType door = BotNavigation.doorType(level(), nextPos, level().getBlockState(nextPos),
+                        getNavigation().getNodeEvaluator().canOpenDoors());
                 Pose ahead = BotNavigation.clearance(this, next);
-                if (ahead == null) {
-                    // Completely blocked node is not a low-clearance passage; trigger replan instead of going prone.
-                    if (!net.minecraft.world.level.block.DoorBlock.isWoodenDoor(level(), nextPos)) {
-                        getNavigation().stop();
-                    }
+                if (door == PathType.BLOCKED || ahead == null) {
+                    // Keep the path until the door goal opens a wooden or copper door.
+                    if (door != PathType.WALKABLE_DOOR) getNavigation().stop();
                 } else if (ahead == Pose.SWIMMING || required == Pose.STANDING) {
                     required = ahead;
                 }
@@ -685,12 +699,12 @@ final class TrainingBot extends Vindicator {
         setInvulnerable(true);
     }
 
-    @Override protected void registerGoals() { goalSelector.addGoal(0, new OpenDoorGoal(this, false)); }
+    @Override protected void registerGoals() { goalSelector.addGoal(0, new BotOpenDoorGoal(this)); }
     @Override public boolean shouldBeSaved() { return false; }
     @Override public boolean removeWhenFarAway(double distance) { return false; }
     @Override protected boolean shouldDespawnInPeaceful() { return false; }
     @Override protected void dropAllDeathLoot(ServerLevel level, DamageSource source) {
-        if (raid != null && raid.role.blackFox()) {
+        if (raid != null) {
             CorpseLoot.onDeath(this, raid.role, raid.zoneId, utilities, ammoId(getMainHandItem()), reserve(getMainHandItem()));
         }
     }

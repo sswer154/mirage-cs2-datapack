@@ -1,12 +1,25 @@
 package com.sandrone.cs2ai;
 
+import java.util.List;
+import java.util.Map;
 import java.util.function.IntFunction;
+import java.util.function.Predicate;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.pathfinder.Node;
+import net.minecraft.world.level.pathfinder.Path;
+import net.minecraft.world.level.pathfinder.PathType;
 import net.minecraft.world.phys.Vec3;
 
-/** Deterministic checks for the same classes shipped to the server. No game bootstrap required. */
+/** Deterministic checks against real block states and paths, without a running server. */
 public final class BotNavigationRegression {
+    private static int checks;
+
     private static void check(boolean value, String message) {
         if (!value) throw new AssertionError(message);
+        checks++;
     }
 
     private static void trajectory(String name, IntFunction<Vec3> feet, int ticks, String expected) {
@@ -19,7 +32,91 @@ public final class BotNavigationRegression {
         }
     }
 
+    private static void doorNavigation() {
+        var feet = new Vec3(.5, 64, .5);
+        var one = new BlockPos(1, 64, 0);
+        var two = one.east();
+        var path = new Path(List.of(new Node(1, 64, 0), new Node(2, 64, 0)), two, true);
+        var contact = feet.add(10, 0, 0);
+        Predicate<BlockPos> clear = p -> false;
+        for (var block : List.of(Blocks.OAK_DOOR, Blocks.SPRUCE_DOOR, Blocks.BIRCH_DOOR, Blocks.JUNGLE_DOOR,
+                Blocks.ACACIA_DOOR, Blocks.CHERRY_DOOR, Blocks.DARK_OAK_DOOR, Blocks.MANGROVE_DOOR,
+                Blocks.BAMBOO_DOOR, Blocks.CRIMSON_DOOR, Blocks.WARPED_DOOR, Blocks.COPPER_DOOR,
+                Blocks.EXPOSED_COPPER_DOOR, Blocks.WEATHERED_COPPER_DOOR, Blocks.OXIDIZED_COPPER_DOOR,
+                Blocks.WAXED_COPPER_DOOR, Blocks.WAXED_EXPOSED_COPPER_DOOR,
+                Blocks.WAXED_WEATHERED_COPPER_DOOR, Blocks.WAXED_OXIDIZED_COPPER_DOOR)) {
+            var closed = block.defaultBlockState();
+            var open = closed.setValue(DoorBlock.OPEN, true);
+            check(BotNavigation.doorType(closed, false, true) == PathType.WALKABLE_DOOR, "route " + block);
+            check(BotNavigation.doorType(open, false, true) == PathType.DOOR_OPEN, "open route " + block);
+            check(BotNavigation.doorType(closed, false, false) == PathType.BLOCKED, "preview " + block);
+            check(BotNavigation.doorType(closed, true, true) == PathType.BLOCKED, "locked gate " + block);
+            var world = RaidDoorRegression.grid(Map.of(two, closed));
+            check(two.equals(BotOpenDoorGoal.findDoor(world, clear, feet, path, Vec3.ZERO, null)), "path " + block);
+            check(two.equals(BotOpenDoorGoal.findDoor(world, clear, feet, null, Vec3.ZERO, contact)), "contact " + block);
+            var opened = RaidDoorRegression.grid(Map.of(two, open));
+            check(BotOpenDoorGoal.findDoor(opened, clear, feet, path, Vec3.ZERO, contact) == null,
+                    "never toggle an already open door " + block);
+        }
+        var copper = Blocks.WAXED_OXIDIZED_COPPER_DOOR.defaultBlockState();
+        var iron = Blocks.IRON_DOOR.defaultBlockState();
+        for (var state : List.of(iron, iron.setValue(DoorBlock.OPEN, true))) {
+            check(BotNavigation.doorType(state, false, true) == PathType.BLOCKED, "iron never passable");
+            var world = RaidDoorRegression.grid(Map.of(one, state, two, copper));
+            check(BotOpenDoorGoal.findDoor(world, clear, feet, path, Vec3.ZERO, contact) == null, "iron on path");
+            check(BotOpenDoorGoal.findDoor(world, clear, feet, null, Vec3.ZERO, contact) == null, "iron on approach");
+        }
+        check(BotNavigation.doorType(Blocks.CHAIN.defaultBlockState(), true, true) == PathType.BLOCKED,
+                "non-door mechanism");
+        check(BotNavigation.doorType(Blocks.AIR.defaultBlockState(), false, true) == null, "ordinary terrain");
+        var world = RaidDoorRegression.grid(Map.of(two, copper));
+        check(BotOpenDoorGoal.findDoor(world, one::equals, feet, null, Vec3.ZERO, contact) == null, "through gate");
+        check(BotOpenDoorGoal.findDoor(world, two::equals, feet, path, Vec3.ZERO, null) == null, "gate leaf");
+        check(BotOpenDoorGoal.findDoor(world, two.above()::equals, feet, path, Vec3.ZERO, null) == null, "upper gate");
+        check(BotOpenDoorGoal.findDoor(world, clear, feet, null, Vec3.ZERO, null) == null, "idle");
+        check(BotOpenDoorGoal.findDoor(world, clear, feet, null, Vec3.ZERO, feet.add(-8, 0, 0)) == null, "behind");
+        check(BotOpenDoorGoal.findDoor(world, clear, feet.add(-1, 0, 0), null, Vec3.ZERO, contact) == null, "range");
+        var blocked = RaidDoorRegression.grid(Map.of(one, Blocks.STONE.defaultBlockState(), two, copper));
+        check(BotOpenDoorGoal.findDoor(blocked, clear, feet, path, Vec3.ZERO, null) == null, "path behind wall");
+        check(BotOpenDoorGoal.findDoor(blocked, clear, feet, null, Vec3.ZERO, contact) == null, "contact behind wall");
+        var firstOpen = RaidDoorRegression.grid(Map.of(one, copper.setValue(DoorBlock.OPEN, true), two, copper));
+        check(BotOpenDoorGoal.findDoor(firstOpen, clear, feet, null, Vec3.ZERO, contact) == null, "second doorway");
+        var flank = new BlockPos(0, 64, -1);
+        var side = RaidDoorRegression.grid(Map.of(flank, copper, two, copper));
+        check(flank.equals(BotOpenDoorGoal.findDoor(side, clear, feet, null, new Vec3(0, 0, -.18), contact)),
+                "tactical flank without navigation path");
+        var upper = RaidDoorRegression.grid(Map.of(one, copper,
+                one.above(), copper.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER)));
+        check(one.equals(BotOpenDoorGoal.findDoor(upper, clear, feet.add(0, .75, 0), null, Vec3.ZERO, contact)),
+                "step-down approach resolves upper half");
+        path.setNextNodeIndex(1);
+        check(BotOpenDoorGoal.findDoor(upper, clear, feet, path, Vec3.ZERO, null) == null, "past path node");
+    }
+
+    private static void proximity() {
+        var feet = new Vec3(-5.5, 76, -56.5);
+        for (var role : BotRole.values()) {
+            boolean special = role == BotRole.WEDGE || role == BotRole.BLACK_DIV_ELITE;
+            for (double dy : new double[]{-2, 0, 2}) {
+                for (int sign : new int[]{-1, 1}) {
+                    check(RaidCombat.sensesThroughCover(role, feet, feet.add(4 * sign, dy, 0)) == special,
+                            role + " lateral boundary");
+                    check(RaidCombat.sensesThroughCover(role, feet, feet.add(0, dy, 4 * sign)) == special,
+                            role + " front and rear boundary");
+                    check(RaidCombat.sensesThroughCover(role, feet, feet.add(2 * sign, dy, -3)) == special,
+                            role + " diagonal");
+                }
+            }
+            check(!RaidCombat.sensesThroughCover(role, feet, feet.add(4, 0, .001)), "circular radius");
+            check(!RaidCombat.sensesThroughCover(role, feet, feet.add(0, 2.001, 0)), "upper floor");
+            check(!RaidCombat.sensesThroughCover(role, feet, feet.add(0, -2.001, 0)), "lower floor");
+        }
+    }
+
     public static void main(String[] args) {
+        RaidDoorRegression.bootstrap();
+        proximity();
+        doorNavigation();
         trajectory("straight", t -> new Vec3(t * .2, 0, 0), 160, null);
         trajectory("long wall", t -> new Vec3(0, 0, t * .2), 160, null);
         trajectory("backtrack", t -> new Vec3(-t * .16, 0, 0), 160, null);
@@ -34,5 +131,6 @@ public final class BotNavigationRegression {
         var forward = new Vec3(1, 0, 0);
         check(BotCoordination.exitCrowding(forward, forward.scale(6)) > 0, "occupied exit");
         check(BotCoordination.exitCrowding(forward, new Vec3(0, 0, 6)) == 0, "side exit");
+        System.out.println("BotNavigationRegression: " + checks + " checks passed");
     }
 }

@@ -18,6 +18,7 @@ import net.minecraft.world.entity.monster.Vindicator;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
@@ -25,6 +26,7 @@ import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.RenderLivingEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 
 @Mod(value = "cs2ai", dist = Dist.CLIENT)
 public final class Cs2AiClient {
@@ -80,6 +82,7 @@ public final class Cs2AiClient {
         }
     }
     private String debugText = "";
+    private boolean raidDoors;
     private final RegionWorldPreview mapPreview = new RegionWorldPreview();
     private final Map<UUID, Long> emitted = new HashMap<>();
 
@@ -90,6 +93,9 @@ public final class Cs2AiClient {
             slimRenderer = new BotRenderer(event.getContext(), true);
         });
         bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) -> {
+            RaidDoorWire.register(event, (payload, context) -> context.enqueueWork(() -> {
+                raidDoors = payload.active();
+            }));
             LobbyPickerWire.register(event, (payload, context) -> context.enqueueWork(() -> {
                 var client = Minecraft.getInstance();
                 var data = payload.data();
@@ -143,6 +149,15 @@ public final class Cs2AiClient {
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.CustomizeGuiOverlayEvent.DebugText event) -> {
             if (!debugText.isEmpty()) event.getRight().addAll(debugText.lines().toList());
         });
+        // MultiPlayerGameMode still sends the use-on packet when prediction returns SUCCESS.
+        NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, (PlayerInteractEvent.RightClickBlock event) -> {
+            if (!raidDoors || event.getEntity() != Minecraft.getInstance().player) return;
+            var state = event.getLevel().getBlockState(event.getPos());
+            if (RaidDoors.handOpenable(state) || RaidDoors.lockedMessage(state) != null) {
+                event.setCanceled(true);
+                event.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
+            }
+        });
         NeoForge.EVENT_BUS.addListener(this::render);
         NeoForge.EVENT_BUS.addListener(mapPreview::render);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent event) -> {
@@ -153,6 +168,7 @@ public final class Cs2AiClient {
             }
         });
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> {
+            raidDoors = false;
             bots.clear();
             for (UUID id : java.util.List.copyOf(skins.keySet())) forgetSkin(id);
             emitted.clear();

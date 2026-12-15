@@ -441,6 +441,16 @@ final class BotBrain {
         return flankWaypoint != null && now < flankUntil ? flankWaypoint : null;
     }
 
+    Vec3 doorTarget(int now) {
+        if (dormant || squadOrder != SquadOrder.RESUME || now < holdUntil || now < supportUntil
+                || bot.committedTreatment() || bot.hasEffect(MobEffects.BLINDNESS)) return null;
+        if (state != State.SEARCH && state != State.AIM && state != State.ENGAGE) return null;
+        if (lastSeen != null && now < pursuitUntil) return reachedLastSeen ? searchPoint : lastSeen;
+        if (teamClue == null || now - teamClue.observedAt() >= 120 || unavailable(teamClue.target())) return null;
+        Vec3 flank = activeFlankWaypoint(now);
+        return flank != null ? flank : teamClue.position();
+    }
+
     boolean isFlanking(int now) {
         return (flankWaypoint != null || pendingFlank) && now < flankUntil && teamClue != null;
     }
