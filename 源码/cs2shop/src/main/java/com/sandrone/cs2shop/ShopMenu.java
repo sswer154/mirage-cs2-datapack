@@ -460,7 +460,12 @@ public class ShopMenu extends AbstractContainerMenu {
                         ShopActions.runDeathmatchPurchase(sp, entry.commands());
                         return;
                     }
-                    if (button == 1 && slotId == 32 && LobbyMenu.isPage(def.id())
+                    // 选边后要立即复核队伍。嵌套在 click 指令中的退队函数会排到本次指令结束后。
+                    String teamAction = sp.containerMenu == this && LobbyMenu.isPage(def.id())
+                            ? LobbyMenu.teamAction(entry.commands()) : null;
+                    if (teamAction != null) {
+                        LobbyMenu.click(sp, teamAction);
+                    } else if (button == 1 && slotId == 32 && LobbyMenu.isPage(def.id())
                             && def.title().equals("大厅") && sp.hasPermissions(2)) {
                         LobbyMenu.startFromMenu(sp);
                     } else {

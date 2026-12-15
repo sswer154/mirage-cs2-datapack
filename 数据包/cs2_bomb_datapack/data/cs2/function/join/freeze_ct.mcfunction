@@ -1,4 +1,4 @@
-execute unless function cs2:player/save_inventory run return fail
+execute unless function cs2:join/prepare run return fail
 function cs2:join/clear_queue
 execute if score @s cs2_carrier matches 1 run function cs2:bomb/transfer_on_switch
 clear @s minecraft:nautilus_shell[minecraft:custom_data={cs2_bomb:1b}]

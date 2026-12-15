@@ -1,6 +1,7 @@
 # 回合开始：只处理本场参赛者（cs2_inmatch=1）
 # 上局存活者保留武器/护甲/拆弹器；阵亡或新加入者清包并重新发默认装备
 execute unless score @s cs2_inmatch matches 1 run return 0
+execute if score @s cs2_team matches 1..2 unless function cs2:player/save_team run return fail
 
 # 先保存上局是否存活，再覆盖 cs2_alive
 scoreboard players operation @s cs2_was_alive = @s cs2_alive

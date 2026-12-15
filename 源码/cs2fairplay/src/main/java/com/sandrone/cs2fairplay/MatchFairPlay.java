@@ -337,7 +337,7 @@ public final class MatchFairPlay {
         return 0;
     }
 
-    private static String admissionRestriction(ServerPlayer player) {
+    static String admissionRestriction(ServerPlayer player) {
         if (!Cs2FairPlay.installed(player)) return "未安装 cs2fairplay";
         if (!Cs2FairPlay.versionMatches(player)) return "cs2fairplay 版本与服务器不一致（需要 " + Cs2FairPlay.version() + "）";
         String restriction = ModAdmission.restriction(player);
@@ -687,7 +687,7 @@ public final class MatchFairPlay {
                 setIfPresent(board, player, "cs2_inmatch", 0);
                 setIfPresent(board, player, "cs2_dm", 0);
                 setIfPresent(board, player, "cs2_lobby_side", 0);
-                if (player.isAlive() && MatchInventory.hasSaved(player)) {
+                if (player.isAlive() && !Deathmatch.hasPendingReturn(player) && MatchInventory.hasSaved(player)) {
                     MatchInventory.restoreResult(player);
                 }
             }

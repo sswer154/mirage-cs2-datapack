@@ -11,6 +11,7 @@ execute if entity @s[team=cs2dm_lobby_t] run cs2dm leave
 execute if entity @s[team=cs2dm_lobby_ct] run cs2dm leave
 execute if entity @s[team=cs2dm_lobby_t] run return fail
 execute if entity @s[team=cs2dm_lobby_ct] run return fail
+execute unless function cs2:player/save_team run return fail
 cs2lobby clear_seat
 execute if entity @s[team=cs2_t] run team leave @s
 execute if entity @s[team=cs2_ct] run team leave @s

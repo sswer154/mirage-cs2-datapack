@@ -14,6 +14,22 @@ final class ChallengeReadyRegression {
         check(rules.restTicks() == 500 && rules.perkRestTicks() == 700, "rest times");
         var json = JsonParser.parseString(raw).getAsJsonObject();
         var gson = new Gson();
+        check(rules.firstRestTicks() == 1200 && ChallengeRules.legacy().firstRestTicks() == 1200,
+                "first wave lasts 60 seconds including fallback");
+        json.remove("firstRestSeconds");
+        check(gson.fromJson(json, ChallengeRules.class).checked().firstRestTicks() == 1200, "older pack opening");
+        json.addProperty("firstRestSeconds", 70);
+        var changed = gson.fromJson(json, ChallengeRules.class).checked();
+        check(changed.firstRestTicks() == 1400 && changed.restTicks() == 500 && changed.perkRestTicks() == 700,
+                "opening is separate from normal and perk rests");
+        for (int bad : new int[]{-1, 0, 4, 131}) {
+            json.addProperty("firstRestSeconds", bad);
+            try {
+                gson.fromJson(json, ChallengeRules.class).checked();
+                throw new AssertionError("invalid first rest");
+            } catch (IllegalArgumentException expected) { }
+        }
+        json.remove("firstRestSeconds");
         json.remove("perkRestSeconds");
         json.addProperty("restSeconds", 15);
         check(gson.fromJson(json, ChallengeRules.class).checked().perkRestTicks() == 500, "older pack +10s");
@@ -30,6 +46,13 @@ final class ChallengeReadyRegression {
         var a = new UUID(1,1);
         var b = new UUID(1,2);
         var c = new UUID(1,3);
+        vote.open(1, 1);
+        vote.roster(Set.of(a, b));
+        int end = 50 + rules.firstRestTicks();
+        check(vote.toggle(a, 1, 1, 100, end) && vote.deadline(100, end) == end,
+                "one ready cannot shorten the initial shop");
+        check(vote.toggle(b, 1, 1, 110, end) && vote.deadline(110, end) == 170,
+                "everyone ready retains the three-second countdown");
         vote.open(2, 3);
         check(vote.deadline(1, 700) == 700, "no empty-team skip");
         vote.roster(Set.of(a, b));

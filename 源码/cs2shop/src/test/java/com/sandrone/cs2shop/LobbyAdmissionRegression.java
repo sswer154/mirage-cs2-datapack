@@ -1,0 +1,128 @@
+package com.sandrone.cs2shop;
+
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
+import com.sandrone.cs2shop.LobbyMenu.Mode;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.scores.ScoreHolder;
+import net.minecraft.world.scores.Scoreboard;
+import net.minecraft.world.scores.criteria.ObjectiveCriteria;
+
+import java.util.ArrayList;
+import java.util.List;
+
+final class LobbyAdmissionRegression {
+    private static void check(boolean pass, String label) {
+        if (!pass) throw new AssertionError(label);
+    }
+
+    static void verify() throws CommandSyntaxException {
+        roster();
+        commands();
+        offlineWaiting();
+        System.out.println("Lobby admission regression passed (roster, reasons, single start and offline waiting)");
+    }
+
+    private static void roster() {
+        var config = new CompoundTag();
+        check(!LobbyAdmission.configured(config), "unconfigured lobby keeps the manual queue");
+        for (String key : List.of("mode", "map")) {
+            config.putString(key, "chosen");
+            check(LobbyAdmission.configured(config), "configured even with only " + key);
+            config.remove(key);
+        }
+        for (Mode mode : List.of(Mode.PVE, Mode.TEAM_DM, Mode.SOLO_DM)) {
+            check(LobbyAdmission.rosterSide(mode, 0, 1) == 1, "lost identity still requires a preflight");
+            check(LobbyAdmission.rosterSide(mode, 0, 2) == 2, "spectator keeps the reserved column");
+            check(LobbyAdmission.rosterSide(mode, 1, 0) == 1, "online player waiting to ready");
+            check(LobbyAdmission.rosterSide(mode, 0, 0) == 0, "unrelated bystander");
+        }
+        check(LobbyAdmission.rosterSide(Mode.BOMB, 0, 1) == 0, "bomb team is authoritative");
+        for (String action : List.of("team 0", "team 1", "team 2"))
+            check(action.equals(LobbyMenu.teamAction(List.of("cs2lobby click " + action))), "team button " + action);
+        check(LobbyMenu.teamAction(List.of("cs2lobby click start")) == null
+                && LobbyMenu.teamAction(List.of("cs2lobby click team 1", "extra")) == null
+                && LobbyMenu.teamAction(List.of("cs2lobby click team 2 extra")) == null, "only exact team buttons");
+        check(LobbyMenu.bombTeam("cs2_t") && LobbyMenu.bombTeam("cs2_ct")
+                && !LobbyMenu.bombTeam("cs2_cast") && !LobbyMenu.bombTeam("guild")
+                && !LobbyMenu.bombTeam("cs2_town"), "restored outside team is not a bomb slot");
+    }
+
+    private static LiteralArgumentBuilder<String> literal(String value) {
+        return LiteralArgumentBuilder.literal(value);
+    }
+
+    private static void commands() throws CommandSyntaxException {
+        var dispatcher = new CommandDispatcher<String>();
+        var checks = new ArrayList<String>();
+        var starts = new ArrayList<String>();
+        check(LobbyAdmission.rejection(dispatcher, "a", Mode.PVE).contains("cs2fairplay"), "old module fails closed");
+        check(LobbyAdmission.rejection(dispatcher, "a", Mode.BOMB) == null, "bomb has its own gate");
+        var pve = literal("start").requires("op"::equals).executes(ctx -> {
+            starts.add(ctx.getInput());
+            return 1;
+        });
+        for (String variant : List.of("campaign", "endless", "weekly"))
+            pve.then(literal(variant).executes(ctx -> {
+                starts.add(ctx.getInput());
+                return 1;
+            }));
+        dispatcher.register(literal("cs2challenge").then(pve).then(literal("check_join").executes(ctx -> {
+            checks.add(ctx.getSource());
+            if ("b".equals(ctx.getSource())) throw new SimpleCommandExceptionType(Component.literal("请先复活")).create();
+            return "c".equals(ctx.getSource()) ? 0 : 1;
+        })));
+        dispatcher.register(literal("cs2dm")
+                .then(literal("check_join").executes(ctx -> 1))
+                .then(literal("start").executes(ctx -> {
+                    starts.add(ctx.getInput());
+                    return 0;
+                }))
+                .then(literal("start_team").executes(ctx -> {
+                    starts.add(ctx.getInput());
+                    return 1;
+                })));
+
+        var failures = LobbyAdmission.failures(List.of("a", "b", "c", "d"),
+                player -> LobbyAdmission.rejection(dispatcher, player, Mode.PVE));
+        check(checks.equals(List.of("a", "b", "c", "d")) && failures.size() == 2
+                && failures.get("b").equals("请先复活") && failures.get("c").startsWith("入场检查")
+                && starts.isEmpty(), "check every seat and preserve rejection details");
+        check(LobbyAdmission.failures(List.<String>of(), ignored -> "bad").isEmpty(), "bot-only lobby has zero human seats");
+        check(LobbyAdmission.rejection(dispatcher, "b", Mode.TEAM_DM) == null
+                && LobbyAdmission.rejection(dispatcher, "c", Mode.SOLO_DM) == null, "independent DM checks");
+        try {
+            LobbyAdmission.launch(dispatcher, "viewer", Mode.PVE, "standard");
+            throw new AssertionError("start command gained elevated permission");
+        } catch (CommandSyntaxException expected) {
+            check(starts.isEmpty(), "unauthorized start");
+        }
+        for (String variant : Mode.PVE.submodes)
+            check(LobbyAdmission.launch(dispatcher, "op", Mode.PVE, variant) == 1, "start " + variant);
+        check(LobbyAdmission.launch(dispatcher, "op", Mode.SOLO_DM, "standard") == 0, "propagate failed start");
+        check(LobbyAdmission.launch(dispatcher, "op", Mode.TEAM_DM, "infinite_he") == 1, "team deathmatch");
+        check(starts.equals(List.of("cs2challenge start", "cs2challenge start campaign", "cs2challenge start endless",
+                "cs2challenge start weekly", "cs2challenge start", "cs2dm start", "cs2dm start_team")),
+                "one start per mode, no per-player joins");
+    }
+
+    private static void offlineWaiting() {
+        var board = new Scoreboard();
+        LobbyAdmission.clearBombWaiting(board);
+        var waiting = board.addObjective("cs2_ready_team", ObjectiveCriteria.DUMMY,
+                Component.literal("waiting"), ObjectiveCriteria.RenderType.INTEGER, false, null);
+        var other = board.addObjective("cs2_team", ObjectiveCriteria.DUMMY,
+                Component.literal("team"), ObjectiveCriteria.RenderType.INTEGER, false, null);
+        var offline = ScoreHolder.forNameOnly("offline");
+        var another = ScoreHolder.forNameOnly("another");
+        board.getOrCreatePlayerScore(offline, waiting).set(1);
+        board.getOrCreatePlayerScore(offline, other).set(2);
+        board.getOrCreatePlayerScore(another, waiting).set(1);
+        LobbyAdmission.clearBombWaiting(board);
+        check(board.getPlayerScoreInfo(offline, waiting) == null && board.getPlayerScoreInfo(another, waiting) == null
+                && board.getPlayerScoreInfo(offline, other).value() == 2, "offline rejoin must use the normal restore path");
+    }
+}

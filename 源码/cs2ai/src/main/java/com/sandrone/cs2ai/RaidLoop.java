@@ -531,7 +531,7 @@ final class RaidLoop {
                 player.stopRiding();
                 player.setGameMode(GameType.ADVENTURE);
                 player.setHealth(player.getMaxHealth());
-                player.getFoodData().setFoodLevel(20);
+                saturate(player);
                 player.removeTag(MASK);
                 player.removeTag(DOWN);
                 player.addTag("cs2_icebreaker");
@@ -957,6 +957,14 @@ final class RaidLoop {
         }
     }
 
+    // Saturation is instantaneous. Do not leave a ticking effect on the player after a round.
+    static void saturate(ServerPlayer player) {
+        if (!player.isAlive() || player.isSpectator() || player.hasDisconnected()) return;
+        var food = player.getFoodData();
+        if (food.getFoodLevel() < 20 || food.getSaturationLevel() < 20)
+            net.minecraft.world.effect.MobEffects.SATURATION.value().applyEffectTick(player, 19);
+    }
+
     private static void tick() {
         RaidWorld.Time.MIDNIGHT.apply(level);
         expire(level.getServer().getTickCount());
@@ -975,6 +983,7 @@ final class RaidLoop {
             var p = m.player;
             if (p == null) continue;
             if (p.level() != level) { finish("队员离开地图，撤离失败"); return; }
+            if (!m.dead && run.left % 10 == 0) saturate(p);
             if (!m.up()) {
                 m.stay = 0;
             } else {
@@ -1230,6 +1239,7 @@ final class RaidLoop {
             p.setForcedPose(Pose.SWIMMING);
             p.setHealth(1);
         }
+        if (!m.dead) saturate(p);
         zones.update(p);
         RaidDoorWire.sync(p, true);
         announce(m.name + " 已重连，继续突袭。");

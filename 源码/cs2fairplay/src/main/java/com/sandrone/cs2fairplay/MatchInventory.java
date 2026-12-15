@@ -115,7 +115,8 @@ final class MatchInventory {
     }
 
     static boolean recoverUnassigned(ServerPlayer player) {
-        return !ModeOwnership.raid(player) && player.getTeam() == null && (!hasSaved(player) || restore(player) == 1);
+        return !ModeOwnership.raid(player) && ActivityTeams.compatible(player)
+                && !Deathmatch.hasPendingReturn(player) && (!hasSaved(player) || restore(player) == 1);
     }
 
     static int restore(ServerPlayer player) {

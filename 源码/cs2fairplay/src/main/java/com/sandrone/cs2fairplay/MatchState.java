@@ -15,6 +15,7 @@ final class MatchState {
 
     static void register(IEventBus modBus) {
         MatchInventory.register(modBus);
+        NeoForge.EVENT_BUS.addListener(ActivityTeams::commands);
         MatchSpawns.register(modBus);
         MapChunkTickets.register(modBus);
         RoundCheckpoint.register(modBus);

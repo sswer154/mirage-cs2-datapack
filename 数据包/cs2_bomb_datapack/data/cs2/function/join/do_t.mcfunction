@@ -1,4 +1,4 @@
-execute unless function cs2:player/save_inventory run return fail
+execute unless function cs2:join/prepare run return fail
 function cs2:join/clear_queue
 execute unless entity @s[team=cs2_t] run team join cs2_t @s
 scoreboard players set @s cs2_team 1

@@ -7,19 +7,20 @@ import java.util.Map;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
 
-record ChallengeRules(int restSeconds, Integer perkRestSeconds, int credits, int spawnInterval, int baseLimit, int limitPerPlayer,
+record ChallengeRules(int restSeconds, Integer perkRestSeconds, Integer firstRestSeconds, int credits, int spawnInterval, int baseLimit, int limitPerPlayer,
                       int growthPerPlayer, List<Double> teamHealth, Map<String, Enemy> enemies, List<Wave> waves, Pacing pacing) {
     private static final List<Double> DEFAULT_TEAM_HEALTH = List.of(1.0, 1.5, 2.0, 2.4);
 
     ChallengeRules {
         if (perkRestSeconds == null) perkRestSeconds = restSeconds + 10;
+        if (firstRestSeconds == null) firstRestSeconds = 60;
         teamHealth = teamHealth == null ? DEFAULT_TEAM_HEALTH : List.copyOf(teamHealth);
     }
     // Older packs omit pacing and retain their original formulae.
     record Pacing(List<Double> earlyGrowth, List<Integer> reinforcementCaps, int endlessReinforcements,
                   int endlessExtraPerCycle, int endlessExtraCap, double endlessHealthStep,
                   double lateGrowth, int attackCapWave, List<Integer> spawnIntervals,
-                  List<Resistance> resistance) {
+                  List<Resistance> resistance, SpawnRamp spawnRamp) {
         Pacing {
             earlyGrowth = List.copyOf(earlyGrowth);
             reinforcementCaps = List.copyOf(reinforcementCaps);
@@ -48,6 +49,23 @@ record ChallengeRules(int restSeconds, Integer perkRestSeconds, int credits, int
             range(endlessExtraPerCycle, 0, 40);
             range(endlessExtraCap, 0, 256);
             range(attackCapWave, 1, 1000);
+        }
+    }
+
+    record SpawnRamp(int capWave, Integer extraLimit, List<Integer> intervalReduction) {
+        SpawnRamp {
+            if (capWave < 2) throw new IllegalArgumentException("spawnRamp.capWave must be at least 2");
+            if (extraLimit == null || extraLimit < 0) throw new IllegalArgumentException("spawnRamp.extraLimit");
+            if (intervalReduction == null || intervalReduction.size() != 4
+                    || intervalReduction.stream().anyMatch(n -> n == null || n < 0))
+                throw new IllegalArgumentException("spawnRamp.intervalReduction");
+            intervalReduction = List.copyOf(intervalReduction);
+        }
+
+        // Use the actual wave even when the enemy roster cycles in endless mode.
+        int at(int wave, int maximum) {
+            long elapsed = Math.clamp(wave, 1, capWave) - 1;
+            return (int) (elapsed * maximum / (capWave - 1));
         }
     }
 
@@ -90,6 +108,13 @@ record ChallengeRules(int restSeconds, Integer perkRestSeconds, int credits, int
     int spawnInterval(int team) {
         return pacing == null || pacing.spawnIntervals == null
                 ? spawnInterval : pacing.spawnIntervals.get(Math.clamp(team - 1, 0, 3));
+    }
+
+    int spawnInterval(int team, int wave) {
+        if (pacing == null || pacing.spawnRamp == null) return spawnInterval(team);
+        var ramp = pacing.spawnRamp;
+        int reduction = ramp.intervalReduction.get(Math.clamp(team - 1, 0, 3));
+        return Math.max(2, spawnInterval(team) - ramp.at(wave, reduction));
     }
 
     private static final ResourceLocation FILE = ResourceLocation.fromNamespaceAndPath("cs2", "challenge/waves.json");
@@ -151,7 +176,7 @@ record ChallengeRules(int restSeconds, Integer perkRestSeconds, int credits, int
                 types.add(n >= 3 && i % 5 == 2 ? "heavy" : n >= 2 && i % 4 == 1 ? "quick" : "normal");
             waves.add(new Wave(4 + 2*n, 450 + n*70, n == 10 ? "boss" : n == 5 ? "elite" : "", types));
         }
-        return new ChallengeRules(25, 35, 1200, 12, 5, 3, 3, DEFAULT_TEAM_HEALTH, Map.of(
+        return new ChallengeRules(25, 35, 60, 1200, 12, 5, 3, 3, DEFAULT_TEAM_HEALTH, Map.of(
                 "normal", new Enemy(19,3,0,0.3045,3,new Armor(0,1,10)),
                 "quick", new Enemy(15,2,0,0.3465,3,new Armor(0,0.5,5)),
                 "heavy", new Enemy(35,5,0,0.2625,5,new Armor(8,2,20)),
@@ -174,10 +199,20 @@ record ChallengeRules(int restSeconds, Integer perkRestSeconds, int credits, int
     ChallengeRules checked() {
         range(restSeconds, 5, 120);
         range(perkRestSeconds, 5, 130);
+        range(firstRestSeconds, 5, 130);
         range(credits, 0, 100000);
         range(spawnInterval, 2, 200);
         range(baseLimit, 1, 64);
         range(limitPerPlayer, 0, 16);
+        if (pacing != null && pacing.spawnRamp != null) {
+            var ramp = pacing.spawnRamp;
+            for (int team = 1; team <= 4; team++) {
+                if (ramp.extraLimit > 64 - limit(team))
+                    throw new IllegalArgumentException("spawnRamp.extraLimit exceeds concurrent limit of 64");
+                if (ramp.intervalReduction.get(team - 1) > spawnInterval(team) - 2)
+                    throw new IllegalArgumentException("spawnRamp.intervalReduction leaves fewer than 2 ticks");
+            }
+        }
         range(growthPerPlayer, 0, 32);
         if (teamHealth.size() != 4 || teamHealth.getFirst() != 1.0)
             throw new IllegalArgumentException("teamHealth must start with 1 and contain four multipliers");
@@ -240,6 +275,14 @@ record ChallengeRules(int restSeconds, Integer perkRestSeconds, int credits, int
         return Math.max(0, cap - used - reserved);
     }
     int limit(int team) { return Math.min(64, baseLimit + team * limitPerPlayer); }
+
+    int limit(int team, int wave) {
+        if (pacing == null || pacing.spawnRamp == null) return limit(team);
+        var ramp = pacing.spawnRamp;
+        return Math.min(64, limit(team) + ramp.at(wave, ramp.extraLimit));
+    }
+
+    int firstRestTicks() { return firstRestSeconds * 20; }
     int restTicks() { return restSeconds * 20; }
     int perkRestTicks() { return perkRestSeconds * 20; }
 }

@@ -1,6 +1,7 @@
 # 旧存档第一次遇到新流程时，按本场尚未记录换边处理。
 scoreboard players add @s cs2_side_epoch 0
 execute if score @s cs2_side_epoch = #swap cs2_side_epoch run return 0
+execute unless function cs2:player/save_team run return fail
 scoreboard players operation #missed_swaps cs2_side_epoch = #swap cs2_side_epoch
 scoreboard players operation #missed_swaps cs2_side_epoch -= @s cs2_side_epoch
 scoreboard players operation #missed_swaps cs2_side_epoch %= #side_mod cs2_side_epoch
