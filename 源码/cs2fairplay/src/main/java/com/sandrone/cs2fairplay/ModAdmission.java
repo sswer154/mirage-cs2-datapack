@@ -40,13 +40,15 @@ final class ModAdmission {
     static final Set<String> RESTRICTED = Set.of(
             "nearbyradar", "xaerominimap", "xaeroplus", "journeymap", "voxelmap", "map_atlases", "antiqueatlas", "taczaim");
     private static final Set<String> BUILT_IN = Set.of("minecraft", "neoforge");
-    private static final Entry OFFICIAL_TEAM_RADAR = new Entry("nearbyradar", "2.0.1",
-            "26319f6c6a0d0467d7083c1fbb8e00bc4cc16bf88c2ca76b82b32b3c0a807ef8");
+    private static final List<Entry> OFFICIAL_TEAM_RADARS = List.of(
+            new Entry("nearbyradar", "2.0.1",
+                    "26319f6c6a0d0467d7083c1fbb8e00bc4cc16bf88c2ca76b82b32b3c0a807ef8"),
+            new Entry("nearbyradar", "2.1.0",
+                    "ce54e74c289f67a4e40fd071137293ea462114cccf1d7ef5a2bfbea61f6dfca6"));
     private static final Set<String> KNOWN_CHEAT_SHA256 = Set.of(
             "513fd2a026a8c8a5f5cbbad9c13f3d4d21023938660871c479915ab93e7aab08",
             "7cc94b4504dcc08b00bba7d130e8b0f7af02e7135327f8839d141484e77b03f7");
     private static final String CONFIG_FILE = "cs2fairplay-mod-admission.json";
-    private static final Path CONFIG_PATH = Cs2ConfigLayout.prepare(CONFIG_FILE);
     static final int MAX_CHARS = 24_576;
     static final int MAX_MODS = 256;
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
@@ -71,7 +73,7 @@ final class ModAdmission {
         }
 
         String fingerprint() {
-            var canonical = "v2:" + OFFICIAL_TEAM_RADAR + ":" + strict + ":" + approvedSha256.stream().sorted().toList()
+            var canonical = "v3:" + OFFICIAL_TEAM_RADARS + ":" + strict + ":" + approvedSha256.stream().sorted().toList()
                     + ":" + deniedSha256.stream().sorted().toList();
             return HexFormat.of().formatHex(sha256().digest(canonical.getBytes(StandardCharsets.UTF_8)));
         }
@@ -124,7 +126,7 @@ final class ModAdmission {
     }
 
     static boolean isOfficialTeamRadar(Entry entry) {
-        return OFFICIAL_TEAM_RADAR.equals(entry);
+        return OFFICIAL_TEAM_RADARS.contains(entry);
     }
 
     static Decision decision(Policy policy, Manifest manifest) {
@@ -256,7 +258,7 @@ final class ModAdmission {
     }
 
     private static Policy load() throws IOException {
-        Path file = CONFIG_PATH;
+        Path file = Cs2ConfigLayout.prepare(CONFIG_FILE);
         if (Files.notExists(file)) Files.writeString(file, JSON.toJson(DEFAULT));
         var next = JSON.fromJson(Files.readString(file), Policy.class);
         if (next == null || !next.valid()) throw new IOException("Invalid mod admission policy");

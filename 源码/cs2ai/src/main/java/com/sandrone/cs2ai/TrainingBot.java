@@ -56,6 +56,7 @@ final class TrainingBot extends Vindicator {
         getAttribute(Attributes.MAX_HEALTH).setBaseValue(raid.role.health(players));
         setHealth(getMaxHealth());
         if (utilities.stream().allMatch(ItemStack::isEmpty)) CorpseLoot.equipDefaults(this, raid.role);
+        Cs2Ai.broadcastAppearance(this);
     }
     Mode mode = Mode.TRAINING;
     String expeditionGroup = "";

@@ -36,7 +36,9 @@ public final class Cs2AiClient {
         return bots.containsKey(id);
     }
     private record Skin(ResourceLocation texture, boolean slim, byte[] png) {}
+    private record Appearance(BotRole role, String ysmModel) {}
     private static final Map<UUID, Skin> skins = new HashMap<>();
+    private static final Map<UUID, Appearance> appearances = new HashMap<>();
     private BotRenderer renderer;
     private BotRenderer slimRenderer;
 
@@ -133,10 +135,25 @@ public final class Cs2AiClient {
             }), (payload, context) -> {}, (payload, context) -> {});
             BotDebugWire.register(event, (payload, context) -> context.enqueueWork(() -> debugText = payload.text()));
             BotSkinWire.register(event, (payload, context) -> context.enqueueWork(() -> setSkin(payload.id(),payload.png(),payload.slim())));
+            BotAppearanceWire.register(event, (payload, context) -> context.enqueueWork(() -> {
+                if (payload.role().isEmpty()) {
+                    appearances.remove(payload.entity());
+                    WedgeYsmBridge.forget(payload.entity());
+                    return;
+                }
+                try {
+                    BotRole role = BotRole.valueOf(payload.role());
+                    appearances.put(payload.entity(), new Appearance(role, payload.ysmModel()));
+                } catch (IllegalArgumentException ignored) {
+                    appearances.remove(payload.entity());
+                }
+            }));
             BotWire.register(event, (payload, context) -> context.enqueueWork(() -> {
                     if (payload.action() == 0) {
                         bots.remove(payload.entity());
                         forgetSkin(payload.entity());
+                        appearances.remove(payload.entity());
+                        WedgeYsmBridge.forget(payload.entity());
                         emitted.remove(payload.entity());
                     }
                     else if (payload.action() == 1) bots.put(payload.entity(), Long.MIN_VALUE);
@@ -164,6 +181,8 @@ public final class Cs2AiClient {
             if (event.getLevel().isClientSide() && event.getEntity() instanceof Vindicator entity) {
                 bots.remove(entity.getUUID());
                 forgetSkin(entity.getUUID());
+                appearances.remove(entity.getUUID());
+                WedgeYsmBridge.forget(entity.getUUID());
                 emitted.remove(entity.getUUID());
             }
         });
@@ -171,6 +190,8 @@ public final class Cs2AiClient {
             raidDoors = false;
             bots.clear();
             for (UUID id : java.util.List.copyOf(skins.keySet())) forgetSkin(id);
+            appearances.clear();
+            WedgeYsmBridge.clear();
             emitted.clear();
             debugText = "";
             mapPreview.clear();
@@ -196,6 +217,12 @@ public final class Cs2AiClient {
         if (level.getGameTime() < flashUntil && !flashUntil.equals(emitted.put(bot.getUUID(), flashUntil))) {
             bot.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
         }
+        Appearance appearance = appearances.get(bot.getUUID());
+        if (appearance != null && !appearance.ysmModel().isEmpty()
+                && WedgeYsmBridge.render(bot, appearance.ysmModel(), event.getPartialTick(),
+                        event.getPoseStack(), event.getMultiBufferSource(), event.getPackedLight())) {
+            return;
+        }
         Skin skin = skins.get(bot.getUUID());
         var active = skin != null && skin.slim() ? slimRenderer : renderer;
         active.render(bot, bot.getYRot(), event.getPartialTick(), event.getPoseStack(),
@@ -205,13 +232,35 @@ public final class Cs2AiClient {
     private static final class BotRenderer extends HumanoidMobRenderer<Vindicator, PlayerModel<Vindicator>> {
         private static final ResourceLocation T_SKIN = ResourceLocation.withDefaultNamespace("textures/entity/player/wide/steve.png");
         private static final ResourceLocation CT_SKIN = ResourceLocation.withDefaultNamespace("textures/entity/player/wide/kai.png");
+        private static final Map<BotRole, ResourceLocation> RAID_SKINS = Map.of(
+                BotRole.ROGUE, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/rogue.png"),
+                BotRole.KNIGHT, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/knight.png"),
+                BotRole.BLACK_DIV, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/black_div.png"),
+                BotRole.BLACK_DIV_ELITE, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/black_div_elite.png"),
+                BotRole.WEDGE, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/wedge.png")
+        );
 
         BotRenderer(EntityRendererProvider.Context context, boolean slim) {
             super(context, new PlayerModel<>(context.bakeLayer(slim ? ModelLayers.PLAYER_SLIM : ModelLayers.PLAYER), slim), .5f);
+            // Skip vanilla armor visual layer on Icebreaker raid bots so their tactical skins & 3D gear aren't obscured;
+            // their real equipped armor durability & corpse drops remain completely unchanged.
             addLayer(new net.minecraft.client.renderer.entity.layers.HumanoidArmorLayer<>(this,
                     new net.minecraft.client.model.HumanoidModel<>(context.bakeLayer(ModelLayers.PLAYER_INNER_ARMOR)),
                     new net.minecraft.client.model.HumanoidModel<>(context.bakeLayer(ModelLayers.PLAYER_OUTER_ARMOR)),
-                    context.getModelManager()));
+                    context.getModelManager()) {
+                @Override
+                public void render(PoseStack pose, MultiBufferSource buffers, int packedLight, Vindicator entity,
+                                   float limbSwing, float limbSwingAmount, float partialTick,
+                                   float ageInTicks, float netHeadYaw, float headPitch) {
+                    if (appearances.containsKey(entity.getUUID())) return;
+                    super.render(pose, buffers, packedLight, entity, limbSwing, limbSwingAmount,
+                            partialTick, ageInTicks, netHeadYaw, headPitch);
+                }
+            });
+            addLayer(new RaidGearLayer(this, bot -> {
+                var a = appearances.get(bot.getUUID());
+                return a == null ? null : a.role();
+            }));
         }
 
         @Override
@@ -235,6 +284,11 @@ public final class Cs2AiClient {
         public ResourceLocation getTextureLocation(Vindicator bot) {
             var skin = skins.get(bot.getUUID());
             if (skin != null) return skin.texture();
+            var appearance = appearances.get(bot.getUUID());
+            if (appearance != null) {
+                var roleSkin = RAID_SKINS.get(appearance.role());
+                if (roleSkin != null) return roleSkin;
+            }
             var team = bot.getTeam();
             if (team != null) {
                 if (team.getName().startsWith("cs2dm_ct_")) return CT_SKIN;

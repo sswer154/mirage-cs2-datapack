@@ -1,0 +1,93 @@
+package local.cs2radar;
+
+import io.netty.buffer.Unpooled;
+import java.util.List;
+import net.minecraft.util.Mth;
+
+public final class RadarRegression {
+    private static void check(boolean ok, String label) {
+        if (!ok) throw new AssertionError(label);
+    }
+
+    private static void approx(double actual, double expected, String label) {
+        if (Math.abs(actual - expected) > 1.0e-4) {
+            throw new AssertionError(label + ": expected=" + expected + " actual=" + actual);
+        }
+    }
+
+    public static void main(String[] args) {
+        // 1. Mode filtering: PvP only (Bomb + DM), strictly exclude PvE (Challenge phase 9 + Icebreaker).
+        check("cs2_t".equals(MatchRadar.resolveSide(3, 1, 0, "cs2_t", false)), "bomb T active");
+        check("cs2_ct".equals(MatchRadar.resolveSide(4, 1, 0, "cs2_ct", false)), "bomb CT active");
+        check(MatchRadar.resolveSide(3, 0, 0, "cs2_t", false) == null, "bomb outside match off");
+        check("cs2dm_t_1".equals(MatchRadar.resolveSide(8, 0, 1, "cs2dm_t_1", false)), "team DM active");
+        check("".equals(MatchRadar.resolveSide(8, 0, 1, "solo", false)), "FFA DM active with no allies");
+        check(MatchRadar.resolveSide(9, 0, 0, "cs2_ct", false) == null, "challenge PvE excluded");
+        check(MatchRadar.resolveSide(9, 1, 0, "cs2_t", false) == null, "challenge PvE always excluded");
+        check(MatchRadar.resolveSide(3, 1, 0, "cs2_t", true) == null, "icebreaker PvE excluded");
+        check(MatchRadar.resolveSide(0, 0, 0, "cs2_t", false) == null, "lobby excluded");
+
+        // 2. Opposing team checks.
+        check(MatchRadar.isOppositeTeam("cs2_t", "cs2_ct") && MatchRadar.isOppositeTeam("cs2_ct", "cs2_t"), "bomb rivals");
+        check(!MatchRadar.isOppositeTeam("cs2_t", "cs2_t"), "same bomb team");
+        check(MatchRadar.isOppositeTeam("cs2dm_t_a", "cs2dm_ct_b"), "dm rivals");
+        check(!MatchRadar.isOppositeTeam("cs2dm_t_a", "cs2dm_t_b"), "dm same side");
+        check(MatchRadar.isOppositeTeam("", "anything"), "FFA everyone is enemy");
+
+        // 3. Heading-up rotation projection math (forward always maps to -screenY, right to +screenX).
+        // Yaw=0 faces South (+Z), right is West (-X).
+        double[] southFwd = RadarHud.project(0, 10, 0, 0, Math.cos(0), Math.sin(0));
+        approx(southFwd[0], 0.0, "yaw=0 forward X");
+        approx(southFwd[1], -10.0 * RadarHud.SCALE, "yaw=0 forward Y (up)");
+        double[] southRight = RadarHud.project(-10, 0, 0, 0, Math.cos(0), Math.sin(0));
+        approx(southRight[0], 10.0 * RadarHud.SCALE, "yaw=0 right X");
+        approx(southRight[1], 0.0, "yaw=0 right Y");
+
+        // Yaw=180 faces North (-Z), right is East (+X).
+        double rad180 = 180.0 * Mth.DEG_TO_RAD;
+        double[] northFwd = RadarHud.project(0, -10, 0, 0, Math.cos(rad180), Math.sin(rad180));
+        approx(northFwd[0], 0.0, "yaw=180 forward X");
+        approx(northFwd[1], -10.0 * RadarHud.SCALE, "yaw=180 forward Y (up)");
+        double[] northRight = RadarHud.project(10, 0, 0, 0, Math.cos(rad180), Math.sin(rad180));
+        approx(northRight[0], 10.0 * RadarHud.SCALE, "yaw=180 right X");
+        approx(northRight[1], 0.0, "yaw=180 right Y");
+
+        // Yaw=90 faces West (-X), right is North (-Z).
+        double rad90 = 90.0 * Mth.DEG_TO_RAD;
+        double[] westFwd = RadarHud.project(-10, 0, 0, 0, Math.cos(rad90), Math.sin(rad90));
+        approx(westFwd[0], 0.0, "yaw=90 forward X");
+        approx(westFwd[1], -10.0 * RadarHud.SCALE, "yaw=90 forward Y (up)");
+        double[] westRight = RadarHud.project(0, -10, 0, 0, Math.cos(rad90), Math.sin(rad90));
+        approx(westRight[0], 10.0 * RadarHud.SCALE, "yaw=90 right X");
+        approx(westRight[1], 0.0, "yaw=90 right Y");
+
+        // 4. Floor classification semantics: stairs/ramps/doors are walkable, never false walls.
+        byte ramp = RadarTerrain.classifyColumn(true, 1, true, false, false);
+        byte door = RadarTerrain.classifyColumn(true, 0, false, true, false);
+        byte floor = RadarTerrain.classifyColumn(true, 0, false, false, false);
+        byte lower = RadarTerrain.classifyColumn(false, 0, false, false, true);
+        byte wall = RadarTerrain.classifyColumn(false, 0, false, false, false);
+        check(ramp == RadarTerrain.RAMP && RadarTerrain.isWalkable(ramp), "stair/ramp walkable");
+        check(door == RadarTerrain.DOOR && RadarTerrain.isWalkable(door), "door walkable");
+        check(floor == 0 && RadarTerrain.isWalkable(floor), "floor walkable");
+        check(lower == RadarTerrain.LOWER && !RadarTerrain.isWalkable(lower), "lower level distinct from wall");
+        check(wall == RadarTerrain.WALL && !RadarTerrain.isWalkable(wall), "solid wall blocked");
+
+        // 5. Network Frame round-trip codec test.
+        var frame = new TeamRadar.Frame(
+                true, "minecraft:overworld",
+                List.of(new TeamRadar.Ally(12.5, 65.0, -8.25, 92.0f, 2, true)),
+                List.of(new TeamRadar.Enemy(-4.0, 68.0, 14.5, true, 1.0f),
+                        new TeamRadar.Enemy(2.0, 64.0, 9.0, false, 0.4f)),
+                new TeamRadar.Bomb(1, 5.25, 64.0, -3.5),
+                List.of(new TeamRadar.Site("A", 20.0, -15.0), new TeamRadar.Site("B", -22.0, 18.0)),
+                List.of(new TeamRadar.DeathMark(1.0, 2.0, 0.7f)));
+        var buf = Unpooled.buffer();
+        TeamRadar.Frame.CODEC.encode(buf, frame);
+        var decoded = TeamRadar.Frame.CODEC.decode(buf);
+        check(frame.equals(decoded), "Frame codec round-trip");
+        check(buf.readableBytes() == 0, "Frame codec exact byte consumption");
+
+        System.out.println("RadarRegression passed (all PvP/PvE, rotation, terrain, and packet checks)");
+    }
+}
