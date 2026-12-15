@@ -2,6 +2,7 @@
   "replace": false,
   "values": [
     "cs2:fire",
-    "cs2:c4"
+    "cs2:c4",
+    "cs2:raid_fragment"
   ]
 }

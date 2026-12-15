@@ -1,0 +1,11 @@
+package com.sandrone.cs2ai.mixin;
+
+import com.tacz.guns.entity.EntityKineticBullet;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.gen.Accessor;
+
+/** Read the final attachment-adjusted property captured at launch, even after a weapon switch. */
+@Mixin(value = EntityKineticBullet.class, remap = false)
+public interface RaidBulletAccess {
+    @Accessor("armorIgnore") float cs2ai$penetration();
+}

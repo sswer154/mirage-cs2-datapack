@@ -65,6 +65,9 @@ public class Cs2Grenade {
         NeoForge.EVENT_BUS.addListener(this::onReload);
         NeoForge.EVENT_BUS.addListener(this::onChunkLoad);
         NeoForge.EVENT_BUS.addListener(this::onServerStarted);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStoppingEvent event) -> {
+            for (var level : event.getServer().getAllLevels()) GrenadeManager.clearRaid(level);
+        });
         NeoForge.EVENT_BUS.addListener(PracticeGrenadeReplay::register);
         NeoForge.EVENT_BUS.addListener(GrenadeAudioConfig::register);
         LOGGER.info("[cs2] CS2 投掷物已加载（服务端专用）");

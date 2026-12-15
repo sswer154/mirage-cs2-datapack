@@ -33,5 +33,7 @@ public final class WaveRegression {
                 || pair.separates("test","minecraft:overworld",a,a)
                 || pair.separates("other","minecraft:overworld",a,b)
                 || pair.separates("test","minecraft:the_nether",a,b)) throw new AssertionError("region isolation");
+        System.out.println("Wave regression passed");
+        RaidGrenadeRegression.run();
     }
 }

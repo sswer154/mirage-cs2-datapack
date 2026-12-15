@@ -236,11 +236,21 @@ final class ExpeditionRun {
         }).map(id -> {
             var member = placements.getCompound(id).copy();
             member.putString("placement_id", id);
+            // Group defaults plus placement overrides. Unconfigured expeditions use the original brain.
+            var raid = settings.getCompound("raid").copy();
+            raid.merge(member.getCompound("raid"));
+            if (!raid.isEmpty()) member.put("raid", raid);
             member.put("policy", settings.getCompound("members").getCompound(id).copy());
             return member;
         }).toList();
         if (List.of("spawn_area", "patrol_area", "chase_area").stream().map(settings::getString)
                 .anyMatch(area -> !area.isEmpty() && !regions.contains(area))) return "小队区域引用失效：" + settings.getString("name");
+        for (var member : members) {
+            if (!member.contains("raid")) continue;
+            var raid = member.getCompound("raid");
+            if (!RaidCombat.validZone(raid.getString("zoneId")) || BotRole.parse(raid.getString("botRole")) == null)
+                return "破冰船兵种或区域无效：" + member.getString("placement_id");
+        }
         var encounter = new Encounter(group, settings, regions, members);
         if (members.isEmpty() || members.size() > 64 || !encounter.policy.valid()) return "小队成员或补员参数无效：" + encounter.name;
         encounters.put(group, encounter);
@@ -494,6 +504,11 @@ final class ExpeditionRun {
                 bot.setNoAi(false);
             }
             bot.expeditionGroup = encounter.id;
+            if (observer == null && member.contains("raid")) {
+                int players = (int) server.getPlayerList().getPlayers().stream().filter(ExpeditionRun::participating).count();
+                bot.configureRaid(member.getCompound("raid"), players);
+                raidServer = server;
+            }
             bot.supplyContainers = () -> triggers.stream()
                     .filter(trigger -> trigger.used && trigger.action.equals("unlock_container")
                             && trigger.point != null && dimension.toString().equals(trigger.dimension))
@@ -718,7 +733,14 @@ final class ExpeditionRun {
         clean();
     }
 
+    private MinecraftServer raidServer;
+
     private void clean() {
+        if (raidServer != null) {
+            CorpseLoot.clear(raidServer);
+            for (var level : raidServer.getAllLevels()) com.sandrone.cs2grenade.GrenadeManager.clearRaid(level);
+            raidServer = null;
+        }
         changedDoors.forEach((target, initial) -> {
             if (!target.level.hasChunkAt(target.pos)) return;
             var current = target.level.getBlockState(target.pos);

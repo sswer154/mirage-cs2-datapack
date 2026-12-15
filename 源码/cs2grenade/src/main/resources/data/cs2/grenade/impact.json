@@ -1,0 +1,13 @@
+{
+  "effect": "impact",
+  "model_cmd": 722007,
+  "render_offset_y": 0.0,
+  "speed": 2.0,
+  "gravity": 0.04,
+  "fuse": 80,
+  "radius": 4.0,
+  "pierce_damage": 30.0,
+  "pierce_inner": 2.5,
+  "pierce_outer": 4.0,
+  "frag_rays": 0
+}

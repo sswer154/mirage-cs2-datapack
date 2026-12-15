@@ -39,6 +39,7 @@ final class BotCoordination {
 
     static boolean allies(TrainingBot a, TrainingBot b) {
         if (a.mode != b.mode || a.level() != b.level()) return false;
+        if (a.raid != null || b.raid != null) return a.raid != null && a.raid.sameZone(b);
         return switch (a.mode) {
             case EXPEDITION -> !a.expeditionGroup.isEmpty() && a.expeditionGroup.equals(b.expeditionGroup);
             case DEATHMATCH -> a.getTeam() != null && a.getTeam() == b.getTeam();

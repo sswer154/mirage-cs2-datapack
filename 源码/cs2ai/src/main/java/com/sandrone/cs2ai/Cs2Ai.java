@@ -90,6 +90,7 @@ public final class Cs2Ai {
 
     public Cs2Ai(IEventBus modBus, ModContainer container) {
         instance = this;
+        CorpseLoot.register();
         container.registerConfig(ModConfig.Type.COMMON, BotConfig.SPEC,
                 Cs2ConfigLayout.relativePath("cs2ai-common.toml"));
         var authoring = new BotAuthoring((source, pos, setup) -> {
@@ -145,6 +146,7 @@ public final class Cs2Ai {
         bus.addListener(this::stop);
         bus.addListener(EventPriority.LOWEST, this::trackProjectile);
         bus.addListener(EventPriority.LOWEST, this::damage);
+        bus.addListener(EventPriority.LOWEST, RaidDamage::onHit);
         bus.addListener(EventPriority.LOWEST, this::hurt);
         bus.addListener(EventPriority.LOWEST, this::targetDeath);
         bus.addListener((net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent event) -> {
@@ -191,7 +193,7 @@ public final class Cs2Ai {
         });
         bus.addListener((com.sandrone.cs2grenade.FlashDetonatedEvent event) -> {
             for (var bot : bots) {
-                if (bot.level() == event.level()) bot.brain.flash(event.position(), event.range(), event.holdSeconds());
+                if (bot.level() == event.level() && event.raid() == (bot.raid != null)) bot.brain.flash(event.position(), event.range(), event.holdSeconds());
             }
         });
     }
@@ -528,7 +530,7 @@ public final class Cs2Ai {
         for (TrainingBot bot : bots) {
             boolean ticking = bot.level() instanceof ServerLevel level && level.isPositionEntityTicking(bot.blockPosition());
             String shot = bot.lastServerShotTick < 0 ? "暂无" : (now - bot.lastServerShotTick) + " tick 前";
-            source.sendSuccess(() -> Component.literal("#" + bot.getId() + " " + bot.brain.status()
+            source.sendSuccess(() -> Component.literal("#" + bot.getId() + " " + (bot.raid == null ? bot.brain.status() : bot.raid.status())
                     + " · 区块 " + (ticking ? "活动" : "未 tick") + " · 服务端上次开火 " + shot), false);
         }
         return bots.size();
@@ -568,7 +570,10 @@ public final class Cs2Ai {
             noises.forget(endedLives);
             for (var target : endedLives) {
                 previousSteps.remove(target.getUUID());
-                for (var bot : bots) bot.brain.forgetTarget(target, now);
+                for (var bot : bots) {
+                    if (bot.raid != null) bot.raid.forget(target);
+                    else bot.brain.forgetTarget(target, now);
+                }
             }
             endedLives.clear();
         }
@@ -624,8 +629,8 @@ public final class Cs2Ai {
         noises.dispatch(now, bots, work);
         BotCoordination.dispatch(bots, now);
         for (var unit : bots) {
-            if (unit.mode == TrainingBot.Mode.TRAINING) continue;
-            for (var peer : bots) if (peer != unit && peer.level() == unit.level()
+            if (unit.mode == TrainingBot.Mode.TRAINING || unit.raid != null) continue;
+            for (var peer : bots) if (peer != unit && peer.raid == null && peer.level() == unit.level()
                     && !BotCoordination.allies(unit, peer) && unit.distanceToSqr(peer) <= 12 * 12) {
                 unit.brain.wakeNear(now);
                 break;
@@ -639,8 +644,12 @@ public final class Cs2Ai {
                 continue;
             }
             if (bot.level() instanceof ServerLevel level && level.isPositionEntityTicking(bot.blockPosition())) {
-                bot.brain.tick(now);
-            } else bot.brain.reportInactiveChunk(now);
+                if (bot.raid != null) bot.raid.tick(now, bots);
+                else bot.brain.tick(now);
+            } else {
+                if (bot.raid != null) bot.raid.suspend();
+                bot.brain.reportInactiveChunk(now);
+            }
         }
         work.finishTick(startedWork);
     }
@@ -679,6 +688,10 @@ public final class Cs2Ai {
         if (event.getLogicalSide() != LogicalSide.SERVER || event.isCanceled()) return;
         var shooter = event.getShooter();
         if (!(shooter.level() instanceof ServerLevel level)) return;
+        if (shooter instanceof TrainingBot unit && unit.raid != null && !unit.raid.canFire(level.getServer().getTickCount())) {
+            event.setCanceled(true);
+            return;
+        }
         if (shooter instanceof TrainingBot && projectileCapacityReached()) {
             event.setCanceled(true);
             work.blockShot();
@@ -757,7 +770,15 @@ public final class Cs2Ai {
 
     private void trackProjectile(EntityJoinLevelEvent event) {
         if (event.isCanceled() || !(event.getEntity() instanceof Projectile projectile)
-                || !(projectile.getOwner() instanceof TrainingBot)) return;
+                || !(projectile.getOwner() instanceof TrainingBot owner)) return;
+        if (owner.raid != null && projectile instanceof com.tacz.guns.entity.EntityKineticBullet) {
+            int tick = owner.getServer().getTickCount();
+            if (!owner.raid.canFire(tick)) {
+                event.setCanceled(true);
+                return;
+            }
+            owner.raid.launch(projectile, tick);
+        }
         if (projectileCapacityReached()) {
             event.setCanceled(true);
             work.cancelProjectile();
@@ -814,6 +835,10 @@ public final class Cs2Ai {
         if (attacker == null) attacker = source.getDirectEntity();
         if (attacker instanceof Projectile projectile) attacker = projectile.getOwner();
         if (!(attacker instanceof LivingEntity enemy) || !validTarget(bot, enemy, level)) return;
+        if (bot.raid != null) {
+            bot.raid.alert(enemy, enemy.position());
+            return;
+        }
         var offset = enemy.position().subtract(bot.position());
         double distance = offset.horizontalDistance();
         var direction = new Vec3(offset.x, 0, offset.z).normalize();
@@ -826,7 +851,7 @@ public final class Cs2Ai {
         var team = sender.getTeam();
         if (!(sender.level() instanceof ServerLevel level)) return;
         if (!sender.expeditionGroup.isEmpty()) {
-            var group = bots.stream().filter(ally -> ally != sender && ally.isAlive() && ally.level() == level
+            var group = bots.stream().filter(ally -> ally != sender && ally.raid == null && ally.isAlive() && ally.level() == level
                             && ally.expeditionGroup.equals(sender.expeditionGroup) && ally.brain.withinExpeditionBounds(position)
                             && ally.distanceToSqr(sender) <= ally.brain.sightRangeSquared())
                     .sorted(java.util.Comparator.comparingDouble((TrainingBot ally) -> ally.distanceToSqr(position))
@@ -843,7 +868,7 @@ public final class Cs2Ai {
         if (team == null) return;
         int now = level.getServer().getTickCount();
         var eligible = bots.stream()
-                .filter(ally -> ally != sender && ally.isAlive() && ally.level() == level && ally.getTeam() == team
+                .filter(ally -> ally != sender && ally.raid == null && ally.isAlive() && ally.level() == level && ally.getTeam() == team
                         && ally.distanceToSqr(sender) <= ally.brain.sightRangeSquared())
                 .sorted(java.util.Comparator.comparingDouble((TrainingBot ally) -> ally.distanceToSqr(position))
                         .thenComparingInt(TrainingBot::getId))
@@ -883,6 +908,7 @@ public final class Cs2Ai {
     }
 
     static boolean validTarget(TrainingBot bot, LivingEntity target, ServerLevel level) {
+        if (bot.raid != null) return bot.raid.accepts(target);
         if (bot.getTags().contains(ExpeditionRun.BOT)) {
             return ExpeditionRun.inPhase(level.getServer()) && target instanceof ServerPlayer player && player.level() == level
                     && ExpeditionRun.participating(player) && bot.brain.withinExpeditionBounds(player.position());

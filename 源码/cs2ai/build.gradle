@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'com.sandrone.cs2ai'
-version = '0.3.3'
+version = '0.4.0'
 base { archivesName = 'cs2ai' }
 
 apply from: '../cs2-config-layout.gradle'
@@ -26,7 +26,7 @@ repositories {
 }
 
 def taczPath = providers.gradleProperty('taczJar')
-def grenadePath = providers.gradleProperty('grenadeJar').orElse('../../模组/mods/服务端模组/cs2grenade-0.2.6.jar')
+def grenadePath = providers.gradleProperty('grenadeJar').orElse('../../模组/mods/服务端模组/cs2grenade-0.3.0.jar')
 if (!taczPath.isPresent() || !file(taczPath.get()).isFile()) {
     throw new GradleException('Pass -PtaczJar=<path to the NeoForge TaCZ JAR used by the server>.')
 }
@@ -34,6 +34,7 @@ if (!taczPath.isPresent() || !file(taczPath.get()).isFile()) {
 dependencies {
     implementation 'net.neoforged:neoforge:21.1.250'
     compileOnly files(taczPath.get(), grenadePath.get())
+    testImplementation files(taczPath.get(), grenadePath.get())
 }
 
 tasks.withType(JavaCompile).configureEach {
@@ -57,3 +58,12 @@ def navigationRegression = tasks.register('navigationRegression', JavaExec) {
     mainClass = 'com.sandrone.cs2ai.BotNavigationRegression'
 }
 tasks.named('check') { dependsOn navigationRegression }
+
+['RaidRegression', 'RaidTacticsRegression', 'LootVoiceRegression'].each { suite ->
+    def testRaid = tasks.register(suite.uncapitalize(), JavaExec) {
+        dependsOn testClasses
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass = "com.sandrone.cs2ai.$suite"
+    }
+    tasks.named('check') { dependsOn testRaid }
+}
