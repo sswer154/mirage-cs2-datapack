@@ -25,7 +25,7 @@ final class ChallengeServices {
     private static final int EXTRA_SHIFT = 16;
 
     enum Service {
-        AMMO(1, 100, "常规补给", "未发放备弹，请检查装备、持有上限和背包空间。"),
+        AMMO(1, 100, "常规补给", "未发放备弹，请检查装备、持有上限、弹药盒容量和已解锁的背包空位。"),
         ARMOR(2, 280, "护甲补给", "领取人的护甲无需补给。"),
         HEAL(4, 180, "医疗补给", "领取人当前无需治疗或临时护盾。");
 

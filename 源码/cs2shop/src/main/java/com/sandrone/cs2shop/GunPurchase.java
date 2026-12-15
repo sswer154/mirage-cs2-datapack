@@ -1,7 +1,9 @@
 package com.sandrone.cs2shop;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -14,6 +16,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Container;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
@@ -27,6 +30,7 @@ final class GunPurchase {
     private static final String PURCHASE_SESSION = "cs2_shop_session";
     private static final String PURCHASE_RECEIPT = "cs2_shop_receipt";
     private static final Map<MinecraftServer, Ledger> LEDGERS = new WeakHashMap<>();
+    private static final Method AVAILABLE_SLOTS = findAvailableSlots();
 
     enum Slot {
         PRIMARY("cs2_primary_gun", Set.of(
@@ -63,7 +67,7 @@ final class GunPurchase {
     private GunPurchase() {}
 
     record Quote(int discount, String reason) {}
-    private record Exchange(ArrayList<Integer> replaced, int target, Quote quote) {}
+    private record Exchange(List<Integer> replaced, int target, int slots, Quote quote) {}
     private record Account(UUID owner, Slot slot) {}
 
     // Only the latest successful purchase of this player and slot is eligible for trade-in.
@@ -136,10 +140,14 @@ final class GunPurchase {
         var previous = window == null ? null : LEDGERS.computeIfAbsent(player.server, ignored -> new Ledger())
                 .last(player.getUUID(), slot, window.session());
         var inventory = player.getInventory();
+        int slots = window == null ? Inventory.INVENTORY_SIZE : availableSlots(player);
+        // Challenge trade-ins, discounts and deliveries share the same writable range.
+        // Other modes retain legacy offhand trade-ins.
+        int scanEnd = window == null ? inventory.getContainerSize() : slots;
         var replaced = new ArrayList<Integer>();
         boolean held = false;
         int refund = 0;
-        for (int index = 0; index < inventory.getContainerSize(); index++) {
+        for (int index = 0; index < scanEnd; index++) {
             if (index >= Inventory.INVENTORY_SIZE && index != Inventory.SLOT_OFFHAND) {
                 continue;
             }
@@ -165,14 +173,35 @@ final class GunPurchase {
             }
         }
 
-        int target = targetSlot(replaced, inventory.getFreeSlot());
-        return new Exchange(replaced, target, window == null ? new Quote(refund, "")
+        int target = targetSlot(inventory, replaced, slots);
+        return new Exchange(replaced, target, slots, window == null ? new Quote(refund, "")
                 : appraise(offer, window, previous, held, target));
     }
 
-    static int targetSlot(java.util.List<Integer> replaced, int free) {
-        // Only a vacated inventory slot can be reused. The offhand stays reserved.
-        return !replaced.isEmpty() && replaced.getFirst() < Inventory.INVENTORY_SIZE ? replaced.getFirst() : free;
+    private static Method findAvailableSlots() {
+        try {
+            return Class.forName("kirderf1.inventoryfree.PlayerData", false, GunPurchase.class.getClassLoader())
+                    .getMethod("getAvailableSlots", ServerPlayer.class);
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) {
+            return null;
+        }
+    }
+
+    // Resolve the method once, but take a fresh per-player limit for every quote and purchase.
+    static int availableSlots(ServerPlayer player) {
+        if (AVAILABLE_SLOTS == null || player == null || player.isFakePlayer()) return Inventory.INVENTORY_SIZE;
+        try {
+            return Math.clamp((int) AVAILABLE_SLOTS.invoke(null, player), 1, Inventory.INVENTORY_SIZE);
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) {
+            return Inventory.INVENTORY_SIZE;
+        }
+    }
+
+    static int targetSlot(Container inventory, List<Integer> replaced, int availableSlots) {
+        int slots = Math.min(availableSlots, Math.min(Inventory.INVENTORY_SIZE, inventory.getContainerSize()));
+        for (int slot : replaced) if (slot >= 0 && slot < slots) return slot;
+        for (int slot = 0; slot < slots; slot++) if (inventory.getItem(slot).isEmpty()) return slot;
+        return -1;
     }
 
     static Quote quote(ServerPlayer player, ChallengeCatalog.Offer offer, ChallengeCatalog.Window window) {
@@ -244,7 +273,7 @@ final class GunPurchase {
                 }
             }
             var supply = ChallengeReserve.from(gun);
-            var plan = supply.plan(inventory, replaced, target);
+            var plan = supply.plan(inventory, replaced, target, exchange.slots());
             if (plan.isEmpty()) {
                 player.sendSystemMessage(Component.literal("背包装不下随附的 " + supply.count() + " 发备弹，未换购、未扣分。"));
                 return 0;

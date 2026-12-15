@@ -1,11 +1,21 @@
 package com.sandrone.cs2fairplay;
 
+import com.tacz.guns.api.DefaultAssets;
 import com.tacz.guns.api.TimelessAPI;
 import com.tacz.guns.api.item.IAmmo;
+import com.tacz.guns.api.item.IAmmoBox;
 import com.tacz.guns.api.item.IGun;
-import com.tacz.guns.api.item.builder.AmmoItemBuilder;
+import com.tacz.guns.config.sync.SyncConfig;
+import com.tacz.guns.init.ModItems;
+import com.tacz.guns.item.AmmoBoxItem;
 import com.tacz.guns.util.AttachmentDataUtils;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.ToIntFunction;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
@@ -25,30 +35,133 @@ final class ChallengeAmmo {
         return Math.max(floor, capacity * 2);
     }
 
-    static int refill(int portion, int held) {
-        return Math.clamp(3 * portion - held, 0, portion);
+    static int refill(int portion, long held) {
+        return Math.clamp(3L * portion - held, 0, portion);
     }
 
     static boolean give(ServerPlayer player) {
         try {
-            return Delivery.stage(player.getInventory());
+            return Delivery.stage(player.getInventory(), availableSlots(player));
         } catch (RuntimeException | LinkageError ex) {
             Cs2FairPlay.LOGGER.warn("Cannot read challenge loadout for supply", ex);
             return false;
         }
     }
 
-    // Keep optional game API references off the outer class. The same ammo can be
-    // shared by both slots and can also exist as a legacy /give stack.
+    private static final Method AVAILABLE_SLOTS = findAvailableSlots();
+
+    private static Method findAvailableSlots() {
+        try {
+            return Class.forName("kirderf1.inventoryfree.PlayerData", false, ChallengeAmmo.class.getClassLoader())
+                    .getMethod("getAvailableSlots", ServerPlayer.class);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            return null;
+        }
+    }
+
+    static int availableSlots(ServerPlayer player) {
+        try {
+            if (AVAILABLE_SLOTS != null && player != null && !player.isFakePlayer())
+                return Math.clamp((int) AVAILABLE_SLOTS.invoke(null, player), 1, Inventory.INVENTORY_SIZE);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            // Optional InventoryFree integration. Never cache a player's current unlock count.
+        }
+        return Inventory.INVENTORY_SIZE;
+    }
+
+    record Fill(ResourceLocation ammo, int count, int level) {}
+
+    // One snapshot per order. Locked slots and the offhand count towards the cap
+    // but never receive any part of a delivery.
+    static final class Supply {
+        private record Slot(int index, int count, int level) {}
+        private final int availableSlots;
+        private final Map<ResourceLocation, Integer> orders = new LinkedHashMap<>();
+        private final Map<ResourceLocation, Long> held = new HashMap<>();
+        private final Map<ResourceLocation, List<Slot>> matching = new HashMap<>();
+        private final List<Slot> unbound = new ArrayList<>();
+        private final List<Slot> free = new ArrayList<>();
+        private boolean unlimited;
+
+        Supply(int availableSlots) {
+            this.availableSlots = Math.clamp(availableSlots, 1, Inventory.INVENTORY_SIZE);
+        }
+
+        void order(ResourceLocation ammo, int count) {
+            orders.merge(ammo, count, Math::max);
+        }
+
+        void count(ResourceLocation ammo, int count) {
+            if (count > 0) held.merge(ammo, (long) count, Long::sum);
+        }
+
+        void empty(int slot) {
+            if (slot < availableSlots) free.add(new Slot(slot, 0, AmmoBoxItem.DIAMOND_LEVEL));
+        }
+
+        void box(int slot, ResourceLocation ammo, int count, int level, boolean creative, boolean allTypes) {
+            if (allTypes) {
+                unlimited = true;
+                return;
+            }
+            if (ammo != null) count(ammo, creative ? Integer.MAX_VALUE : count);
+            if (slot >= availableSlots || creative || count < 0 || level < 0 || level > AmmoBoxItem.DIAMOND_LEVEL) return;
+            var target = new Slot(slot, count, level);
+            if (ammo != null) matching.computeIfAbsent(ammo, ignored -> new ArrayList<>()).add(target);
+            else if (count == 0) unbound.add(target);
+        }
+
+        Map<Integer, Fill> plan(ToIntFunction<ResourceLocation> baseCapacity) {
+            if (unlimited) return Map.of();
+            var fills = new LinkedHashMap<Integer, Fill>();
+            for (var order : orders.entrySet()) {
+                var ammo = order.getKey();
+                int left = refill(order.getValue(), held.getOrDefault(ammo, 0L));
+                if (left == 0) continue;
+                int base = baseCapacity.applyAsInt(ammo);
+                if (base <= 0) return Map.of();
+                for (var group : List.of(matching.getOrDefault(ammo, List.of()), unbound, free)) {
+                    for (var slot : group) {
+                        if (left == 0) break;
+                        if (fills.containsKey(slot.index)) continue;
+                        int room = Math.multiplyExact(base, slot.level + 1) - slot.count;
+                        if (room <= 0) continue;
+                        int add = Math.min(room, left);
+                        fills.put(slot.index, new Fill(ammo, slot.count + add, slot.level));
+                        left -= add;
+                    }
+                }
+                if (left != 0) return Map.of();
+            }
+            return fills;
+        }
+    }
+
+    // Isolate runtime TaCZ references so other modes can load without it.
     private static final class Delivery {
-        static boolean stage(Inventory bag) {
-            var orders = new LinkedHashMap<ResourceLocation, Integer>();
-            var held = new LinkedHashMap<ResourceLocation, Integer>();
+        static int baseCapacity(ResourceLocation ammo) {
+            var index = TimelessAPI.getCommonAmmoIndex(ammo).orElse(null);
+            return index == null ? 0 : Math.multiplyExact(SyncConfig.AMMO_BOX_STACK_SIZE.get(), index.getStackSize());
+        }
+
+        static boolean stage(Inventory bag, int availableSlots) {
+            var supply = new Supply(availableSlots);
             for (int slot = 0; slot < bag.getContainerSize(); slot++) {
                 var stack = bag.getItem(slot);
-                if (stack.isEmpty()) continue;
+                if (stack.isEmpty()) {
+                    supply.empty(slot);
+                    continue;
+                }
+                if (stack.getItem() instanceof IAmmoBox box) {
+                    var id = box.getAmmoId(stack);
+                    supply.box(slot, DefaultAssets.EMPTY_AMMO_ID.equals(id) ? null : id,
+                            box.getAmmoCount(stack), box.getAmmoLevel(stack),
+                            box.isCreative(stack), box.isAllTypeCreative(stack));
+                    continue;
+                }
                 var ammo = IAmmo.getIAmmoOrNull(stack);
-                if (ammo != null) held.merge(ammo.getAmmoId(stack), stack.getCount(), Integer::sum);
+                if (ammo != null) supply.count(ammo.getAmmoId(stack), stack.getCount());
+                if (slot >= supply.availableSlots) continue;
                 var gun = IGun.getIGunOrNull(stack);
                 if (gun == null) continue;
                 var id = gun.getGunId(stack);
@@ -60,31 +173,36 @@ final class ChallengeAmmo {
                 String type = id.toString().equals("tacz:qbz_95") ? "mg" : index.getType();
                 int count = portion(type, capacity);
                 if (count == 0 || data.getAmmoId() == null) return false;
-                orders.merge(data.getAmmoId(), count, Math::max);
+                supply.order(data.getAmmoId(), count);
             }
+            var plan = supply.plan(Delivery::baseCapacity);
+            if (plan.isEmpty()) return false;
+            var before = new LinkedHashMap<Integer, ItemStack>();
             var staged = new LinkedHashMap<Integer, ItemStack>();
-            for (var order : orders.entrySet()) {
-                int left = refill(order.getValue(), held.getOrDefault(order.getKey(), 0));
-                if (left == 0) continue;
-                var stack = AmmoItemBuilder.create().setId(order.getKey()).build();
-                if (stack.isEmpty()) return false;
-                for (int pass = 0; pass < 2 && left > 0; pass++) {
-                    for (int i = 0; i < Inventory.INVENTORY_SIZE && left > 0; i++) {
-                        var current = staged.getOrDefault(i, bag.getItem(i));
-                        if (pass == 0 ? !ItemStack.isSameItemSameComponents(current, stack) : !current.isEmpty()) continue;
-                        int count = current.getCount();
-                        int add = Math.min(left, Math.min(stack.getMaxStackSize(), bag.getMaxStackSize()) - count);
-                        if (add <= 0) continue;
-                        staged.put(i, stack.copyWithCount(count + add));
-                        left -= add;
-                    }
-                }
-                if (left != 0) return false;
+            for (var entry : plan.entrySet()) {
+                int slot = entry.getKey();
+                var fill = entry.getValue();
+                var old = bag.getItem(slot);
+                var copy = old.isEmpty() ? new ItemStack(ModItems.AMMO_BOX.get()) : old.copy();
+                if (!(copy.getItem() instanceof IAmmoBox box) || copy.getCount() != 1
+                        || box.isCreative(copy) || box.isAllTypeCreative(copy)) return false;
+                if (old.isEmpty()) box.setAmmoLevel(copy, fill.level);
+                box.setAmmoId(copy, fill.ammo);
+                box.setAmmoCount(copy, fill.count);
+                if (box.getAmmoCount(copy) != fill.count || box.getAmmoLevel(copy) != fill.level
+                        || !fill.ammo.equals(box.getAmmoId(copy))) return false;
+                before.put(slot, old);
+                staged.put(slot, copy);
             }
-            if (staged.isEmpty()) return false;
-            staged.forEach(bag::setItem);
-            bag.setChanged();
-            return true;
+            try {
+                staged.forEach(bag::setItem);
+                bag.setChanged();
+                return true;
+            } catch (RuntimeException | LinkageError ex) {
+                before.forEach(bag::setItem);
+                bag.setChanged();
+                throw ex;
+            }
         }
     }
 }
