@@ -113,8 +113,7 @@ execute as @a run scoreboard players operation @s cs2_sneak_prev = @s cs2_sneak
 # 记录本次 reload 前是否已经加载过，用于一次性迁移旧版旁观队伍
 scoreboard players operation #old_loaded cs2_const = #loaded cs2_const
 execute unless score #loaded cs2_const matches 1 run function cs2:load/first
-# 旧版本有 cs2_spec 旁观队伍；升级后只保留 T/CT，移除旧队伍
-execute if score #old_loaded cs2_const matches 1 unless score #no_spec_ready cs2_const matches 1 run team remove cs2_spec
+# cs2_spec 已不由本项目管理。保留旧迁移标志，避免回退版本后误删同名队伍。
 execute unless score #no_spec_ready cs2_const matches 1 run scoreboard players set #no_spec_ready cs2_const 1
 
 # 解说队伍：旧存档首次 reload 时补建；新存档由 load/first 创建

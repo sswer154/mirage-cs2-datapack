@@ -66,9 +66,13 @@ final class ChallengeInventoryRegression {
         order(MatchInventory.class, "restore", "hasSharedSnapshot", "restoreResult");
         order(MatchInventory.class, "restoreResult", "hasReturn", "raid", "prepare", "clear", "setMode", "write", "removeData");
         order(Deathmatch.class, "prepareJoin", "raid", "hasReturn");
-        order(Deathmatch.class, "eligible", "raid", "hasReturn");
-        order(Deathmatch.class, "start", "preflight", "consume", "save", "enter");
-        order(Deathmatch.class, "lobbyJoin", "prepareJoin", "save", "addPlayerToTeam", "clearContent");
+        order(Deathmatch.class, "entryProblem", "raid", "hasReturn", "compatible");
+        order(Deathmatch.class, "start", "roster", "entryProblem", "preflight", "saveBeforeSwitch", "consume", "enter");
+        order(Deathmatch.class, "saveBeforeSwitch", "capture", "save", "rollbackEntry");
+        order(Deathmatch.class, "lobbyJoin", "prepareJoin", "saveBeforeSwitch", "addPlayerToTeam", "clearContent");
+        order(Deathmatch.class, "restoreWaiting", "restoreResult", "leaveAnyDeathmatchTeam", "restoreLobbyReturn");
+        order(ChallengeMode.class, "start", "roster", "checkJoin", "capture", "prepare", "firstRestTicks", "publishShop", "enter", "consume", "firstRestSeconds");
+        order(ChallengeMode.class, "tickSession", "saturate", "limit", "spawnInterval");
         order(ChallengeMode.class, "rejoin", "restore");
         order(ChallengeMode.class, "respawn", "restore");
 

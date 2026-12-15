@@ -1,4 +1,4 @@
-execute unless function cs2:player/save_inventory run return fail
+execute unless function cs2:join/prepare run return fail
 execute if entity @s[team=cs2_t] run team leave @s
 execute if entity @s[team=cs2_ct] run team leave @s
 execute if entity @s[team=cs2_cast] run team leave @s

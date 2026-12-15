@@ -175,6 +175,11 @@ final class LobbyMenu {
         return SEATS.computeIfAbsent(server, key -> new HashMap<>());
     }
 
+    private static Seat seat(ServerPlayer player) {
+        var players = SEATS.get(player.server);
+        return players == null ? null : players.get(player.getUUID());
+    }
+
     private static int side(ServerPlayer player) {
         if (RaidSeat.active(player)) return 0;
         String team = teamName(player);
@@ -197,7 +202,7 @@ final class LobbyMenu {
             };
         }
         if (mode.deathmatch()) return deathmatchColor(team);
-        var seat = seats(server).get(player.getUUID());
+        var seat = seat(player);
         return seat == null ? 0 : seat.side;
     }
 
@@ -213,6 +218,25 @@ final class LobbyMenu {
 
     private static boolean isDeathmatchTeam(String team) {
         return deathmatchColor(team) > 0 || team.startsWith("cs2dm_s_");
+    }
+
+    static boolean bombTeam(String team) {
+        return "cs2_t".equals(team) || "cs2_ct".equals(team);
+    }
+
+    private static boolean deathmatchSeat(ServerPlayer player) {
+        return isDeathmatchTeam(teamName(player)) || score(player, "cs2_dm") == 1
+                || mode(player.server).deathmatch() && seat(player) != null && score(player, "cs2_lobby_side") > 0;
+    }
+
+    private static boolean leaveDeathmatch(ServerPlayer player) {
+        var source = player.createCommandSourceStack();
+        if (executeLobbyCommand(source, "cs2dm leave") == 0) {
+            LobbyMaps.reply(source, "死斗退场未完成，请重试离队或重新登录。", 0);
+            return false;
+        }
+        forget(player);
+        return true;
     }
 
     private static void clearStaleJoinScores(ServerPlayer player, boolean clearInMatch, boolean clearLobbySide) {
@@ -236,8 +260,25 @@ final class LobbyMenu {
     }
 
     private static boolean ready(ServerPlayer player) {
-        var seat = seats(player.server).get(player.getUUID());
-        return seat != null && seat.ready && seat.side == side(player) && seat.side > 0;
+        var seat = seat(player);
+        return seat != null && seat.ready && seat.side == side(player) && seat.side > 0
+                && (mode(player.server) == Mode.BOMB || player.isAlive() && !player.isSpectator());
+    }
+
+    private static boolean onlinePlayer(ServerPlayer player) {
+        return !player.isFakePlayer() && !player.hasDisconnected();
+    }
+
+    private static int rosterSide(ServerPlayer player) {
+        int side = side(player);
+        var seat = seat(player);
+        return seat == null || !idle(player.server) ? side : LobbyAdmission.rosterSide(mode(player.server), side, seat.side);
+    }
+
+    private static List<ServerPlayer> roster(MinecraftServer server) {
+        return server.getPlayerList().getPlayers().stream().filter(LobbyMenu::onlinePlayer)
+                .filter(player -> rosterSide(player) > 0)
+                .sorted(Comparator.comparing(ServerPlayer::getScoreboardName, String.CASE_INSENSITIVE_ORDER)).toList();
     }
 
     private static List<ServerPlayer> participants(MinecraftServer server) {
@@ -371,9 +412,9 @@ final class LobbyMenu {
                 entries.add(icon(2, Items.RED_WOOL, showColors ? "加入 T" : "加入队伍", "team 1"));
                 if (showColors) entries.add(icon(6, Items.BLUE_WOOL, "加入 CT", "team 2"));
                 entries.add(icon(4, Items.BARRIER, "离开队伍", "team 0"));
-                var roster = participants(server);
-                var t = roster.stream().filter(player -> side(player) == 1).toList();
-                var ct = roster.stream().filter(player -> side(player) == 2).toList();
+                var roster = roster(server);
+                var t = roster.stream().filter(player -> rosterSide(player) == 1).toList();
+                var ct = roster.stream().filter(player -> rosterSide(player) == 2).toList();
                 var bots = LobbyBots.list(server);
                 int tBots = (int) bots.stream().filter(bot -> bot.side() == 1).count();
                 int ctBots = bots.size() - tBots;
@@ -433,7 +474,7 @@ final class LobbyMenu {
             default -> {
                 entries.add(head(10, viewer, "我的战绩", "history", sideName(viewer), rosterStatus(viewer)));
                 entries.add(icon(12, mode.icon(), mode.name, "page modes", submodeName(selection.submode()),
-                        "已加入 · " + (participants(server).size() + LobbyBots.list(server).size()) + " 人"));
+                        "已加入 · " + (roster(server).size() + LobbyBots.list(server).size()) + " 人"));
                 entries.add(icon(14, Items.MAP, currentMap == null ? "选择地图" : currentMap.name(), "page maps",
                         mode.name + " · " + submodeName(selection.submode()), idle(server) ? "等待开赛" : "比赛进行中"));
                 entries.add(icon(16, Items.PLAYER_HEAD, "队伍", "page team", sideName(viewer)));
@@ -445,9 +486,11 @@ final class LobbyMenu {
                     entries.add(icon(32, Items.GRAY_WOOL, rosterStatus(viewer), ""));
                     break;
                 }
+                var reserved = seat(viewer);
+                boolean cancel = reserved != null && reserved.ready;
                 entries.add(icon(32, side == 0 ? Items.GRAY_WOOL : ready ? Items.LIME_WOOL : Items.RED_WOOL,
                         ready ? "已准备" : "未准备", "ready",
-                        side == 0 ? "请先加入队伍" : ready ? "左键取消准备" : "左键准备",
+                        cancel ? "左键取消准备" : side == 0 ? "请先加入队伍" : "左键准备",
                         viewer.hasPermissions(2) ? "右键开赛 · 所有参赛者须准备" : "等管理员开赛"));
             }
         }
@@ -515,6 +558,11 @@ final class LobbyMenu {
 
     private static String rosterStatus(ServerPlayer player) {
         int phase = state(player.server);
+        if (idle(player.server) && mode(player.server) != Mode.BOMB && rosterSide(player) > 0) {
+            if (player.isSpectator()) return "未准备 · 请先退出观战";
+            if (!player.isAlive()) return "未准备 · 请先复活";
+            if (side(player) == 0) return "未准备 · 请重新选边或离队";
+        }
         if (idle(player.server)) return ready(player) ? "已准备" : side(player) > 0 ? "未准备" : sideName(player);
         String objective = switch (phase) {
             case 8 -> "cs2_dm";
@@ -560,7 +608,7 @@ final class LobbyMenu {
 
     static List<ShopDefinition.ShopEntry> liveModes(ServerPlayer viewer) {
         var server = viewer.server;
-        var players = participants(server);
+        var players = roster(server);
         var active = mode(server);
         var sub = submode(server);
         var waiting = players.stream().filter(p -> !ready(p)).count();
@@ -588,7 +636,7 @@ final class LobbyMenu {
                 default -> "比赛中 · 可加入";
             };
             else if (!chosen) condition = "切换模式后重新组队";
-            else if (players.size() >= 4 && choice == Mode.PVE && side(viewer) == 0) condition = "挑战队伍已满";
+            else if (players.size() >= 4 && choice == Mode.PVE && rosterSide(viewer) == 0) condition = "挑战队伍已满";
             else if (current.mode() != active || !current.submode().equals(sub)) condition = "待确认模式变更";
             else if (current.map().isEmpty()) condition = "开局前请选择地图";
             else {
@@ -761,10 +809,15 @@ final class LobbyMenu {
                                         checkExistingStart(ctx.getSource(), Mode.PVE, StringArgumentType.getString(ctx, "challenge")))))
                         .then(Commands.argument("mode", StringArgumentType.word()).executes(ctx ->
                                 checkExistingStart(ctx.getSource(), Mode.byId(StringArgumentType.getString(ctx, "mode"))))))
+                .then(Commands.literal("roster_size").requires(src -> src.hasPermission(2)).executes(ctx -> {
+                    var server = ctx.getSource().getServer();
+                    return LobbyAdmission.configured(configuration(server)) ? roster(server).size() : -1;
+                }))
                 .then(Commands.literal("queued").requires(src -> src.hasPermission(2)).executes(ctx -> {
                     var player = ctx.getSource().getPlayerOrException();
                     var config = configuration(player.server);
-                    return !RaidSeat.active(player) && (!config.contains("mode") && !config.contains("map") || ready(player)) ? 1 : 0;
+                    return onlinePlayer(player) && !RaidSeat.active(player)
+                            && (!LobbyAdmission.configured(config) || ready(player)) ? 1 : 0;
                 }))
                 .then(Commands.literal("consume_ready").requires(src -> src.hasPermission(2)).executes(ctx -> {
                     resetReady(ctx.getSource().getServer());
@@ -778,6 +831,16 @@ final class LobbyMenu {
                     return 1;
                 }))
                 .then(LobbyRules.command()));
+    }
+
+    static String teamAction(List<String> commands) {
+        if (commands.size() != 1) return null;
+        return switch (commands.getFirst()) {
+            case "cs2lobby click team 0" -> "team 0";
+            case "cs2lobby click team 1" -> "team 1";
+            case "cs2lobby click team 2" -> "team 2";
+            default -> null;
+        };
     }
 
     static int click(ServerPlayer player, String raw) {
@@ -805,11 +868,18 @@ final class LobbyMenu {
                     : participants(server).stream().anyMatch(p -> p.getScoreboardName().equals(arg))
                             ? run(source.withPermission(2), "cs2history player " + arg) : 0;
             case "ready" -> {
-                if (RaidSeat.active(player)) yield LobbyMaps.reply(source, "请先用 /cs2raid leave 退出破冰船", 0);
                 if (!idle(server)) yield LobbyMaps.reply(source, "比赛进行中", 0);
+                var current = seat(player);
+                if (current != null && current.ready) {
+                    seats(server).put(player.getUUID(), new Seat(current.side, false));
+                    yield open(player);
+                }
+                if (RaidSeat.active(player)) yield LobbyMaps.reply(source, "请先用 /cs2raid leave 退出破冰船", 0);
                 int side = side(player);
                 if (side == 0) yield LobbyMaps.reply(source, "你没有队伍", 0);
-                seats(server).put(player.getUUID(), new Seat(side, !ready(player)));
+                String reason = rejection(player, mode(server));
+                if (reason != null) yield LobbyMaps.reply(source, "无法准备 · " + reason, 0);
+                seats(server).put(player.getUUID(), new Seat(side, true));
                 yield open(player);
             }
             case "team" -> chooseTeam(player, rawPage(arg));
@@ -1024,10 +1094,16 @@ final class LobbyMenu {
         if (choice.mode() != before.mode()) {
             for (var online : server.getPlayerList().getPlayers()) {
                 if (RaidSeat.active(online)) continue;
-                if (side(online) > 0 || "cs2_t".equals(teamName(online)) || "cs2_ct".equals(teamName(online))) {
+                if (deathmatchSeat(online)) {
+                    if (!leaveDeathmatch(online)) {
+                        LobbyMaps.reply(source, online.getScoreboardName() + " 尚未退出死斗，未切换模式。", 0);
+                        return;
+                    }
+                } else if (bombTeam(teamName(online))) {
                     run(online.createCommandSourceStack().withPermission(2), "function cs2:join/leave");
                 }
             }
+            LobbyAdmission.clearBombWaiting(server.getScoreboard());
             seats(server).clear();
             server.getPlayerList().broadcastSystemMessage(
                     Component.literal("模式已切换，所有人的阵营与准备状态已重置。").withStyle(ChatFormatting.YELLOW), false);
@@ -1055,14 +1131,14 @@ final class LobbyMenu {
         boolean inLobby = idle(server);
         int phase = state(server);
         if (side < 0 || side > (mode.hasSides() || mode == Mode.SOLO_DM ? 2 : 1)) return 0;
-        if (inLobby && side != 0 && mode == Mode.PVE && side(player) == 0 && participants(server).size() >= 4)
+        if (inLobby && side != 0 && mode == Mode.PVE && rosterSide(player) == 0 && roster(server).size() >= 4)
             return LobbyMaps.reply(source, "挑战队伍已满，最多 4 人", 0);
         if (side == 0) {
             String currentTeam = teamName(player);
-            if (isDeathmatchTeam(currentTeam) || score(player, "cs2_dm") == 1) {
-                executeLobbyCommand(quiet(source), "cs2dm leave");
-            }
-            if (!teamName(player).isEmpty() || score(player, "cs2_team") > 0
+            if (deathmatchSeat(player)) {
+                if (!leaveDeathmatch(player)) return 0;
+            } else if (bombTeam(currentTeam) || "cs2_cast".equals(currentTeam) || score(player, "cs2_team") > 0
+                    || score(player, "cs2_pve") == 1
                     || score(player, "cs2_inmatch") == 1 || score(player, "cs2_queued_team") > 0) {
                 run(quiet(source), "function cs2:join/leave");
             }
@@ -1081,16 +1157,16 @@ final class LobbyMenu {
         }
         String team = teamName(player);
         boolean wasCaster = team.equals("cs2_cast");
-        if (wasCaster || (inLobby && mode != Mode.BOMB && (team.equals("cs2_t") || team.equals("cs2_ct")))) {
+        if (wasCaster || (inLobby && mode != Mode.BOMB && bombTeam(team))) {
             run(quiet(source), "function cs2:join/leave");
             if (team.equals(teamName(player))) return LobbyMaps.reply(source, "退出原队伍失败，仍保留原身份", 0);
             if (wasCaster) {
                 player.setGameMode(net.minecraft.world.level.GameType.ADVENTURE);
                 source = player.createCommandSourceStack();
             }
-        } else if (inLobby && ((!mode.deathmatch() && (isDeathmatchTeam(team) || score(player, "cs2_dm") == 1))
+        } else if (inLobby && ((!mode.deathmatch() && deathmatchSeat(player))
                 || (mode.deathmatch() && team.startsWith("cs2dm_s_")))) {
-            if (executeLobbyCommand(quiet(source), "cs2dm leave") == 0 && !teamName(player).isEmpty()) return 0;
+            if (!leaveDeathmatch(player)) return 0;
         }
         if (inLobby) {
             clearStaleJoinScores(player, true, !mode.deathmatch());
@@ -1104,7 +1180,7 @@ final class LobbyMenu {
             if (!joined) return restoreCasterOnFailedJoin(player, wasCaster);
             if (!inLobby) return page(player, "team", "");
         } else if (mode.deathmatch()) {
-            if (executeLobbyCommand(quiet(source), "cs2dm lobby_join " + side) == 0) {
+            if (executeLobbyCommand(source.withPermission(2), "cs2dm lobby_join " + side) == 0) {
                 return restoreCasterOnFailedJoin(player, wasCaster);
             }
             if (!inLobby) return page(player, "team", "");
@@ -1124,7 +1200,7 @@ final class LobbyMenu {
             run(quiet(source), "function cs2:join/cast");
             if (teamName(player).equals("cs2_cast")) LobbyMaps.reply(source, "未加入阵营，已恢复解说身份", 0);
             else LobbyMaps.reply(source, "未加入阵营，恢复解说身份也失败", 0);
-        }
+        } else LobbyMaps.reply(player.createCommandSourceStack(), "加入失败，请检查队伍和观战状态，或重新登录后再试。", 0);
         return 0;
     }
 
@@ -1161,7 +1237,7 @@ final class LobbyMenu {
 
     private static int checkExistingStart(CommandSourceStack source, Mode wanted, String requested) {
         var config = configuration(source.getServer());
-        if (!config.contains("mode") && !config.contains("map")) {
+        if (!LobbyAdmission.configured(config)) {
             if (wanted != Mode.BOMB) return 1;
             if (!idle(source.getServer())) return LobbyMaps.reply(source, "请先结束当前比赛", 0);
             var roster = participants(source.getServer());
@@ -1196,15 +1272,39 @@ final class LobbyMenu {
         return 1;
     }
 
+    private static String rejection(ServerPlayer player, Mode mode) {
+        if (RaidSeat.active(player)) return "请先用 /cs2raid leave 退出破冰船";
+        // 仅在固定的只读查询中使用权限 2，开赛始终使用操作者的原权限。
+        return LobbyAdmission.rejection(player.server.getCommands().getDispatcher(),
+                quiet(player.createCommandSourceStack()), mode);
+    }
+
+    private static String seatRejection(ServerPlayer player, Mode mode) {
+        String reason = rejection(player, mode);
+        if (reason != null) return reason;
+        var seat = seat(player);
+        int side = side(player);
+        return side == 0 || seat != null && seat.side != side ? "队伍已变更，请重新选边或退出大厅席位。" : null;
+    }
+
     private static int checkSeats(CommandSourceStack source) {
         var server = source.getServer();
         if (!idle(server)) return LobbyMaps.reply(source, "请先结束当前比赛", 0);
-        var players = participants(server);
+        var players = roster(server);
         var mode = mode(server);
-        if (players.isEmpty() && LobbyBots.list(server).isEmpty()) {
+        if (players.isEmpty() && (mode == Mode.PVE || LobbyBots.list(server).isEmpty() && LobbyRules.botCount(server) == 0)) {
             return LobbyMaps.reply(source, "人数不足，没有玩家加入队伍", 0);
         }
-        var waiting = players.stream().filter(player -> !ready(player)).map(ServerPlayer::getScoreboardName).toList();
+        if (mode == Mode.PVE && players.size() > 4) return LobbyMaps.reply(source, "挑战队伍最多 4 人", 0);
+        Map<ServerPlayer, String> failures = mode == Mode.BOMB ? Map.of()
+                : LobbyAdmission.failures(players, player -> seatRejection(player, mode));
+        failures.forEach((player, reason) -> {
+            LobbyMaps.reply(source, player.getScoreboardName() + " 无法入场 · " + reason, 0);
+            if (source.getEntity() != player)
+                player.sendSystemMessage(Component.literal("无法入场 · " + reason).withStyle(ChatFormatting.RED));
+        });
+        var waiting = players.stream().filter(player -> failures.containsKey(player) || !ready(player))
+                .map(ServerPlayer::getScoreboardName).toList();
         if (!waiting.isEmpty()) {
             notifyUnready(source, players, waiting);
             return 0;
@@ -1258,9 +1358,21 @@ final class LobbyMenu {
     private static int start(CommandSourceStack source) {
         if (source.getEntity() instanceof ServerPlayer actor && RaidSeat.active(actor))
             return LobbyMaps.reply(source, "请先用 /cs2raid leave 退出破冰船", 0);
-        if (checkSeats(source) == 0) return 0;
         var server = source.getServer();
         var mode = mode(server);
+        if (mode != Mode.BOMB && !source.hasPermission(2)) return LobbyMaps.reply(source, "该模式需要管理员开赛", 0);
+        if (checkSeats(source) == 0) return 0;
+        if (mode != Mode.BOMB) {
+            // 模式端会调用 check_start 统一激活地图，使用同一批席位完成开赛。
+            try {
+                int result = LobbyAdmission.launch(server.getCommands().getDispatcher(), source, mode, submode(server));
+                if (result > 0 && source.getEntity() instanceof ServerPlayer player
+                        && player.containerMenu instanceof ShopMenu shop && shop.displays(PAGE)) player.closeContainer();
+                return result;
+            } catch (CommandSyntaxException error) {
+                return LobbyMaps.reply(source, error.getRawMessage().getString(), 0);
+            }
+        }
         String key = configuration(server).getString("map");
         var map = LobbyMaps.all(server).get(key);
         var scoped = LobbyMaps.forMode(map, mode, submode(server));
@@ -1269,27 +1381,17 @@ final class LobbyMenu {
         if (!mapMatches(map, mode, submode(server))) {
             return LobbyMaps.reply(source, "地图与当前模式不匹配", 0);
         }
-        if (mode.deathmatch()) LobbyMaps.activate(server, key, scoped);
         var board = server.getScoreboard();
         var cfg = board.getObjective("cs2_cfg");
-        if (cfg != null) board.getOrCreatePlayerScore(ScoreHolder.forNameOnly("infinite_dm"), cfg)
-                .set(mode == Mode.TEAM_DM && submode(server).equals("infinite_he") ? 1 : 0);
+        if (cfg != null) board.getOrCreatePlayerScore(ScoreHolder.forNameOnly("infinite_dm"), cfg).set(0);
         var side = board.getObjective("cs2_lobby_side");
         if (side != null) {
             for (var player : server.getPlayerList().getPlayers()) {
-                board.getOrCreatePlayerScore(player, side).set(mode == Mode.TEAM_DM ? side(player) : 0);
-            }
-        }
-        if (mode != Mode.BOMB) {
-            for (var player : participants(server)) {
-                run(player.createCommandSourceStack(), mode == Mode.PVE ? "cs2challenge join" : "cs2dm join");
+                board.getOrCreatePlayerScore(player, side).set(0);
             }
         }
         if (source.getEntity() instanceof ServerPlayer player) player.closeContainer();
-        String chosenSub = submode(server);
-        String launch = mode == Mode.PVE && List.of("campaign", "endless", "weekly").contains(chosenSub)
-                ? mode.start + " " + chosenSub : mode.start;
-        return run(source, launch);
+        return run(source, mode.start);
     }
 
     static int run(CommandSourceStack source, String command) {

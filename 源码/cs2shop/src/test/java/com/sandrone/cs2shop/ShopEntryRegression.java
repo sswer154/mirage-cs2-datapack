@@ -45,6 +45,7 @@ final class ShopEntryRegression {
             check(ResourceLocation.parse(id).equals(Cs2Shop.handheldTarget(stack)), id);
         }
         raid();
+        LobbyAdmissionRegression.verify();
         System.out.println("Shop entry regression passed (handheld item, raid layout, styles, search and command routing)");
         return diamond;
     }

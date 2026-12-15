@@ -452,6 +452,13 @@ final class ChallengeMode {
                                 game(c.getSource().getServer()).gateStatus(c.getSource())))
                         .then(Commands.literal("restore").executes(c ->
                                 game(c.getSource().getServer()).restoreGates(c.getSource()))))
+                .then(Commands.literal("check_join").requires(src -> src.hasPermission(2)).executes(ctx -> {
+                    var player = ctx.getSource().getPlayerOrException();
+                    String problem = game(player.server).checkJoin(player);
+                    if (problem != null) throw new com.mojang.brigadier.exceptions.SimpleCommandExceptionType(
+                            Component.literal(problem)).create();
+                    return 1;
+                }))
                 .then(Commands.literal("join").executes(ctx -> {
                     var player = ctx.getSource().getPlayerOrException();
                     return game(ctx.getSource().getServer()).join(player);
@@ -562,15 +569,47 @@ final class ChallengeMode {
                         UuidArgument.getUuid(ctx, "target"))));
     }
 
+    record EntryCheck(String team, boolean online, boolean alive, boolean spectator, boolean raid,
+                      boolean deathmatch, boolean bomb, boolean hasReturn, boolean saved) {
+        String problem() {
+            if (!online) return "玩家已离线，请重新核对名单。";
+            if (raid) return "请先退出破冰船小队。";
+            if (!alive) return "请先复活再参加挑战。";
+            if (spectator) return "当前处于旁观游戏模式，请先返回大厅。";
+            if (ActivityTeams.owner(team) != null) return "仍在比赛队伍 " + team + "，请先离队。";
+            if (deathmatch) return "仍有死斗席位或待返还记录，请先退出死斗。";
+            if (bomb) return "仍有爆破参赛记录，请先退出原对局。";
+            if (hasReturn) return "上次挑战背包尚未返还，请先退出挑战或重新登录。";
+            if (saved) return "原比赛背包尚未返还，请先退出原队伍或重新登录。";
+            return null;
+        }
+    }
+
+    private static String problem(ServerPlayer player, boolean checkSaved) {
+        return new EntryCheck(ActivityTeams.team(player), !player.hasDisconnected(), player.isAlive(),
+                player.isSpectator(), ModeOwnership.raid(player), Deathmatch.hasPendingReturn(player)
+                || score(player.server, player, "cs2_dm") == 1,
+                score(player.server, player, "cs2_inmatch") == 1, hasReturn(player),
+                checkSaved && MatchInventory.hasSaved(player)).problem();
+    }
+
+    private String checkJoin(ServerPlayer player) {
+        if (session != null || !idle(player.server)) return "请等当前对局结束后加入挑战。";
+        String issue = problem(player, true);
+        if (issue != null) return issue;
+        if (!ChallengeInventory.safeMenu(player)) return "请先关闭工作台等外部容器。";
+        return null;
+    }
+
     private int join(ServerPlayer player) {
-        if (ModeOwnership.raid(player)) return error(player.createCommandSourceStack(), "请先退出破冰船小队。");
-        if (session != null || !idle(player.getServer())) {
-            return error(player.createCommandSourceStack(), "请等当前对局结束后加入挑战。");
-        }
-        if (!player.isAlive() || player.isSpectator() || player.getTeam() != null || player.hasData(RETURN_STATE)) {
-            return error(player.createCommandSourceStack(), "请先退出当前队伍或观战。");
-        }
+        var source = player.createCommandSourceStack();
+        if (session != null || !idle(player.server)) return error(source, "请等当前对局结束后加入挑战。");
+        // Direct join retains the existing recovery path. The lobby check above never mutates inventory.
+        String issue = problem(player, false);
+        if (issue != null) return error(source, issue);
         if (!MatchInventory.recoverUnassigned(player)) return 0;
+        issue = checkJoin(player);
+        if (issue != null) return error(source, issue);
         if (!queue.contains(player.getUUID()) && queue.size() >= MAX_PLAYERS) {
             queue.removeIf(id -> player.getServer().getPlayerList().getPlayer(id) == null);
             if (queue.size() >= MAX_PLAYERS) return error(player.createCommandSourceStack(), "挑战队列已满。");
@@ -625,9 +664,14 @@ final class ChallengeMode {
         if (starts.stream().anyMatch(p -> p.level() != arena) || waves.stream().anyMatch(p -> p.level() != arena)) {
             return error(source, "当前地图的挑战点位需要在同一个维度。");
         }
-        var ready = queue.stream().map(server.getPlayerList()::getPlayer)
-                .filter(player -> player != null && eligible(player) && LobbyModeGate.queued(player)).toList();
+        var ready = LobbyModeGate.roster(source, queue);
+        if (ready == null) return 0;
         if (ready.isEmpty()) return error(source, "没有在线玩家加入挑战队列。");
+        if (ready.size() > MAX_PLAYERS) return error(source, "合作挑战最多 4 人，当前 " + ready.size() + " 人。");
+        for (var player : ready) {
+            String reason = checkJoin(player);
+            if (reason != null) return error(source, player.getScoreboardName() + " 无法入场 · " + reason);
+        }
         if (authored && requested != Mode.SURVIVAL) return error(source, "探索副本请使用原有 start 入口。");
         rules = ChallengeRules.current();
         if (!loadStages(server, starts, requested))
@@ -656,17 +700,17 @@ final class ChallengeMode {
         }
         // Preflight the entire team before taking anyone's inventory or consuming lobby readiness.
         var snapshots = new LinkedHashMap<ServerPlayer, CompoundTag>();
-        try {
-            for (var player : ready) {
+        for (var player : ready) {
+            try {
                 if (!ChallengeInventory.safeMenu(player))
                     return error(source, "请让 " + player.getScoreboardName() + " 先关闭工作台等外部容器，再开始挑战。");
                 var snapshot = ChallengeInventory.capture(player);
                 ChallengeInventory.prepare(player, snapshot, false);
                 snapshots.put(player, snapshot);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+                Cs2FairPlay.LOGGER.error("Cannot snapshot challenge inventory for {}", player.getUUID(), failure);
+                return error(source, player.getScoreboardName() + " 的背包无法完整保存，挑战未开始。请检查背包模组与日志。");
             }
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
-            Cs2FairPlay.LOGGER.error("Cannot snapshot challenge inventories", failure);
-            return error(source, "无法完整保存队员背包，挑战未开始。请检查背包模组与日志。");
         }
         var pendingGates = new ChallengeGates(mapId, authored ? "expedition" : mode.name().toLowerCase(java.util.Locale.ROOT),
                 starts.getFirst(), role -> readPoints(server, role), relays.keySet());
@@ -687,14 +731,12 @@ final class ChallengeMode {
         teamSize = ready.size();
         teamKills = 0;
         freeze.reset();
-        queue.clear();
         wave = 0;
         spawned = 0;
         enemyCount = 0;
-        nextWave = expedition ? -1 : server.getTickCount() + rules.perkRestTicks();
+        nextWave = expedition ? -1 : server.getTickCount() + rules.firstRestTicks();
         setScore(server, STATE, "cs2_state", PHASE);
         if (expedition) pause.expedition(server, false, reconnect);
-        LobbyModeGate.consume(source);
         int previous = score(server, SHOP_SESSION, "cs2_pve");
         shopSession = previous > 0 && previous < Integer.MAX_VALUE ? previous + 1 : 1;
         setScore(server, SHOP_SESSION, "cs2_pve", shopSession);
@@ -707,6 +749,9 @@ final class ChallengeMode {
             end(server, "挑战入场失败，正在返还背包。", Result.ABORTED);
             return error(source, "挑战入场失败，请检查日志。");
         }
+        // A failed handoff keeps the complete waiting list and its ready flags available for a retry.
+        queue.clear();
+        LobbyModeGate.consume(source);
         if (mode == Mode.WEEKLY) ChallengeBoard.lock(server, week, mapId);
         if (mode == Mode.WEEKLY) announce(server, "§6每周挑战 · " + week + " · "
                 + List.of("敌人数量 +25%", "起始积分减半", "敌人生命 +20%").get(weeklyModifier));
@@ -719,7 +764,7 @@ final class ChallengeMode {
         }
         if (!expedition) openBallot(server, ready);
         announce(server, expedition ? "探索开始 · 调查地图并找到撤离区。"
-                : "挑战开始 · " + rules.perkRestSeconds() + " 秒后进入第 1 波 · /cs2challenge shop · /cs2challenge pick");
+                : "挑战开始 · " + rules.firstRestSeconds() + " 秒后进入第 1 波 · /cs2challenge shop · /cs2challenge pick");
         return 1;
     }
 
@@ -822,6 +867,7 @@ final class ChallengeMode {
             float restored = state.rejoinHealth(player.getHealth(), loadedMax, player.getMaxHealth());
             if (restored > player.getHealth()) player.setHealth(restored);
         }
+        if (row.alive) saturate(player);
         publishServices(player);
         if (serviceActive(player)) promptReady(player);
     }
@@ -840,6 +886,14 @@ final class ChallengeMode {
         }
     }
 
+    // Saturation is instantaneous. Do not leave a ticking effect on the player after a round.
+    static void saturate(ServerPlayer player) {
+        if (!player.isAlive() || player.isSpectator() || player.hasDisconnected()) return;
+        var food = player.getFoodData();
+        if (food.getFoodLevel() < 20 || food.getSaturationLevel() < 20)
+            net.minecraft.world.effect.MobEffects.SATURATION.value().applyEffectTick(player, 19);
+    }
+
     private void activate(ServerPlayer player) {
         activate(player, 0);
     }
@@ -851,17 +905,14 @@ final class ChallengeMode {
         player.setGameMode(GameType.ADVENTURE);
         row.checkShopItem = true;
         if (carriedHealth > 0) player.setHealth(Math.min(carriedHealth, player.getMaxHealth()));
-        else {
-            player.setHealth(player.getMaxHealth());
-            player.getFoodData().setFoodLevel(20);
-        }
+        else player.setHealth(player.getMaxHealth());
+        saturate(player);
         playerPoints.get(player.getRandom().nextInt(playerPoints.size())).teleport(player);
         runCommand(player, "scoreboard players enable @s cs2_shop");
     }
 
     private static boolean eligible(ServerPlayer player) {
-        return !ModeOwnership.raid(player) && player.isAlive() && !player.isSpectator() && player.getTeam() == null
-                && !MatchInventory.hasSaved(player) && !player.hasData(RETURN_STATE);
+        return problem(player, true) == null;
     }
 
     static void setDownedGlow(ServerPlayer player, boolean downed) {
@@ -1129,6 +1180,7 @@ final class ChallengeMode {
         var online = online(server);
         for (var player : online) {
             var row = players.get(player.getUUID());
+            if (row.alive && now % 10 == 0) saturate(player);
             if (row.checkShopItem && player.isAlive() && !player.isSpectator()) {
                 row.checkShopItem = false;
                 ChallengeShopItem.ensure(player);
@@ -1173,8 +1225,8 @@ final class ChallengeMode {
             contributors.keySet().retainAll(enemies.keySet());
             variants.keySet().retainAll(enemies.keySet());
             spores.keySet().retainAll(enemies.keySet());
-            if (spawned < enemyCount && enemies.size() < rules.limit(teamSize) && now >= nextSpawn) {
-                nextSpawn = now + rules.spawnInterval(teamSize);
+            if (spawned < enemyCount && enemies.size() < rules.limit(teamSize, wave) && now >= nextSpawn) {
+                nextSpawn = now + rules.spawnInterval(teamSize, wave);
                 if (!spawnEnemy(now, alive)) {
                     end(server, "刷怪失败，挑战已停止。请检查刷怪点。", Result.ABORTED);
                     return;

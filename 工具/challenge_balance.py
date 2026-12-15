@@ -336,9 +336,17 @@ def report(sources, old, new, rows):
         return (rules['baseLimit'] + t * rules['limitPerPlayer'],
                 p.get('spawnIntervals', [rules['spawnInterval']]*4)[t-1], p['reinforcementCaps'][t-1])
 
-    sections.append(table(['人数','同屏上限','间隔 tick','前十波增援上限'],
+    sections.append(table(['人数','首波同场上限','首波间隔 tick','前十波增援上限'],
                            [[t, *[f'{a} → {b}' if a != b else str(a)
                                   for a,b in zip(pacing(old,t), pacing(new,t))]] for t in TEAMS]))
+    ramp = new['pacing'].get('spawnRamp')
+    if ramp:
+        rows_at_cap = []
+        for t in TEAMS:
+            limit, ticks, _ = pacing(new, t)
+            rows_at_cap.append([t, limit + ramp['extraLimit'], ticks - ramp['intervalReduction'][t-1]])
+        sections.append(f"第 {ramp['capWave']} 波起按下表封顶。无尽模式轮换后保持封顶值。")
+        sections.append(table(['人数', '封顶同场上限', '封顶间隔 tick'], rows_at_cap))
     nums, loads, stress = [], [], []
     for w in SAMPLES:
         def counts(rules, full, weekly=False, outbreak=False):
@@ -375,7 +383,7 @@ def report(sources, old, new, rows):
     sections.append(table(['波','未消费余额','半额周','基础','共享上限','正常到账','半进度异常'],
         [[w,bank,bank-600,b,c,b+c if w<10 else '仅无尽 '+str(b+c),b//4 if w<10 else '仅无尽 '+str(b//4)]
          for w, bank,b,c in scenario(new)]))
-    sections.append('''这条示例路线未触发战地支援返还，刚好用完标准预算。两件支援代付成功才返还常规 20、医疗 36 或护甲 56 分。休整通常为 25 秒，免费抽选时为 35 秒，全员准备可压至 3 秒。每次按上件价格的 70% 向下取整到十位，最高抵到新价。假设第 2 波队友有医疗需求，第 3、5 波对未领取的免费强化各重抽一次，第 6、9、10 波各买一次额外抽选。第 9 波先领免费强化再购买。''')
+    sections.append('''这条示例路线未触发战地支援返还，刚好用完标准预算。两件支援代付成功才返还常规 20、医疗 36 或护甲 56 分。首波准备默认 60 秒，后续普通休整 25 秒、强化休整 35 秒，全员准备可压至 3 秒。每次按上件价格的 70% 向下取整到十位，最高抵到新价。假设第 2 波队友有医疗需求，第 3、5 波对未领取的免费强化各重抽一次，第 6、9、10 波各买一次额外抽选。第 9 波先领免费强化再购买。''')
     sections.append(table(['波','消费前','主槽','折抵','换购实付','服务','服务实付','消费后'], list(route(new, rows))))
     sections.append('''额外强化抽选每次 1200 分，按即将开始的波次计数。从第 3 波开放，每次休整本人限一次，每十波最多三次。已有待选项或无可升级候选时不出售。每周挑战允许额外抽选，使用当局固定种子和购买序号派生候选。重抽每次 300 分，每十波最多两次，每次待选最多一次，每周禁用。半额周首轮买 A01 后只余 50 分。正常、重抽和额外抽选均在尚有未满级枪械强化时保底一项。''')
 

@@ -1,4 +1,4 @@
-execute unless function cs2:player/save_inventory run return fail
+execute unless function cs2:join/prepare run return fail
 function cs2:join/clear_queue
 # 如果身上有炸弹，先转交存活 T 或按掉落处理
 execute if score @s cs2_carrier matches 1 run function cs2:bomb/transfer_on_switch
