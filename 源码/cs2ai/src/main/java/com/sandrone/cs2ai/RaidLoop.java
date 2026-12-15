@@ -548,6 +548,7 @@ final class RaidLoop {
                 if (RaidKit.mask(t.cart)) player.sendSystemMessage(button("[切换防毒面具]", "mask"));
             }
             stage(1);
+            announce("B1 轮机舱东入口旁有弹药补给柜 · 每人免费一次 · /cs2raid status 查看方向");
             RaidRecap.begin(run, level, squad.values());
         } catch (Exception error) {
             LogUtils.getLogger().warn("[cs2raid] rejected start", error);
@@ -736,10 +737,11 @@ final class RaidLoop {
         if (run.stage < s.stage()) { m.tell("尚未到达此阶段"); return; }
         if (s.id().equals("armory")) {
             if (m.supplied) m.tell("本局已使用补给柜");
-            else if (RaidKit.refill(m.player)) {
-                m.supplied = true;
-                m.tell("同口径备弹已补至五组");
-            } else m.tell("需要武器及对应弹药盒或空位");
+            else {
+                var result = RaidKit.refill(m.player);
+                m.supplied = result.supplied();
+                m.tell(result.message());
+            }
         } else if (run.taken.contains(s.id())) m.tell("本局已领取");
         else if (RaidKit.give(m.player, item(s.item()))) {
             run.taken.add(s.id());

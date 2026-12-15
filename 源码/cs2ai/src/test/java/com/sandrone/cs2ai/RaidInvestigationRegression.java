@@ -48,6 +48,10 @@ final class RaidInvestigationRegression {
         search.clear();
         check(search.next(KNIGHT_FEET, 2, 402, INSIDE, OPEN) == null, "real sight supersedes search");
 
+        check(search.offer(ENTER, REPORTER, 420), "idle landmark");
+        check(search.offer(FIGHT, loss, 421) && loss.equals(search.next(KNIGHT_FEET, 1, 421, INSIDE, OPEN)),
+                "nearby fight takes precedence");
+        check(!search.offer(REPORT, REPORTER, 422) && !search.offer(FIGHT, REPORTER, 422), "no event jitter");
         var route = new RaidRoute();
         var calls = new AtomicInteger();
         Vec3 far = new Vec3(.5, 72, 96.5);

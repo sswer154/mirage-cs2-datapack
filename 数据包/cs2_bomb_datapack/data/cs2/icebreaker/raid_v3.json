@@ -626,18 +626,18 @@
     },
     {
       "zoneId": "BotZoneKorr_t2",
-      "name": "西舷下平台外侧与 U 形弯",
+      "name": "西舷 U 形弯、横廊与东舷折返段",
       "stage": 4,
       "aabb": {
         "min": [
-          -27,
+          -24,
           71,
-          -79
+          -71
         ],
         "max": [
-          -14,
-          75,
-          -42
+          21,
+          74,
+          -40
         ]
       },
       "counts": [
@@ -652,121 +652,121 @@
           "id": "BotZoneKorr_t2_01",
           "role": "black_division",
           "feet": [
-            -24,
+            -21,
             72,
-            -64
+            -62
           ],
           "pos": [
-            -23.5,
+            -20.5,
             72,
-            -63.5
+            -61.5
           ],
-          "yaw": -120
+          "yaw": -146
         },
         {
           "id": "BotZoneKorr_t2_02",
           "role": "black_division",
           "feet": [
-            -23,
+            1,
             72,
-            -73
+            -64
           ],
           "pos": [
-            -22.5,
+            1.5,
             72,
-            -72.5
+            -63.5
           ],
-          "yaw": -40
+          "yaw": 90
         },
         {
           "id": "BotZoneKorr_t2_03",
           "role": "black_division",
           "feet": [
-            -20,
+            8,
             72,
-            -57
+            -64
           ],
           "pos": [
-            -19.5,
+            8.5,
             72,
-            -56.5
+            -63.5
           ],
-          "yaw": 180
+          "yaw": 90
         },
         {
           "id": "BotZoneKorr_t2_04",
           "role": "black_division",
           "feet": [
-            -16,
+            17,
             72,
-            -52
+            -64
           ],
           "pos": [
-            -15.5,
+            17.5,
             72,
-            -51.5
+            -63.5
           ],
-          "yaw": 175
+          "yaw": 90
         },
         {
           "id": "BotZoneKorr_t2_05",
           "role": "black_division",
           "feet": [
-            -25,
+            17,
             72,
-            -49
+            -58
           ],
           "pos": [
-            -24.5,
+            17.5,
             72,
-            -48.5
+            -57.5
           ],
-          "yaw": 170
+          "yaw": -145
         },
         {
           "id": "BotZoneKorr_t2_06",
           "role": "black_division",
           "feet": [
-            -26,
+            15,
             72,
-            -60
+            -47
           ],
           "pos": [
-            -25.5,
+            15.5,
             72,
-            -59.5
+            -46.5
           ],
-          "yaw": -140
+          "yaw": 180
         },
         {
           "id": "BotZoneKorr_t2_07",
           "role": "black_division",
           "feet": [
-            -18,
+            13,
             72,
-            -45
+            -64
           ],
           "pos": [
-            -17.5,
+            13.5,
             72,
-            -44.5
+            -63.5
           ],
-          "yaw": 175
+          "yaw": 90
         },
         {
           "id": "BotZoneKorr_t2_08",
           "role": "black_division",
           "feet": [
-            -21,
+            16,
             72,
-            -77
+            -53
           ],
           "pos": [
-            -20.5,
+            16.5,
             72,
-            -76.5
+            -52.5
           ],
-          "yaw": -15
+          "yaw": 180
         }
       ]
     },
@@ -1638,7 +1638,7 @@
   "gates": [
     {
       "id": "engine",
-      "name": "轮机舱 · 自由通行",
+      "name": "轮机舱 · 检修门",
       "face": {
         "min": [
           16,
@@ -1652,9 +1652,9 @@
         ]
       },
       "interactBlock": [
-        16,
+        -13,
         73,
-        7
+        -9
       ],
       "openOnlyFromApproach": false,
       "ticks": 16,
@@ -1992,24 +1992,14 @@
       ],
       "interactBlocks": [
         [
-          16,
+          -13,
           73,
-          7
+          -9
         ],
         [
-          -17,
+          13,
           73,
-          7
-        ],
-        [
-          16,
-          69,
-          7
-        ],
-        [
-          -17,
-          69,
-          7
+          -9
         ]
       ],
       "blockCount": 32
@@ -2254,160 +2244,128 @@
       "name": "上层甲板 · 二号密码门",
       "face": {
         "min": [
-          14,
-          97,
-          33
+          10,
+          96,
+          32
         ],
         "max": [
-          15,
-          99,
-          33
+          11,
+          97,
+          32
         ]
       },
       "interactBlock": [
-        14,
-        98,
-        33
+        10,
+        97,
+        32
       ],
       "openOnlyFromApproach": false,
       "ticks": 80,
       "blocks": [
         {
           "block": [
-            14,
+            10,
+            96,
+            32
+          ],
+          "state": "minecraft:waxed_copper_door"
+        },
+        {
+          "block": [
+            10,
             97,
-            33
+            32
           ],
-          "state": "minecraft:chiseled_tuff_bricks"
+          "state": "minecraft:waxed_copper_door"
         },
         {
           "block": [
-            15,
+            11,
+            96,
+            32
+          ],
+          "state": "minecraft:waxed_copper_door"
+        },
+        {
+          "block": [
+            11,
             97,
-            33
+            32
           ],
-          "state": "minecraft:chiseled_tuff_bricks"
+          "state": "minecraft:waxed_copper_door"
         },
         {
           "block": [
-            14,
-            98,
-            33
+            -11,
+            96,
+            32
           ],
-          "state": "minecraft:sea_lantern"
+          "state": "minecraft:waxed_copper_door"
         },
         {
           "block": [
-            15,
-            98,
-            33
-          ],
-          "state": "minecraft:light_blue_concrete"
-        },
-        {
-          "block": [
-            14,
-            99,
-            33
-          ],
-          "state": "minecraft:iron_block"
-        },
-        {
-          "block": [
-            15,
-            99,
-            33
-          ],
-          "state": "minecraft:iron_block"
-        },
-        {
-          "block": [
-            -15,
+            -11,
             97,
-            33
+            32
           ],
-          "state": "minecraft:chiseled_tuff_bricks"
+          "state": "minecraft:waxed_copper_door"
         },
         {
           "block": [
-            -14,
+            -10,
+            96,
+            32
+          ],
+          "state": "minecraft:waxed_copper_door"
+        },
+        {
+          "block": [
+            -10,
             97,
-            33
+            32
           ],
-          "state": "minecraft:chiseled_tuff_bricks"
-        },
-        {
-          "block": [
-            -15,
-            98,
-            33
-          ],
-          "state": "minecraft:sea_lantern"
-        },
-        {
-          "block": [
-            -14,
-            98,
-            33
-          ],
-          "state": "minecraft:light_blue_concrete"
-        },
-        {
-          "block": [
-            -15,
-            99,
-            33
-          ],
-          "state": "minecraft:iron_block"
-        },
-        {
-          "block": [
-            -14,
-            99,
-            33
-          ],
-          "state": "minecraft:iron_block"
+          "state": "minecraft:waxed_copper_door"
         }
       ],
       "faces": [
         {
           "min": [
-            14,
-            97,
-            33
+            10,
+            96,
+            32
           ],
           "max": [
-            15,
-            99,
-            33
+            11,
+            97,
+            32
           ]
         },
         {
           "min": [
-            -15,
-            97,
-            33
+            -11,
+            96,
+            32
           ],
           "max": [
-            -14,
-            99,
-            33
+            -10,
+            97,
+            32
           ]
         }
       ],
       "interactBlocks": [
         [
-          14,
-          98,
-          33
+          10,
+          97,
+          32
         ],
         [
-          -15,
-          98,
-          33
+          -11,
+          97,
+          32
         ]
       ],
-      "blockCount": 12
+      "blockCount": 8
     },
     {
       "id": "frozen",
@@ -3075,25 +3033,65 @@
     },
     {
       "id": "locker",
-      "name": "更衣室 · 双入口刷卡门",
+      "name": "更衣室 · 走道刷卡门",
       "ticks": 60,
       "openOnlyFromApproach": false,
       "faces": [
-        {"min": [-17, 68, 43], "max": [-17, 69, 44]},
-        {"min": [-12, 68, 32], "max": [-11, 69, 32]}
+        {
+          "min": [
+            -17,
+            68,
+            43
+          ],
+          "max": [
+            -17,
+            69,
+            44
+          ]
+        }
       ],
-      "interactBlocks": [[-17, 69, 43], [-12, 69, 32]],
+      "interactBlocks": [
+        [
+          -17,
+          69,
+          43
+        ]
+      ],
       "blocks": [
-        {"block": [-17, 68, 43], "state": "minecraft:waxed_copper_door"},
-        {"block": [-17, 69, 43], "state": "minecraft:waxed_copper_door"},
-        {"block": [-17, 68, 44], "state": "minecraft:waxed_copper_door"},
-        {"block": [-17, 69, 44], "state": "minecraft:waxed_copper_door"},
-        {"block": [-12, 68, 32], "state": "minecraft:waxed_exposed_copper_door"},
-        {"block": [-12, 69, 32], "state": "minecraft:waxed_exposed_copper_door"},
-        {"block": [-11, 68, 32], "state": "minecraft:waxed_exposed_copper_door"},
-        {"block": [-11, 69, 32], "state": "minecraft:waxed_exposed_copper_door"}
+        {
+          "block": [
+            -17,
+            68,
+            43
+          ],
+          "state": "minecraft:waxed_copper_door"
+        },
+        {
+          "block": [
+            -17,
+            69,
+            43
+          ],
+          "state": "minecraft:waxed_copper_door"
+        },
+        {
+          "block": [
+            -17,
+            68,
+            44
+          ],
+          "state": "minecraft:waxed_copper_door"
+        },
+        {
+          "block": [
+            -17,
+            69,
+            44
+          ],
+          "state": "minecraft:waxed_copper_door"
+        }
       ],
-      "blockCount": 8
+      "blockCount": 4
     }
   ]
 }

@@ -130,8 +130,11 @@ final class RaidRules {
         normalDoorCloseTicks = ticks(doors, "normalCloseTicks", 12);
         interactReach = doors.has("interactReach") ? doors.get("interactReach").getAsDouble() : 5;
         if (!Double.isFinite(interactReach) || interactReach <= 0) throw new IllegalArgumentException("Invalid interactReach");
+        var ship = RaidShipDoors.read(data);
         for (var e : data.getAsJsonArray("gates")) {
             var gate = Gate.read(e.getAsJsonObject());
+            // Keep the outer panels in the rollback plan, never in the linked service switch.
+            if (ship != null && gate.id.equals("engine")) gate = ship.serviceGate(gate);
             if (gates.putIfAbsent(gate.id, gate) != null) throw new IllegalArgumentException("Duplicate gate " + gate.id);
         }
         var required = new HashSet<>(GATE_TICKS.keySet());

@@ -24,6 +24,7 @@ final class BotOpenDoorGoal extends Goal {
         if (!(bot.level() instanceof ServerLevel level) || !bot.isAlive() || bot.isNoAi()
                 || !bot.getNavigation().getNodeEvaluator().canOpenDoors()) return false;
         int now = level.getServer().getTickCount();
+        if (bot.raidMatch != null && RaidLoop.paused()) return false;
         Vec3 contact = bot.raid == null ? bot.brain.doorTarget(now) : bot.raid.doorTarget(now);
         door = findDoor(level, p -> !level.hasChunkAt(p) || RaidLoop.isGateBlock(level, p),
                 bot.position(), bot.getNavigation().getPath(), bot.getDeltaMovement(), contact);

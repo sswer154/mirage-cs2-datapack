@@ -53,7 +53,49 @@ public final class RaidRegression {
         check(aim.stage() == ACQUIRING && aim.progress() == 0, "lost target");
     }
 
+    private static void icebreakerTiming(BotRole role, int delay, boolean covered) {
+        var aim = new AimEscalation();
+        var player = new Object();
+        int speed = role.fastAim() ? 76 : 40;
+        for (int n = 0; n < 100; n++) {
+            aim.tick(player, n, false, role.fastAim(), delay, true);
+            check(aim.stage() == ACQUIRING && aim.progress() == 0 && !aim.ready(n), role + " report only");
+        }
+        for (int i = 0; i < 200; i++) {
+            int tick = 100 + i;
+            boolean contact = i == 0 || !covered;
+            aim.tick(player, tick, contact, role.fastAim(), delay, true);
+            int units = Math.min(1840, speed + i * (covered ? speed / 4 : speed));
+            var expected = units < 360 ? AIR : units < 960 ? LIMB : units < 1840 ? CHEST : HEAD;
+            String label = role + " delay=" + delay + " covered=" + covered + " t=" + i;
+            check(aim.progress() == units && aim.stage() == expected, "progress independent of delay " + label);
+            check(aim.ready(tick) == (contact && (expected != AIR || i >= delay)), "reaction gate " + label);
+            if (expected != AIR) check(aim.turnFraction(tick) == 1, "no residual turn buffer " + label);
+            aim.tick(player, tick, contact, role.fastAim(), delay, true);
+            check(aim.progress() == units, "one sample per tick " + label);
+        }
+        aim.tick(player, 300, true, role.fastAim(), delay, true);
+        check(aim.ready(300) && aim.stage() == HEAD, "reacquired own target " + role);
+        var next = new Object();
+        aim.tick(next, 301, false, role.fastAim(), delay, true);
+        check(aim.stage() == ACQUIRING && aim.progress() == 0 && !aim.ready(301), "unconfirmed switch " + role);
+        aim.tick(next, 302, true, role.fastAim(), delay, true);
+        check(aim.stage() == AIR && aim.progress() == speed && !aim.ready(302), "first real sample " + role);
+        aim.tick(next, 420, true, role.fastAim(), delay, true);
+        check(aim.progress() == 2 * speed, "do not backfill skipped ticks " + role);
+        aim.tick(player, 421, true, role.fastAim(), delay, true);
+        check(aim.progress() == speed && !aim.ready(421), "normal visible switch resets " + role);
+        aim.reset();
+        aim.tick(player, 422, false, role.fastAim(), delay, true);
+        check(aim.progress() == 0 && aim.stage() == ACQUIRING, "blindness clears inherited credit " + role);
+        aim.tick(player, 423, true, role.fastAim(), delay, true);
+        aim.tick(null, 424, false, role.fastAim(), delay, true);
+        check(aim.progress() == 0 && !aim.ready(424), "target loss " + role);
+    }
+
     public static void main(String[] args) {
+        for (var role : BotRole.values()) for (int delay = 5; delay <= 8; delay++)
+            for (boolean covered : new boolean[]{false, true}) icebreakerTiming(role, delay, covered);
         for (int i = 5; i <= 8; i++) for (boolean fast : new boolean[]{false, true})
             for (boolean visible : new boolean[]{false, true}) timing(fast, i, visible);
         check(RaidCombat.inZone(List.of("cs2_zone.hold", "cs2_icebreaker"), "hold"), "same");
@@ -99,6 +141,6 @@ public final class RaidRegression {
             }
             check(rules.playerDamage(1, .5, true, rifle) < 10 && rules.playerDamage(6, .3, false, rifle) < 10, "pellet/body");
         }
-        System.out.println("Raid aim, zone and damage regression passed");
+        System.out.println("Raid aim, zone and damage regression passed (five ship roles and legacy exploration)");
     }
 }

@@ -684,6 +684,7 @@ final class TrainingBot extends Vindicator {
         released = true;
         releaseEditorChunk();
         releasePvpChunk();
+        if (raidMatch != null) raidMatch.pairs.leave(getUUID());
         if (raid != null) raid.tactics.release();
         brain.release();
         expeditionGroup = "";

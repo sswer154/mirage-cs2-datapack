@@ -1,0 +1,195 @@
+{
+  "origin": [0, 55, 0],
+  "anchors": [
+    {"offset": [-17, 12, 43], "state": "minecraft:waxed_oxidized_cut_copper"},
+    {"offset": [-17, 15, 43], "state": "minecraft:light_gray_concrete"},
+    {"offset": [-17, 12, 44], "state": "minecraft:waxed_oxidized_cut_copper"},
+    {"offset": [-17, 15, 44], "state": "minecraft:light_gray_concrete"},
+    {"offset": [-12, 12, 32], "state": "minecraft:waxed_oxidized_cut_copper"},
+    {"offset": [-12, 15, 32], "state": "minecraft:light_gray_concrete"},
+    {"offset": [-11, 12, 32], "state": "minecraft:waxed_oxidized_cut_copper"},
+    {"offset": [-11, 15, 32], "state": "minecraft:light_gray_concrete"},
+    {"offset": [13, 17, -8], "state": "minecraft:iron_block"},
+    {"offset": [-13, 17, -8], "state": "minecraft:iron_block"}
+  ],
+  "groups": {
+    "d044": {
+      "support": [
+        {"offset": [-17, 12, 7], "state": "minecraft:waxed_cut_copper"},
+        {"offset": [-17, 15, 7], "state": "minecraft:iron_block"},
+        {"offset": [-16, 12, 7], "state": "minecraft:waxed_cut_copper"},
+        {"offset": [-16, 15, 7], "state": "minecraft:iron_block"}
+      ],
+      "changes": [
+        {"offset": [-17, 13, 7], "before": "minecraft:waxed_oxidized_cut_copper", "after": "minecraft:waxed_copper_door[facing=north,half=lower,hinge=left,open=false,powered=false]"},
+        {"offset": [-17, 14, 7], "before": "minecraft:waxed_chiseled_copper", "after": "minecraft:waxed_copper_door[facing=north,half=upper,hinge=left,open=false,powered=false]"},
+        {"offset": [-16, 13, 7], "before": "minecraft:waxed_oxidized_cut_copper", "after": "minecraft:waxed_copper_door[facing=north,half=lower,hinge=right,open=false,powered=false]"},
+        {"offset": [-16, 14, 7], "before": "minecraft:yellow_concrete", "after": "minecraft:waxed_copper_door[facing=north,half=upper,hinge=right,open=false,powered=false]"}
+      ]
+    },
+    "d045": {
+      "support": [
+        {"offset": [16, 12, 7], "state": "minecraft:waxed_cut_copper"},
+        {"offset": [16, 15, 7], "state": "minecraft:iron_block"},
+        {"offset": [17, 12, 7], "state": "minecraft:waxed_cut_copper"},
+        {"offset": [17, 15, 7], "state": "minecraft:iron_block"}
+      ],
+      "changes": [
+        {"offset": [16, 13, 7], "before": "minecraft:waxed_oxidized_cut_copper", "after": "minecraft:waxed_copper_door[facing=north,half=lower,hinge=left,open=false,powered=false]"},
+        {"offset": [16, 14, 7], "before": "minecraft:waxed_chiseled_copper", "after": "minecraft:waxed_copper_door[facing=north,half=upper,hinge=left,open=false,powered=false]"},
+        {"offset": [17, 13, 7], "before": "minecraft:waxed_oxidized_cut_copper", "after": "minecraft:waxed_copper_door[facing=north,half=lower,hinge=right,open=false,powered=false]"},
+        {"offset": [17, 14, 7], "before": "minecraft:yellow_concrete", "after": "minecraft:waxed_copper_door[facing=north,half=upper,hinge=right,open=false,powered=false]"}
+      ]
+    },
+    "d092": {
+      "support": [
+        {"offset": [-17, 16, 7], "state": "minecraft:waxed_cut_copper"},
+        {"offset": [-16, 16, 7], "state": "minecraft:waxed_cut_copper"}
+      ],
+      "changes": [
+        {"offset": [-17, 17, 7], "before": "minecraft:waxed_oxidized_cut_copper", "after": "minecraft:waxed_copper_door[facing=north,half=lower,hinge=left,open=false,powered=false]"},
+        {"offset": [-17, 18, 7], "before": "minecraft:waxed_chiseled_copper", "after": "minecraft:waxed_copper_door[facing=north,half=upper,hinge=left,open=false,powered=false]"},
+        {"offset": [-16, 17, 7], "before": "minecraft:waxed_oxidized_cut_copper", "after": "minecraft:waxed_copper_door[facing=north,half=lower,hinge=right,open=false,powered=false]"},
+        {"offset": [-16, 18, 7], "before": "minecraft:yellow_concrete", "after": "minecraft:waxed_copper_door[facing=north,half=upper,hinge=right,open=false,powered=false]"}
+      ]
+    },
+    "d093": {
+      "support": [
+        {"offset": [16, 16, 7], "state": "minecraft:waxed_cut_copper"},
+        {"offset": [17, 16, 7], "state": "minecraft:waxed_cut_copper"}
+      ],
+      "changes": [
+        {"offset": [16, 17, 7], "before": "minecraft:waxed_oxidized_cut_copper", "after": "minecraft:waxed_copper_door[facing=north,half=lower,hinge=left,open=false,powered=false]"},
+        {"offset": [16, 18, 7], "before": "minecraft:waxed_chiseled_copper", "after": "minecraft:waxed_copper_door[facing=north,half=upper,hinge=left,open=false,powered=false]"},
+        {"offset": [17, 17, 7], "before": "minecraft:waxed_oxidized_cut_copper", "after": "minecraft:waxed_copper_door[facing=north,half=lower,hinge=right,open=false,powered=false]"},
+        {"offset": [17, 18, 7], "before": "minecraft:yellow_concrete", "after": "minecraft:waxed_copper_door[facing=north,half=upper,hinge=right,open=false,powered=false]"}
+      ]
+    },
+    "code_1_east": {
+      "support": [
+        {"offset": [17, 28, 32], "state": "minecraft:blue_concrete"},
+        {"offset": [17, 31, 32], "state": "minecraft:waxed_oxidized_cut_copper"},
+        {"offset": [18, 28, 32], "state": "minecraft:blue_concrete"},
+        {"offset": [18, 31, 32], "state": "minecraft:waxed_oxidized_cut_copper"}
+      ],
+      "changes": [
+        {"offset": [17, 29, 32], "before": "minecraft:polished_blackstone", "after": "minecraft:waxed_copper_door[facing=north,half=lower,hinge=left,open=false,powered=false]"},
+        {"offset": [17, 30, 32], "before": "minecraft:sea_lantern", "after": "minecraft:waxed_copper_door[facing=north,half=upper,hinge=left,open=false,powered=false]"},
+        {"offset": [18, 29, 32], "before": "minecraft:polished_blackstone", "after": "minecraft:waxed_copper_door[facing=north,half=lower,hinge=right,open=false,powered=false]"},
+        {"offset": [18, 30, 32], "before": "minecraft:waxed_oxidized_cut_copper", "after": "minecraft:waxed_copper_door[facing=north,half=upper,hinge=right,open=false,powered=false]"}
+      ]
+    },
+    "code_1_west": {
+      "support": [
+        {"offset": [-18, 28, 32], "state": "minecraft:blue_concrete"},
+        {"offset": [-18, 31, 32], "state": "minecraft:waxed_oxidized_cut_copper"},
+        {"offset": [-17, 28, 32], "state": "minecraft:blue_concrete"},
+        {"offset": [-17, 31, 32], "state": "minecraft:waxed_oxidized_cut_copper"}
+      ],
+      "changes": [
+        {"offset": [-18, 29, 32], "before": "minecraft:polished_blackstone", "after": "minecraft:waxed_copper_door[facing=north,half=lower,hinge=left,open=false,powered=false]"},
+        {"offset": [-18, 30, 32], "before": "minecraft:sea_lantern", "after": "minecraft:waxed_copper_door[facing=north,half=upper,hinge=left,open=false,powered=false]"},
+        {"offset": [-17, 29, 32], "before": "minecraft:polished_blackstone", "after": "minecraft:waxed_copper_door[facing=north,half=lower,hinge=right,open=false,powered=false]"},
+        {"offset": [-17, 30, 32], "before": "minecraft:waxed_oxidized_cut_copper", "after": "minecraft:waxed_copper_door[facing=north,half=upper,hinge=right,open=false,powered=false]"}
+      ]
+    },
+    "captain_west": {
+      "support": [
+        {"offset": [-15, 48, 66], "state": "minecraft:spruce_planks"},
+        {"offset": [-15, 51, 66], "state": "minecraft:waxed_cut_copper"},
+        {"offset": [-15, 48, 67], "state": "minecraft:cyan_wool"},
+        {"offset": [-15, 51, 67], "state": "minecraft:waxed_cut_copper"}
+      ],
+      "changes": [
+        {"offset": [-15, 49, 66], "before": "minecraft:polished_blackstone", "after": "minecraft:waxed_copper_door[facing=west,half=lower,hinge=right,open=false,powered=false]"},
+        {"offset": [-15, 50, 66], "before": "minecraft:gold_block", "after": "minecraft:waxed_copper_door[facing=west,half=upper,hinge=right,open=false,powered=false]"},
+        {"offset": [-15, 49, 67], "before": "minecraft:polished_blackstone", "after": "minecraft:waxed_copper_door[facing=west,half=lower,hinge=left,open=false,powered=false]"},
+        {"offset": [-15, 50, 67], "before": "minecraft:waxed_chiseled_copper", "after": "minecraft:waxed_copper_door[facing=west,half=upper,hinge=left,open=false,powered=false]"}
+      ]
+    },
+    "return_east": {
+      "support": [
+        {"offset": [12, 48, 63], "state": "minecraft:waxed_oxidized_cut_copper"},
+        {"offset": [12, 51, 63], "state": "minecraft:blue_concrete"},
+        {"offset": [13, 48, 63], "state": "minecraft:waxed_oxidized_cut_copper"},
+        {"offset": [13, 51, 63], "state": "minecraft:blue_concrete"}
+      ],
+      "changes": [
+        {"offset": [12, 49, 63], "before": "minecraft:waxed_oxidized_cut_copper", "after": "minecraft:waxed_copper_door[facing=north,half=lower,hinge=left,open=false,powered=false]"},
+        {"offset": [12, 50, 63], "before": "minecraft:sea_lantern", "after": "minecraft:waxed_copper_door[facing=north,half=upper,hinge=left,open=false,powered=false]"},
+        {"offset": [13, 49, 63], "before": "minecraft:waxed_oxidized_cut_copper", "after": "minecraft:waxed_copper_door[facing=north,half=lower,hinge=right,open=false,powered=false]"},
+        {"offset": [13, 50, 63], "before": "minecraft:iron_block", "after": "minecraft:waxed_copper_door[facing=north,half=upper,hinge=right,open=false,powered=false]"}
+      ]
+    },
+    "return_west": {
+      "support": [
+        {"offset": [-13, 48, 63], "state": "minecraft:waxed_oxidized_cut_copper"},
+        {"offset": [-13, 51, 63], "state": "minecraft:blue_concrete"},
+        {"offset": [-12, 48, 63], "state": "minecraft:waxed_oxidized_cut_copper"},
+        {"offset": [-12, 51, 63], "state": "minecraft:blue_concrete"}
+      ],
+      "changes": [
+        {"offset": [-13, 49, 63], "before": "minecraft:waxed_oxidized_cut_copper", "after": "minecraft:waxed_copper_door[facing=north,half=lower,hinge=left,open=false,powered=false]"},
+        {"offset": [-13, 50, 63], "before": "minecraft:sea_lantern", "after": "minecraft:waxed_copper_door[facing=north,half=upper,hinge=left,open=false,powered=false]"},
+        {"offset": [-12, 49, 63], "before": "minecraft:waxed_oxidized_cut_copper", "after": "minecraft:waxed_copper_door[facing=north,half=lower,hinge=right,open=false,powered=false]"},
+        {"offset": [-12, 50, 63], "before": "minecraft:iron_block", "after": "minecraft:waxed_copper_door[facing=north,half=upper,hinge=right,open=false,powered=false]"}
+      ]
+    },
+    "d167": {
+      "support": [
+        {"offset": [-11, 40, 32], "state": "minecraft:waxed_oxidized_cut_copper"},
+        {"offset": [-11, 43, 32], "state": "minecraft:white_concrete"},
+        {"offset": [-10, 40, 32], "state": "minecraft:waxed_oxidized_cut_copper"},
+        {"offset": [-10, 43, 32], "state": "minecraft:white_concrete"}
+      ],
+      "changes": [
+        {"offset": [-11, 41, 32], "before": "minecraft:waxed_oxidized_copper_door[facing=south,half=lower,hinge=right,open=false,powered=false]", "after": "minecraft:waxed_copper_door[facing=south,half=lower,hinge=right,open=false,powered=false]"},
+        {"offset": [-11, 42, 32], "before": "minecraft:waxed_oxidized_copper_door[facing=south,half=upper,hinge=right,open=false,powered=false]", "after": "minecraft:waxed_copper_door[facing=south,half=upper,hinge=right,open=false,powered=false]"},
+        {"offset": [-10, 41, 32], "before": "minecraft:waxed_oxidized_copper_door[facing=south,half=lower,hinge=left,open=false,powered=false]", "after": "minecraft:waxed_copper_door[facing=south,half=lower,hinge=left,open=false,powered=false]"},
+        {"offset": [-10, 42, 32], "before": "minecraft:waxed_oxidized_copper_door[facing=south,half=upper,hinge=left,open=false,powered=false]", "after": "minecraft:waxed_copper_door[facing=south,half=upper,hinge=left,open=false,powered=false]"}
+      ]
+    },
+    "d168": {
+      "support": [
+        {"offset": [10, 40, 32], "state": "minecraft:waxed_oxidized_cut_copper"},
+        {"offset": [10, 43, 32], "state": "minecraft:white_concrete"},
+        {"offset": [11, 40, 32], "state": "minecraft:waxed_oxidized_cut_copper"},
+        {"offset": [11, 43, 32], "state": "minecraft:white_concrete"}
+      ],
+      "changes": [
+        {"offset": [10, 41, 32], "before": "minecraft:waxed_oxidized_copper_door[facing=south,half=lower,hinge=right,open=false,powered=false]", "after": "minecraft:waxed_copper_door[facing=south,half=lower,hinge=right,open=false,powered=false]"},
+        {"offset": [10, 42, 32], "before": "minecraft:waxed_oxidized_copper_door[facing=south,half=upper,hinge=right,open=false,powered=false]", "after": "minecraft:waxed_copper_door[facing=south,half=upper,hinge=right,open=false,powered=false]"},
+        {"offset": [11, 41, 32], "before": "minecraft:waxed_oxidized_copper_door[facing=south,half=lower,hinge=left,open=false,powered=false]", "after": "minecraft:waxed_copper_door[facing=south,half=lower,hinge=left,open=false,powered=false]"},
+        {"offset": [11, 42, 32], "before": "minecraft:waxed_oxidized_copper_door[facing=south,half=upper,hinge=left,open=false,powered=false]", "after": "minecraft:waxed_copper_door[facing=south,half=upper,hinge=left,open=false,powered=false]"}
+      ]
+    },
+    "stairs_east": {
+      "support": [
+        {"offset": [14, 41, 33], "state": "minecraft:polished_andesite_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]"},
+        {"offset": [15, 41, 33], "state": "minecraft:polished_andesite_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]"}
+      ],
+      "changes": [
+        {"offset": [14, 42, 33], "before": "minecraft:chiseled_tuff_bricks", "after": "minecraft:air"},
+        {"offset": [14, 43, 33], "before": "minecraft:sea_lantern", "after": "minecraft:air"},
+        {"offset": [14, 44, 33], "before": "minecraft:iron_block", "after": "minecraft:air"},
+        {"offset": [15, 42, 33], "before": "minecraft:chiseled_tuff_bricks", "after": "minecraft:air"},
+        {"offset": [15, 43, 33], "before": "minecraft:light_blue_concrete", "after": "minecraft:air"},
+        {"offset": [15, 44, 33], "before": "minecraft:iron_block", "after": "minecraft:air"}
+      ]
+    },
+    "stairs_west": {
+      "support": [
+        {"offset": [-15, 41, 33], "state": "minecraft:polished_andesite_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]"},
+        {"offset": [-14, 41, 33], "state": "minecraft:polished_andesite_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]"}
+      ],
+      "changes": [
+        {"offset": [-15, 42, 33], "before": "minecraft:chiseled_tuff_bricks", "after": "minecraft:air"},
+        {"offset": [-15, 43, 33], "before": "minecraft:sea_lantern", "after": "minecraft:air"},
+        {"offset": [-15, 44, 33], "before": "minecraft:iron_block", "after": "minecraft:air"},
+        {"offset": [-14, 42, 33], "before": "minecraft:chiseled_tuff_bricks", "after": "minecraft:air"},
+        {"offset": [-14, 43, 33], "before": "minecraft:light_blue_concrete", "after": "minecraft:air"},
+        {"offset": [-14, 44, 33], "before": "minecraft:iron_block", "after": "minecraft:air"}
+      ]
+    }
+  }
+}

@@ -343,6 +343,8 @@ final class BotBrain {
         expeditionBounds = bounds;
     }
 
+    net.minecraft.world.phys.AABB expeditionBounds() { return expeditionBounds; }
+
     boolean withinExpeditionBounds(Vec3 point) {
         return expeditionBounds == null || expeditionBounds.contains(point);
     }
@@ -508,7 +510,7 @@ final class BotBrain {
     void hear(Vec3 origin, double range, Cs2Ai.NoiseKind kind, LivingEntity source, int now,
               int emitted, Vec3 eye, double distance, double facing) {
         if (bot.raid != null) {
-            if (kind == Cs2Ai.NoiseKind.SHOT && source != null) bot.raid.alert(source, origin);
+            bot.raid.heard(source, origin, kind, now);
             return;
         }
         if (alreadySeen(source, emitted)) return;

@@ -34,21 +34,29 @@ final class RaidEntryRegression {
         for (var face : plan.faces()) {
             var state = BuiltInRegistries.BLOCK.get(ResourceLocation.parse(face.state())).defaultBlockState();
             if (state.getBlock() instanceof DoorBlock) {
-                var direction = face.pos().getX() == -17 ? Direction.WEST : Direction.SOUTH;
+                var direction = face.box().min().getX() == face.box().max().getX() ? Direction.WEST : Direction.SOUTH;
                 state = state.setValue(DoorBlock.FACING, direction).setValue(DoorBlock.HALF,
-                        face.pos().getY() == 68 ? DoubleBlockHalf.LOWER : DoubleBlockHalf.UPPER);
+                        face.pos().getY() == face.box().min().getY() ? DoubleBlockHalf.LOWER : DoubleBlockHalf.UPPER);
             }
             states.put(face.pos(), state);
         }
         var panel = new BlockPos(16, 72, 7);
         var doors = RaidGateLayout.doors(plan.faces(), states::get, p -> false);
-        check(doors.get(panel).is(Blocks.IRON_DOOR) && RaidGateLayout.pair(doors.get(panel), doors.get(panel.above())),
+        check(doors.get(panel).is(Blocks.WAXED_COPPER_DOOR) && RaidGateLayout.pair(doors.get(panel), doors.get(panel.above())),
                 "solid panel becomes a door only in the runtime plan");
         check(doors.get(panel).getValue(DoorBlock.HINGE) != doors.get(panel.east()).getValue(DoorBlock.HINGE),
                 "paired leaves face outward");
         check(doors.get(new BlockPos(-17, 68, 44)).is(Blocks.WAXED_COPPER_DOOR)
-                && doors.get(new BlockPos(-12, 68, 32)).is(Blocks.WAXED_EXPOSED_COPPER_DOOR),
-                "both changing room approaches covered");
+                && !doors.containsKey(new BlockPos(-12, 68, 32)),
+                "D011 accepts the card and D050 stays ordinary");
+        check(doors.get(new BlockPos(17, 84, 32)).is(Blocks.WAXED_COPPER_DOOR)
+                && doors.get(new BlockPos(10, 96, 32)).is(Blocks.WAXED_COPPER_DOOR)
+                && doors.get(new BlockPos(-15, 104, 66)).is(Blocks.WAXED_COPPER_DOOR)
+                && doors.get(new BlockPos(-13, 104, 63)).is(Blocks.WAXED_COPPER_DOOR),
+                "main password, captain and return doors");
+        check(doors.get(new BlockPos(-13, 72, -9)).is(Blocks.IRON_DOOR)
+                && doors.get(new BlockPos(16, 81, 25)).is(Blocks.IRON_DOOR)
+                && !doors.containsKey(new BlockPos(-19, 72, 70)), "service, shortcut and locked iron doors untouched");
         check(!doors.containsKey(new BlockPos(2, 107, 59)), "horizontal ice remains a hatch");
         // The reported failure is the eastern 1F panel at the paste anchor + (16,17,7).
         // Replace both sides of the engine entrance, without editing the old expected panel IDs.
@@ -65,14 +73,15 @@ final class RaidEntryRegression {
         var copper = RaidGateLayout.doors(plan.faces(), edited::get, p -> false);
         check(copper.get(panel).is(Blocks.WAXED_COPPER_DOOR)
                 && copper.get(new BlockPos(-17, 73, 7)).is(Blocks.WAXED_COPPER_DOOR)
-                && copper.get(new BlockPos(16, 68, 7)).is(Blocks.IRON_DOOR), "1F copper doors plus unchanged B1 panels");
+                && copper.get(new BlockPos(16, 68, 7)).is(Blocks.WAXED_COPPER_DOOR), "1F copper plus old solid B1 panels");
         var old = map.deepCopy();
         old.getAsJsonArray("gates").remove(7);
         old.getAsJsonObject("interactions").getAsJsonObject("engine_keycard").addProperty("unlocks","engine");
         RaidGateLayout.upgrade(old);
         RaidGateLayout.upgrade(old);
-        check(old.getAsJsonArray("gates").size() == 8 && new RaidRules(old, 0).gates.get("locker")
-                .matches(new BlockPos(-11, 69, 32)), "upgrade 3.1-doors once, including D050");
+        var upgraded = new RaidRules(old, 0).gates.get("locker");
+        check(old.getAsJsonArray("gates").size() == 8 && upgraded.matches(new BlockPos(-17, 69, 44))
+                && !upgraded.matches(new BlockPos(-11, 69, 32)), "upgrade 3.1-doors once, excluding D050");
 
         states.put(panel, Blocks.STONE.defaultBlockState());
         reject(plan, states, "unrelated block");

@@ -10,7 +10,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 
 /** Validate the raid's block edits and ticket range before touching chunks or players. */
-record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int maxRolls, ChunkTickets chunkTickets) {
+record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int maxRolls, ChunkTickets chunkTickets,
+                     RaidShipDoors ship) {
     private static final Set<String> SUPPLIES = Set.of("medkit", "bandage", "ammo", "he", "impact",
             "flash", "smoke", "teargas", "speed", "regeneration", "repair_kit");
 
@@ -32,7 +33,10 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
                     RaidRules.integer(range.get("minChunkZ")), RaidRules.integer(range.get("maxChunkZ")));
         }
     }
-    record Face(String gate, BlockPos pos, String state, RaidRules.Box box) {}
+    enum Use { GATE, COPPER_GATE, ORDINARY }
+    record Face(String gate, BlockPos pos, String state, RaidRules.Box box, Use use) {
+        boolean ordinary() { return use == Use.ORDINARY; }
+    }
     record Cache(BlockPos pos, List<String> pool) {}
 
     private static String text(JsonObject object, String key) {
@@ -60,6 +64,7 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
         var occupied = new HashSet<BlockPos>();
         var faces = new ArrayList<Face>();
         if (!map.has("gates")) throw new IllegalArgumentException("Missing gates");
+        var ship = RaidShipDoors.read(map);
         for (var entry : map.getAsJsonArray("gates")) {
             var gate = RaidRules.Gate.read(entry.getAsJsonObject());
             var blocks = entry.getAsJsonObject().getAsJsonArray("blocks");
@@ -73,7 +78,8 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
                     throw new IllegalArgumentException("Invalid face " + point);
                 }
                 var box = gate.faces().stream().filter(area -> area.has(point)).findFirst().orElseThrow();
-                faces.add(new Face(gate.id(), point, text(cell, "state"), box));
+                faces.add(new Face(gate.id(), point, text(cell, "state"), box,
+                        ship == null ? Use.GATE : ship.use(gate.id(), box)));
             }
         }
         if (!RaidRules.lockerRequired(map)) remaining.remove("locker");
@@ -94,7 +100,7 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
             caches.add(new Cache(point, List.copyOf(pool)));
         }
         if (caches.isEmpty()) throw new IllegalArgumentException("Missing loot caches");
-        return new RaidWorldPlan(List.copyOf(faces), List.copyOf(caches), min, max, tickets);
+        return new RaidWorldPlan(List.copyOf(faces), List.copyOf(caches), min, max, tickets, ship);
     }
 
     List<String> roll(Cache cache, RandomGenerator random) {

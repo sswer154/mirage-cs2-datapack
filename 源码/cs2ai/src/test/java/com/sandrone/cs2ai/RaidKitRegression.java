@@ -1,12 +1,17 @@
 package com.sandrone.cs2ai;
 
+import com.google.gson.JsonParser;
 import java.io.StringReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.phys.Vec3;
 
 public final class RaidKitRegression {
     private static void check(boolean ok, String message) {
@@ -48,6 +53,40 @@ public final class RaidKitRegression {
         kit.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
         check(!RaidKit.isRepairKit(kit) && !RaidKit.isRepairKit(new ItemStack(Items.IRON_INGOT))
                 && !RaidKit.isRepairKit(ItemStack.EMPTY), "unmarked tools rejected");
+    }
+
+    private static void armory(Path path) throws Exception {
+        var applied = new HashMap<Integer, ItemStack>();
+        var full = RaidKitAmmo.commit(Map.of(), applied::put);
+        check(full == RaidKitAmmo.Refill.FULL && !full.supplied() && applied.isEmpty()
+                && full.message().contains("未消耗"), "full reserve keeps one personal refill");
+        var writes = Map.of(2, new ItemStack(Items.PAPER), 8, new ItemStack(Items.IRON_INGOT));
+        var result = RaidKitAmmo.commit(writes, applied::put);
+        check(result.supplied() && applied.equals(writes), "both staged updates consume one use together");
+        for (var outcome : RaidKitAmmo.Refill.values())
+            check(outcome.supplied() == (outcome == RaidKitAmmo.Refill.ADDED), "only an actual refill counts");
+
+        var run = new RaidRules(JsonParser.parseString(Files.readString(path)).getAsJsonObject(), 0);
+        var cabinets = run.stations.entrySet().stream().filter(e -> e.getValue().id().equals("armory"))
+                .map(Map.Entry::copyOf).toList();
+        check(cabinets.size() == 5, "five linked cabinet blocks");
+        var from = new Vec3(27.5, 69.5, 7.5);
+        check(new BlockPos(23, 69, 7).equals(RaidSupplies.nearestArmory(run, from)), "near end of cabinet");
+        String info = RaidSupplies.armoryStatus(run, from, false);
+        check(info.contains("弹药补给柜") && info.contains("西4格") && info.contains("/cs2raid use")
+                && info.contains("每人每局免费 1 次"), "status includes one personal offer and nearest direction");
+        check(RaidSupplies.armoryStatus(run, from, true).contains("你本局已使用")
+                && RaidSupplies.armoryStatus(run, from, false).equals(info), "one member does not exhaust another's refill");
+        for (int tick = 0; tick < 120; tick++)
+            check(RaidSupplies.showArmoryHint(tick, 576, false) == (tick >= 100)
+                    && !RaidSupplies.showArmoryHint(tick, 577, false)
+                    && RaidSupplies.showArmoryHint(tick, 16, true) == (tick >= 60), "mission guidance has priority");
+        run.stations.clear();
+        check(RaidSupplies.armoryStatus(run, from, false).isEmpty(), "no marker for absent station");
+        for (var e : cabinets) run.stations.put(e.getKey().offset(150, -10, -740), e.getValue());
+        check(RaidSupplies.armoryStatus(run, from.add(150, -10, -740), false).equals(info), "translated cabinets");
+        run.stage = 0;
+        check(RaidSupplies.armoryStatus(run, from, false).contains("阶段 1 开放"), "respect stage gate");
     }
 
     public static void main(String[] args) throws Exception {
@@ -96,7 +135,8 @@ public final class RaidKitRegression {
         check(RaidKitAmmo.reserve(180, 120, false) == 300 && RaidKitAmmo.reserve(180, -1, false) == 180,
                 "mixed reserves cannot be reduced by a negative count");
         repairKit();
+        armory(path.resolveSibling("raid_v3.json"));
         RaidRecordRegression.run();
-        System.out.println("RaidKitRegression PASS (18 full kits, armor/pack, repair kits, slot and reserve bounds)");
+        System.out.println("RaidKitRegression PASS (18 full kits, armor/pack, repair kits, reserve bounds and armory)");
     }
 }

@@ -135,6 +135,14 @@ def translate_raid(base: dict, new_x: int, new_y: int, new_z: int) -> dict:
     return data
 
 
+def engine_door(shifted: dict) -> list:
+    gate = next(g for g in shifted["gates"] if g["id"] == "engine")
+    if gate.get("faces"):
+        x, y, z = gate["faces"][0]["min"]
+        return [x, y + 1, z]
+    return gate["interactBlock"]
+
+
 def build_override_pack(out_zip: Path, shifted: dict, x: int, y: int, z: int) -> None:
     mcmeta = {
         "pack": {
@@ -144,7 +152,7 @@ def build_override_pack(out_zip: Path, shifted: dict, x: int, y: int, z: int) ->
     }
     sp = shifted["spawn"]["pos"]
     hp = shifted["extraction"]["center"]
-    eng = shifted["gates"][0]["interactBlocks"][0]
+    eng = engine_door(shifted)
     wedge = next(z["spawns"][0]["pos"] for z in shifted["botZones"] if z["zoneId"] == "BotZoneWedge")
 
     with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -219,7 +227,7 @@ def main() -> None:
     ct = shifted["chunkTickets"]
     sp = shifted["spawn"]["feet"]
     hp = shifted["checkpoints"]["helipad"]["feet"]
-    eng = shifted["gates"][0]["interactBlocks"][0]
+    eng = engine_door(shifted)
     bench = shifted["interactions"]["repair_bench"]["blocks"][0]
     dx, dy, dz = args.x - ORIG_X, args.y - ORIG_Y, args.z - ORIG_Z
 
@@ -228,7 +236,7 @@ def main() -> None:
     print(f"区块票据   : X=[{ct['minChunkX']}..{ct['maxChunkX']}], Z=[{ct['minChunkZ']}..{ct['maxChunkZ']}]")
     print(f"出生甲板   : {tuple(sp)}   (核对命令: /function ice_relocated:go/start)")
     print(f"停机坪 H区 : {tuple(hp)}   (核对命令: /function ice_relocated:go/helipad)")
-    print(f"轮机门面板 : {tuple(eng)}   (核对命令: /function ice_relocated:go/engine_door)")
+    print(f"轮机舱外门 : {tuple(eng)}   (核对命令: /function ice_relocated:go/engine_door)")
     for gate in shifted["gates"]:
         if gate["id"] == "locker":
             print("更衣室门禁 : " + "、".join(str(tuple(p)) for p in gate["interactBlocks"]))
