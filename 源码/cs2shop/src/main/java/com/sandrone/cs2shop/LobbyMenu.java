@@ -93,6 +93,7 @@ final class LobbyMenu {
     private record PendingSelection(Selection before, Selection choice) {}
     private static final net.minecraft.resources.ResourceLocation AI_AUTHORING = net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("cs2ai", "map_authoring");
     private static final Map<ServerPlayer, PendingSelection> SELECTIONS = new java.util.WeakHashMap<>();
+    private static final HashSet<ServerPlayer> OPENING_RAID = new HashSet<>();
 
     private LobbyMenu() {}
 
@@ -250,6 +251,14 @@ final class LobbyMenu {
     }
 
     static int open(ServerPlayer viewer) {
+        var pending = SELECTIONS.get(viewer);
+        if (pending != null) {
+            // Return from the raid preview (including Esc + reopening the lobby) without
+            // applying a draft just because the previous menu was replaced.
+            if (!RaidSeat.active(viewer) && idle(viewer.server) && pending.before().equals(currentSelection(viewer.server)))
+                return page(viewer, "modes", "");
+            discardSelection(viewer);
+        }
         return page(viewer, "home", "");
     }
 
@@ -428,6 +437,7 @@ final class LobbyMenu {
                 entries.add(icon(14, Items.MAP, currentMap == null ? "选择地图" : currentMap.name(), "page maps",
                         mode.name + " · " + submodeName(selection.submode()), idle(server) ? "等待开赛" : "比赛进行中"));
                 entries.add(icon(16, Items.PLAYER_HEAD, "队伍", "page team", sideName(viewer)));
+                entries.add(raidShortcut());
                 entries.add(icon(30, Items.BOOK, "规则", "page rules", LobbyRules.name(server)));
                 int side = side(viewer);
                 boolean ready = ready(viewer);
@@ -602,14 +612,19 @@ final class LobbyMenu {
     }
 
     private static String raidStatus(ServerPlayer viewer) {
-        var root = viewer.server.getCommands().getDispatcher().getRoot().getChild("cs2raid");
-        if (root == null || root.getChild("join") == null) return "暂未开放 · 缺少 cs2ai";
+        var reason = raidUnavailable(viewer.server.getCommands().getDispatcher());
+        if (reason != null) return reason;
         try {
             return (String) Class.forName("com.sandrone.cs2ai.RaidStatus")
                     .getMethod("status", ServerPlayer.class).invoke(null, viewer);
         } catch (ReflectiveOperationException | LinkageError unavailable) {
             return "小队状态未知 · 请检查 cs2ai 版本";
         }
+    }
+
+    static ShopDefinition.ShopEntry raidShortcut() {
+        return icon(22, Items.NETHER_STAR, RAID_WARNING + RAID_NAME, RAID_ACTION,
+                "打开小队大厅，查看队友与准备状态", "查看不会入队 · 确认加入后可配装");
     }
 
     static List<ShopDefinition.ShopEntry> modeEntries(Mode selected, Map<Mode, List<String>> status, String raid) {
@@ -635,9 +650,9 @@ final class LobbyMenu {
         star.set(DataComponents.LORE, new ItemLore(List.of(
                 Component.literal(RAID_WARNING + "1–4 人 · 限时 50 分钟").withStyle(ChatFormatting.RED),
                 Component.literal("夜间突袭 · 到达停机坪 H 区撤离").withStyle(ChatFormatting.GRAY),
-                Component.literal("独立战备配装 · 开局后不可加入").withStyle(ChatFormatting.GRAY),
+                Component.literal("点击查看小队 · 确认加入后战备配装").withStyle(ChatFormatting.GRAY),
                 Component.literal(raid.isEmpty() ? "全员准备后出击" : raid).withStyle(ChatFormatting.AQUA),
-                Component.literal("全员准备后出击 · /cs2raid guide 回看").withStyle(ChatFormatting.GRAY))));
+                Component.literal("查看不会入队 · 开局后不可加入").withStyle(ChatFormatting.GRAY))));
         entries.add(new ShopDefinition.ShopEntry(31, star, List.of("cs2lobby click " + RAID_ACTION), List.of(), 0, ""));
         return entries;
     }
@@ -756,7 +771,10 @@ final class LobbyMenu {
                     return 1;
                 }))
                 .then(Commands.literal("clear_seat").requires(src -> src.hasPermission(2)).executes(ctx -> {
-                    forget(ctx.getSource().getPlayerOrException());
+                    var player = ctx.getSource().getPlayerOrException();
+                    // RaidOwnership.claim sets the tag only after a successful join.
+                    if (RaidSeat.active(player)) discardSelection(player);
+                    forget(player);
                     return 1;
                 }))
                 .then(LobbyRules.command()));
@@ -772,11 +790,16 @@ final class LobbyMenu {
             case "page" -> page(player, arg, more);
             case "picker" -> openPicker(player, arg);
             case RAID_ACTION -> {
-                // Closing a lobby normally commits the draft in Cs2Shop.onContainerClose.
-                discardSelection(player);
-                LobbyPickerAccess.forget(player);
-                player.closeContainer();
-                yield joinRaid(server.getCommands().getDispatcher(), source, player::sendSystemMessage);
+                // Opening the new menu synchronously fires PlayerContainerEvent.Close for this one.
+                // Leave the old menu, draft and seat untouched when the dependency is unavailable.
+                if (!OPENING_RAID.add(player)) yield 0;
+                try {
+                    int result = openRaidLobby(server.getCommands().getDispatcher(), source, player::sendSystemMessage);
+                    if (result != 0) LobbyPickerAccess.forget(player);
+                    yield result;
+                } finally {
+                    OPENING_RAID.remove(player);
+                }
             }
             case "history" -> arg.isEmpty() ? run(source, "cs2history")
                     : participants(server).stream().anyMatch(p -> p.getScoreboardName().equals(arg))
@@ -800,15 +823,22 @@ final class LobbyMenu {
         };
     }
 
-    static <S> int joinRaid(CommandDispatcher<S> dispatcher, S source, Consumer<Component> feedback) {
+    private static <S> String raidUnavailable(CommandDispatcher<S> dispatcher) {
         var raid = dispatcher.getRoot().getChild("cs2raid");
-        if (raid == null || raid.getChild("join") == null) {
-            feedback.accept(Component.literal("破冰船暂未开放，请联系管理员检查 cs2ai 模组。"));
+        if (raid == null) return "破冰船暂未开放，请联系管理员检查 cs2ai 模组。";
+        if (raid.getChild("lobby") == null || raid.getChild("lobby").getCommand() == null)
+            return "当前版本不支持破冰船小队大厅，请升级 cs2ai 模组。";
+        return null;
+    }
+
+    static <S> int openRaidLobby(CommandDispatcher<S> dispatcher, S source, Consumer<Component> feedback) {
+        var unavailable = raidUnavailable(dispatcher);
+        if (unavailable != null) {
+            feedback.accept(Component.literal(unavailable));
             return 0;
         }
         try {
-            // RaidLoop handles join and shop together. For a queued player join reopens the existing cart.
-            return dispatcher.execute("cs2raid join", source);
+            return dispatcher.execute("cs2raid lobby", source);
         } catch (CommandSyntaxException error) {
             feedback.accept(Component.literal(error.getRawMessage().getString()));
             return 0;
@@ -970,6 +1000,7 @@ final class LobbyMenu {
     }
 
     static void commitSelection(ServerPlayer player) {
+        if (OPENING_RAID.contains(player)) return;
         var pending = SELECTIONS.remove(player);
         if (pending == null || RaidSeat.active(player)) return;
         var server = player.server;

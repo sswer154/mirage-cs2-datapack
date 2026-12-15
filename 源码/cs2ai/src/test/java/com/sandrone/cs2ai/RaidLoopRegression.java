@@ -276,14 +276,18 @@ public final class RaidLoopRegression {
         var r = new RaidRules(map, 1499);
         check(r.normalDoorOpenTicks == 16 && r.normalDoorCloseTicks == 12 && r.interactReach == 5, "door defaults");
         check(r.gates.values().stream().map(RaidRules.Gate::ticks).toList()
-                .equals(List.of(60,160,80,80,100,60,80)), "gate durations");
+                .equals(List.of(16,160,80,80,100,60,80,60)), "gate durations");
         var p = new BlockPos(0,104,65);
         var ret = r.gates.get("return");
         check(r.denied(ret,p,true,true,true,true) != null, "sequence");
         r.opened.add("frozen");
         check(r.denied(ret,p,false,false,false,true) == null, "bridge");
         check(r.denied(ret,new BlockPos(0,104,62),true,true,true,true) != null, "one way");
-        check(r.denied(r.gates.get("engine"),p,false,true,true,true) != null, "key");
+        check(r.denied(r.gates.get("engine"),p,false,true,true,true) == null, "free engine passage");
+        check(r.denied(r.gates.get("locker"),p,false,true,true,true) != null
+                && r.denied(r.gates.get("locker"),p,true,true,true,true) == null, "changing room requires key");
+        check(r.walk(new BlockPos(16,68,6)) == 2 && r.walk(new BlockPos(-13,68,39)) == 1
+                && r.walk(new BlockPos(0,76,-101)) == 1, "engine zone only, no skipping stages");
         check(r.denied(r.gates.get("chain"),p,false,true,true,true) != null, "no skip");
         check(r.denied(r.gates.get("code_2"),p,true,true,true,true) != null, "crew");
         check(r.stations.containsKey(new BlockPos(-7,61,-26)) && !r.stations.containsKey(new BlockPos(-8,61,-26)),
@@ -314,6 +318,7 @@ public final class RaidLoopRegression {
         check(r.left == 60000 && RaidRules.BLEED==2400 && RaidRules.RESCUE==400, "limits");
         flexibleRules(map);
         RaidDoorRegression.bootstrap();
+        RaidUiRegression.run(map);
         nightLock();
         rescue();
         reconnect();

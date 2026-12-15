@@ -89,6 +89,7 @@ public final class Cs2AiClient {
     private final Map<UUID, Long> emitted = new HashMap<>();
 
     public Cs2AiClient(IEventBus bus) {
+        RaidVoteHud.register(bus);
         bus.addListener(Cs2AiClient::addEditorTools);
         bus.addListener((EntityRenderersEvent.AddLayers event) -> {
             renderer = new BotRenderer(event.getContext(), false);
@@ -97,6 +98,7 @@ public final class Cs2AiClient {
         bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) -> {
             RaidDoorWire.register(event, (payload, context) -> context.enqueueWork(() -> {
                 raidDoors = payload.active();
+                RaidVoteHud.playing(raidDoors);
             }));
             LobbyPickerWire.register(event, (payload, context) -> context.enqueueWork(() -> {
                 var client = Minecraft.getInstance();
@@ -170,6 +172,8 @@ public final class Cs2AiClient {
                         if (level != null) bots.put(payload.entity(), level.getGameTime() + 3);
                     }
             }));
+            BotVoiceWire.register(event, (payload, context) ->
+                    context.enqueueWork(() -> BotVoiceClient.receive(payload)));
         });
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.CustomizeGuiOverlayEvent.DebugText event) -> {
             if (!debugText.isEmpty()) event.getRight().addAll(debugText.lines().toList());
@@ -184,6 +188,12 @@ public final class Cs2AiClient {
             }
         });
         NeoForge.EVENT_BUS.addListener(this::render);
+        NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST,
+                (net.neoforged.neoforge.client.event.RenderNameTagEvent event) -> {
+                    // Wedge's optional player proxy shares the original raid bot UUID.
+                    if (BotAppearanceWire.hideLabel(appearances, event.getEntity().getUUID()))
+                        event.setCanRender(net.neoforged.neoforge.common.util.TriState.FALSE);
+                });
         NeoForge.EVENT_BUS.addListener(mapPreview::render);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent event) -> {
             if (event.getLevel().isClientSide() && event.getEntity() instanceof Vindicator entity) {
@@ -196,6 +206,7 @@ public final class Cs2AiClient {
         });
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> {
             raidDoors = false;
+            RaidVoteHud.playing(false);
             bots.clear();
             for (UUID id : java.util.List.copyOf(skins.keySet())) forgetSkin(id);
             appearances.clear();

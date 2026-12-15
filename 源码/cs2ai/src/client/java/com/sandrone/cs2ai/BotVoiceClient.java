@@ -2,6 +2,8 @@ package com.sandrone.cs2ai;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.AbstractSoundInstance;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.client.resources.sounds.Sound;
 import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.client.sounds.SoundManager;
@@ -17,11 +19,55 @@ import net.neoforged.neoforge.client.event.sound.PlaySoundEvent;
 @EventBusSubscriber(modid = "cs2ai", value = Dist.CLIENT)
 public final class BotVoiceClient {
     private BotVoiceClient() {}
+    private record Channel(BotVoice.Cue cue, SoundInstance sound, int start) {}
+    private static final java.util.Map<java.util.UUID, Channel> CHANNELS = new java.util.HashMap<>();
+    private static int tick;
+
+    static void receive(BotVoiceWire request) {
+        var client = Minecraft.getInstance();
+        if (client.level == null) return;
+        var manager = client.getSoundManager();
+        for (var cue : BotVoice.Cue.values()) {
+            if (!cue.path.equals(request.path())) continue;
+            var previous = CHANNELS.get(request.speaker());
+            if (previous != null) {
+                if (!BotVoice.supersedes(previous.cue, cue)) return;
+                manager.stop(previous.sound);
+                CHANNELS.remove(request.speaker());
+            }
+            var event = BotVoice.sound(cue).value();
+            SoundInstance sound = new SimpleSoundInstance(event, SoundSource.HOSTILE, 1f, 1f,
+                    SoundInstance.createUnseededRandom(), request.x(), request.y(), request.z());
+            var mapped = manager.getSoundEvent(event.getLocation());
+            if (mapped == null || mapped.getWeight() <= 0) {
+                var file = ResourceLocation.fromNamespaceAndPath("cs2ai", cue.path.replace('.', '/'));
+                if (client.getResourceManager().getResource(Sound.SOUND_LISTER.idToFile(file)).isEmpty()) return;
+                sound = new VoiceSound(sound, file);
+            }
+            manager.play(sound);
+            CHANNELS.put(request.speaker(), new Channel(cue, sound, tick));
+            return;
+        }
+    }
+
+    @SubscribeEvent
+    public static void tick(net.neoforged.neoforge.client.event.ClientTickEvent.Post event) {
+        tick++;
+        var manager = Minecraft.getInstance().getSoundManager();
+        CHANNELS.values().removeIf(channel -> tick - channel.start > 2 && !manager.isActive(channel.sound));
+    }
+
+    @SubscribeEvent
+    public static void reset(net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) {
+        var manager = Minecraft.getInstance().getSoundManager();
+        CHANNELS.values().forEach(channel -> manager.stop(channel.sound));
+        CHANNELS.clear();
+    }
 
     @SubscribeEvent
     public static void play(PlaySoundEvent event) {
         var original = event.getSound();
-        if (original == null) return;
+        if (original == null || original instanceof VoiceSound) return;
         var id = original.getLocation();
         if (!id.getNamespace().equals("cs2ai") || !id.getPath().startsWith("voice.")) return;
         for (var cue : BotVoice.Cue.values()) {

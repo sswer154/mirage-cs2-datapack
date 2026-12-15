@@ -152,6 +152,7 @@ final class BotBrain {
     private Vec3 soundApproach;
     private int nextSoundApproach;
     private Vec3 destination;
+    private final RaidRoute raidRoute = new RaidRoute();
     private double soundConfidence;
     private double soundAlert;
     private Vec3 lastGunshot;
@@ -344,6 +345,10 @@ final class BotBrain {
 
     boolean withinExpeditionBounds(Vec3 point) {
         return expeditionBounds == null || expeditionBounds.contains(point);
+    }
+
+    boolean insideRaidNode(int x, int y, int z) {
+        return expeditionBounds == null || expeditionBounds.contains(x + .5, y, z + .5);
     }
 
     boolean inArea(Vec3 point) {
@@ -1618,7 +1623,7 @@ final class BotBrain {
         return null;
     }
 
-    private boolean wasRejected(Vec3 point, int now) {
+    boolean wasRejected(Vec3 point, int now) {
         return rejectedGoal != null && now < retryGoalAt && rejectedGoal.distanceToSqr(point) < 1;
     }
 
@@ -2881,6 +2886,16 @@ final class BotBrain {
         if (!knownChunks(origin, target)) return false;
         var hit = level.clip(new ClipContext(origin, target, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, bot));
         return hit.getType() == HitResult.Type.MISS;
+    }
+
+    void moveRaid(Vec3 goal, int now) {
+        var step = raidRoute.next(bot.position(), goal, now, bot.getId(), this::inArea,
+                point -> wasRejected(point, now), work::canPath, point -> pathSegment(point, now));
+        if (step == null) {
+            if (!bot.getNavigation().isDone()) stop();
+            return;
+        }
+        moveAndWatch(step, now);
     }
 
     void moveAndWatch(Vec3 point, int now) {

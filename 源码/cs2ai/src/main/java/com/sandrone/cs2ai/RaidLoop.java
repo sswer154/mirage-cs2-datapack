@@ -69,6 +69,8 @@ final class RaidLoop {
         boolean bench() { return hand == null; }
     }
 
+    private static RaidBallot ballot = new RaidBallot();
+
     static final class Member {
         final UUID id;
         final String name;
@@ -77,9 +79,9 @@ final class RaidLoop {
         List<ItemStack> heldTokens = List.of();
         int rescues, downs;
         final RaidKit.Cart cart = new RaidKit.Cart();
-        boolean voted, supplied, repaired, dead;
+        boolean supplied, repaired, dead;
         int bleed, stay, progress, slot, noticeTicks;
-        long benchClick = Long.MIN_VALUE;
+        long benchClick = Long.MIN_VALUE, doorClick = Long.MIN_VALUE;
         Vec3 anchor;
         RaidRules.Gate gate;
         RaidDoors.Action door;
@@ -91,6 +93,7 @@ final class RaidLoop {
             name = player == null ? "" : player.getScoreboardName();
         }
         boolean up() { return !dead && bleed == 0; }
+        boolean usingDoor(long tick) { return doorClick == tick || gate != null || door != null; }
         void cancel() {
             var active = repair;
             progress = 0;
@@ -250,11 +253,17 @@ final class RaidLoop {
                     || entity.getTags().contains(RaidZones.SHOT)) e.setCanceled(true);
         });
         bus.addListener((RegisterCommandsEvent e) -> {
-            var root = Commands.literal("cs2raid").executes(c -> command(c.getSource().getPlayerOrException(), "join"));
-            for (String action : List.of("join", "shop", "ready", "leave", "status", "guide", "mask", "use",
+            var root = Commands.literal("cs2raid").executes(c -> command(c.getSource().getPlayerOrException(), "lobby"));
+            for (String action : List.of("lobby", "join", "shop", "ready", "leave", "status", "guide", "mask", "use",
                     "rescue", "cancel", "extract", "forfeit")) {
                 root.then(Commands.literal(action).executes(c -> command(c.getSource().getPlayerOrException(), action)));
             }
+            root.then(Commands.literal("vote")
+                    .then(Commands.argument("round", net.minecraft.commands.arguments.UuidArgument.uuid())
+                            .then(Commands.argument("choice", com.mojang.brigadier.arguments.StringArgumentType.word())
+                                    .executes(c -> vote(c.getSource().getPlayerOrException(),
+                                            net.minecraft.commands.arguments.UuidArgument.getUuid(c, "round"),
+                                            com.mojang.brigadier.arguments.StringArgumentType.getString(c, "choice"))))));
             root.then(Commands.literal("stop").requires(c -> c.hasPermission(2)).executes(c -> {
                 finish("管理终止，撤离失败");
                 return 1;
@@ -283,6 +292,13 @@ final class RaidLoop {
             // A vanilla iron block can produce both use-on and use-item for the same click.
             // Never turn a rejected free repair into a paid repair or a flare launch.
             boolean bench = m.benchClick == level.getGameTime();
+            // A single click on an inert panel may issue use-on followed by use-item. Neither
+            // the duplicate nor an off-hand packet should cancel the timed door interaction.
+            if (m.usingDoor(level.getGameTime())) {
+                e.setCanceled(true);
+                e.setCancellationResult(InteractionResult.SUCCESS);
+                return;
+            }
             boolean kit = RaidKit.isRepairKit(e.getItemStack());
             if (!m.up() || bench || kit || "green_flare".equals(token(e.getItemStack()))) {
                 e.setCanceled(true);
@@ -370,7 +386,12 @@ final class RaidLoop {
         if (action.equals("guide")) { RaidGuide.show(p); return 1; }
         if (action.equals("leave")) { leave(p); return 1; }
         var m = squad.get(p.getUUID());
-        if (run == null && (action.equals("join") || action.equals("shop"))) {
+        if (action.equals("lobby") && run == null && !closing) {
+            if (m == null) RaidKitMenu.preview(p);
+            else RaidKit.open(p, m.cart, RaidRules.budget(squad.size()));
+            return 1;
+        }
+        if (run == null && !closing && (action.equals("join") || action.equals("shop"))) {
             if (m == null) {
                 if (world == null || squad.size() >= 4 || !eligible(p) || world.active() || world.pending(p.getUUID())) {
                     p.sendSystemMessage(Component.literal(lobbyStatus(p)));
@@ -406,12 +427,12 @@ final class RaidLoop {
             else m.tell("准备中 " + squad.size() + " 人 · 每人 " + RaidRules.budget(squad.size()) + " 分");
             return 1;
         }
-        if (action.equals("forfeit") && !m.dead) {
-            m.voted = true;
-            for (var voter : squad.values()) if (voter.player != null && !voter.dead && !voter.voted)
-                voter.player.sendSystemMessage(button("放弃即团灭失败 [同意放弃]", "forfeit"));
-            checkTeam();
-        } else if (!m.up() || action.equals("status")) m.tell(status(m));
+        if (action.equals("forfeit")) return openVote(p);
+        if (action.equals("status")) {
+            RaidSupplies.describe(run, p, squad.values());
+            if (ballot.id != null && !m.dead) votePrompt(p);
+        }
+        if (!m.up() || action.equals("status")) m.tell(status(m));
         else switch (action) {
             case "cancel" -> m.cancel();
             case "mask" -> {
@@ -438,9 +459,28 @@ final class RaidLoop {
                 style.withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/cs2raid " + action)));
     }
 
+    static List<RaidKitMenu.Seat> seats() {
+        return squad.values().stream().map(m -> new RaidKitMenu.Seat(m.name, m.cart.ready)).toList();
+    }
+
+    static boolean staging() { return run == null && !closing; }
+
+    static void joinFromPreview(ServerPlayer player) {
+        if (staging() && !squad.containsKey(player.getUUID())) command(player, "join");
+    }
+
+    static void leaveStaging(ServerPlayer player, RaidKit.Cart cart) {
+        var m = squad.get(player.getUUID());
+        if (run != null || closing || m == null || m.player != player || m.cart != cart) return;
+        leave(player);
+        player.sendSystemMessage(Component.literal("已退出破冰船小队。"));
+    }
+
     private static void resize() {
         for (var m : squad.values()) {
             m.cart.warned = m.cart.ready = false;
+        }
+        for (var m : squad.values()) {
             RaidKit.open(m.player, m.cart, RaidRules.budget(squad.size()));
         }
     }
@@ -496,6 +536,9 @@ final class RaidLoop {
                 player.removeTag(DOWN);
                 player.addTag("cs2_icebreaker");
                 RaidDoorWire.sync(player, true);
+                player.sendSystemMessage(Component.literal("§b破冰船 · ")
+                        .append(Component.keybind("key.cs2ai.raid.vote"))
+                        .append(" 发起放弃投票 · /cs2raid status 查看任务 · /cs2raid leave 个人离队"));
                 RaidKit.equip(player, t.cart);
                 var v = spawn.getAsJsonArray("party").get(i++).getAsJsonArray();
                 player.teleportTo(level, v.get(0).getAsDouble(), v.get(1).getAsDouble(), v.get(2).getAsDouble(),
@@ -508,7 +551,8 @@ final class RaidLoop {
             RaidRecap.begin(run, level, squad.values());
         } catch (Exception error) {
             LogUtils.getLogger().warn("[cs2raid] rejected start", error);
-            finish("出击中止，请检查破冰船世界、配置与装备");
+            finish(error instanceof RaidGateLayout.Mismatch ? "出击中止 · " + error.getMessage()
+                    : "出击中止，请检查破冰船世界、配置与装备");
         }
     }
 
@@ -532,16 +576,18 @@ final class RaidLoop {
         var data = new CompoundTag();
         data.putString(TOKEN, id);
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+        stack.set(DataComponents.CUSTOM_MODEL_DATA,
+                new net.minecraft.world.item.component.CustomModelData(RaidSupplies.model(id)));
         stack.set(DataComponents.ITEM_NAME, Component.literal(switch (id) {
             case "green_flare" -> "§a绿色信号棒 · H 区右键撤离";
-            case "engine_keycard" -> "轮机舱钥匙卡";
+            case "engine_keycard" -> run != null && run.gates.containsKey("locker") ? "更衣室门卡" : "轮机舱钥匙卡";
             case "blowtorch" -> "酒精喷灯";
             default -> "C4 爆破装药";
         }));
         return stack;
     }
 
-    private static String token(ItemStack stack) {
+    static String token(ItemStack stack) {
         var data = stack.get(DataComponents.CUSTOM_DATA);
         return stack.isEmpty() || data == null ? "" : data.copyTag().getString(TOKEN);
     }
@@ -577,6 +623,11 @@ final class RaidLoop {
 
     private static void block(PlayerInteractEvent.RightClickBlock e) {
         Member m = member(e.getEntity());
+        if (m == null && run != null && e.getLevel() == level && gateAt(e.getPos()) != null) {
+            e.setCanceled(true);
+            e.setCancellationResult(InteractionResult.SUCCESS);
+            return;
+        }
         if (m == null || m.player.level() != level) return;
         var pos = e.getPos();
         var state = level.getBlockState(pos);
@@ -618,8 +669,11 @@ final class RaidLoop {
         if (m.player.position().distanceToSqr(Vec3.atCenterOf(lower == null ? pos : lower))
                 > run.interactReach * run.interactReach) return;
         if (station != null) collect(m, station);
-        else if (gate != null) startGate(m, gate);
-        else if (normal) startDoor(m, lower);
+        else if (gate != null || normal) {
+            m.doorClick = level.getGameTime();
+            if (gate != null) startGate(m, gate);
+            else startDoor(m, lower);
+        }
         else if (flare) extract(m);
     }
 
@@ -689,7 +743,7 @@ final class RaidLoop {
         } else if (run.taken.contains(s.id())) m.tell("本局已领取");
         else if (RaidKit.give(m.player, item(s.item()))) {
             run.taken.add(s.id());
-            m.tell("获得 " + s.name());
+            announce(m.name + " 已领取 " + s.name());
         } else m.tell("请腾出一个背包格");
     }
 
@@ -749,7 +803,7 @@ final class RaidLoop {
         world.open(level, id);
         announce(run.gates.get(id).name() + " 已开启");
         switch (id) {
-            case "engine" -> stage(2);
+            case "engine" -> { if (run.stage == 1) stage(2); }
             case "chain" -> stage(5);
             case "code_1" -> stage(6);
             case "return" -> stage(7);
@@ -906,7 +960,11 @@ final class RaidLoop {
     private static void tick() {
         RaidWorld.Time.MIDNIGHT.apply(level);
         expire(level.getServer().getTickCount());
-        if (run == null || reconnect.paused()) return;
+        if (run == null) return;
+        if (reconnect.paused()) {
+            if (ballot.id != null && ballot.remaining(level.getServer().getTickCount()) == 0) ballot.close();
+            return;
+        }
         if (--run.left <= 0) { finish("50 分钟超时，撤离失败"); return; }
         if (run.blast > 0) countdown();
         if (!run.reward && zones.wedgeDead()) {
@@ -921,9 +979,11 @@ final class RaidLoop {
                 m.stay = 0;
             } else {
                 int next = run.walk(p.blockPosition());
-                if (next != run.stage) stage(next);
+                if (next == 2 && run.stage == 1) open("engine");
+                else if (next != run.stage) stage(next);
                 zones.update(p);
                 channel(m);
+                if (run.left % 8 == 0) markDoor(p);
                 if (run.paid && run.pad.has(p.blockPosition())) {
                     if (++m.stay >= run.extractTicks) { finish("撤离成功，破冰船通关！", true); return; }
                 } else m.stay = 0;
@@ -962,13 +1022,128 @@ final class RaidLoop {
                 : run.blast > 0 ? "§c立即后退！" + Math.ceilDiv(run.blast, 20) + "s"
                 : m.target != null ? bar("救援 · 流血倒计时已锁定", m.progress, RaidRules.RESCUE)
                 : m.gate != null ? bar(m.gate.name(), m.progress, m.gate.ticks())
-                : m.stay > 0 ? bar("撤离", m.stay, run.extractTicks) : run.objective();
+                : m.stay > 0 ? bar("撤离", m.stay, run.extractTicks) : gateHint(m);
         return "%02d:%02d · 共享 %d 分 · %s".formatted(sec / 60, sec % 60, run.points, goal);
+    }
+
+    private static int openVote(ServerPlayer p) {
+        var m = member(p);
+        if (m == null || m.dead) return 0;
+        int now = p.server.getTickCount();
+        if (ballot.id != null && ballot.remaining(now) == 0) checkTeam();
+        if (run == null) return 0;
+        if (ballot.id != null) {
+            votePrompt(p);
+            return 1;
+        }
+        if (!ballot.open(m.name, now)) {
+            m.notice("放弃投票冷却中 · " + Math.ceilDiv(ballot.cooldown(now), 20) + " 秒");
+            return 0;
+        }
+        for (var other : squad.values()) if (!other.dead && other.player != null) votePrompt(other.player);
+        syncVote(now);
+        return 1;
+    }
+
+    private static void votePrompt(ServerPlayer p) {
+        String cmd = "vote " + ballot.id + " ";
+        p.sendSystemMessage(Component.literal("§6" + ballot.proposer + " 发起放弃投票 · 全票即判负，个人退出请用 /cs2raid leave ")
+                .append(button("[同意]", cmd + "yes")).append(" ")
+                .append(button("[反对]", cmd + "no")).append(" ")
+                .append(button("[撤票]", cmd + "undo")));
+    }
+
+    private static int vote(ServerPlayer p, UUID round, String value) {
+        var m = member(p);
+        if (m == null || m.dead) return 0;
+        var choice = switch (value) {
+            case "yes" -> RaidBallot.Choice.YES;
+            case "no" -> RaidBallot.Choice.NO;
+            case "undo" -> RaidBallot.Choice.UNDO;
+            default -> null;
+        };
+        int now = p.server.getTickCount();
+        if (choice == null || !ballot.cast(round, m.id, choice, now)) {
+            m.notice("投票已过期或选择未改变");
+            return 0;
+        }
+        syncVote(now);
+        checkTeam();
+        return 1;
+    }
+
+    private static void syncVote(int now) {
+        int total = (int) squad.values().stream().filter(m -> !m.dead).count();
+        for (var m : squad.values()) {
+            if (m.player == null) continue;
+            var data = new CompoundTag();
+            if (!m.dead && ballot.id != null) {
+                data.putUUID("id", ballot.id);
+                data.putString("by", ballot.proposer);
+                data.putInt("left", ballot.remaining(now));
+                data.putInt("total", total);
+                data.putInt("yes", ballot.count(RaidBallot.Choice.YES));
+                data.putInt("no", ballot.count(RaidBallot.Choice.NO));
+                data.putString("mine", ballot.votes.getOrDefault(m.id, RaidBallot.Choice.UNDO).name());
+            }
+            RaidVoteWire.send(m.player, data);
+        }
+    }
+
+    private static void markDoor(ServerPlayer p) {
+        // A small reader light on the visible side of the nearest panel. No labels through walls.
+        var eye = p.getEyePosition();
+        var look = p.getLookAngle();
+        for (var gate : run.gates.values()) {
+            if (run.opened.contains(gate.id())) continue;
+            for (var button : gate.buttons()) {
+                var delta = Vec3.atCenterOf(button).subtract(eye);
+                if (delta.lengthSqr() > run.interactReach * run.interactReach || delta.dot(look) <= 0) continue;
+                var hit = level.clip(new ClipContext(eye, eye.add(delta.scale(1.4)),
+                        ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p));
+                if (hit.getType() != HitResult.Type.BLOCK || !button.equals(hit.getBlockPos())) continue;
+                var v = hit.getLocation().subtract(delta.normalize().scale(.08));
+                level.sendParticles(p, ParticleTypes.END_ROD, false, v.x, v.y, v.z, 2, .035, .06, .035, .001);
+            }
+        }
+    }
+
+    private static String gateHint(Member m) {
+        var p = m.player;
+        var hit = level.clip(new ClipContext(p.getEyePosition(), p.getEyePosition().add(
+                p.getLookAngle().scale(run.interactReach)), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p));
+        if (hit.getType() == HitResult.Type.BLOCK) {
+            var pos = hit.getBlockPos();
+            var gate = gateAt(pos);
+            if (gate != null) {
+                if (run.opened.contains(gate.id())) return "§a✓ " + gate.name() + " · 已开启";
+                String reason = denied(m, gate);
+                return reason == null ? "§e▶ " + gate.name() + " · 右键" + (gate.id().equals("locker") ? "刷卡" : "开启")
+                        : "§c× " + gate.name() + " · " + reason;
+            }
+            var state = level.getBlockState(pos);
+            if (RaidDoors.handOpenable(state)) return state.getValue(DoorBlock.OPEN)
+                    ? "§a✓ 舱门已开 · 右键关闭" : "§e▶ 普通舱门 · 右键开启";
+            if (RaidDoors.lockedMessage(state) != null) return "§c× 刷卡门 · 暂未开放";
+        }
+        return RaidSupplies.objective(run, p, squad.values());
     }
 
     private static void checkTeam() {
         if (squad.values().stream().noneMatch(Member::up)) finish("小队团灭，撤离失败");
-        else if (squad.values().stream().allMatch(t -> t.dead || t.voted)) finish("全队同意放弃，团灭失败");
+        else if (ballot.id != null) {
+            int now = level.getServer().getTickCount();
+            if (ballot.remaining(now) == 0) {
+                ballot.close();
+                syncVote(now);
+                announce("放弃投票到期，继续突袭。");
+                return;
+            }
+            var eligible = squad.values().stream().filter(m -> !m.dead).map(m -> m.id).toList();
+            boolean online = squad.values().stream().allMatch(m -> m.dead || m.player != null && !m.player.hasDisconnected());
+            if (ballot.votes.keySet().retainAll(eligible) || now % 10 == 0) syncVote(now);
+            if (ballot.passed(eligible, online, now)) finish("全队同意放弃，团灭失败");
+        }
     }
 
     private static void announce(String message) {
@@ -984,6 +1159,7 @@ final class RaidLoop {
         }
         m.cancel();
         for (var other : squad.values()) if (other.target == m) other.cancel();
+        ballot.votes.remove(m.id);
         zones.disconnect(p);
         m.detached = InventorySnapshot.detachMenu(p);
         // Vanilla saves the live raid inventory. Only retain copies of objective items for a
@@ -1033,6 +1209,10 @@ final class RaidLoop {
         if (run == null || !reconnect.reconnect(m.id, tick)) return;
         m.player = p;
         m.heldTokens = List.of();
+        if (ballot.remaining(tick) > 0 && !m.dead) {
+            votePrompt(p);
+            syncVote(tick);
+        }
         RaidOwnership.claim(p);
         p.addTag("cs2_icebreaker");
         if (m.detached != null) {
@@ -1126,6 +1306,7 @@ final class RaidLoop {
 
     private static void resetSession() {
         squad.clear();
+        ballot = new RaidBallot();
         reconnect.clear();
         run = null;
         zones = null;

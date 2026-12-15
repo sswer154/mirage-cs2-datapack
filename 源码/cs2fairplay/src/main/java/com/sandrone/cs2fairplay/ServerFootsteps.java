@@ -39,11 +39,20 @@ public final class ServerFootsteps {
         return ALLOWED.contains(player.getUUID());
     }
 
-    /** 比赛队伍成员，或被单独开启的玩家；仍要求存活且非旁观。 */
+    /** Raid participation starts after deployment, not in the equipment lobby. */
+    static boolean raidListener(Set<String> tags) {
+        return tags.contains("cs2_icebreaker");
+    }
+
+    static boolean sourceAllowed(Set<String> tags, boolean otherwiseEnabled, boolean alive,
+                                 boolean spectator, boolean silent, boolean compatible) {
+        return alive && !spectator && !silent && compatible
+                && (raidListener(tags) ? !tags.contains("cs2_raid_down") : otherwiseEnabled);
+    }
+
     public static boolean customSource(ServerPlayer player) {
-        return (onTeam(player) || Deathmatch.hasParticipant(player) || allowed(player))
-                && player.isAlive() && !player.isSpectator()
-                && Cs2FairPlay.supportsFootsteps(player);
+        return sourceAllowed(player.getTags(), onTeam(player) || Deathmatch.hasParticipant(player) || allowed(player),
+                player.isAlive(), player.isSpectator(), player.isSilent(), Cs2FairPlay.supportsFootsteps(player));
     }
 
     @SubscribeEvent
@@ -141,7 +150,7 @@ public final class ServerFootsteps {
     }
 
     private static boolean canHear(ServerPlayer player) {
-        return onTeam(player) || Deathmatch.hasParticipant(player) || allowed(player)
+        return raidListener(player.getTags()) || onTeam(player) || Deathmatch.hasParticipant(player) || allowed(player)
                 || (player.getTeam() != null && "cs2_cast".equals(player.getTeam().getName()));
     }
 

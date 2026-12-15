@@ -94,8 +94,13 @@ public final class LootVoiceRegression {
             check(!gate.claim("sea", "engine", first, cue, 0), cue + " same tick");
             check(gate.claim("sea", "pad", second, cue, 0), cue + " independent zone");
             check(gate.claim("other", "engine", second, cue, 0), cue + " independent dimension");
-            check(!gate.claim("sea", "engine", second, cue, 11), cue + " squad cooldown");
-            check(gate.claim("sea", "engine", second, cue, 12), cue + " squad boundary");
+            if (cue.death()) {
+                check(gate.claim("sea", "engine", second, cue, 11), cue + " separate deaths in one squad");
+                check(!gate.claim("sea", "engine", second, cue, 12), cue + " repeated personal death");
+            } else {
+                check(!gate.claim("sea", "engine", second, cue, 11), cue + " squad cooldown");
+                check(gate.claim("sea", "engine", second, cue, 12), cue + " squad boundary");
+            }
             check(!gate.claim("sea", "engine", first, cue, 35), cue + " personal cooldown");
             check(gate.claim("sea", "engine", first, cue, 36), cue + " personal boundary");
             gate.clear("sea", "pad");
@@ -105,6 +110,25 @@ public final class LootVoiceRegression {
             check(gate.claim("sea", "engine", first, cue, 200), "expired cooldown");
         }
         gate.clear();
+        check(!BotConfig.vanillaVoices(), "default mute without loaded config");
+        for (var role : BotRole.values()) {
+            var death = BotVoice.deathCue(role);
+            if (death == null) continue;
+            for (var cue : cues) {
+                check(BotVoice.supersedes(cue, death) == !cue.death(), "terminal priority over " + cue);
+                check(!BotVoice.supersedes(death, cue), "death cannot be displaced by " + cue);
+            }
+            check(BotVoice.supersedes(BotVoice.reloadCue(role), death)
+                    && !BotVoice.supersedes(death, BotVoice.reloadCue(role)), role + " death during reload");
+        }
+        check(BotVoice.supersedes(BotVoice.Cue.RELOAD, BotVoice.Cue.SPOT)
+                && !BotVoice.supersedes(BotVoice.Cue.GRENADE_EVADE, BotVoice.Cue.HEAL), "ordinary priorities");
+        var message = new BotVoiceWire(first, BotVoice.Cue.DEATH.path, 1.25, 2.5, -3.5);
+        var buffer = io.netty.buffer.Unpooled.buffer();
+        try {
+            BotVoiceWire.CODEC.encode(buffer, message);
+            check(message.equals(BotVoiceWire.CODEC.decode(buffer)), "per-speaker channel and position");
+        } finally { buffer.release(); }
         check(gate.claim("sea", "engine", first, BotVoice.Cue.SPOT, 50), "spot");
         check(!gate.claim("sea", "engine", second, BotVoice.Cue.FLANK, 53), "mixed squad chatter");
         check(gate.claim("sea", "engine", second, BotVoice.Cue.FLANK, 54), "mixed squad boundary");

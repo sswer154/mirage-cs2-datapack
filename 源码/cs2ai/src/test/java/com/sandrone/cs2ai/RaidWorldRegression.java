@@ -79,7 +79,7 @@ public final class RaidWorldRegression {
         var map = v3(base);
         var plan = RaidWorldPlan.parse(map, loot);
         check(plan.chunkTickets().equals(new RaidWorldPlan.ChunkTickets(-3, 2, -10, 9)), "custom ticket range");
-        check(plan.faces().size() == 10 && plan.caches().size() == 1, "variable gate and cache counts");
+        check(plan.faces().size() == 11 && plan.caches().size() == 1, "variable gate and cache counts");
         check(plan.faces().stream().filter(f -> f.gate().equals("engine")).count() == 4, "linked gate cells");
         check(plan.faces().stream().anyMatch(f -> f.pos().equals(new BlockPos(8, 69, 24))), "second face");
 
@@ -229,7 +229,7 @@ public final class RaidWorldRegression {
         repairBench(map);
         var loot = read("loot.json");
         var plan = RaidWorldPlan.parse(map, loot);
-        check(plan.faces().size() == 120 && plan.caches().size() == 33, "V3-Doors coverage");
+        check(plan.faces().size() == 128 && plan.caches().size() == 33, "V3-Doors coverage including locker");
         check(plan.chunkTickets().equals(new RaidWorldPlan.ChunkTickets(-2, 1, -9, 8)), "default ticket range");
         check(plan.faces().stream().filter(f -> f.gate().equals("frozen")
                 && (f.state().equals("minecraft:blue_ice") || f.state().equals("minecraft:packed_ice"))).count() == 12,
@@ -261,6 +261,7 @@ public final class RaidWorldRegression {
         invalid.getAsJsonObject("pools").getAsJsonArray("medical").add("blowtorch");
         reject(map, invalid, "quest item in loot");
         RaidDoorRegression.bootstrap();
+        RaidEntryRegression.verify(map, plan);
         RaidInventoryRegression.verify();
         timeRecovery(false, true);
         timeRecovery(true, true);

@@ -162,16 +162,27 @@ final class InteractionAuthoring {
         String name = request.name().strip();
         boolean evacuation = request.action() == 2;
         boolean task = request.action() == 3;
+        boolean door = request.action() == 4;
         boolean point = request.target().isEmpty();
-        if ((request.action() != 1 && !evacuation && !task) || name.isBlank() || name.codePoints().anyMatch(Character::isISOControl)) {
+        if ((request.action() != 1 && !evacuation && !task && !door) || name.isBlank() || name.codePoints().anyMatch(Character::isISOControl)) {
             return "请填写有效的交互名称。";
+        }
+        var regions = ExpeditionRun.runtimeRegions(player.server, draft.map);
+        if (regions == null) return "请先启用合作 PvE 的地图探索子模式，再保存交互。";
+        if (!point && !regions.contains(request.target())) return "区域已失效，请刷新后重选。";
+        if (door) {
+            if (!point || draft.point == null || !player.serverLevel().hasChunkAt(draft.point)
+                    || !draft.dimension.equals(player.level().dimension().location().toString())) return "请在本维度选中门的单点。";
+            var block = player.level().getBlockState(draft.point).getBlock();
+            if (!(block instanceof net.minecraft.world.level.block.DoorBlock)
+                    && !(block instanceof net.minecraft.world.level.block.TrapDoorBlock)) return "请直接选中门或活板门。";
         }
         if (point ? evacuation || draft.point == null
                 : map.getList("boxes", Tag.TAG_COMPOUND).stream().map(t -> (CompoundTag)t)
                         .noneMatch(row -> request.target().equals(row.getString("region_id")))) {
             return "请选择有效区域，或重新绑定一个交互点。";
         }
-        if (!evacuation && !task && groups(player, draft.map).stream().map(t -> (CompoundTag)t)
+        if (!evacuation && !task && !door && groups(player, draft.map).stream().map(t -> (CompoundTag)t)
                 .noneMatch(row -> request.group().equals(row.getString("id")))) {
             return "请先为当前地图创建并选择一个小队。";
         }
@@ -184,8 +195,9 @@ final class InteractionAuthoring {
         var row = new CompoundTag();
         row.putString("map", draft.map);
         row.putString("name", name);
-        row.putString("action", evacuation ? "evacuate" : task ? "update_task" : "activate_group");
-        row.putString("group", evacuation || task ? "" : request.group());
+        row.putString("action", evacuation ? "evacuate" : task ? "update_task" : door ? "open_door" : "activate_group");
+        row.putString("group", request.action() == 1 ? request.group() : "");
+        if (!evacuation) row.putString("event", point ? "click" : "enter");
         if (point) {
             row.putLong("point", draft.point.asLong());
             row.putString("dimension", draft.dimension);

@@ -67,6 +67,9 @@ final class BotNavigation {
 
                 @Override
                 public PathType getPathType(PathfindingContext context, int x, int y, int z) {
+                    // A valid endpoint must not allow an intermediate node in a different raid zone.
+                    if (Ground.this.mob instanceof TrainingBot unit && unit.raid != null
+                            && !unit.brain.insideRaidNode(x, y, z)) return PathType.BLOCKED;
                     probe.set(x, y, z);
                     PathType door = doorType(Ground.this.level, probe, context.getBlockState(probe),
                             canOpenDoors() && canPassDoors());

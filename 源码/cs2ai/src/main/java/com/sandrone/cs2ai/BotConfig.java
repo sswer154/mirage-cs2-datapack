@@ -8,11 +8,14 @@ import net.neoforged.neoforge.common.ModConfigSpec;
 public final class BotConfig {
     static final ModConfigSpec SPEC;
     private static final ModConfigSpec.BooleanValue DEBUG;
+    private static final ModConfigSpec.BooleanValue VANILLA_VOICES;
     static final ModConfigSpec.IntValue PVE_RANGE, PVE_TTL, PVP_RANGE, PVP_TTL;
     private static final Map<BotProfile, Tuning> PROFILES = new EnumMap<>(BotProfile.class);
 
     static {
         var config = new ModConfigSpec.Builder();
+        VANILLA_VOICES = config.comment("Play vanilla ambient, hurt and death calls for CS2 Bots and challenge enemies.",
+                "Does not affect custom role voices, footsteps or equipment sounds.").define("vanillaVoices", false);
         PVE_RANGE = config.defineInRange("pveDangerRange", 36, 0, 128);
         PVE_TTL = config.defineInRange("pveDangerTicks", 400, 1, 2400);
         PVP_RANGE = config.defineInRange("pvpDangerRange", 24, 0, 128);
@@ -52,6 +55,8 @@ public final class BotConfig {
     }
 
     private BotConfig() {}
+
+    public static boolean vanillaVoices() { return SPEC.isLoaded() && VANILLA_VOICES.get(); }
 
     public static boolean debugLogging() {
         return SPEC.isLoaded() && DEBUG.get();

@@ -32,7 +32,7 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
                     RaidRules.integer(range.get("minChunkZ")), RaidRules.integer(range.get("maxChunkZ")));
         }
     }
-    record Face(String gate, BlockPos pos, String state) {}
+    record Face(String gate, BlockPos pos, String state, RaidRules.Box box) {}
     record Cache(BlockPos pos, List<String> pool) {}
 
     private static String text(JsonObject object, String key) {
@@ -72,9 +72,11 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
                 if (!gate.onFace(point) || !occupied.add(point)) {
                     throw new IllegalArgumentException("Invalid face " + point);
                 }
-                faces.add(new Face(gate.id(), point, text(cell, "state")));
+                var box = gate.faces().stream().filter(area -> area.has(point)).findFirst().orElseThrow();
+                faces.add(new Face(gate.id(), point, text(cell, "state"), box));
             }
         }
+        if (!RaidRules.lockerRequired(map)) remaining.remove("locker");
         if (!remaining.isEmpty()) throw new IllegalArgumentException("Missing gates " + remaining);
         var pools = loot.getAsJsonObject("pools");
         if (!map.has("loot") || pools == null) throw new IllegalArgumentException("Missing loot or pools");

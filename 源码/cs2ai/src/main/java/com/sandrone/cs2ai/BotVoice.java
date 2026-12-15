@@ -2,13 +2,16 @@ package com.sandrone.cs2ai;
 
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.core.Holder;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvent;
-import net.minecraft.sounds.SoundSource;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 /** Direct holders keep the dedicated server's registry compatible with vanilla clients. */
 final class BotVoice {
@@ -39,6 +42,20 @@ final class BotVoice {
         final String path;
         final boolean urgent;
 
+        boolean death() { return this == DEATH || this == KNIGHT_DEATH || this == WEDGE_DEATH; }
+
+        int priority() {
+            if (death()) return 100;
+            if (urgent) return 80;
+            return switch (this) {
+                case GRENADE_THROW, WEDGE_GRENADE_THROW, GAS -> 60;
+                case SPOT, WEDGE_SPOT, AGGRO -> 50;
+                case FLANK, PEEK -> 40;
+                case HEAL, WEDGE_HEAL, KNIGHT_HEAL -> 30;
+                default -> 20;
+            };
+        }
+
         Cue(String suffix) {
             this(suffix, false);
         }
@@ -51,6 +68,8 @@ final class BotVoice {
 
     private static final Map<Cue, Holder<SoundEvent>> SOUNDS = new EnumMap<>(Cue.class);
     private static final Cooldowns COOLDOWNS = new Cooldowns();
+    private static final Map<UUID, Request> PENDING = new LinkedHashMap<>();
+    private record Request(ServerLevel level, String zone, Cue cue, BotVoiceWire voice) {}
 
     static {
         for (Cue cue : Cue.values()) {
@@ -60,6 +79,27 @@ final class BotVoice {
     }
 
     private BotVoice() {}
+
+    static Holder<SoundEvent> sound(Cue cue) { return SOUNDS.get(cue); }
+
+    static void register(IEventBus bus) {
+        bus.addListener(EventPriority.LOWEST, (ServerTickEvent.Post event) -> {
+            if (PENDING.isEmpty()) return;
+            var requests = java.util.List.copyOf(PENDING.values());
+            PENDING.clear();
+            for (var req : requests) {
+                var level = req.level;
+                if (level.getServer() != event.getServer()) continue;
+                if (COOLDOWNS.claim(level.dimension().location().toString(), req.zone, req.voice.speaker(),
+                        req.cue, level.getGameTime())) req.voice.send(level, req.cue);
+            }
+        });
+        bus.addListener((net.neoforged.neoforge.event.server.ServerStoppedEvent event) -> clear());
+    }
+
+    static boolean supersedes(Cue queued, Cue next) {
+        return next != null && (queued == null || next.priority() > queued.priority());
+    }
 
     static Cue spotCue(BotRole role) {
         return switch (role) {
@@ -117,18 +157,22 @@ final class BotVoice {
     static boolean emit(TrainingBot bot, String zoneId, Cue cue) {
         if (cue == null || bot.raid == null || !bot.raid.zoneId.equals(zoneId)
                 || !(bot.level() instanceof ServerLevel level) || bot.isSilent()) return false;
-        if (!COOLDOWNS.claim(level.dimension().location().toString(), zoneId, bot.getUUID(),
-                cue, level.getGameTime())) return false;
-        level.playSeededSound(null, bot.getX(), bot.getEyeY(), bot.getZ(), SOUNDS.get(cue),
-                SoundSource.HOSTILE, 1f, 1f, level.getRandom().nextLong());
+        if (!cue.death() && !bot.isAlive()) return false;
+        var id = bot.getUUID();
+        var queued = PENDING.get(id);
+        if (!supersedes(queued == null ? null : queued.cue, cue)) return false;
+        PENDING.put(id, new Request(level, zoneId, cue,
+                new BotVoiceWire(id, cue.path, bot.getX(), bot.getEyeY(), bot.getZ())));
         return true;
     }
 
     static void clear() {
+        PENDING.clear();
         COOLDOWNS.clear();
     }
 
     static void clear(ServerLevel level, String zoneId) {
+        PENDING.values().removeIf(r -> r.level == level && r.zone.equals(zoneId));
         COOLDOWNS.clear(level.dimension().location().toString(), zoneId);
     }
 
@@ -149,7 +193,7 @@ final class BotVoice {
             var anyPersonal = new Key(dimension, zone, speaker, null);
             var anySquad = new Key(dimension, zone, null, null);
             boolean urgent = cue.urgent;
-            if (active(personal, now) || active(squad, now)
+            if (active(personal, now) || (!cue.death() && active(squad, now))
                     || !urgent && (active(anyPersonal, now) || active(anySquad, now))) return false;
             deadlines.put(personal, now + 36);
             deadlines.put(squad, now + 12);

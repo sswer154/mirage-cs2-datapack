@@ -16,6 +16,11 @@ public final class BotAppearanceRegression {
     public static void main(String[] args) throws Exception {
         // 1. Verify only Wedge requests YSM model "黑色酒狐"; all other roles use skin + 3D gear.
         for (BotRole role : BotRole.values()) {
+            var raidId = UUID.randomUUID();
+            var tracked = Map.of(raidId, role);
+            check(BotAppearanceWire.hideLabel(tracked, raidId), role + " live raid label or proxy");
+            check(!BotAppearanceWire.hideLabel(tracked, UUID.randomUUID())
+                    && !BotAppearanceWire.hideLabel(Map.of(), raidId), "loot, training, untracked labels preserved");
             String ysm = BotAppearanceWire.ysmModelFor(role);
             if (role == BotRole.WEDGE) {
                 check("黑色酒狐".equals(ysm), "Wedge YSM model name");

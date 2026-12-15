@@ -168,7 +168,7 @@ final class RaidZones {
         }
         String wanted = current;
         player.getTags().removeIf(tag -> tag.startsWith(RaidCombat.PREFIX) && !tag.equals(wanted));
-        if (!wanted.isEmpty()) player.addTag(wanted);
+        if (!wanted.isEmpty() && player.addTag(wanted)) RaidCombat.enterZone(units, player);
     }
 
     boolean wedgeDead() {

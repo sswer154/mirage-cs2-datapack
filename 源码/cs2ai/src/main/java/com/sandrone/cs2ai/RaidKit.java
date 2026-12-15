@@ -161,7 +161,7 @@ final class RaidKit {
 
     static void open(ServerPlayer player, Cart cart, int budget) {
         player.openMenu(new SimpleMenuProvider((id, inv, user) ->
-                new RaidKitMenu(id, inv, player, cart, budget), Component.literal("黑狐突袭 · 预算 " + budget)));
+                new RaidKitMenu(id, inv, player, cart, budget), Component.literal("黑狐突袭  " + RaidLoop.seats().size() + "/4  ·  " + budget + " 分")));
     }
 
     static ItemStack gun(Offer offer) {

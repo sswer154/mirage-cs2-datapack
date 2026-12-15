@@ -136,7 +136,9 @@ public final class Cs2Ai {
                         if (context.player() instanceof ServerPlayer player) LobbyPickerWire.select(player, payload);
                     }));
             BotWire.register(event);
+            BotVoiceWire.register(event, (payload, context) -> {});
             RaidDoorWire.register(event, (payload, context) -> {});
+            RaidVoteWire.register(event, (payload, context) -> {});
             BotSkinWire.register(event, (payload, context) -> {});
             BotAppearanceWire.register(event, (payload, context) -> {});
             ExpeditionEditorWire.register(event, (payload, context) -> {}, (payload, context) ->
@@ -162,6 +164,7 @@ public final class Cs2Ai {
             BotDebugWire.register(event, (payload, context) -> {});
         });
         var bus = NeoForge.EVENT_BUS;
+        BotVoice.register(bus);
         bus.addListener(this::registerCommands);
         bus.addListener(this::tick);
         bus.addListener(this::stop);
@@ -358,13 +361,18 @@ public final class Cs2Ai {
     }
 
     static TrainingBot spawnRaid(CommandSourceStack source, Vec3 pos, BotAuthoring.Setup setup) {
-        int id = instance.spawn(source, pos, setup.profile(), -2, setup);
+        int id = instance.spawn(source, pos, setup.profile(), -2, setup, true);
         // A freshly loaded chunk may not yet be tracked by ServerLevel.getEntity.
         if (id > 0) for (var bot : instance.bots) if (bot.getId() == id) return bot;
         throw new IllegalStateException("破冰船生成失败 " + setup.name() + " " + pos);
     }
 
     private int spawn(CommandSourceStack source, Vec3 pos, BotProfile profile, int matchSlot, BotAuthoring.Setup preview) {
+        return spawn(source, pos, profile, matchSlot, preview, false);
+    }
+
+    private int spawn(CommandSourceStack source, Vec3 pos, BotProfile profile, int matchSlot,
+                      BotAuthoring.Setup preview, boolean raidPlacement) {
         if (profile == null) return fail(source, "难度可选 easy、normal、hard。");
         if (preview == null && (matchSlot < 0 ? !trainingActive(source.getServer()) : !deathmatchActive(source.getServer()))) {
             return fail(source, "当前比赛无法召唤 Bot。");
@@ -502,6 +510,8 @@ public final class Cs2Ai {
             var toughness = bot.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR_TOUGHNESS);
             if (toughness != null) toughness.setBaseValue(4);
         }
+        // Hide the live label before the very first tracking packet, even for vanilla clients.
+        if (raidPlacement) bot.hideRaidName();
         if (!level.noCollision(bot) || !level.addFreshEntity(bot)) {
             return fail(source, "该位置被占用或无法生成训练 Bot。");
         }
@@ -620,6 +630,7 @@ public final class Cs2Ai {
         bots.removeIf(bot -> {
             // Remove dead bots from AI immediately. Vanilla owns their death animation and removal.
             if (!bot.isAlive()) {
+                if (bot.raid != null && bot.confirmedDeath()) bot.raid.reportLoss(bots, now);
                 bot.releaseResources();
                 botViewers.remove(bot.getUUID());
                 return true;
