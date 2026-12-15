@@ -83,6 +83,11 @@ public final class RaidZonesRegression {
             }
             check(sum == totals[p - 1], "total " + p);
             check(plan.get(3).bounds().contains(-16.5, 72.5, -55.5), "west uturn deck");
+            var slope = RaidRules.pos(data.getAsJsonObject("checkpoints").getAsJsonObject("slope").getAsJsonArray("feet"));
+            for (var unit : plan.get(3).placements()) {
+                double dist = Math.hypot(unit.pos().x - (slope.getX() + 0.5), unit.pos().z - (slope.getZ() + 0.5));
+                check(dist >= 11.0, "uturn spawn too close to S10 stairs: " + unit.pos() + " dist=" + dist);
+            }
             check(!plan.get(3).bounds().contains(17.5, 80.5, 25.5)
                     && plan.get(4).bounds().contains(17.5, 80.5, 25.5), "chain approach");
             System.out.println("V3-Doors raid roster P=" + p + " total=" + sum + " validated");

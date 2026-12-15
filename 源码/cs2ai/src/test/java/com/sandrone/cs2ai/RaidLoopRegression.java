@@ -202,6 +202,13 @@ public final class RaidLoopRegression {
         check(r.walk(new BlockPos(0,76,-101))==3, "pad");
         r.stage = 3;
         check(r.walk(new BlockPos(0,76,-101))==3 && r.walk(new BlockPos(-12,72,-69))==4, "fork");
+        check(RaidLoop.stagesToSpawn(1).equals(List.of(1)), "stage 1 spawns deck");
+        check(RaidLoop.stagesToSpawn(2).equals(List.of(2, 3)), "stage 2 pre-spawns helipad");
+        check(RaidLoop.stagesToSpawn(3).equals(List.of(3, 4)), "stage 3 pre-spawns uturn and chain");
+        check(RaidLoop.stagesToSpawn(4).equals(List.of(4)), "stage 4 fallback spawn");
+        check(RaidLoop.stagesToSpawn(5).equals(List.of(5)), "stage 5 spawns wedge");
+        check(RaidLoop.stagesToSpawn(6).equals(List.of(6)), "stage 6 spawns rooms");
+        check(RaidLoop.stagesToSpawn(7).isEmpty(), "stage 7 spawns nothing");
         check(!r.signal(true, true) && !r.paid && r.points == 1499, "short");
         r.stage = 5;
         r.award(false);
