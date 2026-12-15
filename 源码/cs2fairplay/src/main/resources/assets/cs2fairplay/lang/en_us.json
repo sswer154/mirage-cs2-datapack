@@ -13,5 +13,9 @@
   "key.cs2fairplay.watch_previous": "Previous spectator target",
   "key.cs2fairplay.watch_next": "Next spectator target",
   "key.cs2fairplay.watch_exit": "Stop following as caster",
-  "key.cs2fairplay.cast_highlight": "Toggle caster highlight for match players"
+  "key.cs2fairplay.cast_highlight": "Toggle caster highlight for match players",
+  "key.categories.cs2fairplay.challenge": "CS2 Co-op Challenge",
+  "key.cs2fairplay.skill.heal": "First Aid",
+  "key.cs2fairplay.skill.barrier": "Team Barrier",
+  "key.cs2fairplay.skill.freeze": "Freeze"
 }

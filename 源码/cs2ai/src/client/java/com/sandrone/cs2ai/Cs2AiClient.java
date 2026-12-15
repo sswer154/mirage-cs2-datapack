@@ -101,14 +101,22 @@ public final class Cs2AiClient {
             LobbyPickerWire.register(event, (payload, context) -> context.enqueueWork(() -> {
                 var client = Minecraft.getInstance();
                 var data = payload.data();
+                var rows = data.getList("choices", net.minecraft.nbt.Tag.TAG_STRING);
+                var details = data.getList("details", net.minecraft.nbt.Tag.TAG_STRING);
+                var choices = java.util.stream.IntStream.range(0, rows.size())
+                        .mapToObj(i -> new EditorPicker.Choice(Integer.toString(i), rows.getString(i),
+                                net.minecraft.world.item.ItemStack.EMPTY, details.getString(i))).toList();
+                if (data.getBoolean("update")) {
+                    if (client.screen instanceof EditorPicker picker)
+                        picker.refreshLobby(data.getInt("token"), choices, data.getString("current"));
+                    return;
+                }
                 if (!(client.screen instanceof net.minecraft.client.gui.screens.inventory.ContainerScreen container)
                         || container.getMenu().containerId != data.getInt("container")) return;
-                var rows = data.getList("choices", net.minecraft.nbt.Tag.TAG_STRING);
-                var choices = java.util.stream.IntStream.range(0, rows.size())
-                        .mapToObj(i -> new EditorPicker.Choice(Integer.toString(i), rows.getString(i))).toList();
                 client.setScreen(new EditorPicker(container, data.getString("title"), choices, data.getString("current"), choice ->
                         net.neoforged.neoforge.network.PacketDistributor.sendToServer(
-                                new LobbyPickerWire.Select(data.getInt("token"), Integer.parseInt(choice.key())))));
+                                new LobbyPickerWire.Select(data.getInt("token"), Integer.parseInt(choice.key()))))
+                        .lobby(data.getInt("token")));
             }), (payload, context) -> {});
             ExpeditionEditorWire.register(event, (payload, context) -> context.enqueueWork(() -> {
                 var client = Minecraft.getInstance();

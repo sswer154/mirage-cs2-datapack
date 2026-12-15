@@ -671,8 +671,11 @@ public final class Cs2Ai {
             }
         }
         int first = Math.floorMod(nextBot++, bots.size());
+        boolean expeditionPaused = ExpeditionRun.paused(server);
         for (int i = 0; i < bots.size(); i++) {
             TrainingBot bot = bots.get((first + i) % bots.size());
+            if (bot.raidMatch != null ? RaidLoop.paused()
+                    : expeditionPaused && bot.getTags().contains(ExpeditionRun.BOT)) continue;
             if (bot.mode == TrainingBot.Mode.DEATHMATCH && (pvpPaused || bot.isNoAi())) {
                 if (!bot.getNavigation().isDone()) bot.getNavigation().stop();
                 continue;
@@ -840,6 +843,11 @@ public final class Cs2Ai {
             }
         }
         if (event.getEntity() instanceof TrainingBot bot) {
+            if (bot.raidMatch != null ? RaidLoop.paused()
+                    : bot.getTags().contains(ExpeditionRun.BOT) && ExpeditionRun.paused(level.getServer())) {
+                event.setCanceled(true);
+                return;
+            }
             if ((bot.raidMatch == null && !trainingActive(level.getServer()) && !deathmatchActive(level.getServer())
                     && !ExpeditionRun.inPhase(level.getServer()))
                     || source.getEntity() instanceof ServerPlayer player && !validTarget(bot, player, level)

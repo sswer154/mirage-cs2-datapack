@@ -25,6 +25,7 @@ import net.minecraft.world.item.component.ResolvableProfile;
 /** 战绩商店两页：总览与细节。 */
 final class HistoryPage {
     private static final ResourceLocation PAGE_ID = ResourceLocation.fromNamespaceAndPath("cs2", "career_history");
+    private static final ResourceLocation RAID_ID = ResourceLocation.fromNamespaceAndPath("cs2", "career_raid");
     private static final ResourceLocation DETAIL_ID = ResourceLocation.fromNamespaceAndPath("cs2", "career_detail");
     private static final ResourceLocation WEAPON_ID = ResourceLocation.fromNamespaceAndPath("cs2", "career_weapons");
     private static final ResourceLocation RECENT_ID = ResourceLocation.fromNamespaceAndPath("cs2", "career_recent");
@@ -64,7 +65,7 @@ final class HistoryPage {
         var def = definition(player, byMode, mode, page);
         if (player.containerMenu instanceof ShopMenu menu
                 && (menu.displays(PAGE_ID) || menu.displays(DETAIL_ID) || menu.displays(WEAPON_ID)
-                        || menu.displays(RECENT_ID) || menu.displays(RECENT_DETAIL_ID))
+                        || menu.displays(RECENT_ID) || menu.displays(RECENT_DETAIL_ID) || menu.displays(RAID_ID))
                 && menu.switchTo(def)) return 1;
         return ShopCommand.open(player, def);
     }
@@ -126,7 +127,58 @@ final class HistoryPage {
                         "已记录整局结果 " + trackedOutcomes + " / " + stats.matches() + " 场"));
         entries.add(nav(35, Items.OAK_HANGING_SIGN, "更多数据", "查看击杀方式、残局、武器分布与称号", "cs2history page 2"));
         entries.add(nav(33, Items.COMPASS, "返回大厅", "回到大厅菜单", "cs2lobby"));
+        entries.add(nav(31, Items.NETHER_STAR, "破冰船 · 突袭战绩", "查看独立的撤离记录和个人最佳", "cs2history raid"));
         return new ShopDefinition(PAGE_ID, "个人战绩", 4, -1, entries);
+    }
+
+    static int raid(ServerPlayer viewer, int page) {
+        var player = target(viewer);
+        var data = MatchHistory.raidHistory(viewer.server, player.uuid());
+        var entries = new ArrayList<ShopDefinition.ShopEntry>();
+        entries.add(nav(0, Items.ARROW, "返回个人战绩", "突袭独立统计", "cs2history page 1"));
+        entries.add(new ShopDefinition.ShopEntry(1, headStack(viewer, player), List.of(), List.of(), 0, ""));
+        if (data == null) {
+            entries.add(card(13, Items.BARRIER, "突袭战绩暂不可用", "请确认服务器已加载配套 cs2ai"));
+        } else {
+            var recent = data.getList("Recent", net.minecraft.nbt.Tag.TAG_COMPOUND);
+            var best = data.getCompound("BestTimes");
+            var keys = best.getAllKeys().stream().sorted().toList();
+            int pages = Math.max(1, Math.max(Math.ceilDiv(recent.size(), 18), Math.ceilDiv(keys.size(), 6)));
+            page = Math.clamp(page, 0, pages - 1);
+            entries.add(card(2, Items.NETHER_STAR, "破冰船 · " + (page + 1) + "/" + pages,
+                    "已出击 " + data.getInt("Runs") + " 次 · 小队通关 " + data.getInt("Clears") + " 次",
+                    "本人撤离 " + data.getInt("Arrivals") + " 次 · 最近 20 场",
+                    "最佳按地图版本、难度、人数及到达阶段分组",
+                    "队伍撤离时本人须清醒且在 H 区"));
+            if (keys.isEmpty()) entries.add(card(4, Items.CLOCK, "暂无个人最佳", "成功抵达 H 区并撤离后解锁"));
+            for (int i = page * 6; i < Math.min(keys.size(), page * 6 + 6); i++) {
+                var key = keys.get(i);
+                entries.add(card(3 + i % 6, Items.CLOCK, "个人最佳 · " + best.getString(key), key));
+            }
+            if (recent.isEmpty()) entries.add(card(13, Items.MAP, "暂无突袭记录", "出击后可在这里回顾阶段、搜集与救援"));
+            for (int i = page * 18; i < Math.min(recent.size(), page * 18 + 18); i++) {
+                var row = recent.getCompound(i);
+                var lines = new ArrayList<String>();
+                lines.add(new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm").format(new java.util.Date(row.getLong("Date"))));
+                lines.add(row.getString("Category") + "/7");
+                lines.add("有效用时 " + row.getString("Time"));
+                lines.add("小队救援 " + row.getInt("Rescues") + " 次 · 本人 " + row.getInt("Helped") + " 次");
+                lines.add("本人倒地 " + row.getInt("Downs") + " 次 · 物资点 "
+                        + row.getInt("Searched") + "/" + row.getInt("Available"));
+                if (row.getBoolean("Arrived")) {
+                    lines.add(row.getString("Awards"));
+                    lines.add(row.getString("Comparison"));
+                } else if (row.getBoolean("Success")) lines.add("队伍通关 · 本人未抵达");
+                entries.add(card(9 + i % 18, row.getBoolean("Arrived") ? Items.EMERALD : Items.PAPER,
+                        row.getString("Result"), lines.toArray(String[]::new)));
+            }
+            if (page > 0) entries.add(nav(27, Items.ARROW, "上一页", "较新记录", "cs2history raid " + (page - 1)));
+            if (page + 1 < pages) entries.add(nav(35, Items.ARROW, "下一页", "更多记录", "cs2history raid " + (page + 1)));
+        }
+        var def = new ShopDefinition(RAID_ID, "个人战绩 · 破冰船", 4, -1, entries);
+        if (viewer.containerMenu instanceof ShopMenu menu && (menu.displays(PAGE_ID) || menu.displays(RAID_ID))
+                && menu.switchTo(def)) return 1;
+        return ShopCommand.open(viewer, def);
     }
 
     private static ShopDefinition detail(ServerPlayer viewer, Map<Mode, Totals> byMode, Mode mode) {

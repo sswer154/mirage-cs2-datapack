@@ -28,6 +28,8 @@ final class ChallengeHudClient {
         }
     }
 
+    static boolean canCast(String name) { return VIEW.canCast(name); }
+
     static void tick() { VIEW.tick(); }
 
     static void clear() { VIEW.accept(Frame.CLEAR); }

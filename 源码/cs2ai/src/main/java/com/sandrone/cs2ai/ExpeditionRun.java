@@ -188,6 +188,10 @@ final class ExpeditionRun {
         bus.addListener(this::commands);
         bus.addListener(this::interact);
         bus.addListener(this::tick);
+        bus.addListener((net.neoforged.neoforge.event.tick.EntityTickEvent.Pre e) -> {
+            if (e.getEntity() instanceof TrainingBot bot && bot.getTags().contains(BOT)
+                    && bot.getServer() != null && paused(bot.getServer())) e.setCanceled(true);
+        });
         bus.addListener((ServerStoppingEvent event) -> clean());
     }
 
@@ -350,7 +354,7 @@ final class ExpeditionRun {
         }
         trigger.used = true;
         var encounter = encounters.get(trigger.group);
-        if (trigger.action.equals("activate_group")) encounter.activate(player.server.getTickCount());
+        if (trigger.action.equals("activate_group")) encounter.activate(gameTick(player.server));
         if (trigger.action.equals("stop_group") && encounter != null) encounter.stopReplacements();
         if (!trigger.rule.sets().isEmpty()) flags.add(trigger.rule.sets());
         if (!trigger.rule.next().isEmpty() && !phase.equals(trigger.rule.next())) {
@@ -385,6 +389,8 @@ final class ExpeditionRun {
             if (active || now - startTick > 2) clean();
             return;
         }
+        if (paused(server)) return;
+        now = gameTick(server);
         active = true;
         var players = server.getPlayerList().getPlayers().stream().filter(ExpeditionRun::participating).toList();
         for (var trigger : triggers) {
@@ -567,6 +573,16 @@ final class ExpeditionRun {
 
     static boolean inPhase(MinecraftServer server) {
         return score(server, net.minecraft.world.scores.ScoreHolder.forNameOnly("#state"), "cs2_state") == 9;
+    }
+
+    static boolean paused(MinecraftServer server) {
+        return score(server, net.minecraft.world.scores.ScoreHolder.forNameOnly("#exp_paused"), "cs2_pve") == 1
+                && inPhase(server);
+    }
+
+    private static int gameTick(MinecraftServer server) {
+        return server.getTickCount() - score(server,
+                net.minecraft.world.scores.ScoreHolder.forNameOnly("#exp_skipped"), "cs2_pve");
     }
 
     private static int score(MinecraftServer server, net.minecraft.world.scores.ScoreHolder who, String name) {

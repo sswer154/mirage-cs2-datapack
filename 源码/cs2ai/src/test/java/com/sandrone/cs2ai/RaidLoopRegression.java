@@ -207,6 +207,7 @@ public final class RaidLoopRegression {
         check(first.stepRescue(team, pose::set) && victim.up() && pose.get() == null
                 && first.target == null && second.target == null && second.progress == 0,
                 "revive releases pose and clears all helpers");
+        check(victim.downs == 1 && first.rescues == 1 && second.rescues == 0, "credit a successful rescue once");
         check(!victim.stepBleed(team, pose::set) && victim.up() && pose.get() == null, "no bleed after revive");
 
         victim.startBleed(Vec3.ZERO, pose::set);
@@ -222,6 +223,32 @@ public final class RaidLoopRegression {
         first.target = second.target = victim;
         check(victim.stepBleed(team, pose::set) && victim.dead && !victim.up() && pose.get() == null,
                 "downed or dead helpers cannot prevent timeout and pose release");
+    }
+
+    private static void reconnect() {
+        for (int phase = 0; phase <= 9; phase++) {
+            check(RaidLoop.idle(phase) == (phase == 0 || phase == 7), "post-match lobby " + phase);
+        }
+        var seats = new ReconnectWindow();
+        var first = java.util.UUID.randomUUID();
+        var last = java.util.UUID.randomUUID();
+        seats.disconnect(first, 2, 100);
+        check(!seats.paused() && seats.reconnect(first, 100 + 119 * 20), "119s individual return");
+        check(!seats.reconnect(first, 2490), "no duplicate resume");
+        seats.disconnect(first, 2, 2500);
+        seats.disconnect(first, 2, 4700);
+        seats.disconnect(last, 2, 4800);
+        check(seats.paused() && seats.expired(4899).isEmpty(), "no early timeout");
+        check(seats.expired(4900).equals(List.of(first)) && !seats.reconnect(first, 4900),
+                "individual deadline wins over team pause, duplicate logout did not extend it");
+        seats.remove(first);
+        check(seats.paused() && seats.reconnect(last, 4800 + 59 * 20), "last member returns after 59s");
+        check(!seats.paused() && seats.now(5981) == 4801, "match timers advanced once");
+        seats.disconnect(last, 1, 6000);
+        check(!seats.teamExpired(7199) && seats.teamExpired(7200) && !seats.reconnect(last, 7200),
+                "solo grace expires at 60s, including login at the deadline");
+        seats.clear();
+        check(!seats.offline(last) && !seats.paused() && seats.now(7200) == 7200, "no cross-match state");
     }
 
     private static void nightLock() {
@@ -289,6 +316,7 @@ public final class RaidLoopRegression {
         RaidDoorRegression.bootstrap();
         nightLock();
         rescue();
+        reconnect();
         repairs(map);
         System.out.println("RaidLoopRegression passed");
         RaidDoorRegression.main(args);

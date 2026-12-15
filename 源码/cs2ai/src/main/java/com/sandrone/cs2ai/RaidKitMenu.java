@@ -27,6 +27,7 @@ final class RaidKitMenu extends ChestMenu {
         this.owner = owner;
         this.cart = cart;
         this.budget = budget;
+        if (RaidRecords.get(owner.server).firstVisit(owner.getUUID())) cart.guide = true;
         draw();
     }
 
@@ -63,6 +64,20 @@ final class RaidKitMenu extends ChestMenu {
     }
 
     private void draw() {
+        getContainer().clearContent();
+        warned = cart.warned;
+        ready = cart.ready;
+        if (cart.guide) {
+            put(4, new ItemStack(Items.NETHER_STAR), "§b破冰船 · 黑狐突袭", "§c高难 · 1–4 人 · 限时 50 分钟",
+                    "§7悬停查看四步引导，本次预算 " + budget + " 分");
+            for (var step : RaidGuide.steps()) put(step.slot(), new ItemStack(step.icon()), "§e" + step.title(),
+                    "§f" + step.first(), "§7" + step.second());
+            put(31, new ItemStack(Items.MAP), "§b撤离提示", "§7标准地图扣除全队 1500 分，留在 H 区 15 秒。",
+                    "§7倒地或离开区域会中断。当局以提示为准。");
+            put(45, new ItemStack(Items.ARROW), "§7跳过引导", "配装页可回看，也可使用 /cs2raid guide");
+            put(49, new ItemStack(Items.CHEST), "§a返回战备配装", "不会自动准备或变更已选装备");
+            return;
+        }
         for (int i = 0; i < RaidKit.SLOT_COUNT; i++) {
             var offer = RaidKit.offer(i);
             if (offer == null) continue;
@@ -87,8 +102,7 @@ final class RaidKitMenu extends ChestMenu {
                 "第四行选择道具，第五行购买同口径备弹与维修套件（限 4 份）", "左键加购，右键退回，重复选择武器将替换同类");
         put(49, new ItemStack(Items.CHEST), (used > limit ? "§c" : "§a") + space,
                 "枪与基础盒各占一格，额外备弹并入盒内", "预留空间用于搜刮与任务物品");
-        warned = cart.warned;
-        ready = cart.ready;
+        put(51, new ItemStack(Items.WRITABLE_BOOK), "§b回看突袭引导", "预算、准备、救援和撤离", "/cs2raid guide");
         if (used > limit || left < 0) {
             put(53, new ItemStack(Items.RED_CONCRETE), "§c无法出击",
                     used > limit ? "§c格数不足，请升级背包或减少道具" : "§c超出预算，请减少装备", space);
@@ -112,7 +126,11 @@ final class RaidKitMenu extends ChestMenu {
     @Override public void clicked(int slot, int button, ClickType type, Player player) {
         if (player != owner || owner.containerMenu != this) return;
         if (type == ClickType.PICKUP && (button == 0 || button == 1)) {
-            if (slot == 53 && button == 0) {
+            if (cart.guide) {
+                if (button == 0 && (slot == 45 || slot == 49)) cart.guide = false;
+            } else if (slot == 51 && button == 0) {
+                cart.guide = true;
+            } else if (slot == 53 && button == 0) {
                 RaidLoop.ready(owner);
             } else if (slot >= 0 && slot < RaidKit.SLOT_COUNT && RaidKit.offer(slot) != null) {
                 if (slot < 18 && button == 0 && !RaidKit.registered(RaidKit.offer(slot))) {

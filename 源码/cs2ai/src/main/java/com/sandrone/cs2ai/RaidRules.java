@@ -119,9 +119,11 @@ final class RaidRules {
     final int fee, extractTicks, normalDoorOpenTicks, normalDoorCloseTicks;
     final double interactReach;
     int stage = 1, left = LIMIT, points, blast;
+    final String mapVersion;
     boolean paid, reward;
 
     RaidRules(JsonObject data, int reserve) {
+        mapVersion = data.has("mapVersion") ? data.get("mapVersion").getAsString() : "unknown";
         points = reserve;
         var doors = data.has("doors") ? data.getAsJsonObject("doors") : new JsonObject();
         normalDoorOpenTicks = ticks(doors, "normalOpenTicks", 16);

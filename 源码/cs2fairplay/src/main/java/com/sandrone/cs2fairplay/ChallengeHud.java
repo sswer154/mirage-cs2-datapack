@@ -235,6 +235,12 @@ final class ChallengeHud {
             if (current != null && ++age >= 80) current = null;
         }
 
+        // Toggling the panel is purely cosmetic; only a fresh, active roster grants input.
+        boolean canCast(String playerName) {
+            return current != null && current.restTicks() < 0 && current.cards().stream()
+                    .anyMatch(card -> card.status() == Status.ACTIVE && card.name().equals(playerName));
+        }
+
         Frame visible() { return hidden ? null : current; }
         boolean hidden() { return hidden; }
         int age() { return age; }

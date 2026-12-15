@@ -10,6 +10,7 @@ final class ChallengeReconnectRegression {
     }
 
     static void verify() {
+        pause();
         var saved = new CompoundTag();
         check(ChallengePerks.updateGlow(saved, false, true), "downed player glows");
         var restart = saved.copy();
@@ -56,5 +57,43 @@ final class ChallengeReconnectRegression {
                 && state.downs == 0 && state.protectedUntil == 1060 && state.revives == 1,
                 "late arrival clears old wave grants without losing run perks");
         check(state.rejoinHealth(20, 20, 24) == 20, "discard old wave health");
+    }
+
+    private static void pause() {
+        var clock = new ReconnectWindow();
+        var who = UUID.randomUUID();
+        var row = new ChallengeMode.PlayerRun("player");
+        check(row.healthAcrossWave(3.5f, 20, 20) == 3.5f, "a missed wave cannot heal a surviving player");
+        row.coop.upgrade(Perk.HEALTH);
+        row.coop.disconnect(22.5f);
+        check(row.healthAcrossWave(20, 20, 24) == 22.5f, "restore only clipped bonus health across a wave");
+        row.coop.startDown(10);
+        check(row.coop.queuePhaseRecovery(11) && row.healthAcrossWave(1, 20, 24) == 8,
+                "a pending recovery must not turn into full health");
+        row.coop.startDown(100);
+        int until = row.coop.until;
+        clock.disconnect(who, 1, until - 1);
+        int login = until - 1 + 59 * 20;
+        check(clock.paused() && clock.now(login) == until - 1, "solo pause freezes last bleed tick");
+        check(clock.reconnect(who, login) && !row.expireDowned(clock.now(login)),
+                "59s reconnect keeps original bleed deadline");
+        check(row.expireDowned(clock.now(login + 1)) && !row.expireDowned(clock.now(login + 2))
+                && row.deaths == 1, "bleed continues and counts one death");
+        check(row.healthAcrossWave(1, 20, 24) == 0, "normally dead players still respawn next wave");
+        check(clock.serverDeadline(until + 100) == login + 101, "shop publishes real server deadline");
+        clock.disconnect(who, 2, 2000);
+        check(!clock.paused() && clock.expired(4399).isEmpty() && clock.expired(4400).contains(who),
+                "personal timeout while another player is online");
+        clock.checkRoster(1, 4100);
+        check(clock.paused() && !clock.reconnect(who, 4400), "last teammate left, earlier deadline wins");
+        clock.clear();
+        clock.disconnect(who, 1, 4800);
+        check(clock.reconnect(who, 5000), "first pause");
+        clock.disconnect(who, 1, 5100);
+        check(clock.reconnect(who, 5500) && clock.now(5500) == 4900, "two outages excluded from rankings");
+        clock.disconnect(who, 1, 5501);
+        check(!clock.teamExpired(6700) && clock.teamExpired(6701), "timeout after exactly 60 seconds");
+        clock.clear();
+        check(!clock.reconnect(who, 6702) && clock.now(6702) == 6702, "restart cannot resume a retired match");
     }
 }

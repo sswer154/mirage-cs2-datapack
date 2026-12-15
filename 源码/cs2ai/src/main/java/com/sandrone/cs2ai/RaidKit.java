@@ -93,7 +93,7 @@ final class RaidKit {
     static int baseGroups() { return catalog.baseGroups; }
 
     static final class Cart {
-        boolean warned, ready;
+        boolean warned, ready, guide;
         private final int[] quantities = new int[SLOT_COUNT];
 
         Cart() { quantities[18] = quantities[23] = 1; }

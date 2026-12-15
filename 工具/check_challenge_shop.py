@@ -15,7 +15,7 @@ DATA = PACK / "data/cs2"
 PAGES = {"rifles": 1, "smg": 2, "sniper": 3, "dmr": 3, "shotguns": 4, "mg": 5, "pistols": 6}
 SLOTS = {f"A{i:02}": slot for i, slot in enumerate((10, 11, 12, 19, 20, 21, 28, 29, 30, 37, 38, 39), 1)}
 SLOTS.update(B01=14, B02=15)
-VERSIONS = {"cs2fairplay": "0.7.4", "cs2shop": "0.4.9", "cs2coopmodels": "0.2.0"}
+VERSIONS = {"cs2fairplay": "0.7.5", "cs2shop": "0.4.10", "cs2coopmodels": "0.2.0"}
 # 实测后定案的挑战商品表。运行时仍由数据包控制，展示名只从死斗分类页读取。
 STOCK = {
     "A01": ("m16", "M16A4（全息）", 1, 550),

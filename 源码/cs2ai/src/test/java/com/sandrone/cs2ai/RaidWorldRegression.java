@@ -261,6 +261,7 @@ public final class RaidWorldRegression {
         invalid.getAsJsonObject("pools").getAsJsonArray("medical").add("blowtorch");
         reject(map, invalid, "quest item in loot");
         RaidDoorRegression.bootstrap();
+        RaidInventoryRegression.verify();
         timeRecovery(false, true);
         timeRecovery(true, true);
         timeRecovery(true, false);

@@ -292,6 +292,11 @@ final class ChallengePerks {
         }
     }
 
+    private static Component skillButton(String text, String action) {
+        return Component.empty().append(button(text, action)).append(" §7(")
+                .append(Component.keybind("key.cs2fairplay.skill." + action)).append("§7)");
+    }
+
     static Component button(String text, String action) {
         return Component.literal("§b[" + text + "]").withStyle(style ->
                 style.withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/cs2challenge " + action)));
@@ -325,13 +330,13 @@ final class ChallengePerks {
 
     void begin(ServerPlayer p, boolean fullWaveStart, int wave) {
         choose(p, 1);
-        resetWave(p.server.getTickCount(), fullWaveStart);
+        resetWave(ChallengeMode.ticks(p), fullWaveStart);
         consumeMedicalShield(wave);
         if (medkit || barrier || freeze) {
             var row = Component.literal("§b本波主动技能 · ");
-            if (medkit) row.append(button("急救 +" + amount(Perk.MEDKIT) + " HP", "heal")).append(" ");
-            if (barrier) row.append(button(supportRange() + " 格内护盾 +" + amount(Perk.BARRIER), "barrier")).append(" ");
-            if (freeze) row.append(button("冻结 " + amount(Perk.FREEZE) + " 秒", "freeze")).append(" ");
+            if (medkit) row.append(skillButton("急救 +" + amount(Perk.MEDKIT) + " HP", "heal")).append(" ");
+            if (barrier) row.append(skillButton(supportRange() + " 格内护盾 +" + amount(Perk.BARRIER), "barrier")).append(" ");
+            if (freeze) row.append(skillButton("冻结 " + amount(Perk.FREEZE) + " 秒", "freeze")).append(" ");
             row.append(button("技能面板", "skills"));
             p.sendSystemMessage(row);
         }
@@ -393,7 +398,7 @@ final class ChallengePerks {
         int speed = movementBonus();
         if (speed != 0) p.getAttribute(Attributes.MOVEMENT_SPEED).addOrUpdateTransientModifier(
                 new AttributeModifier(BONUS, speed / 100.0, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
-        tickResistance(p, p.server.getTickCount());
+        tickResistance(p, ChallengeMode.ticks(p));
     }
 
     // Persist ownership alongside the return state so crash recovery leaves pre-existing glow alone.

@@ -101,6 +101,7 @@ public final class FairPlayClient {
     static void register(IEventBus modBus) {
         modBus.addListener(FairPlayClient::registerHud);
         modBus.addListener((RegisterKeyMappingsEvent event) -> WATCH_BINDINGS.forEach(event::register));
+        ChallengeKeys.register(modBus);
         NeoForge.EVENT_BUS.register(FairPlayClient.class);
     }
 

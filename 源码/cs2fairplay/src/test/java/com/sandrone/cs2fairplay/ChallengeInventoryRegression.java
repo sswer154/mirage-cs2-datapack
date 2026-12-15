@@ -48,9 +48,10 @@ final class ChallengeInventoryRegression {
     static void verify() throws Exception {
         order(ChallengeMode.class, "start", "capture", "prepare", "enter");
         order(ChallengeMode.class, "enter", "eligible", "setData", "hasReturn", "getData", "clear", "activate");
-        order(ChallengeInventory.class, "clear", "detachMenu", "closeContainer", "clearContent");
-        order(ChallengeInventory.class, "restore", "prepare", "clear", "setGameMode", "teleport", "restore",
-                "replaceWith", "apply", "sync", "save");
+        order(InventorySnapshot.class, "isolateMenuAndSlots", "detachMenu", "closeContainer", "clear");
+        order(InventorySnapshot.class, "clear", "isolateMenuAndSlots", "clearContent");
+        order(InventorySnapshot.class, "write", "restore", "replaceWith", "apply", "sync", "save", "verify");
+        order(ChallengeInventory.class, "restore", "prepare", "clear", "setMode", "teleport", "write");
         order(ChallengeMode.class, "restore", "isAlive", "restore", "removeData");
         order(ChallengeMode.class, "death", "hasReturn", "setCanceled", "setHealth", "markDead", "clearDowned", "respawn");
         order(ChallengeMode.class, "rescue", "maintainDownedPose", "tick", "expireDowned", "clearDowned", "setGameMode", "recover");
@@ -60,7 +61,14 @@ final class ChallengeInventoryRegression {
         order(ChallengePerks.class, "clear", "clearDowned");
         order(ChallengePerks.class, "clearDowned", "setForcedPose", "reset");
         order(ChallengeMode.class, "playerDrops", "hasReturn", "getDrops", "clear", "setCanceled");
-        order(MatchInventory.class, "restoreResult", "hasReturn", "decode", "replaceWith");
+        order(MatchInventory.class, "save", "hasReturn", "raid", "captureItems", "prepare", "setData", "isolateMenuAndSlots");
+        order(MatchInventory.class, "hasSharedSnapshot", "hasData", "hasReturn", "raid", "hasPendingReturn");
+        order(MatchInventory.class, "restore", "hasSharedSnapshot", "restoreResult");
+        order(MatchInventory.class, "restoreResult", "hasReturn", "raid", "prepare", "clear", "setMode", "write", "removeData");
+        order(Deathmatch.class, "prepareJoin", "raid", "hasReturn");
+        order(Deathmatch.class, "eligible", "raid", "hasReturn");
+        order(Deathmatch.class, "start", "preflight", "consume", "save", "enter");
+        order(Deathmatch.class, "lobbyJoin", "prepareJoin", "save", "addPlayerToTeam", "clearContent");
         order(ChallengeMode.class, "rejoin", "restore");
         order(ChallengeMode.class, "respawn", "restore");
 
@@ -99,6 +107,30 @@ final class ChallengeInventoryRegression {
         var reloaded = NbtIo.readCompressed(new ByteArrayInputStream(bytes.toByteArray()), NbtAccounter.unlimitedHeap());
         check(ChallengeInventory.complete(reloaded) && snapshot.equals(reloaded), "restart and signed offhand slot");
         var menu = ChallengeInventory.decodeMenu(registries, reloaded);
+        var old = new CompoundTag();
+        old.put("Items", items.copy());
+        old.putInt("Selected", 8);
+        check(MatchInventory.legacy(old) && !MatchInventory.legacy(snapshot), "legacy bomb/deathmatch data");
+        old.putInt("mode", 1);
+        check(!MatchInventory.legacy(old) && !InventorySnapshot.complete(old), "no partial downgrade to legacy");
+        var match = reloaded.copy();
+        for (String key : List.of("dimension", "x", "y", "z", "health", "foodLevel")) match.remove(key);
+        check(InventorySnapshot.complete(match) && !ChallengeInventory.complete(match), "match snapshot independent of health");
+        for (String key : List.of("mode", "Items", "Selected", "StackCount", "Carried", "Craft", "Locked", "Unlocked")) {
+            var damaged = match.copy();
+            damaged.remove(key);
+            check(!InventorySnapshot.complete(damaged) && !MatchInventory.legacy(damaged), "reject incomplete match " + key);
+        }
+        match.putInt("Selected", 9);
+        check(!InventorySnapshot.complete(match), "outside hotbar");
+        match.putInt("Selected", 8);
+        match.getCompound("Carried").putString("id", "cs2:unregistered_item");
+        try {
+            InventorySnapshot.decodeMenu(registries, match);
+            throw new AssertionError("missing carried item accepted");
+        } catch (RuntimeException expected) {
+            check(match.getCompound("Carried").getString("id").equals("cs2:unregistered_item"), "preserve undecodable data");
+        }
         check(menu.carried().is(Items.EMERALD) && menu.carried().getCount() == 23, "full backpack plus cursor");
         for (int i = 0; i < 4; i++) check(menu.craft()[i].getCount() == i + 1, "crafting input " + i);
         var original = new Inventory(null);

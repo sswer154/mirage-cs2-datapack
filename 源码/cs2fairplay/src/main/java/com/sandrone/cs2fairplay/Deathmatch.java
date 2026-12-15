@@ -187,6 +187,11 @@ final class Deathmatch {
 
     private static void commands(RegisterCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("cs2dm")
+                .then(Commands.literal("release_queue").requires(src -> src.hasPermission(2)).executes(ctx -> {
+                    var player = ctx.getSource().getPlayerOrException();
+                    game(player.server).queue.remove(player.getUUID());
+                    return 1;
+                }))
                 .then(Commands.literal("join").executes(ctx -> {
                     ServerPlayer player = ctx.getSource().getPlayerOrException();
                     return game(player.getServer()).join(player);
@@ -298,6 +303,7 @@ final class Deathmatch {
         }
         if (!prepareJoin(player)) return 0;
         if (running) {
+            if (MatchInventory.save(player) != 1) return 0;
             enter(player, true);
         } else {
             queue.add(player.getUUID());
@@ -357,7 +363,7 @@ final class Deathmatch {
         }
         if (!prepareJoin(player)) return 0;
         boolean prepared = lobbyTeam(player);
-        if (!prepared && MatchInventory.save(player) != 1) return fail(source, "无法保存入队前的背包。");
+        if (MatchInventory.save(player) != 1) return fail(source, "无法保存入队前的背包。");
         String name = side == 1 ? "cs2dm_lobby_t" : "cs2dm_lobby_ct";
         var board = player.getScoreboard();
         var color = board.getPlayerTeam(name);
@@ -422,6 +428,10 @@ final class Deathmatch {
         if (team && !hasBothTeams(server, ready, lobbyBots, totalBots)) {
             return fail(source, "团队死斗双方至少各需一名参战者。");
         }
+        for (var player : ready) {
+            if (!MatchInventory.preflight(player))
+                return fail(source, "无法完整保存 " + player.getScoreboardName() + " 的背包，死斗未开始。");
+        }
         if (team) {
             Collections.shuffle(ready);
             assignUnselectedTeams(server, ready, totalBots > 0 ? lobbyBots : List.of());
@@ -466,7 +476,13 @@ final class Deathmatch {
         var bombBar = server.getCustomBossEvents().get(ResourceLocation.fromNamespaceAndPath("cs2", "bomb"));
         if (bombBar != null) bombBar.removeAllPlayers();
         LobbyModeGate.consume(source);
-        ready.forEach(player -> enter(player, false));
+        for (var player : ready) {
+            if (MatchInventory.save(player) != 1) {
+                finish(server, false, false);
+                return fail(source, "无法保存入队前的背包，死斗已中止。");
+            }
+            enter(player, false);
+        }
         InputAuditServer.begin(server);
         for (int index = 0; index < totalBots; index++) {
             Side side;
@@ -819,7 +835,6 @@ final class Deathmatch {
     }
 
     private void enter(ServerPlayer player, boolean lateJoin) {
-        MatchInventory.save(player);
         boolean hadReturn = player.hasData(RETURN_STATE);
         CompoundTag original = hadReturn ? player.getData(RETURN_STATE).copy()
                 : player.hasData(LOBBY_RETURN) ? player.getData(LOBBY_RETURN).copy() : Spawn.capture(player);
@@ -1183,10 +1198,20 @@ final class Deathmatch {
         ProneTaCZ.recoverUndrawnGun(player);
     }
 
+    static boolean hasPendingReturn(ServerPlayer player) {
+        return player.hasData(RETURN_STATE) || player.hasData(LOBBY_RETURN);
+    }
+
+    // A pre-upgrade MatchInventory record did not contain the entry mode.
+    static GameType originalMode(ServerPlayer player) {
+        if (player.hasData(RETURN_STATE)) return GameType.byId(player.getData(RETURN_STATE).getInt("mode"));
+        if (player.hasData(LOBBY_RETURN)) return GameType.byId(player.getData(LOBBY_RETURN).getInt("mode"));
+        return player.gameMode.getGameModeForPlayer();
+    }
+
     private static void restore(ServerPlayer player) {
         if (!player.hasData(RETURN_STATE)) return;
         var server = player.getServer();
-        player.closeContainer();
         var speed = player.getAttribute(Attributes.MOVEMENT_SPEED);
         if (speed != null) speed.removeModifier(SPEED_BONUS);
         setScore(server, player, "cs2_dm", 0);
@@ -1196,7 +1221,9 @@ final class Deathmatch {
         if (inventoryResult == MatchInventory.RestoreResult.FAILED) return;
         if (inventoryResult == MatchInventory.RestoreResult.NO_SAVED) {
             // Original inventory was already restored once; do not leak match loadout or deadlock RETURN_STATE.
+            player.closeContainer();
             player.getInventory().clearContent();
+            player.setGameMode(originalMode(player));
             player.inventoryMenu.broadcastFullState();
         }
         var original = player.getData(RETURN_STATE);
@@ -1227,7 +1254,6 @@ final class Deathmatch {
         player.removeData(RETURN_STATE);
         player.removeData(LOBBY_RETURN);
         clearDeathmatchScores(server, player);
-        player.setGameMode(GameType.byId(original.getInt("mode")));
         float health = original.getFloat("health");
         player.setHealth(health > 0 ? Math.min(health, player.getMaxHealth()) : player.getMaxHealth());
         player.getFoodData().setFoodLevel(original.getInt("food"));
@@ -1249,7 +1275,7 @@ final class Deathmatch {
                 || MatchFairPlay.score(server, player, "cs2_dm") != 0);
         if (staleDmTeam || staleLobby) {
             if (player.isAlive() && !MatchFairPlay.onTeam(player)) {
-                MatchInventory.restoreResult(player);
+                if (MatchInventory.restoreResult(player) == MatchInventory.RestoreResult.FAILED) return;
             }
             leaveAnyDeathmatchTeam(player);
             restoreLobbyReturn(player);
@@ -1279,7 +1305,7 @@ final class Deathmatch {
         }
         var team = player.getTeam();
         if (team != null && isDeathmatchTeam(team.getName()) && !lobbyTeam(player)) {
-            if (player.isAlive()) MatchInventory.restoreResult(player);
+            if (player.isAlive() && MatchInventory.restoreResult(player) == MatchInventory.RestoreResult.FAILED) return;
             leaveAnyDeathmatchTeam(player);
             restoreLobbyReturn(player);
             clearDeathmatchScores(player.getServer(), player);
@@ -1290,7 +1316,8 @@ final class Deathmatch {
         if (!player.hasData(LOBBY_RETURN)) return;
         var saved = player.getData(LOBBY_RETURN);
         player.removeData(LOBBY_RETURN);
-        player.setGameMode(GameType.byId(saved.getInt("mode")));
+        GameType mode = GameType.byId(saved.getInt("mode"));
+        if (player.gameMode.getGameModeForPlayer() != mode) player.setGameMode(mode);
         var original = Spawn.read(player.getServer(), saved);
         if (original != null) original.teleport(player);
     }
@@ -1327,6 +1354,10 @@ final class Deathmatch {
 
     private boolean prepareJoin(ServerPlayer player) {
         var source = player.createCommandSourceStack();
+        if (ModeOwnership.raid(player) || ChallengeMode.hasReturn(player)) {
+            fail(source, "请先退出破冰船或合作挑战并完成背包返还。");
+            return false;
+        }
         if (player.hasData(RETURN_STATE) && !running) {
             restore(player);
             if (player.hasData(RETURN_STATE)) return false;
@@ -1360,7 +1391,8 @@ final class Deathmatch {
     }
 
     private static boolean eligible(ServerPlayer player) {
-        return player.isAlive() && !player.isSpectator() && (lobbyTeam(player)
+        return !ModeOwnership.raid(player) && !ChallengeMode.hasReturn(player)
+                && player.isAlive() && !player.isSpectator() && (lobbyTeam(player)
                 ? MatchInventory.hasSaved(player) : player.getTeam() == null && !MatchInventory.hasSaved(player));
     }
 
@@ -1865,7 +1897,7 @@ final class Deathmatch {
                     || player.hasData(LOBBY_RETURN)
                     || MatchFairPlay.score(server, player, "cs2_dm") != 0) {
                 if (player.isAlive() && !MatchFairPlay.onTeam(player)) {
-                    MatchInventory.restoreResult(player);
+                    if (MatchInventory.restoreResult(player) == MatchInventory.RestoreResult.FAILED) continue;
                 }
                 leaveAnyDeathmatchTeam(player);
                 restoreLobbyReturn(player);

@@ -175,6 +175,7 @@ final class LobbyMenu {
     }
 
     private static int side(ServerPlayer player) {
+        if (RaidSeat.active(player)) return 0;
         String team = teamName(player);
         if ("cs2_cast".equals(team)) return 0;
         var server = player.server;
@@ -276,7 +277,13 @@ final class LobbyMenu {
             case "modes" -> {
                 title = "选择模式";
                 entries.add(modeIcon(4, mode.icon(), true, "当前模式 · " + mode.name, "page submodes", "子模式 · " + submodeName(selection.submode())));
-                entries.addAll(modeEntries(mode));
+                entries.addAll(liveModes(viewer));
+                entries.add(icon(33, Items.WRITABLE_BOOK, "破冰船 · 出击指南", "",
+                        "每人按队伍人数分配预算，余款汇入小队。",
+                        "全员在配装页确认准备后出击。",
+                        "靠近倒地队友，右键救援 20 秒。",
+                        "第三阶段起，带绿色信号棒去 H 区撤离。",
+                        "悬停阅读不会入队 · /cs2raid guide 回看"));
             }
             case "submodes" -> {
                 title = "选择子模式";
@@ -437,7 +444,8 @@ final class LobbyMenu {
         if (!name.equals("home") && !name.startsWith("edit_")) entries.add(icon(49, Items.ARROW, "返回", "page "
                 + (List.of("presets", "structure", "timing", "economy", "combat", "equipment").contains(name) ? "rules"
                         : name.equals("submodes") ? "modes" : name.startsWith("bot_") ? "team" : "home")));
-        if ((selecting || name.equals("bot_custom")) && idle(server) && LobbyPickerAccess.supported(viewer)) {
+        if ((name.equals("modes") || ((selecting || name.equals("bot_custom")) && idle(server)))
+                && LobbyPickerAccess.supported(viewer)) {
             entries.add(icon(48, Items.SPYGLASS, "搜索选项", "picker " + name));
         }
         // 统一标题为「大厅」，翻页时复用同一容器，避免重开界面把鼠标拉回中心。
@@ -537,12 +545,86 @@ final class LobbyMenu {
     }
 
     static List<ShopDefinition.ShopEntry> modeEntries(Mode selected) {
+        return modeEntries(selected, Map.of(), "");
+    }
+
+    static List<ShopDefinition.ShopEntry> liveModes(ServerPlayer viewer) {
+        var server = viewer.server;
+        var players = participants(server);
+        var active = mode(server);
+        var sub = submode(server);
+        var waiting = players.stream().filter(p -> !ready(p)).count();
+        var current = displayedSelection(viewer);
+        var status = new java.util.EnumMap<Mode, List<String>>(Mode.class);
+        var root = server.getCommands().getDispatcher().getRoot();
+        for (var choice : Mode.values()) {
+            var lines = new ArrayList<String>();
+            boolean chosen = active == choice;
+            boolean training = chosen && choice == Mode.BOMB && TRAINING.equals(sub);
+            lines.add(switch (choice) {
+                case BOMB -> training ? "训练 · 可单人 · 支持中途加入" : "竞技 · 双方各 1 人起 · 中途排队";
+                case TEAM_DM -> "团队对抗 · 双方各 1 人起 · 可中途加入";
+                case SOLO_DM -> "自由对抗 · 建议 2 人起 · 可中途加入";
+                case PVE -> "合作 · 1–4 人 · 开局后不可加入";
+            });
+            lines.add(LobbyRules.duration(server, choice, chosen ? sub : "standard"));
+            var needed = choice.deathmatch() ? "cs2dm" : choice == Mode.PVE ? "cs2challenge" : null;
+            String condition;
+            if (needed != null && root.getChild(needed) == null) condition = "未加载对应模组 · " + needed;
+            else if (RaidSeat.active(viewer)) condition = "请先退出破冰船小队";
+            else if (!idle(server)) condition = !chosen ? "其他比赛进行中" : switch (choice) {
+                case BOMB -> training ? "训练中 · 可加入" : "比赛中 · 按阵营排队";
+                case PVE -> "对局进行中 · 请等下一局";
+                default -> "比赛中 · 可加入";
+            };
+            else if (!chosen) condition = "切换模式后重新组队";
+            else if (players.size() >= 4 && choice == Mode.PVE && side(viewer) == 0) condition = "挑战队伍已满";
+            else if (current.mode() != active || !current.submode().equals(sub)) condition = "待确认模式变更";
+            else if (current.map().isEmpty()) condition = "开局前请选择地图";
+            else {
+                var map = LobbyMaps.all(server).get(current.map());
+                String issue = LobbyMaps.issue(server, LobbyMaps.forMode(map, choice, sub));
+                if (!issue.isEmpty()) condition = issue;
+                else if (!mapMatches(map, choice, sub)) condition = "地图与模式不匹配";
+                else if (players.isEmpty() && LobbyBots.list(server).isEmpty()) condition = "等待加入队伍";
+                else if (waiting > 0) condition = "待准备 " + waiting + " 人";
+                else {
+                    String sides = choice.hasSides() && !training ? sidesIssue(server, players) : "";
+                    condition = sides.isEmpty() ? "大厅已就绪 · 等待开赛" : sides;
+                }
+            }
+            lines.add((chosen ? players.size() : 0) + (choice == Mode.PVE ? "/4 人" : " 人") + " · " + condition);
+            lines.add(choice == Mode.PVE ? "难度随波次和挑战规则变化" : training
+                    ? "训练难度按所选目标调整" : "对抗难度取决于对手与 Bot 设置");
+            status.put(choice, lines);
+        }
+        return modeEntries(current.mode(), status, raidStatus(viewer));
+    }
+
+    private static String raidStatus(ServerPlayer viewer) {
+        var root = viewer.server.getCommands().getDispatcher().getRoot().getChild("cs2raid");
+        if (root == null || root.getChild("join") == null) return "暂未开放 · 缺少 cs2ai";
+        try {
+            return (String) Class.forName("com.sandrone.cs2ai.RaidStatus")
+                    .getMethod("status", ServerPlayer.class).invoke(null, viewer);
+        } catch (ReflectiveOperationException | LinkageError unavailable) {
+            return "小队状态未知 · 请检查 cs2ai 版本";
+        }
+    }
+
+    static List<ShopDefinition.ShopEntry> modeEntries(Mode selected, Map<Mode, List<String>> status, String raid) {
         var entries = new ArrayList<ShopDefinition.ShopEntry>();
         int slot = 19;
         for (Mode choice : Mode.values()) {
+            var lore = new ArrayList<String>();
+            lore.add(choice.description);
+            lore.addAll(status.getOrDefault(choice, List.of()));
+            for (int i = 0; i < choice.submodes.size(); i += 3) {
+                lore.add((i == 0 ? "子模式 · " : "          ") + choice.submodes.stream().skip(i).limit(3)
+                        .map(LobbyMenu::submodeName).reduce((a, b) -> a + " / " + b).orElse("标准"));
+            }
             entries.add(modeIcon(slot, choice.icon(), selected == choice, choice.name,
-                    "mode " + choice.id, choice.description, "子模式 · " + choice.submodes.stream()
-                            .map(LobbyMenu::submodeName).reduce((a, b) -> a + " / " + b).orElse("标准")));
+                    "mode " + choice.id, lore.toArray(String[]::new)));
             slot += 2;
         }
         // The raid owns its own squad, equipment and map, independent of the lobby selection.
@@ -551,9 +633,11 @@ final class LobbyMenu {
         star.set(DataComponents.CUSTOM_NAME, Component.literal(RAID_WARNING).withStyle(ChatFormatting.RED, ChatFormatting.BOLD)
                 .append(Component.literal(RAID_NAME).withStyle(ChatFormatting.WHITE)));
         star.set(DataComponents.LORE, new ItemLore(List.of(
-                Component.literal(RAID_WARNING + "夜间突袭，建议组队行动").withStyle(ChatFormatting.RED),
-                Component.literal("点击加入独立小队，打开战备配装").withStyle(ChatFormatting.AQUA),
-                Component.literal("完成任务后前往撤离点，安全撤离").withStyle(ChatFormatting.GRAY))));
+                Component.literal(RAID_WARNING + "1–4 人 · 限时 50 分钟").withStyle(ChatFormatting.RED),
+                Component.literal("夜间突袭 · 到达停机坪 H 区撤离").withStyle(ChatFormatting.GRAY),
+                Component.literal("独立战备配装 · 开局后不可加入").withStyle(ChatFormatting.GRAY),
+                Component.literal(raid.isEmpty() ? "全员准备后出击" : raid).withStyle(ChatFormatting.AQUA),
+                Component.literal("全员准备后出击 · /cs2raid guide 回看").withStyle(ChatFormatting.GRAY))));
         entries.add(new ShopDefinition.ShopEntry(31, star, List.of("cs2lobby click " + RAID_ACTION), List.of(), 0, ""));
         return entries;
     }
@@ -564,6 +648,17 @@ final class LobbyMenu {
             options.add(new LobbyPickerAccess.Option(mode.name, "mode " + mode.id, selected == mode));
         }
         options.add(new LobbyPickerAccess.Option(RAID_WARNING + RAID_NAME, RAID_ACTION, false));
+        return options;
+    }
+
+    static List<LobbyPickerAccess.Option> modeOptions(Mode selected, List<ShopDefinition.ShopEntry> entries) {
+        var options = modeOptions(selected);
+        for (int i = 0; i < options.size(); i++) {
+            var base = options.get(i);
+            var lines = entries.get(i).display().get(DataComponents.LORE).lines().stream().map(Component::getString).toList();
+            String status = lines.size() > 3 ? lines.get(3) : "";
+            options.set(i, new LobbyPickerAccess.Option(base.name(), base.action(), base.selected(), status, lines));
+        }
         return options;
     }
 
@@ -654,7 +749,7 @@ final class LobbyMenu {
                 .then(Commands.literal("queued").requires(src -> src.hasPermission(2)).executes(ctx -> {
                     var player = ctx.getSource().getPlayerOrException();
                     var config = configuration(player.server);
-                    return !config.contains("mode") && !config.contains("map") || ready(player) ? 1 : 0;
+                    return !RaidSeat.active(player) && (!config.contains("mode") && !config.contains("map") || ready(player)) ? 1 : 0;
                 }))
                 .then(Commands.literal("consume_ready").requires(src -> src.hasPermission(2)).executes(ctx -> {
                     resetReady(ctx.getSource().getServer());
@@ -687,6 +782,7 @@ final class LobbyMenu {
                     : participants(server).stream().anyMatch(p -> p.getScoreboardName().equals(arg))
                             ? run(source.withPermission(2), "cs2history player " + arg) : 0;
             case "ready" -> {
+                if (RaidSeat.active(player)) yield LobbyMaps.reply(source, "请先用 /cs2raid leave 退出破冰船", 0);
                 if (!idle(server)) yield LobbyMaps.reply(source, "比赛进行中", 0);
                 int side = side(player);
                 if (side == 0) yield LobbyMaps.reply(source, "你没有队伍", 0);
@@ -721,14 +817,14 @@ final class LobbyMenu {
 
     private static int openPicker(ServerPlayer player, String page) {
         var server = player.server;
-        if (!idle(server)) return LobbyMaps.reply(player.createCommandSourceStack(), "比赛已开始，无法更换选择", 0);
+        if (!page.equals("modes") && !idle(server)) return LobbyMaps.reply(player.createCommandSourceStack(), "比赛已开始，无法更换选择", 0);
         var selection = displayedSelection(player);
         var options = new ArrayList<LobbyPickerAccess.Option>();
         String title;
         switch (page) {
             case "modes" -> {
                 title = "选择模式";
-                options.addAll(modeOptions(selection.mode()));
+                options.addAll(modeOptions(selection.mode(), liveModes(player)));
             }
             case "submodes" -> {
                 title = "选择子模式";
@@ -827,9 +923,12 @@ final class LobbyMenu {
         return pending == null ? currentSelection(player.server) : pending.choice();
     }
 
+    static Mode displayedMode(ServerPlayer player) { return displayedSelection(player).mode(); }
+
     private static int select(ServerPlayer player, String action, String arg, String pageIndex) {
         var server = player.server;
         var source = player.createCommandSourceStack();
+        if (RaidSeat.active(player)) return LobbyMaps.reply(source, "请先用 /cs2raid leave 退出破冰船", 0);
         if (!idle(server)) return LobbyMaps.reply(source, "比赛已开始，无法更换选择", 0);
         var before = currentSelection(server);
         var pending = SELECTIONS.get(player);
@@ -872,7 +971,7 @@ final class LobbyMenu {
 
     static void commitSelection(ServerPlayer player) {
         var pending = SELECTIONS.remove(player);
-        if (pending == null) return;
+        if (pending == null || RaidSeat.active(player)) return;
         var server = player.server;
         var source = player.createCommandSourceStack();
         if (!idle(server) || !pending.before().equals(currentSelection(server))) {
@@ -893,6 +992,7 @@ final class LobbyMenu {
         else config.putString("map", choice.map());
         if (choice.mode() != before.mode()) {
             for (var online : server.getPlayerList().getPlayers()) {
+                if (RaidSeat.active(online)) continue;
                 if (side(online) > 0 || "cs2_t".equals(teamName(online)) || "cs2_ct".equals(teamName(online))) {
                     run(online.createCommandSourceStack().withPermission(2), "function cs2:join/leave");
                 }
@@ -918,11 +1018,14 @@ final class LobbyMenu {
 
     private static int chooseTeam(ServerPlayer player, int side) {
         var source = player.createCommandSourceStack();
+        if (RaidSeat.active(player)) return LobbyMaps.reply(source, "请先用 /cs2raid leave 退出破冰船", 0);
         var server = player.server;
         var mode = mode(server);
         boolean inLobby = idle(server);
         int phase = state(server);
         if (side < 0 || side > (mode.hasSides() || mode == Mode.SOLO_DM ? 2 : 1)) return 0;
+        if (inLobby && side != 0 && mode == Mode.PVE && side(player) == 0 && participants(server).size() >= 4)
+            return LobbyMaps.reply(source, "挑战队伍已满，最多 4 人", 0);
         if (side == 0) {
             String currentTeam = teamName(player);
             if (isDeathmatchTeam(currentTeam) || score(player, "cs2_dm") == 1) {
@@ -999,7 +1102,7 @@ final class LobbyMenu {
         int same = 0;
         int other = 0;
         for (var online : player.server.getPlayerList().getPlayers()) {
-            if (online == player) continue;
+            if (online == player || RaidSeat.active(online)) continue;
             int queued = score(online, "cs2_queued_team");
             int side = queued > 0 ? queued : side(online);
             if (side == desiredSide) same++;
@@ -1102,7 +1205,11 @@ final class LobbyMenu {
     }
 
     private static int checkSides(CommandSourceStack source, List<ServerPlayer> players) {
-        var server = source.getServer();
+        String issue = sidesIssue(source.getServer(), players);
+        return issue.isEmpty() ? 1 : LobbyMaps.reply(source, issue, 0);
+    }
+
+    private static String sidesIssue(MinecraftServer server, List<ServerPlayer> players) {
         boolean teamDeathmatch = mode(server) == Mode.TEAM_DM;
         boolean usesBots = !teamDeathmatch || !submode(server).equals("infinite_he");
         long t = players.stream().filter(player -> side(player) == 1).count() + (usesBots ? botCount(server, 1) : 0);
@@ -1110,14 +1217,16 @@ final class LobbyMenu {
         int bots = usesBots ? LobbyRules.botCount(server) : 0;
         if (teamDeathmatch) {
             return (t == 0 || ct == 0) && bots < (t == 0 && ct == 0 ? 2 : 1)
-                    ? LobbyMaps.reply(source, "双方至少各需一名参战者", 0) : 1;
+                    ? "双方至少各需一名参战者" : "";
         }
-        if ((t == 0 || ct == 0) && bots == 0) return LobbyMaps.reply(source, "双方至少各需一名参战者", 0);
-        if (Math.abs(t - ct) > bots + 1) return LobbyMaps.reply(source, "双方人数不平衡 · T " + t + " / CT " + ct, 0);
-        return 1;
+        if ((t == 0 || ct == 0) && bots == 0) return "双方至少各需一名参战者";
+        if (Math.abs(t - ct) > bots + 1) return "双方人数不平衡 · T " + t + " / CT " + ct;
+        return "";
     }
 
     private static int start(CommandSourceStack source) {
+        if (source.getEntity() instanceof ServerPlayer actor && RaidSeat.active(actor))
+            return LobbyMaps.reply(source, "请先用 /cs2raid leave 退出破冰船", 0);
         if (checkSeats(source) == 0) return 0;
         var server = source.getServer();
         var mode = mode(server);
