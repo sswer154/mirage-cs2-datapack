@@ -2,6 +2,7 @@ package com.sandrone.cs2ai;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -64,12 +65,16 @@ final class RaidGateLayout {
                 var axis = state.getValue(DoorBlock.FACING).getAxis();
                 if (box.min().get(axis) != box.max().get(axis) || state.getValue(DoorBlock.POWERED))
                     throw new Mismatch(face, state, "门朝向与门面不符或受红石供电");
+                if (face.ordinary() && state.is(Blocks.IRON_DOOR))
+                    state = Blocks.WAXED_COPPER_DOOR.withPropertiesOf(state);
                 result.put(pos, state.setValue(DoorBlock.OPEN, false));
             } else if (!face.state().equals(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString())) {
                 // A builder may clear the old third-high lintel. Never accept an empty doorway.
                 if (!(state.isAir() && vertical(box) && pos.getY() == box.min().getY() + 2
                         && pair(read.apply(pos.below(2)), read.apply(pos.below()))))
-                    throw new Mismatch(face, state, "请核对地图偏移和材质，或放置完整原生门");
+                    throw new Mismatch(face, state, face.gate().equals("code_2")
+                            ? "二号密码门位置或材质不匹配，请使用配套的破冰船地图和数据包"
+                            : "请核对地图偏移和材质，或放置完整原生门");
             }
         }
         // Give plain two-wide vertical panels recognizable handles and animated leaves in-game.
@@ -84,7 +89,8 @@ final class RaidGateLayout {
             var along = facing.getClockWise().getAxis();
             if (b.max().get(along) - b.min().get(along) != 1) continue;
             boolean left = b.has(pos.relative(facing.getClockWise()));
-            var lower = Blocks.IRON_DOOR.defaultBlockState().setValue(DoorBlock.FACING, facing)
+            var material = face.use() == RaidWorldPlan.Use.GATE ? Blocks.IRON_DOOR : Blocks.WAXED_COPPER_DOOR;
+            var lower = material.defaultBlockState().setValue(DoorBlock.FACING, facing)
                     .setValue(DoorBlock.HINGE, left ? DoorHingeSide.LEFT : DoorHingeSide.RIGHT);
             result.put(pos, lower);
             result.put(pos.above(), lower.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
@@ -92,53 +98,100 @@ final class RaidGateLayout {
         return result;
     }
 
-    // Recognize older translated 3.1-doors packs by both panel and station coordinates.
-    // Do not infer a locker on the unrelated V4 map or a custom layout.
+    // Only a complete pair of original panels may be temporarily cleared from the stairs.
+    // Leave a current ship alone, and never guess which custom support blocks are expendable.
+    static List<BlockPos> oldStairs(RaidWorldPlan plan, Function<BlockPos, BlockState> read,
+                                    Predicate<BlockPos> hasBlockEntity) {
+        if (plan.ship() == null) return List.of();
+        var offset = plan.ship().offset();
+        var doors = plan.faces().stream().filter(f -> f.gate().equals("code_2")).toList();
+        if (doors.size() != 8) return List.of();
+        for (int x : new int[]{-11, 10}) {
+            var foot = offset.offset(x, 96, 32);
+            var box = new RaidRules.Box(foot, foot.east().above());
+            if (doors.stream().filter(f -> f.box().equals(box)).count() != 4) return List.of();
+        }
+        var old = new ArrayList<RaidWorldPlan.Face>();
+        for (int x : new int[]{-15, 14}) {
+            var foot = offset.offset(x, 97, 33);
+            var box = new RaidRules.Box(foot, foot.east().above(2));
+            for (int y = 0; y < 3; y++) for (int i = 0; i < 2; i++) {
+                var type = switch (y) {
+                    case 0 -> "chiseled_tuff_bricks";
+                    case 1 -> i == 0 ? "sea_lantern" : "light_blue_concrete";
+                    default -> "iron_block";
+                };
+                old.add(new RaidWorldPlan.Face("code_2", foot.offset(i, y, 0), "minecraft:" + type, box,
+                        RaidWorldPlan.Use.GATE));
+            }
+        }
+        if (old.stream().allMatch(face -> read.apply(face.pos()).isAir())) return List.of();
+        for (var face : old) {
+            var pos = face.pos();
+            var state = read.apply(pos);
+            if (!face.state().equals(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString())
+                    || hasBlockEntity.test(pos) || plan.faces().stream().anyMatch(f -> f.pos().equals(pos)))
+                throw new Mismatch(face, state, "旧二号密码门残留或楼梯已被修改，请使用配套的破冰船地图和数据包");
+        }
+        return old.stream().map(RaidWorldPlan.Face::pos).toList();
+    }
+
+    // Upgrade both pre-locker and dual-entrance manifests. D050 is an ordinary spare-room door.
     static void upgrade(JsonObject map) {
-        if (!map.has("mapId") || !"Icebreaker-Raid-V3-Doors".equals(map.get("mapId").getAsString())
-                || !map.has("gates") || !map.has("interactions")) return;
-        JsonObject engine = null;
+        var ship = RaidShipDoors.read(map);
+        if (ship == null) return;
+        var offset = ship.offset();
+        JsonObject engine = null, locker = null;
         for (var element : map.getAsJsonArray("gates")) {
             var gate = element.getAsJsonObject();
-            if (gate.get("id").getAsString().equals("locker")) return;
+            if (gate.get("id").getAsString().equals("locker")) locker = gate;
             if (gate.get("id").getAsString().equals("engine")) engine = gate;
         }
         var card = map.getAsJsonObject("interactions").getAsJsonObject("engine_keycard");
-        if (engine == null || card == null || !card.has("block") || !engine.has("interactBlock")
-                || !engine.has("blocks") || engine.getAsJsonArray("blocks").size() != 32
-                || !card.has("unlocks") || !card.get("unlocks").getAsString().equals("engine")) return;
-        var offset = RaidRules.pos(card.getAsJsonArray("block")).offset(3, -73, -59);
-        if (!offset.offset(16, 73, 7).equals(RaidRules.pos(engine.getAsJsonArray("interactBlock")))) return;
-        var locker = new JsonObject();
-        locker.addProperty("id", "locker");
-        locker.addProperty("name", "更衣室 · 双入口刷卡门");
-        locker.addProperty("ticks", 60);
+        if (engine == null || !card.has("unlocks")) return;
+        var origin = offset.offset(-17, 68, 43);
+        if (locker == null) {
+            if (!card.get("unlocks").getAsString().equals("engine")) return;
+            locker = new JsonObject();
+            locker.addProperty("id", "locker");
+            locker.addProperty("ticks", 60);
+            map.getAsJsonArray("gates").add(locker);
+            card.addProperty("name", "更衣室门卡");
+            card.addProperty("unlocks", "locker");
+            engine.addProperty("ticks", 16);
+        } else {
+            if (!card.get("unlocks").getAsString().equals("locker")) return;
+            var old = RaidRules.Gate.read(locker);
+            var other = offset.offset(-12, 68, 32);
+            if (old.faces().size() != 2 || !old.faces().contains(new RaidRules.Box(origin, origin.south().above()))
+                    || !old.faces().contains(new RaidRules.Box(other, other.east().above()))) return;
+            locker.remove("face");
+            locker.remove("interactBlock");
+        }
+        locker.addProperty("name", "更衣室 · 走道刷卡门");
         var faces = new JsonArray();
         var buttons = new JsonArray();
         var blocks = new JsonArray();
-        for (var origin : List.of(offset.offset(-17, 68, 43), offset.offset(-12, 68, 32))) {
-            boolean first = faces.isEmpty();
-            var other = first ? origin.south() : origin.east();
-            var box = new JsonObject();
-            box.add("min", xyz(origin));
-            box.add("max", xyz(other.above()));
-            faces.add(box);
-            buttons.add(xyz(origin.above()));
-            for (var point : List.of(origin, origin.above(), other, other.above())) {
-                var cell = new JsonObject();
-                cell.add("block", xyz(point));
-                cell.addProperty("state", first ? "minecraft:waxed_copper_door" : "minecraft:waxed_exposed_copper_door");
-                blocks.add(cell);
-            }
+        var box = new JsonObject();
+        box.add("min", xyz(origin));
+        box.add("max", xyz(origin.south().above()));
+        faces.add(box);
+        buttons.add(xyz(origin.above()));
+        for (var point : List.of(origin, origin.above(), origin.south(), origin.south().above())) {
+            var cell = new JsonObject();
+            cell.add("block", xyz(point));
+            cell.addProperty("state", "minecraft:waxed_copper_door");
+            blocks.add(cell);
         }
         locker.add("faces", faces);
         locker.add("interactBlocks", buttons);
         locker.add("blocks", blocks);
-        map.getAsJsonArray("gates").add(locker);
-        card.addProperty("name", "更衣室门卡");
-        card.addProperty("unlocks", "locker");
-        engine.addProperty("name", "轮机舱 · 自由通行");
-        engine.addProperty("ticks", 16);
+        locker.addProperty("blockCount", blocks.size());
+        engine.addProperty("name", "轮机舱 · 检修门");
+        var controls = new JsonArray();
+        for (var panel : ship.service()) controls.add(xyz(panel.min().above()));
+        engine.add("interactBlock", controls.get(0).deepCopy());
+        engine.add("interactBlocks", controls);
     }
 
     private static JsonArray xyz(BlockPos p) {

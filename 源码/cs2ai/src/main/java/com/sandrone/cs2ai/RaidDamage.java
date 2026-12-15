@@ -163,7 +163,7 @@ record RaidDamage(double head, double penetration, double highPen, double outgoi
             hit.setHeadshotMultiplier(1);
         } else if (hit.getAttacker() instanceof ServerPlayer player
                 && hit.getHurtEntity() instanceof TrainingBot bot && bot.raid != null) {
-            if (!bot.raid.accepts(player)) {
+            if (!RaidHitEligibility.accepts(bot, player)) {
                 hit.setCanceled(true);
                 return;
             }

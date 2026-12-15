@@ -285,7 +285,7 @@ final class RaidKit {
         return false;
     }
 
-    static boolean refill(ServerPlayer player) {
+    static RaidKitAmmo.Refill refill(ServerPlayer player) {
         return RaidKitAmmo.refill(player, available(player));
     }
 }

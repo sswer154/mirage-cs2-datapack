@@ -28,6 +28,7 @@ final class RaidSupplies {
 
     static String label(RaidRules.Station s) {
         return switch (s.id()) {
+            case "armory" -> "弹药补给柜";
             case "green_flare" -> "绞车室 · " + s.name();
             case "engine_keycard" -> "医务室 · " + s.name();
             case "blowtorch_engine", "blowtorch_crew" -> s.name();
@@ -83,16 +84,86 @@ final class RaidSupplies {
         return (held.containsKey(station.item()) ? "§7备用" : "§e待领取") + " · " + dir;
     }
 
+    // All cabinet blocks share a single allowance per member. The closest block also
+    // determines the distance used by /cs2raid use, including on translated maps.
+    static BlockPos nearestArmory(RaidRules run, Vec3 from) {
+        BlockPos nearest = null;
+        double best = Double.POSITIVE_INFINITY;
+        for (var entry : run.stations.entrySet()) {
+            if (!entry.getValue().id().equals("armory")) continue;
+            double d = from.distanceToSqr(Vec3.atCenterOf(entry.getKey()));
+            if (d < best) {
+                nearest = entry.getKey();
+                best = d;
+            }
+        }
+        return nearest;
+    }
+
+    private static boolean supplied(ServerPlayer player, Collection<RaidLoop.Member> squad) {
+        for (var member : squad) if (member.player == player) return member.supplied;
+        return true;
+    }
+
+    static String armoryStatus(RaidRules run, Vec3 from, boolean used) {
+        var pos = nearestArmory(run, from);
+        if (pos == null) return "";
+        var station = run.stations.get(pos);
+        String title = ("3.1-doors".equals(run.mapVersion) ? "B1 · " : "") + label(station);
+        if (used) return title + " · §7你本局已使用";
+        if (run.stage < station.stage()) return title + " · §7阶段 " + station.stage() + " 开放";
+        return title + " · §e" + direction(BlockPos.containing(from), pos)
+                + " §f· 每人每局免费 1 次，补至五组 · 靠近右键或 /cs2raid use";
+    }
+
+    static boolean showArmoryHint(int ticksLeft, double distanceSquared, boolean interacting) {
+        // Reserve the first half of the cycle for mission guidance, even while looking at the cabinet.
+        return interacting ? ticksLeft % 120 >= 60 : ticksLeft % 120 >= 100 && distanceSquared <= 24 * 24;
+    }
+
+    private static String armoryHint(RaidRules run, ServerPlayer p, Collection<RaidLoop.Member> squad) {
+        if (supplied(p, squad)) return "";
+        var pos = nearestArmory(run, p.position());
+        if (pos == null || run.stage < run.stations.get(pos).stage()) return "";
+        var center = Vec3.atCenterOf(pos);
+        double d = p.position().distanceToSqr(center);
+        double reach = run.interactReach;
+        if (d <= Math.max(144, reach * reach) && p.serverLevel().hasChunkAt(pos)) {
+            var eye = p.getEyePosition();
+            if (run.left % 10 == 0) {
+                var hit = p.serverLevel().clip(new ClipContext(eye, center, ClipContext.Block.OUTLINE,
+                        ClipContext.Fluid.NONE, p));
+                if (hit.getType() == HitResult.Type.BLOCK && pos.equals(hit.getBlockPos())) {
+                    var v = hit.getLocation().add(eye.subtract(center).normalize().scale(.13));
+                    p.serverLevel().sendParticles(p, ParticleTypes.HAPPY_VILLAGER, false,
+                            v.x, v.y, v.z, 3, .12, .12, .12, .005);
+                }
+            }
+            if (d <= reach * reach && showArmoryHint(run.left, d, true)) {
+                var hit = p.serverLevel().clip(new ClipContext(eye, eye.add(p.getLookAngle().scale(reach)),
+                        ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p));
+                var station = run.stations.get(hit.getBlockPos());
+                if (hit.getType() == HitResult.Type.BLOCK && station != null && station.id().equals("armory")
+                        && p.position().distanceToSqr(Vec3.atCenterOf(hit.getBlockPos())) <= reach * reach)
+                    return "§a弹药补给柜 · 右键或 /cs2raid use · 每人每局免费 1 次";
+            }
+        }
+        return showArmoryHint(run.left, d, false) ? "§a弹药补给柜 · " + direction(p.blockPosition(), pos) : "";
+    }
+
     static void describe(RaidRules run, ServerPlayer p, Collection<RaidLoop.Member> squad) {
         var held = holders(squad);
         for (var entry : run.stations.entrySet()) {
             var s = entry.getValue();
+            if (s.id().equals("armory")) continue;
             String title = label(s);
             if (title.isEmpty()) continue;
             String row = state(run, s, held, direction(p.blockPosition(), entry.getKey()));
             if (held.containsKey(s.item())) row += " §a· " + held.get(s.item()) + " 持有";
             p.sendSystemMessage(Component.literal(title + " · " + row));
         }
+        String armory = armoryStatus(run, p.position(), supplied(p, squad));
+        if (!armory.isEmpty()) p.sendSystemMessage(Component.literal(armory));
         if (!done(run, "c4")) p.sendSystemMessage(Component.literal("C4 · " +
                 (held.containsKey("c4") ? held.get("c4") + " 持有" : "队伍未携带 · 出击配装时选购")));
     }
@@ -105,6 +176,7 @@ final class RaidSupplies {
         for (var entry : run.stations.entrySet()) {
             var pos = entry.getKey();
             var s = entry.getValue();
+            if (s.id().equals("armory")) continue;
             String title = label(s);
             if (title.isEmpty() || done(run, s.item()) || run.taken.contains(s.id())) continue;
             Vec3 center = Vec3.atCenterOf(pos);
@@ -133,7 +205,9 @@ final class RaidSupplies {
                 guide = "§e" + title + " · " + direction(p.blockPosition(), pos);
             }
         }
+        String armory = armoryHint(run, p, squad);
         if (!guide.isEmpty() && run.left % 120 < 60) return guide;
+        if (!armory.isEmpty()) return armory;
         if (run.stage == 1) {
             if (!held.containsKey("green_flare")) return "绞车室取绿色信号棒 · /cs2raid status";
             if (!held.containsKey("engine_keycard") && !done(run, "engine_keycard"))

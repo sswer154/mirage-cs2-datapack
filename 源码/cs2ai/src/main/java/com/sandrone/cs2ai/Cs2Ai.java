@@ -854,12 +854,15 @@ public final class Cs2Ai {
             }
         }
         if (event.getEntity() instanceof TrainingBot bot) {
-            if (bot.raidMatch != null ? RaidLoop.paused()
-                    : bot.getTags().contains(ExpeditionRun.BOT) && ExpeditionRun.paused(level.getServer())) {
+            if (bot.raidMatch != null) {
+                if (!RaidHitEligibility.icebreakerDamage(bot, source)) event.setCanceled(true);
+                return;
+            }
+            if (bot.getTags().contains(ExpeditionRun.BOT) && ExpeditionRun.paused(level.getServer())) {
                 event.setCanceled(true);
                 return;
             }
-            if ((bot.raidMatch == null && !trainingActive(level.getServer()) && !deathmatchActive(level.getServer())
+            if ((!trainingActive(level.getServer()) && !deathmatchActive(level.getServer())
                     && !ExpeditionRun.inPhase(level.getServer()))
                     || source.getEntity() instanceof ServerPlayer player && !validTarget(bot, player, level)
                     && !friendlyDeathmatchDamage(bot, player, level)) {

@@ -32,6 +32,8 @@ final class RaidZones {
     private final Set<Integer> spawned = new HashSet<>();
     private final List<TrainingBot> units = new ArrayList<>();
     private final Set<ServerPlayer> players = new HashSet<>();
+    final RaidPairs pairs = new RaidPairs();
+    final java.util.Map<String, RaidSquad> squads = new java.util.HashMap<>();
 
     record Placement(BotRole role, Vec3 pos, float yaw) {}
     record Zone(String id, int stage, AABB bounds, List<Placement> placements) {}
@@ -132,6 +134,11 @@ final class RaidZones {
         } catch (RuntimeException failure) {
             added.forEach(Entity::discard);
             throw failure;
+        }
+        for (var zone : zones) {
+            if (zone.stage == stage) pairs.form(zone.id, added.stream()
+                    .filter(bot -> zone.id.equals(bot.raid.zoneId))
+                    .map(bot -> new RaidPairs.Member(bot.getUUID(), bot.raid.role, bot.position())).toList());
         }
         units.addAll(added);
         spawned.add(stage);

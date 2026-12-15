@@ -13,10 +13,13 @@ final class AimEscalation {
     private Stage stage = Stage.ACQUIRING;
     private Object tracking;
     private boolean awaitingSwitch;
+    private boolean icebreaker;
+    private boolean contact;
 
     void reset() {
         tracking = null;
         awaitingSwitch = false;
+        contact = false;
         progress = 0;
         stage = Stage.ACQUIRING;
     }
@@ -32,11 +35,18 @@ final class AimEscalation {
         return true;
     }
 
-    boolean ready(int now) { return tracking != null && stage != Stage.ACQUIRING && now >= readyAt; }
+    private boolean reactionPending(int now) {
+        return now < readyAt && !(icebreaker && stage.ordinal() >= Stage.LIMB.ordinal());
+    }
+
+    boolean ready(int now) {
+        return tracking != null && stage != Stage.ACQUIRING && !reactionPending(now)
+                && (!icebreaker || contact && now == lastTick);
+    }
 
     /** Share the remaining turn over the switch buffer instead of snapping to the new heading. */
     float turnFraction(int now) {
-        return tracking != null && stage != Stage.ACQUIRING && now < readyAt
+        return tracking != null && stage != Stage.ACQUIRING && reactionPending(now)
                 ? 1f / (readyAt - now + 1) : 1f;
     }
 
@@ -44,13 +54,21 @@ final class AimEscalation {
     int progress() { return progress; }
 
     void tick(Object target, int now, boolean visible, boolean fast, int delay) {
+        tick(target, now, visible, fast, delay, false);
+    }
+
+    void tick(Object target, int now, boolean visible, boolean fast, int delay, boolean icebreaker) {
+        if (this.icebreaker != icebreaker) reset();
+        this.icebreaker = icebreaker;
         if (awaitingSwitch) {
-            // Reports and empty ticks cannot pay the five-tick switch cost.
+            // No retained progress is spent or gained until the next personal observation.
             if (target == null || !visible) return;
             awaitingSwitch = false;
             tracking = target;
             lastTick = now;
             readyAt = now + 5;
+            contact = true;
+            if (icebreaker) advance(fast, true);
             return;
         }
         if (target == null) {
@@ -64,15 +82,28 @@ final class AimEscalation {
             tracking = target;
             lastTick = now;
             readyAt = now + Math.clamp(delay, 5, 8);
+            contact = true;
+            // On the ship, the reaction timer gates only the first level. The first
+            // confirmed sample already counts, independent of the delay roll.
+            if (icebreaker) advance(fast, true);
             return;
         }
         if (now <= lastTick) return;
         lastTick = now;
-        if (now < readyAt) return;
-        if (stage != Stage.ACQUIRING) {
-            int step = fast ? 76 : 40;
-            progress = Math.min(46 * 40, progress + (visible ? step : step / 4));
+        contact = visible;
+        if (!icebreaker) {
+            if (now < readyAt) return;
+            if (stage == Stage.ACQUIRING) {
+                stage = Stage.AIR;
+                return;
+            }
         }
+        advance(fast, visible);
+    }
+
+    private void advance(boolean fast, boolean visible) {
+        int step = fast ? 76 : 40;
+        progress = Math.min(46 * 40, progress + (visible ? step : step / 4));
         stage = progress < 9 * 40 ? Stage.AIR
                 : progress < 24 * 40 ? Stage.LIMB
                 : progress < 46 * 40 ? Stage.CHEST : Stage.HEAD;

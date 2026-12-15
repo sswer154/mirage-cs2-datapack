@@ -206,17 +206,19 @@ final class RaidWorld extends SavedData {
         return data;
     }
 
-    private static ListTag snapshot(ServerLevel level, RaidWorldPlan plan, Map<BlockPos, BlockState> leaves) {
+    private static ListTag snapshot(ServerLevel level, RaidWorldPlan plan, Map<BlockPos, BlockState> leaves,
+                                    List<BlockPos> oldStairs) {
         var result = new ListTag();
         for (var face : plan.faces()) {
             var pos = face.pos();
             var data = cell(level, pos);
-            data.putString("gate", face.gate());
+            if (!face.ordinary()) data.putString("gate", face.gate());
             // A three-high panel now has two moving cells. Its beam stays in place.
             if (face.pos().getY() == face.box().min().getY() + 2 && leaves.containsKey(pos.below())
                     && leaves.containsKey(pos.below(2))) data.putBoolean("lintel", true);
             result.add(data);
         }
+        for (var pos : oldStairs) result.add(cell(level, pos));
         for (var cache : plan.caches()) {
             var pos = cache.pos();
             var barrel = barrel(level, pos);
@@ -271,7 +273,8 @@ final class RaidWorld extends SavedData {
         map = manifest(resources);
         var plan = RaidWorldPlan.parse(map, read(resources, key("loot")));
         var leaves = RaidGateLayout.doors(plan.faces(), level::getBlockState, p -> level.getBlockEntity(p) != null);
-        var snapshots = snapshot(level, plan, leaves);
+        var oldStairs = RaidGateLayout.oldStairs(plan, level::getBlockState, p -> level.getBlockEntity(p) != null);
+        var snapshots = snapshot(level, plan, leaves, oldStairs);
         Map<String, CompoundTag> roster = new LinkedHashMap<>();
         for (var player : party) {
             if (pending(player.getUUID()) || roster.containsKey(player.getStringUUID())) {
@@ -291,10 +294,11 @@ final class RaidWorld extends SavedData {
             throw failure;
         }
         Time.MIDNIGHT.apply(level);
-        for (var face : plan.faces()) gateBlocks.add(face.pos());
+        for (var face : plan.faces()) if (!face.ordinary()) gateBlocks.add(face.pos());
         tickets(level, true);
         // Both real replacements and temporary door leaves are written only after the durable journal.
         leaves.forEach((p, state) -> write(level, p, state));
+        for (var pos : oldStairs) write(level, pos, Blocks.AIR.defaultBlockState());
         stock(level, plan);
     }
 
@@ -347,6 +351,11 @@ final class RaidWorld extends SavedData {
     // Journal before setBlock. A failed checkpoint must not suppress a later retry.
     void recordDoor(BlockPos lowerPos, boolean initialOpen, Runnable checkpoint) {
         long key = lowerPos.asLong();
+        // Engine entrances have full original block states, including any pre-match open state.
+        // A later per-door snapshot would overwrite that state after crash recovery.
+        for (int i = 0; i < blocks.size(); i++) {
+            if (blocks.getCompound(i).getLong("pos") == key) return;
+        }
         for (int i = 0; i < doors.size(); i++) {
             if (doors.getCompound(i).getLong("pos") == key) return;
         }

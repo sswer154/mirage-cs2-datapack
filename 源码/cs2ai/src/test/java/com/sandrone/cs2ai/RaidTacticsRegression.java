@@ -78,16 +78,16 @@ public final class RaidTacticsRegression {
         check(squad.permit(bots[1], next + 2), "expire unloaded boss priority");
     }
 
-    private static AimEscalation headAim() {
+    private static AimEscalation headAim(boolean icebreaker) {
         var aim = new AimEscalation();
         var player = new Object();
-        for (int t = 0; t <= 40; t++) aim.tick(player, t, true, true, 5);
+        for (int t = 0; t <= 40; t++) aim.tick(player, t, true, true, 5, icebreaker);
         check(aim.ready(40) && aim.stage() == AimEscalation.Stage.HEAD, "Wedge reached level four");
         return aim;
     }
 
     private static void wedgeHandoff() {
-        var aim = headAim();
+        var aim = headAim(true);
         var tactics = new RaidTactics();
         tactics.beginHide(41, 26);
         check(!tactics.beginSlide(41, BotRole.BLACK_DIV_ELITE, aim.stage()), "elite waits");
@@ -103,22 +103,29 @@ public final class RaidTacticsRegression {
         tactics.beginHide(55, 16);
         var next = new Object();
         for (int t = 50; t < 90; t++) {
-            aim.tick(t < 65 ? null : next, t, false, true, 8);
+            aim.tick(t < 65 ? null : next, t, false, true, 8, true);
             check(!aim.ready(t) && aim.stage() == AimEscalation.Stage.HEAD && aim.progress() == progress,
                     "neither waiting nor an ally report spends the switch buffer");
             check(!tactics.beginSlide(t, BotRole.WEDGE, aim.stage()), "forced hide includes tick 39");
         }
         check(tactics.beginSlide(90, BotRole.WEDGE, aim.stage()), "forced hide expires at 40 ticks");
+        aim.tick(next, 90, true, true, 8, true);
+        check(aim.stage() == AimEscalation.Stage.HEAD && aim.ready(90) && aim.turnFraction(90) == 1,
+                "level four resumes on first confirmed contact after forced retreat");
+
+        // The earlier exploration rules still spend the entire switch buffer.
+        var legacy = headAim(false);
+        check(legacy.releaseTarget(true, true, false, false), "legacy transfer");
         float facing = 0;
         for (int t = 90; t <= 95; t++) {
-            aim.tick(next, t, true, true, 8);
-            facing += (180 - facing) * aim.turnFraction(t);
+            legacy.tick(next, t, true, true, 8);
+            facing += (180 - facing) * legacy.turnFraction(t);
             check(Math.abs(facing - (t - 89) * 30) < .001, "turn toward the next player over the buffer");
-            check(aim.stage() == AimEscalation.Stage.HEAD && aim.ready(t) == (t == 95),
+            check(legacy.stage() == AimEscalation.Stage.HEAD && legacy.ready(t) == (t == 95),
                     "new contact keeps HEAD and pays exactly five ticks");
         }
         for (int cause = 0; cause < 4; cause++) {
-            var lost = headAim();
+            var lost = headAim(true);
             check(!lost.releaseTarget(cause != 0, cause != 1, cause == 2, cause == 3),
                     "ordinary loss, distance, blindness/gas and HE override handoff");
             check(lost.stage() == AimEscalation.Stage.ACQUIRING && lost.progress() == 0,
@@ -126,9 +133,27 @@ public final class RaidTacticsRegression {
         }
         check(aim.releaseTarget(true, true, false, false), "second down");
         aim.reset();
-        aim.tick(new Object(), 130, true, true, 8);
-        check(aim.stage() == AimEscalation.Stage.ACQUIRING && !aim.ready(135),
+        aim.tick(new Object(), 130, true, true, 8, true);
+        check(aim.stage() == AimEscalation.Stage.AIR && aim.progress() == 76 && !aim.ready(130),
                 "interruption while waiting clears retained aim and switch buffer");
+
+        for (int samples : new int[]{1, 4, 5, 13, 25}) {
+            var level = new AimEscalation();
+            var old = new Object();
+            for (int t = 0; t < samples; t++) level.tick(old, t, true, true, 8, true);
+            check(level.releaseTarget(true, true, false, false), "Wedge retains a confirmed stage");
+            int retained = level.progress();
+            for (int t = 35; t < 75; t++) level.tick(next, t, false, true, 8, true);
+            check(level.progress() == retained && !level.ready(74), "reports cannot advance retained progress");
+            level.tick(next, 75, true, true, 8, true);
+            check(level.ready(75) == (samples >= 4), "first observation can reach or inherit level two " + samples);
+            if (samples == 1) {
+                check(level.stage() == AimEscalation.Stage.AIR && level.turnFraction(75) < 1, "low stage keeps reaction");
+                for (int t = 76; t <= 78; t++) level.tick(next, t, true, true, 8, true);
+                check(level.stage() == AimEscalation.Stage.LIMB && level.ready(78),
+                        "upgrade during reaction cancels remaining wait");
+            }
+        }
     }
 
     private static void flankAndUtility() {
@@ -158,6 +183,10 @@ public final class RaidTacticsRegression {
 
     public static void main(String[] args) {
         RaidInvestigationRegression.verify();
+        RaidPairsRegression.verify();
+        RaidViewpointRegression.verify();
+        RaidExitPredictionRegression.verify();
+        RaidRoamRegression.verify();
         cadence();
         wedgeHandoff();
         stagger();

@@ -48,6 +48,7 @@ public final class RaidZonesRegression {
     }
 
     public static void main(String[] args) throws Exception {
+        RaidHitEligibilityRegression.verify();
         spawnEquipment();
         var data = JsonParser.parseString(Files.readString(Path.of(
                 "../../数据包/cs2_bomb_datapack/data/cs2/icebreaker/raid_v3.json"))).getAsJsonObject();
@@ -83,6 +84,14 @@ public final class RaidZonesRegression {
             }
             check(sum == totals[p - 1], "total " + p);
             check(plan.get(3).bounds().contains(-16.5, 72.5, -55.5), "west uturn deck");
+            var bend = plan.get(3);
+            check(bend.bounds().contains(-19.5, 72, -65.5) && bend.bounds().contains(.5, 72, -63.5)
+                    && bend.bounds().contains(17.5, 72, -58.5)
+                    && !bend.bounds().contains(-12, 75, -69), "cover the turn and return without the upper landing");
+            check(bend.placements().stream().anyMatch(u -> u.pos().distanceToSqr(-18.5, 72, -64.5) <= 16)
+                    && bend.placements().stream().anyMatch(u -> u.pos().x >= 0 && u.pos().x < 12 && u.pos().z < -62)
+                    && bend.placements().stream().anyMatch(u -> u.pos().x >= 14 && u.pos().z > -60),
+                    "even solo has a bend, corridor and return contact");
             var slope = RaidRules.pos(data.getAsJsonObject("checkpoints").getAsJsonObject("slope").getAsJsonArray("feet"));
             for (var unit : plan.get(3).placements()) {
                 double dist = Math.hypot(unit.pos().x - (slope.getX() + 0.5), unit.pos().z - (slope.getZ() + 0.5));

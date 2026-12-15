@@ -10,6 +10,7 @@ import com.tacz.guns.item.AmmoBoxItem;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
@@ -20,6 +21,19 @@ import net.minecraft.world.item.component.CustomData;
 /** Reserve ammunition is measured in rounds of each caliber, independent of magazine size. */
 final class RaidKitAmmo {
     private RaidKitAmmo() {}
+
+    enum Refill {
+        ADDED("同口径备弹已补至五组，本局已使用补给柜"),
+        FULL("备弹已达五组，未消耗本局补给次数"),
+        NO_EQUIPMENT("未找到可补给的配装，未消耗本局补给次数"),
+        NO_SPACE("请腾出背包空位或准备可用的弹药盒，未消耗本局补给次数"),
+        FAILED("备弹补给失败，未消耗本局补给次数");
+
+        private final String message;
+        Refill(String message) { this.message = message; }
+        String message() { return message; }
+        boolean supplied() { return this == ADDED; }
+    }
 
     static int maxGroups() {
         return Math.multiplyExact(AmmoBoxItem.DIAMOND_LEVEL + 1, SyncConfig.AMMO_BOX_STACK_SIZE.get());
@@ -66,7 +80,7 @@ final class RaidKitAmmo {
         return creative ? Integer.MAX_VALUE : Math.min(Integer.MAX_VALUE, held + Math.max(0, count));
     }
 
-    static boolean refill(ServerPlayer player, int limit) {
+    static Refill refill(ServerPlayer player, int limit) {
         var inv = player.getInventory();
         var ordered = new LinkedHashSet<ResourceLocation>();
         var held = new LinkedHashMap<ResourceLocation, Long>();
@@ -74,7 +88,7 @@ final class RaidKitAmmo {
             var stack = inv.getItem(i);
             if (stack.isEmpty()) continue;
             if (stack.getItem() instanceof IAmmoBox box) {
-                if (box.isAllTypeCreative(stack)) return false;
+                if (box.isAllTypeCreative(stack)) return Refill.FULL;
                 var id = box.getAmmoId(stack);
                 held.put(id, reserve(held.getOrDefault(id, 0L), box.getAmmoCount(stack), box.isCreative(stack)));
             } else if (stack.getItem() instanceof IAmmo loose) {
@@ -87,7 +101,7 @@ final class RaidKitAmmo {
                 if (id != null) ordered.add(id);
             }
         }
-        if (ordered.isEmpty()) return false;
+        if (ordered.isEmpty()) return Refill.NO_EQUIPMENT;
 
         // Stage both calibers before committing, so a full pack cannot yield a free partial refill on retry.
         Map<Integer, ItemStack> writes = new LinkedHashMap<>();
@@ -103,7 +117,7 @@ final class RaidKitAmmo {
                     if (pass == 2) {
                         if (!source.isEmpty()) continue;
                         int n = Math.min(left, space(AmmoBoxItem.DIAMOND_LEVEL, groupsPerLevel, size, 0));
-                        if (n == 0) return false;
+                        if (n == 0) return Refill.NO_SPACE;
                         writes.put(i, create(ammo, n));
                         left -= n;
                         continue;
@@ -120,20 +134,28 @@ final class RaidKitAmmo {
                     box.setAmmoId(copy, ammo);
                     box.setAmmoCount(copy, count + n);
                     if (box.isCreative(copy) || box.isAllTypeCreative(copy) || box.getAmmoLevel(copy) != level
-                            || !ammo.equals(box.getAmmoId(copy)) || box.getAmmoCount(copy) != count + n) return false;
+                            || !ammo.equals(box.getAmmoId(copy)) || box.getAmmoCount(copy) != count + n) return Refill.FAILED;
                     writes.put(i, copy);
                     left -= n;
                 }
             }
-            if (left > 0) return false;
+            if (left > 0) return Refill.NO_SPACE;
         }
-        writes.forEach((slot, updated) -> {
+        var result = commit(writes, (slot, updated) -> {
             var current = inv.getItem(slot);
             if (current.isEmpty()) inv.setItem(slot, updated);
             else current.set(DataComponents.CUSTOM_DATA, updated.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY));
         });
-        inv.setChanged();
-        player.containerMenu.broadcastChanges();
-        return true;
+        if (result.supplied()) {
+            inv.setChanged();
+            player.containerMenu.broadcastChanges();
+        }
+        return result;
+    }
+
+    static Refill commit(Map<Integer, ItemStack> writes, BiConsumer<Integer, ItemStack> put) {
+        if (writes.isEmpty()) return Refill.FULL;
+        writes.forEach(put);
+        return Refill.ADDED;
     }
 }
