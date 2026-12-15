@@ -12,9 +12,6 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
-import net.minecraft.world.SimpleContainer;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 
 public final class ChallengeShopRegression {
     private static void check(boolean pass, String label) {
@@ -87,45 +84,11 @@ public final class ChallengeShopRegression {
         } catch (IllegalArgumentException expected) {
             // The registry item alone cannot distinguish two products.
         }
-        reserve();
+        ChallengeReserveRegression.verify();
     }
 
     private static int skuIndex(ChallengeCatalog.Offer offer) {
         return Integer.parseInt(offer.sku().substring(1)) - 1 + (offer.primary() ? 0 : 12);
-    }
-
-    private static void reserve() {
-        var inventory = new SimpleContainer(41);
-        for (int i = 0; i < 36; i++) inventory.setItem(i, new ItemStack(Items.STONE));
-        var ammo = new ItemStack(Items.PAPER);
-        ammo.set(DataComponents.MAX_STACK_SIZE, 16);
-        var gift = new ChallengeReserve(ammo, 16);
-        check(gift.count() == 32, "two full magazines");
-        check(gift.plan(inventory, List.of(0), 0).isEmpty(), "reserved target and offhand");
-        inventory.setItem(1, ammo.copyWithCount(6));
-        inventory.setItem(2, new ItemStack(Items.PAPER)); // same item, different components
-        inventory.setItem(3, ItemStack.EMPTY);
-        check(gift.plan(inventory, List.of(0), 0).isEmpty(), "cannot partly deliver");
-        check(inventory.getItem(1).getCount() == 6 && inventory.getItem(3).isEmpty(), "no partial writes");
-        var result = gift.plan(inventory, List.of(0, 4, 40), 0).orElseThrow();
-        check(result.size() == 3 && result.get(1).getCount() == 16 && result.get(3).getCount() == 16
-                && result.get(4).getCount() == 6, "partial stack first, then free and vacated slots");
-        check(inventory.getItem(4).is(Items.STONE) && ammo.getCount() == 1, "planning leaves originals intact");
-        check(new ChallengeReserve(ammo, 5).plan(inventory, List.of(0), 0).orElseThrow().size() == 1,
-                "partial stack enough");
-        inventory.setItem(0, ItemStack.EMPTY);
-        check(gift.plan(inventory, List.of(), 0).isEmpty(), "new item reserves the first free slot");
-        check(gift.plan(inventory, List.of(), -1).isEmpty(), "no slot for new item");
-        check(new ChallengeReserve(ammo, 75).plan(new SimpleContainer(36), List.of(), 0).orElseThrow()
-                .values().stream().mapToInt(ItemStack::getCount).sum() == 150, "large reserve split");
-        for (int invalid : new int[]{0, -1, Integer.MAX_VALUE}) {
-            try {
-                new ChallengeReserve(ammo, invalid);
-                throw new AssertionError("invalid capacity " + invalid);
-            } catch (IllegalArgumentException expected) {
-                // Empty or overflowing grants cannot result in a purchase.
-            }
-        }
     }
 
     public static void main(String[] args) throws Exception {
@@ -210,10 +173,6 @@ public final class ChallengeShopRegression {
         for (int slot : new int[]{32, 33, 34, 35, 42, 46, 52, 53})
             check(ChallengeShop.button(slot), "interactive slot " + slot);
         check(ChallengeCatalog.balanceAfter(Integer.MAX_VALUE, 700, 500) == Integer.MAX_VALUE, "overflow");
-        check(GunPurchase.targetSlot(List.of(), -1) == -1, "full inventory");
-        check(GunPurchase.targetSlot(List.of(40), -1) == -1, "reserved offhand");
-        check(GunPurchase.targetSlot(List.of(3, 40), -1) == 3, "full inventory exchange");
-        check(GunPurchase.targetSlot(List.of(), 7) == 7, "free slot");
         menu(files, offers);
         System.out.println("Challenge shop regression passed (14 offers, 5 services, exchange and reserve planning with vanilla placeholders)");
     }

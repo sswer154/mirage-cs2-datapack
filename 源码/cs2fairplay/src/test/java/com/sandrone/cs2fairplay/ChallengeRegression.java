@@ -165,6 +165,7 @@ public final class ChallengeRegression {
         ChallengeSynergyRegression.run();
         ChallengeHudRegression.run();
         ChallengeServicesRegression.verify();
+        ChallengeAmmoRegression.verify();
         ChallengeRecoveryRegression.verifyRewards(rules);
         var speeds = java.util.Map.of(
                 "normal", 0.35, "quick", 0.40, "heavy", 0.30, "elite", 0.36, "boss", 0.35,
