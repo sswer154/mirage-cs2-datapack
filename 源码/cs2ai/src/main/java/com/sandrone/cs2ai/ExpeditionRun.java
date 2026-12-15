@@ -74,13 +74,20 @@ final class ExpeditionRun {
         }
 
         boolean contains(ServerPlayer player) {
-            return dimension.equals(player.serverLevel().dimension().location().toString()) && region.contains(player.position());
+            return dimension.equals(player.serverLevel().dimension().location().toString()) && containsFeet(region, player.position());
         }
+    }
+
+    // Editor boxes include the selected blocks. A one-block-thick selection made by clicking
+    // the floor has an exclusive upper Y precisely equal to the walking player's feet.
+    static boolean containsFeet(AABB box, Vec3 feet) {
+        return box.contains(feet) || box.getYsize() == 1 && feet.y == box.maxY
+                && box.contains(feet.x, Math.nextDown(feet.y), feet.z);
     }
 
     private record Area(String dimension, AABB bounds) {
         boolean contains(ServerLevel level, Vec3 point) {
-            return dimension.equals(level.dimension().location().toString()) && bounds.contains(point);
+            return dimension.equals(level.dimension().location().toString()) && containsFeet(bounds, point);
         }
     }
 
@@ -271,8 +278,10 @@ final class ExpeditionRun {
                 if (!error.isEmpty()) return error;
             }
         } else if (!Set.of("evacuate", "update_task", "open_door", "unlock_container").contains(action)) return "未知交互动作：" + action;
-        var region = row.contains("region") ? regions.getCompound(row.getString("region")) : null;
-        if (region != null ? region.isEmpty() : !row.contains("point") || row.getString("dimension").isBlank()) {
+        var region = !row.getString("region").isBlank() ? regions.getCompound(row.getString("region")) : null;
+        if (region != null ? region.getString("dimension").isBlank() || region.getDouble("endX") <= region.getDouble("x")
+                || region.getDouble("endY") <= region.getDouble("y") || region.getDouble("endZ") <= region.getDouble("z")
+                : !row.contains("point") || row.getString("dimension").isBlank()) {
             return "交互位置无效：" + row.getString("name");
         }
         var trigger = new Trigger(id, row, region);
@@ -328,8 +337,10 @@ final class ExpeditionRun {
         if (!trigger.action.equals("open_door") && !trigger.action.equals("unlock_container")) return false;
         var state = level.getBlockState(clicked);
         if (trigger.action.equals("open_door") && state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock) {
-            var half = state.getValue(net.minecraft.world.level.block.DoorBlock.HALF);
-            return trigger.point.equals(half == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER ? clicked.above() : clicked.below());
+            var lower = RaidDoors.lowerPos(clicked, state);
+            var partner = RaidDoors.linkedLeaf(level, lower, level.getBlockState(lower));
+            return trigger.point.equals(lower) || trigger.point.equals(lower.above())
+                    || partner != null && (trigger.point.equals(partner) || trigger.point.equals(partner.above()));
         }
         if (trigger.action.equals("unlock_container") && state.getBlock() instanceof net.minecraft.world.level.block.ChestBlock
                 && state.getValue(net.minecraft.world.level.block.ChestBlock.TYPE) != net.minecraft.world.level.block.state.properties.ChestType.SINGLE) {
@@ -370,9 +381,21 @@ final class ExpeditionRun {
 
     private boolean openDoor(ServerLevel level, BlockPos point) {
         var state = level.getBlockState(point);
-        if (state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock door) {
-            changedDoors.putIfAbsent(new DoorPosition(level, point), state);
-            door.setOpen(null, level, state, point, true);
+        if (state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock) {
+            var lower = RaidDoors.lowerPos(point, state);
+            var partner = RaidDoors.linkedLeaf(level, lower, level.getBlockState(lower));
+            var leaves = partner == null ? List.of(lower) : List.of(lower, partner);
+            for (var leaf : leaves) {
+                var base = level.getBlockState(leaf);
+                if (!RaidGateLayout.pair(base, level.getBlockState(leaf.above()))) return false;
+                changedDoors.putIfAbsent(new DoorPosition(level, leaf), base);
+            }
+            for (var leaf : leaves) {
+                var base = level.getBlockState(leaf);
+                ((net.minecraft.world.level.block.DoorBlock) base.getBlock()).setOpen(null, level, base, leaf, true);
+                if (!level.getBlockState(leaf).getValue(net.minecraft.world.level.block.DoorBlock.OPEN)
+                        || !level.getBlockState(leaf.above()).getValue(net.minecraft.world.level.block.DoorBlock.OPEN)) return false;
+            }
         }
         else if (state.getBlock() instanceof net.minecraft.world.level.block.TrapDoorBlock) {
             changedDoors.putIfAbsent(new DoorPosition(level, point), state);
@@ -463,8 +486,11 @@ final class ExpeditionRun {
     private static Area area(CompoundTag regions, String id) {
         if (id.isEmpty()) return null;
         var box = regions.getCompound(id);
-        return new Area(box.getString("dimension"), new AABB(box.getDouble("x"), box.getDouble("y"), box.getDouble("z"),
-                box.getDouble("endX"), box.getDouble("endY"), box.getDouble("endZ")));
+        var bounds = new AABB(box.getDouble("x"), box.getDouble("y"), box.getDouble("z"),
+                box.getDouble("endX"), box.getDouble("endY"), box.getDouble("endZ"));
+        // Bot path bounds use AABB.contains directly. Match the floor-contact rule used to spawn.
+        if (bounds.getYsize() == 1) bounds = bounds.expandTowards(0, Math.ulp(bounds.maxY), 0);
+        return new Area(box.getString("dimension"), bounds);
     }
 
     private TrainingBot spawn(MinecraftServer server, Encounter encounter, int index) {

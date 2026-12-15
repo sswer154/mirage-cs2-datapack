@@ -18,16 +18,70 @@ import net.minecraft.world.item.component.ItemLore;
 /** Read-only vanilla chest. No click is forwarded to vanilla inventory transfer or slot swapping. */
 final class RaidKitMenu extends ChestMenu {
     private final ServerPlayer owner;
+    // Only the public roster preview has no cart. A cart always belongs to an enrolled seat.
     private final RaidKit.Cart cart;
     private final int budget;
-    private boolean warned, ready;
+    static final int EXIT = 46, TEAM = 48, BACK = 49, JOIN = 42, LOBBY = 38;
+    private String previewStatus;
+
+    static void preview(ServerPlayer p) {
+        p.openMenu(new net.minecraft.world.SimpleMenuProvider((id, inv, user) ->
+                new RaidKitMenu(id, inv, p, null, 0), Component.literal("黑狐突袭  ·  小队预览")));
+    }
+
+    static boolean joinClick(int slot, int button, ClickType type) {
+        return type == ClickType.PICKUP && slot == JOIN && button == 0;
+    }
+    record Seat(String name, boolean ready) {}
+    private java.util.List<Seat> seats = java.util.List.of();
+    private boolean warned, ready, roster;
+
+    static String teamTitle(java.util.List<Seat> seats) {
+        if (seats.isEmpty()) return "小队 0/4 · 等待加入";
+        return "小队 " + seats.size() + "/4 · 已准备 " + seats.stream().filter(Seat::ready).count() + "/" + seats.size();
+    }
+
+    private void controls() {
+        put(EXIT, new ItemStack(Items.OAK_DOOR), "§c退出小队", "§7退出战前准备，释放当前席位",
+                "§7按 Esc 只关闭界面，仍在队内");
+        put(TEAM, new ItemStack(Items.PLAYER_HEAD, Math.max(1, seats.size())), "§b" + teamTitle(seats),
+                roster ? "§7队友状态会实时更新" : "§e左键查看队友状态");
+    }
+
+    private void drawRoster() {
+        if (cart == null) {
+            previewStatus = RaidLoop.lobbyStatus(owner);
+            put(4, new ItemStack(Items.NETHER_STAR), "§b" + teamTitle(seats), "§f" + previewStatus,
+                    "§7高难 · 1–4 人 · 限时 50 分钟", "§7仅查看不占位，加入后开始配装");
+            put(LOBBY, new ItemStack(Items.ARROW), "§b返回大厅", "§7不加入小队");
+            boolean full = seats.size() >= 4;
+            put(JOIN, new ItemStack(full ? Items.BARRIER : Items.LIME_CONCRETE),
+                    full ? "§c小队已满" : "§a加入小队", "§7" + previewStatus,
+                    "§7确认加入后释放原大厅席位并放弃未提交的草稿");
+        } else {
+            put(4, new ItemStack(Items.NETHER_STAR), "§b" + teamTitle(seats), "§7每人预算 " + budget + " 分",
+                    "§7人员变动后重新确认准备");
+            put(BACK, new ItemStack(Items.ARROW), "§a返回", "保留当前配装和准备状态");
+        }
+        for (int i = 0; i < 4; i++) {
+            int slot = 19 + i * 2;
+            if (i >= seats.size()) {
+                put(slot, new ItemStack(Items.GRAY_STAINED_GLASS_PANE), "§7空位");
+                continue;
+            }
+            var s = seats.get(i);
+            put(slot, new ItemStack(s.ready() ? Items.LIME_CONCRETE : Items.ORANGE_CONCRETE),
+                    "§f" + s.name() + (s.name().equals(owner.getScoreboardName()) ? " §b· 我" : ""),
+                    s.ready() ? "§a已准备" : "§e配装中");
+        }
+    }
 
     RaidKitMenu(int id, Inventory inv, ServerPlayer owner, RaidKit.Cart cart, int budget) {
         super(MenuType.GENERIC_9x6, id, inv, new SimpleContainer(54), 6);
         this.owner = owner;
         this.cart = cart;
         this.budget = budget;
-        if (RaidRecords.get(owner.server).firstVisit(owner.getUUID())) cart.guide = true;
+        if (cart != null && RaidRecords.get(owner.server).firstVisit(owner.getUUID())) cart.guide = true;
         draw();
     }
 
@@ -65,8 +119,18 @@ final class RaidKitMenu extends ChestMenu {
 
     private void draw() {
         getContainer().clearContent();
+        seats = RaidLoop.seats();
+        if (cart == null) {
+            drawRoster();
+            return;
+        }
         warned = cart.warned;
         ready = cart.ready;
+        controls();
+        if (roster) {
+            drawRoster();
+            return;
+        }
         if (cart.guide) {
             put(4, new ItemStack(Items.NETHER_STAR), "§b破冰船 · 黑狐突袭", "§c高难 · 1–4 人 · 限时 50 分钟",
                     "§7悬停查看四步引导，本次预算 " + budget + " 分");
@@ -117,7 +181,16 @@ final class RaidKitMenu extends ChestMenu {
     }
 
     @Override public void broadcastChanges() {
-        if (cart != null && (cart.ready != ready || cart.warned != warned)) draw();
+        if (owner != null && cart == null && owner.tickCount % 10 == 0) {
+            if (!RaidLoop.staging()) {
+                owner.closeContainer();
+                owner.sendSystemMessage(Component.literal(RaidLoop.lobbyStatus(owner)));
+                return;
+            }
+            if (!seats.equals(RaidLoop.seats()) || !RaidLoop.lobbyStatus(owner).equals(previewStatus)) draw();
+        }
+        if (cart != null && (cart.ready != ready || cart.warned != warned
+                || owner.tickCount % 5 == 0 && !seats.equals(RaidLoop.seats()))) draw();
         super.broadcastChanges();
     }
 
@@ -125,8 +198,26 @@ final class RaidKitMenu extends ChestMenu {
 
     @Override public void clicked(int slot, int button, ClickType type, Player player) {
         if (player != owner || owner.containerMenu != this) return;
+        if (cart == null) {
+            if (joinClick(slot, button, type)) RaidLoop.joinFromPreview(owner);
+            else if (type == ClickType.PICKUP && button == 0 && slot == LOBBY) {
+                owner.closeContainer();
+                var commands = owner.server.getCommands();
+                if (commands.getDispatcher().getRoot().getChild("cs2lobby") != null)
+                    commands.performPrefixedCommand(owner.createCommandSourceStack(), "cs2lobby");
+            }
+            if (owner.containerMenu == this) sendAllDataToRemote();
+            return;
+        }
         if (type == ClickType.PICKUP && (button == 0 || button == 1)) {
-            if (cart.guide) {
+            if (button == 0 && slot == EXIT) {
+                RaidLoop.leaveStaging(owner, cart);
+                return;
+            } else if (roster) {
+                if (button == 0 && slot == BACK) roster = false;
+            } else if (button == 0 && slot == TEAM) {
+                roster = true;
+            } else if (cart.guide) {
                 if (button == 0 && (slot == 45 || slot == 49)) cart.guide = false;
             } else if (slot == 51 && button == 0) {
                 cart.guide = true;

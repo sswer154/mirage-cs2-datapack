@@ -229,6 +229,9 @@ def main() -> None:
     print(f"出生甲板   : {tuple(sp)}   (核对命令: /function ice_relocated:go/start)")
     print(f"停机坪 H区 : {tuple(hp)}   (核对命令: /function ice_relocated:go/helipad)")
     print(f"轮机门面板 : {tuple(eng)}   (核对命令: /function ice_relocated:go/engine_door)")
+    for gate in shifted["gates"]:
+        if gate["id"] == "locker":
+            print("更衣室门禁 : " + "、".join(str(tuple(p)) for p in gate["interactBlocks"]))
     print(f"机库检修台 : {tuple(bench)}")
     print("\n=== 服务端游戏内执行步骤 ===")
     print(f"1. 站到新原点并带空气原方向粘贴（不要旋转，不要加 -a）：")

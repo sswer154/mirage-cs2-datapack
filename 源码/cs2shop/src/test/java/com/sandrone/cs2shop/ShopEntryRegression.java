@@ -83,15 +83,26 @@ final class ShopEntryRegression {
 
         var dispatcher = new CommandDispatcher<String>();
         var hints = new ArrayList<Component>();
-        check(LobbyMenu.joinRaid(dispatcher, "player", hints::add) == 0
+        check(LobbyMenu.raidShortcut().slot() == 22 && LobbyMenu.raidShortcut().commands().equals(entry.commands())
+                && lore.stream().anyMatch(line -> line.getString().contains("查看不会入队")),
+                "home, modes and picker route to the same preview");
+        check(LobbyMenu.openRaidLobby(dispatcher, "player", hints::add) == 0
                 && hints.getFirst().getString().contains("暂未开放"), "optional mod missing");
         var clicks = new ArrayList<String>();
         dispatcher.register(LiteralArgumentBuilder.<String>literal("cs2raid")
                 .then(LiteralArgumentBuilder.<String>literal("join").executes(ctx -> {
-                    clicks.add(ctx.getSource());
+                    clicks.add("join:" + ctx.getSource());
                     return 1;
                 })));
-        for (int i = 0; i < 2; i++) check(LobbyMenu.joinRaid(dispatcher, "player", hints::add) == 1, "raid join");
-        check(clicks.equals(List.of("player", "player")) && hints.size() == 1, "same player joins then reopens kit");
+        check(LobbyMenu.openRaidLobby(dispatcher, "player", hints::add) == 0 && clicks.isEmpty()
+                && hints.getLast().getString().contains("升级 cs2ai"), "old mod cannot silently join");
+        dispatcher.register(LiteralArgumentBuilder.<String>literal("cs2raid")
+                .then(LiteralArgumentBuilder.<String>literal("lobby").executes(ctx -> {
+                    clicks.add("lobby:" + ctx.getSource());
+                    return 1;
+                })));
+        for (int i = 0; i < 2; i++) check(LobbyMenu.openRaidLobby(dispatcher, "player", hints::add) == 1, "raid preview");
+        check(clicks.equals(List.of("lobby:player", "lobby:player")) && hints.size() == 2,
+                "repeated previews never dispatch join");
     }
 }

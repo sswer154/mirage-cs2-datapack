@@ -103,12 +103,31 @@ final class RaidMovement {
 
     enum Move { ARRIVED, MOVING, BLOCKED }
 
+    static boolean sameFloor(Vec3 feet, Vec3 goal) {
+        return Math.abs(feet.y - goal.y) <= .55;
+    }
+
     static Move approach(TrainingBot bot, Vec3 end, double speed, int now) {
-        brake(bot);
-        Vec3 offset = end.subtract(bot.position()).multiply(1, 0, 1);
-        if (offset.lengthSqr() <= .0025) return Move.ARRIVED;
+        Vec3 feet = bot.position();
+        Vec3 offset = end.subtract(feet).multiply(1, 0, 1);
+        boolean local = sameFloor(feet, end);
+        if (local && offset.lengthSqr() <= .0025) {
+            brake(bot);
+            return Move.ARRIVED;
+        }
         Vec3 step = offset.normalize().scale(Math.min(offset.length(), speed * bot.postureMovement(now)));
-        if (!clear(bot, bot.position().add(step))) return Move.BLOCKED;
+        if (!local || !clear(bot, feet.add(step))) {
+            // The bot may have dropped down a level or a door closed since the point was chosen.
+            // Never report arrival from the floor below. Keep an active navigation leg intact.
+            if (bot.raidMatch != null && !RaidInvestigation.arrived(feet, end) && bot.brain.inArea(end)
+                    && !bot.brain.wasRejected(end, now)) {
+                bot.brain.moveRaid(end, now);
+                return Move.MOVING;
+            }
+            brake(bot);
+            return Move.BLOCKED;
+        }
+        brake(bot);
         bot.setDeltaMovement(step.x, bot.getDeltaMovement().y, step.z);
         return Move.MOVING;
     }

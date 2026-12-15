@@ -28,7 +28,7 @@ final class InteractionEditorScreen extends FittedEditorScreen {
     private EditBox name;
     private Button save;
     private Button groupButton;
-    private static final List<String> ACTION_NAMES = List.of("小队激活布置", "撤离布置", "任务交互");
+    private static final List<String> ACTION_NAMES = List.of("小队激活布置", "撤离布置", "任务交互", "开启门或活板门");
 
     InteractionEditorScreen(CompoundTag data) {
         super(Component.literal("玩家交互布置"));
@@ -37,7 +37,7 @@ final class InteractionEditorScreen extends FittedEditorScreen {
         regions = rows("regions");
         groups = rows("groups");
         for (int i = 0; i < maps.size(); i++) if (maps.get(i).getString("key").equals(data.getString("map"))) map = i;
-        if (data.contains("draft_action")) action = Math.clamp(data.getInt("draft_action"), 1, 3);
+        if (data.contains("draft_action")) action = Math.clamp(data.getInt("draft_action"), 1, ACTION_NAMES.size());
         for (int i = 0; i < regions.size(); i++) if (regions.get(i).getString("region_id").equals(data.getString("draft_target"))) target = i;
         for (int i = 0; i < groups.size(); i++) if (groups.get(i).getString("id").equals(data.getString("draft_group"))) group = i;
     }
@@ -117,6 +117,7 @@ final class InteractionEditorScreen extends FittedEditorScreen {
         if (map < 0) reason = "请先选择地图";
         else if (name.getValue().isBlank()) reason = "请输入交互名称";
         else if (action == 2 && target < 0) reason = "撤离需要绑定区域";
+        else if (action == 4 && target >= 0) reason = "请选中门或活板门的单点";
         else if (action == 1 && group < 0) reason = "请先选择激活的小队";
         else if (target < 0 && !data.contains("point")) reason = "请绑定单点或选择区域";
         save.active = reason.isEmpty();

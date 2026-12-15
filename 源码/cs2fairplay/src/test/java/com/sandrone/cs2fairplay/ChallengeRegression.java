@@ -121,6 +121,20 @@ public final class ChallengeRegression {
     }
 
     public static void main(String[] args) throws Exception {
+        var raid = java.util.Set.of("cs2_icebreaker");
+        var staging = java.util.Set.of("cs2_raid_member");
+        var down = java.util.Set.of("cs2_icebreaker", "cs2_raid_down");
+        check(ServerFootsteps.raidListener(raid) && ServerFootsteps.raidListener(down)
+                && !ServerFootsteps.raidListener(staging), "raid listener eligibility");
+        check(ServerFootsteps.sourceAllowed(raid, false, true, false, false, true)
+                && !ServerFootsteps.sourceAllowed(staging, false, true, false, false, true)
+                && !ServerFootsteps.sourceAllowed(down, true, true, false, false, true)
+                && !ServerFootsteps.sourceAllowed(raid, false, false, false, false, true)
+                && !ServerFootsteps.sourceAllowed(raid, false, true, true, false, true)
+                && !ServerFootsteps.sourceAllowed(raid, false, true, false, true, true)
+                && !ServerFootsteps.sourceAllowed(raid, false, true, false, false, false)
+                && ServerFootsteps.sourceAllowed(java.util.Set.of(), true, true, false, false, true),
+                "raid steps ignore downed, spectator, silent, unmodded and waiting players");
         GateRegression.verify(Path.of(args[0]));
         CampaignProgressRegression.verify();
         ChallengeReconnectRegression.verify();
@@ -167,11 +181,15 @@ public final class ChallengeRegression {
         ChallengeServicesRegression.verify();
         ChallengeAmmoRegression.verify();
         ChallengeRecoveryRegression.verifyRewards(rules);
-        var speeds = java.util.Map.of(
+        var previousSpeeds = java.util.Map.of(
                 "normal", 0.29, "quick", 0.33, "heavy", 0.25, "elite", 0.30, "boss", 0.29,
                 "shade", 0.32, "screamer", 0.27, "healer", 0.26, "splitter", 0.28, "spore", 0.26);
-        speeds.forEach((kind, speed) -> check(rules.enemies().get(kind).speed() == speed, kind + " speed"));
-        legacy.enemies().forEach((kind, enemy) -> check(enemy.speed() == speeds.get(kind), kind + " fallback speed"));
+        check(rules.enemies().keySet().equals(previousSpeeds.keySet()), "all ten enemy speeds covered");
+        previousSpeeds.forEach((kind, speed) -> check(Math.abs(rules.enemies().get(kind).speed() / speed - 1.05)
+                < 1e-9, kind + " speed +5%"));
+        check(legacy.enemies().size() == 5, "legacy enemy count");
+        legacy.enemies().forEach((kind, enemy) -> check(enemy.speed() == rules.enemies().get(kind).speed(),
+                kind + " fallback speed"));
         var custom = gson.fromJson(raw, com.google.gson.JsonObject.class);
         check(rules.enemies().get("spore").damage() == 2, "spore damage");
         for (int n = 1; n <= 20; n++) {

@@ -132,7 +132,7 @@ final class RaidTactics {
         if (!role.blackFox()) {
             state = Phase.PRESS;
             if (bot.distanceToSqr(lastSeen) > 4 && bot.brain.inArea(lastSeen)) {
-                bot.brain.moveAndWatch(lastSeen, now);
+                bot.brain.moveRaid(lastSeen, now);
                 bot.getNavigation().setSpeedModifier(1.1 * bot.postureMovement(now));
             } else bot.brain.stop();
             boolean loading = bot.isReloading();

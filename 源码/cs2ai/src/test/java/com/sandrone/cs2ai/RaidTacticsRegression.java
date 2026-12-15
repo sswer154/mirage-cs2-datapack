@@ -157,6 +157,7 @@ public final class RaidTacticsRegression {
     }
 
     public static void main(String[] args) {
+        RaidInvestigationRegression.verify();
         cadence();
         wedgeHandoff();
         stagger();

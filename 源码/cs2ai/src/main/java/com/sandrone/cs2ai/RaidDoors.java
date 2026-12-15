@@ -37,6 +37,13 @@ final class RaidDoors {
 
     static BlockPos findPartner(BlockGetter level, BlockPos pos, BlockState state) {
         if (!handOpenable(state)) return null;
+        var linked = linkedLeaf(level, pos, state);
+        return linked != null && handOpenable(level.getBlockState(linked)) ? linked : null;
+    }
+
+    // Authored gates may explicitly operate iron double doors. Never extend manual access to iron.
+    static BlockPos linkedLeaf(BlockGetter level, BlockPos pos, BlockState state) {
+        if (!(state.getBlock() instanceof DoorBlock)) return null;
         var lower = lowerPos(pos, state);
         var first = level.getBlockState(lower);
         if (!first.is(state.getBlock()) || first.getValue(DoorBlock.HALF) != DoubleBlockHalf.LOWER) return null;
@@ -45,7 +52,8 @@ final class RaidDoors {
         // DoorBlock.getHinge places a LEFT hinge when a door is on the placer's right.
         var other = lower.relative(hinge == DoorHingeSide.LEFT ? facing.getClockWise() : facing.getCounterClockWise());
         var second = level.getBlockState(other);
-        return handOpenable(second) && second.getValue(DoorBlock.HALF) == DoubleBlockHalf.LOWER
+        return second.getBlock() instanceof DoorBlock && second.getValue(DoorBlock.HALF) == DoubleBlockHalf.LOWER
+                && handOpenable(first) == handOpenable(second)
                 && second.getValue(DoorBlock.FACING) == facing && second.getValue(DoorBlock.HINGE) != hinge
                 ? other : null;
     }

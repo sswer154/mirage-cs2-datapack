@@ -14,8 +14,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
-import net.minecraft.core.Holder;
-import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.sounds.SoundEvent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.EntityType;
@@ -44,6 +43,16 @@ final class TrainingBot extends Vindicator {
     final BotBrain brain;
     RaidCombat raid;
     RaidZones raidMatch;
+    private Component raidName;
+
+    void hideRaidName() {
+        if (getCustomName() != null) raidName = getCustomName();
+        setCustomNameVisible(false);
+        setCustomName(null);
+    }
+
+    // Keep server-side kill, debug and loot labels without syncing a nameplate to clients.
+    @Override public Component getName() { return raidName != null ? raidName : super.getName(); }
 
     // LivingEntity sets this flag only after NeoForge accepts the death. Discard is not a kill.
     boolean confirmedDeath() { return dead; }
@@ -51,6 +60,7 @@ final class TrainingBot extends Vindicator {
     void configureRaid(net.minecraft.nbt.CompoundTag config, int players) {
         if (mode != Mode.EXPEDITION || raid != null) throw new IllegalStateException("Not a fresh expedition bot");
         raid = new RaidCombat(this, config);
+        hideRaidName();
         addTag("cs2_icebreaker");
         addTag(RaidCombat.PREFIX + raid.zoneId);
         getAttribute(Attributes.MAX_HEALTH).setBaseValue(raid.role.health(players));
@@ -624,13 +634,15 @@ final class TrainingBot extends Vindicator {
         return super.isAlliedTo(other);
     }
 
-    @Override
-    protected void playStepSound(BlockPos pos, BlockState state) {
-        if (isSilent()) return;
-        var sound = state.getSoundType(serverLevel, pos, this);
-        // The vanilla packet carries the source entity so the client can replace just this bot's step.
-        serverLevel.playSeededSound(null, this, Holder.direct(sound.getStepSound()),
-                getSoundSource(), sound.getVolume() * .15f, sound.getPitch(), getRandom().nextLong());
+    // Inherit Entity.playStepSound: Fair Play filters its vanilla fallback per listener.
+    @Override protected SoundEvent getAmbientSound() {
+        return BotConfig.vanillaVoices() ? super.getAmbientSound() : null;
+    }
+    @Override protected SoundEvent getHurtSound(DamageSource damage) {
+        return BotConfig.vanillaVoices() ? super.getHurtSound(damage) : null;
+    }
+    @Override protected SoundEvent getDeathSound() {
+        return BotConfig.vanillaVoices() ? super.getDeathSound() : null;
     }
 
     void keepEditorChunk() {

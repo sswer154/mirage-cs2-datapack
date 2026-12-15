@@ -181,7 +181,9 @@ final class RaidWorld extends SavedData {
     static JsonObject manifest(ResourceProvider resources) {
         var v3 = key("raid_v3");
         // A present but malformed V3 must fail before acquiring tickets or writing the world.
-        return read(resources, resources.getResource(v3).isPresent() ? v3 : key("raid_v4"));
+        var map = read(resources, resources.getResource(v3).isPresent() ? v3 : key("raid_v4"));
+        RaidGateLayout.upgrade(map);
+        return map;
     }
 
     private static JsonObject read(ResourceProvider resources, ResourceLocation key) {
@@ -204,16 +206,15 @@ final class RaidWorld extends SavedData {
         return data;
     }
 
-    private static ListTag snapshot(ServerLevel level, RaidWorldPlan plan) {
+    private static ListTag snapshot(ServerLevel level, RaidWorldPlan plan, Map<BlockPos, BlockState> leaves) {
         var result = new ListTag();
         for (var face : plan.faces()) {
             var pos = face.pos();
             var data = cell(level, pos);
-            var state = data.getCompound("state");
-            if (!face.state().equals(state.getString("Name")) || level.getBlockEntity(pos) != null) {
-                throw new IllegalStateException("Raid gate mismatch " + face.gate() + " " + pos);
-            }
             data.putString("gate", face.gate());
+            // A three-high panel now has two moving cells. Its beam stays in place.
+            if (face.pos().getY() == face.box().min().getY() + 2 && leaves.containsKey(pos.below())
+                    && leaves.containsKey(pos.below(2))) data.putBoolean("lintel", true);
             result.add(data);
         }
         for (var cache : plan.caches()) {
@@ -269,7 +270,8 @@ final class RaidWorld extends SavedData {
         var resources = level.getServer().getResourceManager();
         map = manifest(resources);
         var plan = RaidWorldPlan.parse(map, read(resources, key("loot")));
-        var snapshots = snapshot(level, plan);
+        var leaves = RaidGateLayout.doors(plan.faces(), level::getBlockState, p -> level.getBlockEntity(p) != null);
+        var snapshots = snapshot(level, plan, leaves);
         Map<String, CompoundTag> roster = new LinkedHashMap<>();
         for (var player : party) {
             if (pending(player.getUUID()) || roster.containsKey(player.getStringUUID())) {
@@ -291,6 +293,8 @@ final class RaidWorld extends SavedData {
         Time.MIDNIGHT.apply(level);
         for (var face : plan.faces()) gateBlocks.add(face.pos());
         tickets(level, true);
+        // Both real replacements and temporary door leaves are written only after the durable journal.
+        leaves.forEach((p, state) -> write(level, p, state));
         stock(level, plan);
     }
 
@@ -321,7 +325,14 @@ final class RaidWorld extends SavedData {
             var cell = blocks.getCompound(i);
             if (cell.contains("gate") && cell.getString("gate").equals(gateId)) {
                 var pos = BlockPos.of(cell.getLong("pos"));
-                write(level, pos, Blocks.AIR.defaultBlockState());
+                var state = level.getBlockState(pos);
+                if (state.getBlock() instanceof DoorBlock door) {
+                    write(level, pos, state.setValue(DoorBlock.OPEN, true));
+                    if (state.getValue(DoorBlock.HALF) == DoubleBlockHalf.LOWER)
+                        level.playSound(null, pos, door.type().doorOpen(), net.minecraft.sounds.SoundSource.BLOCKS, 1, 1);
+                } else if (!cell.getBoolean("lintel")) {
+                    write(level, pos, Blocks.AIR.defaultBlockState());
+                }
                 gateBlocks.remove(pos);
                 found = true;
             }

@@ -110,14 +110,14 @@
       "random": false
     },
     "engine_keycard": {
-      "name": "轮机舱钥匙卡",
+      "name": "更衣室门卡",
       "stage": 1,
       "block": [
         -3,
         73,
         59
       ],
-      "unlocks": "engine",
+      "unlocks": "locker",
       "guaranteed": true,
       "quantity": 1,
       "random": false
@@ -1638,7 +1638,7 @@
   "gates": [
     {
       "id": "engine",
-      "name": "轮机舱 · 四联刷卡门",
+      "name": "轮机舱 · 自由通行",
       "face": {
         "min": [
           16,
@@ -1657,7 +1657,7 @@
         7
       ],
       "openOnlyFromApproach": false,
-      "ticks": 60,
+      "ticks": 16,
       "blocks": [
         {
           "block": [
@@ -3072,6 +3072,28 @@
         ]
       ],
       "blockCount": 40
+    },
+    {
+      "id": "locker",
+      "name": "更衣室 · 双入口刷卡门",
+      "ticks": 60,
+      "openOnlyFromApproach": false,
+      "faces": [
+        {"min": [-17, 68, 43], "max": [-17, 69, 44]},
+        {"min": [-12, 68, 32], "max": [-11, 69, 32]}
+      ],
+      "interactBlocks": [[-17, 69, 43], [-12, 69, 32]],
+      "blocks": [
+        {"block": [-17, 68, 43], "state": "minecraft:waxed_copper_door"},
+        {"block": [-17, 69, 43], "state": "minecraft:waxed_copper_door"},
+        {"block": [-17, 68, 44], "state": "minecraft:waxed_copper_door"},
+        {"block": [-17, 69, 44], "state": "minecraft:waxed_copper_door"},
+        {"block": [-12, 68, 32], "state": "minecraft:waxed_exposed_copper_door"},
+        {"block": [-12, 69, 32], "state": "minecraft:waxed_exposed_copper_door"},
+        {"block": [-11, 68, 32], "state": "minecraft:waxed_exposed_copper_door"},
+        {"block": [-11, 69, 32], "state": "minecraft:waxed_exposed_copper_door"}
+      ],
+      "blockCount": 8
     }
   ]
 }

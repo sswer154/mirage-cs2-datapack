@@ -27,6 +27,12 @@ record BotAppearanceWire(UUID entity, String role, String ysmModel) implements C
         return role == BotRole.WEDGE ? WEDGE_YSM_MODEL : "";
     }
 
+    // Do not key off an entity class or a translated name. The YSM proxy has the bot UUID
+    // but each loot display has a different one, even when it stands in the same spot.
+    static boolean hideLabel(java.util.Map<UUID, ?> raidAppearances, UUID entityId) {
+        return raidAppearances.containsKey(entityId);
+    }
+
     static BotAppearanceWire forBot(TrainingBot bot) {
         if (bot.raid == null) return new BotAppearanceWire(bot.getUUID(), "", "");
         var role = bot.raid.role;

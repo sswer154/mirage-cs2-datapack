@@ -16,7 +16,7 @@ import net.minecraft.world.phys.Vec3;
 /** Single server thread. Only the gate transition may advance into a locked area. */
 final class RaidRules {
     static final int LIMIT = 60000, BLEED = 2400, RESCUE = 400, REPAIR_TICKS = 200;
-    static final Map<String, Integer> GATE_TICKS = Map.of("engine", 60, "chain", 160,
+    static final Map<String, Integer> GATE_TICKS = Map.of("engine", 16, "locker", 60, "chain", 160,
             "code_1", 80, "code_2", 80, "frozen", 100, "captain", 60, "return", 80);
     static final String WARNING = "全队未携带 C4，将无法炸开锁链门进入 Wedge 与舰桥，只能搜寻信号棒并花费留存积分在停机坪撤离！再次点击确认继续出击。";
 
@@ -115,7 +115,7 @@ final class RaidRules {
     final Map<String, Gate> gates = new LinkedHashMap<>();
     final Set<String> opened = new HashSet<>(), taken = new HashSet<>();
     final Set<BlockPos> caches = new HashSet<>();
-    final Box pad, stern, bend, guards, slope;
+    final Box pad, engineRoom, stern, bend, guards, slope;
     final int fee, extractTicks, normalDoorOpenTicks, normalDoorCloseTicks;
     final double interactReach;
     int stage = 1, left = LIMIT, points, blast;
@@ -134,7 +134,9 @@ final class RaidRules {
             var gate = Gate.read(e.getAsJsonObject());
             if (gates.putIfAbsent(gate.id, gate) != null) throw new IllegalArgumentException("Duplicate gate " + gate.id);
         }
-        if (!gates.keySet().equals(GATE_TICKS.keySet())) throw new IllegalArgumentException("Incomplete gate set");
+        var required = new HashSet<>(GATE_TICKS.keySet());
+        if (!lockerRequired(data)) required.remove("locker");
+        if (!gates.keySet().containsAll(required)) throw new IllegalArgumentException("Incomplete gate set");
         data.getAsJsonObject("interactions").entrySet().forEach(entry -> {
             var o = entry.getValue().getAsJsonObject();
             String id = entry.getKey();
@@ -162,6 +164,7 @@ final class RaidRules {
             var o = e.getAsJsonObject();
             areas.put(o.get("zoneId").getAsString(), new Box(o.getAsJsonObject("aabb")));
         }
+        engineRoom = areas.get("BotZoneEngineCenter");
         stern = areas.get("BotZoneStern");
         bend = areas.get("BotZoneKorr_t2");
         guards = areas.get("BotZoneChain");
@@ -179,7 +182,14 @@ final class RaidRules {
         return false;
     }
 
+    static boolean lockerRequired(JsonObject data) {
+        var stations = data.getAsJsonObject("interactions");
+        var card = stations == null ? null : stations.getAsJsonObject("engine_keycard");
+        return card != null && card.has("unlocks") && card.get("unlocks").getAsString().equals("locker");
+    }
+
     int walk(BlockPos p) {
+        if (stage == 1 && engineRoom != null && engineRoom.has(p)) return 2;
         if (stage == 2 && stern.has(p)) return 3;
         if (stage == 3 && (slope.has(p) || bend.has(p) || guards.has(p))) return 4;
         return stage;
@@ -189,7 +199,8 @@ final class RaidRules {
         if (opened.contains(gate.id)) return "已开启";
         if (!gate.allowedSide(from)) return gate.id.equals("return") ? "只能从舰桥内侧开启" : "请从指定的一侧开启";
         return switch (gate.id) {
-            case "engine" -> key ? null : "需要轮机舱钥匙卡";
+            case "engine" -> gates.containsKey("locker") || key ? null : "需要轮机舱钥匙卡";
+            case "locker" -> key ? null : "需要更衣室门卡 · 医务室领取";
             case "chain" -> stage < 4 ? "先经过停机坪和外舷" : blast > 0 ? "倒计时中，请后退" : c4 ? null : "需要 C4";
             case "code_1" -> reward ? null : "先击败 Wedge";
             case "code_2" -> opened.contains("code_1") && clear ? null : "先清空船员舱";
@@ -216,7 +227,8 @@ final class RaidRules {
     String objective() {
         if (paid) return "停留在 H 区 " + Math.ceilDiv(extractTicks, 20) + " 秒";
         return switch (stage) {
-            case 1 -> "信号间取绿棒，医务室取卡，开启轮机舱";
+            case 1 -> gates.containsKey("locker") ? "绞车室取绿棒 · 医务室取更衣室门卡 · 轮机舱自由通行"
+                    : "取绿棒，医务室取卡，开启轮机舱";
             case 2 -> "穿过轮机舱，前往停机坪";
             case 3 -> "H 区撤离或沿外舷前往锁链门";
             case 4 -> "开启锁链门或返回 H 区";
