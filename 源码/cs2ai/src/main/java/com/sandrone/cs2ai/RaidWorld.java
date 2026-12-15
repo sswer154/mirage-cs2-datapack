@@ -5,6 +5,7 @@ import com.google.gson.JsonParser;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -14,16 +15,21 @@ import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.LongConsumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
@@ -33,6 +39,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.item.alchemy.Potions;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -41,6 +48,7 @@ import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.level.storage.LevelResource;
 import net.neoforged.neoforge.common.IOUtilities;
 
 /** Overworld write-ahead snapshot. Recovery does not need the original data pack. */
@@ -52,13 +60,55 @@ final class RaidWorld extends SavedData {
     private final Set<BlockPos> gateBlocks = new HashSet<>();
     private ListTag blocks;
     private ListTag doors;
+    private Time originalTime;
     private RaidWorldPlan.ChunkTickets chunkTickets;
     JsonObject map;
+
+    record Time(long dayTime, boolean daylight) {
+        static final Time MIDNIGHT = new Time(18000L, false);
+
+        static Time capture(ServerLevel level) {
+            return new Time(level.getDayTime(), level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT));
+        }
+
+        void apply(ServerLevel level) {
+            if (apply(level.getDayTime(), level.getGameRules(), level.getServer(), level::setDayTime)) {
+                level.getServer().forceTimeSynchronization();
+            }
+        }
+
+        boolean apply(long now, GameRules rules, MinecraftServer server, LongConsumer setTime) {
+            var cycle = rules.getRule(GameRules.RULE_DAYLIGHT);
+            if (cycle.get() == daylight && now == dayTime) return false;
+            if (cycle.get() != daylight) cycle.set(daylight, server);
+            if (now != dayTime) setTime.accept(dayTime);
+            return true;
+        }
+
+        // saveDataTag logs write failures instead of rethrowing them. Never retire the
+        // recovery journal while level.dat could still contain the frozen clock.
+        void verify(Path file) {
+            try {
+                var data = NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap()).getCompound("Data");
+                var rule = data.getCompound("GameRules").getString(GameRules.RULE_DAYLIGHT.getId());
+                if (!data.contains("DayTime", Tag.TAG_LONG) || data.getLong("DayTime") != dayTime
+                        || !Boolean.toString(daylight).equals(rule)) {
+                    throw new IllegalStateException("Icebreaker time not restored in " + file);
+                }
+            } catch (IOException failure) {
+                throw new UncheckedIOException("Cannot verify restored Icebreaker time", failure);
+            }
+        }
+    }
 
     RaidWorld(CompoundTag root) {
         players = root.getCompound("players");
         blocks = root.getList("blocks", Tag.TAG_COMPOUND);
         doors = root.getList("doors", Tag.TAG_COMPOUND);
+        // Pre-0.5.2 snapshots never changed time or the rule.
+        if (root.contains("dayTime", Tag.TAG_LONG) && root.contains("daylight", Tag.TAG_BYTE)) {
+            originalTime = new Time(root.getLong("dayTime"), root.getBoolean("daylight"));
+        }
         var range = root.getCompound("chunkTickets");
         chunkTickets = range.isEmpty() ? RaidWorldPlan.ChunkTickets.DEFAULT : new RaidWorldPlan.ChunkTickets(
                 range.getInt("minChunkX"), range.getInt("maxChunkX"), range.getInt("minChunkZ"), range.getInt("maxChunkZ"));
@@ -74,6 +124,10 @@ final class RaidWorld extends SavedData {
         root.put("players", players.copy());
         root.put("blocks", blocks.copy());
         root.put("doors", doors.copy());
+        if (originalTime != null) {
+            root.putLong("dayTime", originalTime.dayTime());
+            root.putBoolean("daylight", originalTime.daylight());
+        }
         var range = new CompoundTag();
         range.putInt("minChunkX", chunkTickets.minChunkX());
         range.putInt("maxChunkX", chunkTickets.maxChunkX());
@@ -102,7 +156,7 @@ final class RaidWorld extends SavedData {
     }
 
     boolean active() {
-        return !blocks.isEmpty() || !doors.isEmpty();
+        return originalTime != null || !blocks.isEmpty() || !doors.isEmpty();
     }
 
     boolean isGateBlock(BlockPos pos) {
@@ -216,19 +270,36 @@ final class RaidWorld extends SavedData {
             }
             roster.put(player.getStringUUID(), RaidWorldPlayer.capture(player));
         }
+        var time = Time.capture(level);
         blocks = snapshots;
         chunkTickets = plan.chunkTickets();
         roster.forEach(players::put);
         try {
-            checkpoint(level);
+            recordTime(time, () -> checkpoint(level));
         } catch (RuntimeException failure) {
             blocks = new ListTag();
             roster.keySet().forEach(players::remove);
             throw failure;
         }
+        Time.MIDNIGHT.apply(level);
         for (var face : plan.faces()) gateBlocks.add(face.pos());
         tickets(level, true);
         stock(level, plan);
+    }
+
+    void recordTime(Time time, Runnable checkpoint) {
+        if (originalTime != null) throw new IllegalStateException("Pending Icebreaker time recovery");
+        originalTime = time;
+        try {
+            checkpoint.run();
+        } catch (RuntimeException failure) {
+            originalTime = null;
+            throw failure;
+        }
+    }
+
+    void restoreTime(Consumer<Time> apply) {
+        if (originalTime != null) apply.accept(originalTime);
     }
 
     private static void write(ServerLevel level, BlockPos pos, BlockState state) {
@@ -303,6 +374,7 @@ final class RaidWorld extends SavedData {
     void reset(ServerLevel level) {
         if (!active()) return;
         try {
+            restoreTime(time -> time.apply(level));
             for (int i = 0; i < blocks.size(); i++) {
                 var cell = blocks.getCompound(i);
                 var pos = BlockPos.of(cell.getLong("pos"));
@@ -316,7 +388,14 @@ final class RaidWorld extends SavedData {
                 }
             }
             restoreDoors(level::getBlockState, (pos, state) -> write(level, pos, state));
-            finishReset(() -> level.getChunkSource().save(true), () -> checkpoint(level));
+            finishReset(() -> {
+                level.getChunkSource().save(true);
+                if (originalTime != null) {
+                    // The chunk save alone does not write level.dat.
+                    level.getServer().saveAllChunks(true, false, false);
+                    originalTime.verify(level.getServer().getWorldPath(LevelResource.LEVEL_DATA_FILE));
+                }
+            }, () -> checkpoint(level));
         } finally {
             tickets(level, false);
         }
@@ -327,8 +406,10 @@ final class RaidWorld extends SavedData {
         flushChunks.run();
         var oldBlocks = blocks;
         var oldDoors = doors;
+        var oldTime = originalTime;
         blocks = new ListTag();
         doors = new ListTag();
+        originalTime = null;
         try {
             checkpoint.run();
             gateBlocks.clear();
@@ -336,6 +417,7 @@ final class RaidWorld extends SavedData {
         } catch (RuntimeException failure) {
             blocks = oldBlocks;
             doors = oldDoors;
+            originalTime = oldTime;
             throw failure;
         }
     }

@@ -1,5 +1,6 @@
 package com.sandrone.cs2shop;
 
+import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.minecraft.ChatFormatting;
@@ -28,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.WeakHashMap;
+import java.util.function.Consumer;
 
 final class LobbyMenu {
     private static final net.minecraft.resources.ResourceLocation STORAGE = LobbyMaps.id("lobby");
@@ -37,6 +39,9 @@ final class LobbyMenu {
     private static final int READY_NOTICE_COOLDOWN_TICKS = 60;
     private static final int ROWS = 6;
     private static final String TRAINING = "training";
+    private static final String RAID_ACTION = "icebreaker";
+    private static final String RAID_NAME = "破冰船 · 黑狐突袭";
+    private static final String RAID_WARNING = "【高难】";
 
     enum Mode {
         BOMB("bomb", "爆破", "攻防、安包与拆包", "function cs2:match/start", "standard", TRAINING),
@@ -271,13 +276,7 @@ final class LobbyMenu {
             case "modes" -> {
                 title = "选择模式";
                 entries.add(modeIcon(4, mode.icon(), true, "当前模式 · " + mode.name, "page submodes", "子模式 · " + submodeName(selection.submode())));
-                int slot = 19;
-                for (Mode choice : Mode.values()) {
-                    entries.add(modeIcon(slot, choice.icon(), mode == choice, choice.name,
-                            "mode " + choice.id, choice.description, "子模式 · " + choice.submodes.stream()
-                                    .map(LobbyMenu::submodeName).reduce((a, b) -> a + " / " + b).orElse("标准")));
-                    slot += 2;
-                }
+                entries.addAll(modeEntries(mode));
             }
             case "submodes" -> {
                 title = "选择子模式";
@@ -537,6 +536,37 @@ final class LobbyMenu {
         if ((index + 1) * count < size) entries.add(icon(53, Items.ARROW, "下一页", "page " + page + " " + (index + 1)));
     }
 
+    static List<ShopDefinition.ShopEntry> modeEntries(Mode selected) {
+        var entries = new ArrayList<ShopDefinition.ShopEntry>();
+        int slot = 19;
+        for (Mode choice : Mode.values()) {
+            entries.add(modeIcon(slot, choice.icon(), selected == choice, choice.name,
+                    "mode " + choice.id, choice.description, "子模式 · " + choice.submodes.stream()
+                            .map(LobbyMenu::submodeName).reduce((a, b) -> a + " / " + b).orElse("标准")));
+            slot += 2;
+        }
+        // The raid owns its own squad, equipment and map, independent of the lobby selection.
+        var star = new ItemStack(Items.NETHER_STAR);
+        star.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+        star.set(DataComponents.CUSTOM_NAME, Component.literal(RAID_WARNING).withStyle(ChatFormatting.RED, ChatFormatting.BOLD)
+                .append(Component.literal(RAID_NAME).withStyle(ChatFormatting.WHITE)));
+        star.set(DataComponents.LORE, new ItemLore(List.of(
+                Component.literal(RAID_WARNING + "夜间突袭，建议组队行动").withStyle(ChatFormatting.RED),
+                Component.literal("点击加入独立小队，打开战备配装").withStyle(ChatFormatting.AQUA),
+                Component.literal("完成任务后前往撤离点，安全撤离").withStyle(ChatFormatting.GRAY))));
+        entries.add(new ShopDefinition.ShopEntry(31, star, List.of("cs2lobby click " + RAID_ACTION), List.of(), 0, ""));
+        return entries;
+    }
+
+    static List<LobbyPickerAccess.Option> modeOptions(Mode selected) {
+        var options = new ArrayList<LobbyPickerAccess.Option>();
+        for (var mode : Mode.values()) {
+            options.add(new LobbyPickerAccess.Option(mode.name, "mode " + mode.id, selected == mode));
+        }
+        options.add(new LobbyPickerAccess.Option(RAID_WARNING + RAID_NAME, RAID_ACTION, false));
+        return options;
+    }
+
     static ShopDefinition.ShopEntry icon(int slot, Item item, String name, String action, String... lore) {
         return entry(slot, new ItemStack(item), name, action, lore);
     }
@@ -646,6 +676,13 @@ final class LobbyMenu {
         return switch (args[0]) {
             case "page" -> page(player, arg, more);
             case "picker" -> openPicker(player, arg);
+            case RAID_ACTION -> {
+                // Closing a lobby normally commits the draft in Cs2Shop.onContainerClose.
+                discardSelection(player);
+                LobbyPickerAccess.forget(player);
+                player.closeContainer();
+                yield joinRaid(server.getCommands().getDispatcher(), source, player::sendSystemMessage);
+            }
             case "history" -> arg.isEmpty() ? run(source, "cs2history")
                     : participants(server).stream().anyMatch(p -> p.getScoreboardName().equals(arg))
                             ? run(source.withPermission(2), "cs2history player " + arg) : 0;
@@ -667,6 +704,21 @@ final class LobbyMenu {
         };
     }
 
+    static <S> int joinRaid(CommandDispatcher<S> dispatcher, S source, Consumer<Component> feedback) {
+        var raid = dispatcher.getRoot().getChild("cs2raid");
+        if (raid == null || raid.getChild("join") == null) {
+            feedback.accept(Component.literal("破冰船暂未开放，请联系管理员检查 cs2ai 模组。"));
+            return 0;
+        }
+        try {
+            // RaidLoop handles join and shop together. For a queued player join reopens the existing cart.
+            return dispatcher.execute("cs2raid join", source);
+        } catch (CommandSyntaxException error) {
+            feedback.accept(Component.literal(error.getRawMessage().getString()));
+            return 0;
+        }
+    }
+
     private static int openPicker(ServerPlayer player, String page) {
         var server = player.server;
         if (!idle(server)) return LobbyMaps.reply(player.createCommandSourceStack(), "比赛已开始，无法更换选择", 0);
@@ -676,7 +728,7 @@ final class LobbyMenu {
         switch (page) {
             case "modes" -> {
                 title = "选择模式";
-                for (var mode : Mode.values()) options.add(new LobbyPickerAccess.Option(mode.name, "mode " + mode.id, selection.mode() == mode));
+                options.addAll(modeOptions(selection.mode()));
             }
             case "submodes" -> {
                 title = "选择子模式";

@@ -52,7 +52,6 @@ public final class FairPlayClient {
     private static CameraType previous;
     private static float worldFov;
     private static float handsFov;
-    private static int ackTicks;
     private static double lastRenderedWorldFov;
     private static double lastRenderedHandsFov;
     private static SpectatorFov.Sample sentFov;
@@ -252,11 +251,6 @@ public final class FairPlayClient {
     @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
         ChallengeHudClient.tick();
-        ClientHitTrace.tickClient();
-        var level = Minecraft.getInstance().level;
-        if (level != null) {
-            PacketDistributor.sendToServer(new AckWire.Ack((int) level.getGameTime()));
-        }
         recoverTaCZClock();
         if (redrawLeft > 0) {
             var player = Minecraft.getInstance().player;
@@ -788,7 +782,6 @@ public final class FairPlayClient {
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
         ChallengeHudClient.clear();
         ChallengeGuns.forget(event.getPlayer());
-        ClientHitTrace.clear();
         TaserClient.clear();
         castHighlight = false;
         redrawLeft = 0;

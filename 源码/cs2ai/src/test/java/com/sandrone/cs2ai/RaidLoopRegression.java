@@ -7,10 +7,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.EnumMap;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.ICancellableEvent;
 import net.neoforged.fml.LogicalSide;
@@ -176,6 +180,66 @@ public final class RaidLoopRegression {
         check(new RaidLoop.Member(null).startRepair(rules, free, 3, gear::get) == null, "per member");
     }
 
+    private static void rescue() {
+        var victim = new RaidLoop.Member(null);
+        var first = new RaidLoop.Member(null);
+        var second = new RaidLoop.Member(null);
+        var team = List.of(victim, first, second);
+        var pose = new AtomicReference<Pose>();
+        victim.startBleed(Vec3.ZERO, pose::set);
+        check(victim.bleed == RaidRules.BLEED && !victim.up() && pose.get() == Pose.SWIMMING,
+                "knockdown forces prone immediately");
+        for (int i = 1; i < RaidRules.BLEED; i++) {
+            pose.set(null);
+            check(!victim.stepBleed(team, pose::set) && pose.get() == Pose.SWIMMING
+                    && victim.bleed == RaidRules.BLEED - i, "unassisted bleed reapplies prone");
+        }
+        first.target = victim;
+        for (int i = 1; i < RaidRules.RESCUE; i++) {
+            pose.set(null);
+            check(!first.stepRescue(team, pose::set) && first.progress == i, "full rescue duration");
+            check(!victim.stepBleed(team, pose::set) && victim.bleed == 1 && !victim.dead
+                    && pose.get() == Pose.SWIMMING && victim.bleedStatus(team).contains("倒计时已锁定"),
+                    "last bleed tick held while being rescued");
+        }
+        second.target = victim;
+        second.progress = 3;
+        check(first.stepRescue(team, pose::set) && victim.up() && pose.get() == null
+                && first.target == null && second.target == null && second.progress == 0,
+                "revive releases pose and clears all helpers");
+        check(!victim.stepBleed(team, pose::set) && victim.up() && pose.get() == null, "no bleed after revive");
+
+        victim.startBleed(Vec3.ZERO, pose::set);
+        victim.bleed = 2;
+        first.target = second.target = victim;
+        first.cancel();
+        check(!victim.stepBleed(team, pose::set) && victim.bleed == 2, "any remaining helper keeps lock");
+        RaidLoop.interrupt(second, new AttackEntityEvent(null, null));
+        check(!victim.stepBleed(team, pose::set) && victim.bleed == 1 && !victim.bleedStatus(team).contains("锁定")
+                && pose.get() == Pose.SWIMMING, "interruption resumes exact remaining bleed time");
+        first.bleed = 1;
+        second.dead = true;
+        first.target = second.target = victim;
+        check(victim.stepBleed(team, pose::set) && victim.dead && !victim.up() && pose.get() == null,
+                "downed or dead helpers cannot prevent timeout and pose release");
+    }
+
+    private static void nightLock() {
+        var time = new AtomicLong(50_000L);
+        var rules = new GameRules();
+        var cycle = rules.getRule(GameRules.RULE_DAYLIGHT);
+        var midnight = RaidWorld.Time.MIDNIGHT;
+        check(midnight.apply(time.get(), rules, null, time::set)
+                && time.get() == 18_000L && !cycle.get(), "lock at midnight on entry");
+        check(!midnight.apply(time.get(), rules, null, time::set), "no repeated sync while locked");
+        time.set(6_000L);
+        check(midnight.apply(time.get(), rules, null, time::set)
+                && time.get() == 18_000L && !cycle.get(), "repair external time change");
+        cycle.set(true, null);
+        check(midnight.apply(time.get(), rules, null, time::set)
+                && !cycle.get() && time.get() == 18_000L, "repair external cycle change");
+    }
+
     public static void main(String[] args) throws Exception {
         var map = JsonParser.parseString(Files.readString(Path.of(
                 "../../数据包/cs2_bomb_datapack/data/cs2/icebreaker/raid_v3.json"))).getAsJsonObject();
@@ -223,6 +287,8 @@ public final class RaidLoopRegression {
         check(r.left == 60000 && RaidRules.BLEED==2400 && RaidRules.RESCUE==400, "limits");
         flexibleRules(map);
         RaidDoorRegression.bootstrap();
+        nightLock();
+        rescue();
         repairs(map);
         System.out.println("RaidLoopRegression passed");
         RaidDoorRegression.main(args);

@@ -1,7 +1,13 @@
 package com.sandrone.cs2shop;
 
 import com.mojang.logging.LogUtils;
+import java.util.Map;
+import java.util.WeakHashMap;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.item.ItemStack;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
@@ -29,6 +35,7 @@ public class Cs2Shop {
     public static final ModConfigSpec.ConfigValue<String> RENAME_INPUT;
     static final ModConfigSpec.DoubleValue PURCHASE_VOLUME;
     static final ModConfigSpec.DoubleValue PURCHASE_PITCH;
+    private final Map<ServerPlayer, Integer> shopClicks = new WeakHashMap<>();
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -133,45 +140,37 @@ public class Cs2Shop {
     }
 
     private void onLobbyBlockClick(PlayerInteractEvent.RightClickBlock event) {
-        if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer editor
-                && LobbyMapEditor.useTool(editor, event.getItemStack())) {
-            event.setCanceled(true);
-            event.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
-            return;
-        }
-        if (!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)) return;
-        if (!LobbyMenu.isMenuItem(event.getItemStack())) return;
+        if (!useShopItem(event)) return;
         event.setCanceled(true);
-        event.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
-        LobbyMenu.open(player);
+        event.setCancellationResult(InteractionResult.SUCCESS);
     }
 
-    /** 手上拿着商店道具右键，直接打开界面。 */
     private void onRightClick(PlayerInteractEvent.RightClickItem event) {
-        if (!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)) {
-            return;
-        }
-        var stack = event.getItemStack();
-        if (LobbyMapEditor.useTool(player, stack)) {
-            event.setCanceled(true);
-            event.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
-            return;
-        }
-        var data = stack.get(net.minecraft.core.component.DataComponents.CUSTOM_DATA);
-        if (data == null || !data.contains("cs2_shop_item")) {
-            return;
-        }
+        if (!useShopItem(event)) return;
         event.setCanceled(true);
-        String id = data.copyTag().getString("cs2_shop_id");
-        if (id.isEmpty()) {
-            id = "main";
-        }
-        var target = id.contains(":")
-                ? net.minecraft.resources.ResourceLocation.tryParse(id)
-                : net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("cs2", id);
-        if (target == null) {
-            target = net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("cs2", "main");
-        }
-        ShopCommand.open(player, target);
+        event.setCancellationResult(InteractionResult.SUCCESS);
+    }
+
+    private boolean useShopItem(PlayerInteractEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return false;
+        var stack = event.getItemStack();
+        if (LobbyMapEditor.useTool(player, stack)) return true;
+        var target = handheldTarget(stack);
+        if (target == null) return false;
+        // A vanilla client may send both use-on-block and use-item for one click.
+        int tick = player.server.getTickCount();
+        var previous = shopClicks.put(player, tick);
+        if (previous == null || previous != tick) ShopCommand.open(player, target);
+        return true;
+    }
+
+    static ResourceLocation handheldTarget(ItemStack stack) {
+        var data = stack.get(DataComponents.CUSTOM_DATA);
+        if (data == null) return null;
+        var tag = data.copyTag();
+        if (!tag.getBoolean("cs2_shop_item") && !LobbyMenu.isMenuItem(stack)) return null;
+        String id = tag.getString("cs2_shop_id");
+        if (id.isEmpty()) id = "main";
+        return ResourceLocation.tryParse(id.contains(":") ? id : "cs2:" + id);
     }
 }

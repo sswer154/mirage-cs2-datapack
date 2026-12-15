@@ -12,8 +12,45 @@ final class ChallengeRescueRegression {
 
     static void verify() {
         verifyDeadlines();
+        verifyBleedLock();
         verifyAssignments();
         verifyOpenSlots();
+    }
+
+    private static void verifyBleedLock() {
+        var row = new ChallengeMode.PlayerRun("patient");
+        var state = row.coop;
+        var rescuer = new ChallengePerks();
+        UUID patient = new UUID(0, 1), helper = new UUID(0, 2);
+        var patients = Map.of(patient, state);
+        var online = List.of(patient, helper);
+        state.startDown(100);
+        check(!row.expireDowned(699) && state.until == 700, "one tick left before first rescue");
+        for (int now = 700; now < 800; now++) {
+            var pairs = ChallengeRescue.tick(patients, online, id -> id, (p, h) -> 1, now);
+            check(helper.equals(pairs.get(patient)) && !row.expireDowned(now) && state.until == now + 1,
+                    "rescue wins the deadline tie and keeps the final tick");
+            int percent = state.rescuePercent(rescuer);
+            check(percent == now - 699, "continuous rescue advances once per tick");
+            if (percent == 100) state.finishRecovery(now);
+        }
+        check(row.alive && row.deaths == 0 && !state.down() && state.protectedUntil == 859
+                        && state.helper == null && state.progress == 0,
+                "full rescue restores the patient and clears the lock");
+
+        state.startDown(1000);
+        for (int now = 1598; now < 1618; now++) {
+            ChallengeRescue.tick(patients, online, id -> id, (p, h) -> 1, now);
+            check(!row.expireDowned(now) && state.until - now == 3, "no bleed or extra time while paired");
+        }
+        check(state.progress == 20, "rescue in progress across the original deadline");
+        for (int now = 1618; now <= 1620; now++) {
+            var pairs = ChallengeRescue.tick(patients, online, id -> id, (p, h) -> Double.POSITIVE_INFINITY, now);
+            check(pairs.isEmpty() && state.helper == null && state.progress == 0 && state.until == 1620,
+                    "loss of eligibility releases the lock and discards partial progress");
+            check(row.expireDowned(now) == (now == 1620), "interrupted timer consumes exactly three remaining ticks");
+        }
+        check(!row.alive && row.deaths == 1 && !row.expireDowned(1621), "one death after interruption");
     }
 
     private static void verifyDeadlines() {

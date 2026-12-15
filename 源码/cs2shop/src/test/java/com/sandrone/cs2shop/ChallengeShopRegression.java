@@ -60,7 +60,7 @@ public final class ChallengeShopRegression {
                 && ChallengeShop.readyButton(counts | (1 << 19)).getHoverName().getString().equals("取消准备")
                 && ChallengeShop.readyButton(1 << 26).getHoverName().getString().contains("锁定"), "ready toggle");
         check(menu.entryAt(41).display().getHoverName().getString().equals("额外强化抽选"), "draw button");
-        var names = List.of("M16A4（全息）", "ZK-383", "P90", "M249", "SCAR-L", "FN FAL", "191式突击步枪",
+        var names = List.of("M16A4（全息）", "ZK-383", "P90", "M249", "满改 SCAR-L", "FN FAL", "191式突击步枪",
                 "AUG突击步枪", "刘易斯轻机枪", "AA12", "95式班用机枪", "MG42", "P320", "CZ75");
         var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
         for (var offer : offers) {
@@ -75,6 +75,14 @@ public final class ChallengeShopRegression {
             check(lore.get(1).getString().equals(offer.cost() + " 积分"), "price");
             check(lore.get(2).getString().contains("解锁") == (offer.unlock() > 1), "lock label");
             var stack = ChallengeShop.delivery(registries, standIn(offer.item()), entry.display());
+            if (offer.sku().equals("A05")) {
+                var data = stack.get(DataComponents.CUSTOM_DATA).copyTag();
+                check(offer.slot() == 20 && offer.source().equals("scar_full")
+                        && data.getString("GunId").equals("tacz:scar_l"), "A05 source and delivery");
+                for (var part : List.of("GRIP", "MUZZLE", "SCOPE", "STOCK")) {
+                    check(!data.getCompound("Attachment" + part).isEmpty(), "A05 missing " + part);
+                }
+            }
             check(stack.get(DataComponents.CUSTOM_DATA).copyTag()
                     .getBoolean(offer.primary() ? "cs2_primary_gun" : "cs2_secondary_gun"), "delivery channel");
         }
@@ -84,7 +92,7 @@ public final class ChallengeShopRegression {
         } catch (IllegalArgumentException expected) {
             // The registry item alone cannot distinguish two products.
         }
-        ChallengeReserveRegression.verify();
+        ChallengeReserveRegression.verify(ShopEntryRegression.verify(files, registries));
     }
 
     private static int skuIndex(ChallengeCatalog.Offer offer) {

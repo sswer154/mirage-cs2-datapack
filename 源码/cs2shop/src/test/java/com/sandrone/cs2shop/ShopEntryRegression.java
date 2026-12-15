@@ -1,0 +1,88 @@
+package com.sandrone.cs2shop;
+
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.StringReader;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.ChatFormatting;
+import net.minecraft.commands.arguments.item.ItemInput;
+import net.minecraft.commands.arguments.item.ItemParser;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.TextColor;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
+
+final class ShopEntryRegression {
+    private static void check(boolean pass, String label) {
+        if (!pass) throw new AssertionError(label);
+    }
+
+    static ItemStack verify(ChallengeCatalog.Resources files, RegistryAccess registries) throws Exception {
+        var prefix = "item replace entity @s hotbar.8 with ";
+        var line = files.read("function/challenge/equip.mcfunction").lines()
+                .filter(row -> row.startsWith(prefix)).findFirst().orElseThrow();
+        var reader = new StringReader(line.substring(prefix.length()));
+        var parsed = new ItemParser(registries).parse(reader);
+        var diamond = new ItemInput(parsed.item(), parsed.components()).createItemStack(1, false);
+        check(!reader.canRead() && diamond.is(Items.DIAMOND) && diamond.getMaxStackSize() == 1
+                && diamond.hasFoil() && diamond.getHoverName().getString().equals("补给商店")
+                && diamond.get(DataComponents.LORE).lines().getFirst().getString().contains("波间休整"),
+                "challenge equip item components");
+        check(ChallengeShop.ID.equals(Cs2Shop.handheldTarget(diamond)), "challenge handheld route");
+        check(ShopCommand.unavailable(ChallengeShop.ID).getString().contains("波间休整"),
+                "closed challenge menu explains when to return");
+        var stack = new ItemStack(Items.DIAMOND);
+        check(Cs2Shop.handheldTarget(stack) == null, "plain diamond");
+        CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.putBoolean("cs2_shop_item", true));
+        check(ResourceLocation.parse("cs2:main").equals(Cs2Shop.handheldTarget(stack)), "regular shop");
+        for (String id : List.of("cs2:challenge/main", "cs2:lobby/menu", "cs2:deathmatch/main")) {
+            CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.putString("cs2_shop_id", id));
+            check(ResourceLocation.parse(id).equals(Cs2Shop.handheldTarget(stack)), id);
+        }
+        raid();
+        System.out.println("Shop entry regression passed (handheld item, raid layout, styles, search and command routing)");
+        return diamond;
+    }
+
+    private static void raid() {
+        var entries = LobbyMenu.modeEntries(LobbyMenu.Mode.PVE);
+        check(entries.stream().map(ShopDefinition.ShopEntry::slot).toList().equals(List.of(19, 21, 23, 25, 31)),
+                "raid centred below the four modes");
+        var entry = entries.getLast();
+        var star = entry.display().copy();
+        check(star.is(Items.NETHER_STAR) && Boolean.TRUE.equals(star.get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE)),
+                "glowing nether star");
+        var title = star.get(DataComponents.CUSTOM_NAME);
+        var red = TextColor.fromLegacyFormat(ChatFormatting.RED);
+        check(title.getString().equals("【高难】破冰船 · 黑狐突袭") && red.equals(title.getStyle().getColor())
+                && title.getStyle().isBold() && TextColor.fromLegacyFormat(ChatFormatting.WHITE)
+                .equals(title.getSiblings().getFirst().getStyle().getColor()), "red warning, white name");
+        var lore = star.get(DataComponents.LORE).lines();
+        check(red.equals(lore.getFirst().getStyle().getColor()) && lore.getFirst().getString().contains("【高难】")
+                && lore.stream().anyMatch(line -> line.getString().contains("战备配装"))
+                && lore.stream().anyMatch(line -> line.getString().contains("撤离")), "raid instructions");
+        var picker = LobbyMenu.modeOptions(LobbyMenu.Mode.PVE);
+        var option = picker.getLast();
+        check(option.name().equals(title.getString()) && !option.selected() && picker.get(3).selected()
+                && option.action().equals("icebreaker") && LobbyMenu.Mode.byId(option.action()) == null
+                && entry.commands().equals(List.of("cs2lobby click " + option.action())), "independent picker route");
+
+        var dispatcher = new CommandDispatcher<String>();
+        var hints = new ArrayList<Component>();
+        check(LobbyMenu.joinRaid(dispatcher, "player", hints::add) == 0
+                && hints.getFirst().getString().contains("暂未开放"), "optional mod missing");
+        var clicks = new ArrayList<String>();
+        dispatcher.register(LiteralArgumentBuilder.<String>literal("cs2raid")
+                .then(LiteralArgumentBuilder.<String>literal("join").executes(ctx -> {
+                    clicks.add(ctx.getSource());
+                    return 1;
+                })));
+        for (int i = 0; i < 2; i++) check(LobbyMenu.joinRaid(dispatcher, "player", hints::add) == 1, "raid join");
+        check(clicks.equals(List.of("player", "player")) && hints.size() == 1, "same player joins then reopens kit");
+    }
+}

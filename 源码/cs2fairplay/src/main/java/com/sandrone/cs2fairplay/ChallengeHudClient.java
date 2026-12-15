@@ -70,13 +70,13 @@ final class ChallengeHudClient {
         boolean ready = rest && member.ready();
         int accent = switch (member.status()) {
             case ACTIVE -> rest && !ready ? AMBER : MINT;
-            case DOWN -> RED;
+            case DOWN -> member.rescuing() ? MINT : RED;
             case SPECTATOR -> BLUE;
             case OFFLINE -> MUTED;
         };
         String label = switch (member.status()) {
             case ACTIVE -> !rest ? "行动" : ready ? "已准备" : "未准备";
-            case DOWN -> "倒地 " + ChallengeHud.seconds(member.downTicks(), VIEW.age()) + "s";
+            case DOWN -> member.downLabel(VIEW.age());
             case SPECTATOR -> "观战";
             case OFFLINE -> "离线";
         };

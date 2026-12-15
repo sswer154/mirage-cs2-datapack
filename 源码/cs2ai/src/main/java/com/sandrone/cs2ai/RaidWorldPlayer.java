@@ -54,6 +54,7 @@ final class RaidWorldPlayer {
     }
 
     static void restore(ServerPlayer player, CompoundTag data) {
+        player.setForcedPose(null);
         var dimension = ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse(data.getString("dimension")));
         var level = player.serverLevel().getServer().getLevel(dimension);
         if (level == null) throw new IllegalStateException("Missing lobby dimension " + dimension);

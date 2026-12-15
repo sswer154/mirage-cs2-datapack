@@ -22,19 +22,28 @@ final class ChallengeHud {
     enum Status { ACTIVE, DOWN, SPECTATOR, OFFLINE }
 
     record Member(String name, float health, float maxHealth, float shield, Status status,
-                  int downTicks, boolean ready, int builds) {
+                  int downTicks, boolean rescuing, boolean ready, int builds) {
+        // Bit 7 was unused. Keep the v1 packet layout and four build bits intact.
+        private static final int RESCUE_LOCK = 0x80;
+
         Member {
             if (name.length() > 32) name = name.substring(0, 32);
             maxHealth = Float.isFinite(maxHealth) ? Math.clamp(maxHealth, 0f, 1024f) : 0;
             health = Float.isFinite(health) ? Math.clamp(health, 0f, maxHealth) : 0;
             shield = Float.isFinite(shield) ? Math.clamp(shield, 0f, 1024f) : 0;
             downTicks = status == Status.DOWN ? Math.clamp(downTicks, 0, 600) : 0;
+            rescuing &= status == Status.DOWN;
             ready &= status == Status.ACTIVE;
             builds &= 15;
         }
 
         int flags() {
-            return status.ordinal() | (ready ? 4 : 0) | (builds << 3);
+            return status.ordinal() | (ready ? 4 : 0) | (builds << 3) | (rescuing ? RESCUE_LOCK : 0);
+        }
+
+        String downLabel(int elapsed) {
+            return rescuing ? "救援中 · 已锁定 " + seconds(downTicks, 0) + "s"
+                    : "倒地 " + seconds(downTicks, elapsed) + "s";
         }
 
         private static final StreamCodec<ByteBuf, String> NAME = ByteBufCodecs.stringUtf8(32);
@@ -51,7 +60,8 @@ final class ChallengeHud {
             Status status = Status.values()[flags & 3];
             float hp = in.readFloat(), max = in.readFloat(), shield = in.readFloat();
             int ticks = status == Status.DOWN ? ByteBufCodecs.VAR_INT.decode(in) : 0;
-            return new Member(name, hp, max, shield, status, ticks, (flags & 4) != 0, flags >>> 3);
+            return new Member(name, hp, max, shield, status, ticks, (flags & RESCUE_LOCK) != 0,
+                    (flags & 4) != 0, (flags >>> 3) & 15);
         }
     }
 

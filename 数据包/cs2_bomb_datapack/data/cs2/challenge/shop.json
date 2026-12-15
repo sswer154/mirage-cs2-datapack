@@ -4,7 +4,7 @@
     {"sku": "A02", "slot": 11, "cost": 650, "unlock": 1, "source": "zk383"},
     {"sku": "A03", "slot": 12, "cost": 750, "unlock": 1, "source": "p90"},
     {"sku": "A04", "slot": 19, "cost": 1250, "unlock": 3, "source": "m249"},
-    {"sku": "A05", "slot": 20, "cost": 1400, "unlock": 3, "source": "scar"},
+    {"sku": "A05", "slot": 20, "cost": 1400, "unlock": 3, "source": "scar_full"},
     {"sku": "A06", "slot": 21, "cost": 1500, "unlock": 3, "source": "fnfal"},
     {"sku": "A07", "slot": 28, "cost": 2150, "unlock": 5, "source": "qbz191"},
     {"sku": "A08", "slot": 29, "cost": 2250, "unlock": 5, "source": "aug"},
