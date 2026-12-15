@@ -35,7 +35,7 @@ final class GrenadeEvade {
         if (nearest != null) {
             if (!nearest.id().equals(danger)) {
                 if (danger == null) {
-                    BotVoice.emit(bot, zone, BotVoice.Cue.GRENADE_EVADE);
+                    if (bot.raid != null) BotVoice.emit(bot, zone, BotVoice.grenadeEvadeCue(bot.raid.role));
                     bot.brain.trace(now, "grenade_evade", zone, nearest.position());
                 }
                 danger = nearest.id();

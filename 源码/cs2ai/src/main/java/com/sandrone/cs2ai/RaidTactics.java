@@ -90,7 +90,9 @@ final class RaidTactics {
                 bot.brain.moveAndWatch(lastSeen, now);
                 bot.getNavigation().setSpeedModifier(1.1 * bot.postureMovement(now));
             } else bot.brain.stop();
+            boolean loading = bot.isReloading();
             bot.reloadIfNeeded(now, !los || bot.emptyMagazine());
+            if (!loading && bot.isReloading()) BotVoice.emit(bot, zone, BotVoice.reloadCue(role));
             return los && !bot.isReloading();
         }
         boolean boss = role == BotRole.WEDGE;
@@ -101,7 +103,7 @@ final class RaidTactics {
         if (state == Phase.HIDE || bot.emptyMagazine() && !post.covered()) {
             bot.reloadIfNeeded(now, true);
         }
-        if (!loading && bot.isReloading()) BotVoice.emit(bot, zone, BotVoice.Cue.RELOAD);
+        if (!loading && bot.isReloading()) BotVoice.emit(bot, zone, BotVoice.reloadCue(role));
         if (!ready || !los || bot.isReloading()) return false;
         gap = boss ? 3 : 3 + bot.getRandom().nextInt(5);
         return squad.permit(member, now);
@@ -160,7 +162,7 @@ final class RaidTactics {
             if (healing || bot.getHealth() <= bot.getMaxHealth() * .48f && !bot.isReloading()) {
                 boolean safe = !los && RaidMovement.concealed(bot, bot.position(), threat);
                 if (bot.tryMedical(now, safe)) {
-                    if (!healing) BotVoice.emit(bot, zone, BotVoice.Cue.HEAL);
+                    if (!healing && bot.raid != null) BotVoice.emit(bot, zone, BotVoice.healCue(bot.raid.role));
                     state = Phase.HEAL;
                     return false;
                 }
@@ -215,8 +217,7 @@ final class RaidTactics {
         squad.threw(now);
         nextThrow = now + 85;
         bot.swing(InteractionHand.MAIN_HAND, true);
-        BotVoice.emit(bot, zone, boss && grenade.kind().equals("teargas")
-                ? BotVoice.Cue.GAS : BotVoice.Cue.GRENADE_THROW);
+        if (bot.raid != null) BotVoice.emit(bot, zone, BotVoice.grenadeThrowCue(bot.raid.role, grenade.kind().equals("teargas")));
         bot.brain.trace(now, "raid_throw", grenade.kind(), threat);
     }
 

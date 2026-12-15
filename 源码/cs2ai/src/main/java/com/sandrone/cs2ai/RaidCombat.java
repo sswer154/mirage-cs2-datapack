@@ -129,8 +129,7 @@ final class RaidCombat {
         reportAt = 0;
         delay = 5 + bot.getRandom().nextInt(4);
         side = bot.getRandom().nextBoolean() ? 1 : -1;
-        if (role.blackFox()) BotVoice.emit(bot, zoneId, BotVoice.Cue.SPOT);
-        if (role == BotRole.KNIGHT) BotVoice.emit(bot, zoneId, BotVoice.Cue.AGGRO);
+        BotVoice.emit(bot, zoneId, BotVoice.spotCue(role));
     }
 
     private boolean scan() {

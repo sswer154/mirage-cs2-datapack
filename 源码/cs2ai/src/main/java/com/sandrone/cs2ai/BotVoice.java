@@ -18,18 +18,34 @@ final class BotVoice {
         SPOT("blackdiv.spot"),
         FLANK("blackdiv.flank"),
         GRENADE_THROW("blackdiv.grenade_throw"),
-        GRENADE_EVADE("blackdiv.grenade_evade"),
+        GRENADE_EVADE("blackdiv.grenade_evade", true),
         RELOAD("blackdiv.reload"),
         HEAL("blackdiv.heal"),
-        DEATH("blackdiv.death"),
+        DEATH("blackdiv.death", true),
         AGGRO("knight.aggro"),
         PEEK("wedge.peek"),
-        GAS("wedge.gas");
+        GAS("wedge.gas"),
+        WEDGE_SPOT("wedge.spot"),
+        WEDGE_GRENADE_THROW("wedge.grenade_throw"),
+        WEDGE_GRENADE_EVADE("wedge.grenade_evade", true),
+        WEDGE_RELOAD("wedge.reload"),
+        WEDGE_HEAL("wedge.heal"),
+        WEDGE_DEATH("wedge.death", true),
+        KNIGHT_GRENADE_EVADE("knight.grenade_evade", true),
+        KNIGHT_RELOAD("knight.reload"),
+        KNIGHT_HEAL("knight.heal"),
+        KNIGHT_DEATH("knight.death", true);
 
         final String path;
+        final boolean urgent;
 
         Cue(String suffix) {
+            this(suffix, false);
+        }
+
+        Cue(String suffix, boolean urgent) {
             path = "voice." + suffix;
+            this.urgent = urgent;
         }
     }
 
@@ -45,8 +61,61 @@ final class BotVoice {
 
     private BotVoice() {}
 
+    static Cue spotCue(BotRole role) {
+        return switch (role) {
+            case WEDGE -> Cue.WEDGE_SPOT;
+            case KNIGHT -> Cue.AGGRO;
+            case BLACK_DIV, BLACK_DIV_ELITE -> Cue.SPOT;
+            case ROGUE -> null;
+        };
+    }
+
+    static Cue grenadeThrowCue(BotRole role, boolean teargas) {
+        return switch (role) {
+            case WEDGE -> teargas ? Cue.GAS : Cue.WEDGE_GRENADE_THROW;
+            case BLACK_DIV, BLACK_DIV_ELITE -> Cue.GRENADE_THROW;
+            case KNIGHT, ROGUE -> null;
+        };
+    }
+
+    static Cue grenadeEvadeCue(BotRole role) {
+        return switch (role) {
+            case WEDGE -> Cue.WEDGE_GRENADE_EVADE;
+            case KNIGHT -> Cue.KNIGHT_GRENADE_EVADE;
+            case BLACK_DIV, BLACK_DIV_ELITE -> Cue.GRENADE_EVADE;
+            case ROGUE -> null;
+        };
+    }
+
+    static Cue reloadCue(BotRole role) {
+        return switch (role) {
+            case WEDGE -> Cue.WEDGE_RELOAD;
+            case KNIGHT -> Cue.KNIGHT_RELOAD;
+            case BLACK_DIV, BLACK_DIV_ELITE -> Cue.RELOAD;
+            case ROGUE -> null;
+        };
+    }
+
+    static Cue healCue(BotRole role) {
+        return switch (role) {
+            case WEDGE -> Cue.WEDGE_HEAL;
+            case KNIGHT -> Cue.KNIGHT_HEAL;
+            case BLACK_DIV, BLACK_DIV_ELITE -> Cue.HEAL;
+            case ROGUE -> null;
+        };
+    }
+
+    static Cue deathCue(BotRole role) {
+        return switch (role) {
+            case WEDGE -> Cue.WEDGE_DEATH;
+            case KNIGHT -> Cue.KNIGHT_DEATH;
+            case BLACK_DIV, BLACK_DIV_ELITE -> Cue.DEATH;
+            case ROGUE -> null;
+        };
+    }
+
     static boolean emit(TrainingBot bot, String zoneId, Cue cue) {
-        if (bot.raid == null || !bot.raid.zoneId.equals(zoneId)
+        if (cue == null || bot.raid == null || !bot.raid.zoneId.equals(zoneId)
                 || !(bot.level() instanceof ServerLevel level) || bot.isSilent()) return false;
         if (!COOLDOWNS.claim(level.dimension().location().toString(), zoneId, bot.getUUID(),
                 cue, level.getGameTime())) return false;
@@ -79,7 +148,7 @@ final class BotVoice {
             var squad = new Key(dimension, zone, null, cue);
             var anyPersonal = new Key(dimension, zone, speaker, null);
             var anySquad = new Key(dimension, zone, null, null);
-            boolean urgent = cue == Cue.GRENADE_EVADE || cue == Cue.DEATH;
+            boolean urgent = cue.urgent;
             if (active(personal, now) || active(squad, now)
                     || !urgent && (active(anyPersonal, now) || active(anySquad, now))) return false;
             deadlines.put(personal, now + 36);

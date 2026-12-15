@@ -14,12 +14,42 @@ public final class LootVoiceRegression {
     public static void main(String[] args) {
         check(CorpseLoot.SIZE == 3 * 9, "standard chest size");
         check(BotVoice.RANGE == 24, "3D voice range");
-        var expected = Set.of("voice.blackdiv.spot", "voice.blackdiv.flank", "voice.blackdiv.grenade_throw",
+        var expected = Set.of(
+                "voice.blackdiv.spot", "voice.blackdiv.flank", "voice.blackdiv.grenade_throw",
                 "voice.blackdiv.grenade_evade", "voice.blackdiv.reload", "voice.blackdiv.heal",
-                "voice.blackdiv.death", "voice.knight.aggro", "voice.wedge.peek", "voice.wedge.gas");
+                "voice.blackdiv.death", "voice.knight.aggro", "voice.wedge.peek", "voice.wedge.gas",
+                "voice.wedge.spot", "voice.wedge.grenade_throw", "voice.wedge.grenade_evade",
+                "voice.wedge.reload", "voice.wedge.heal", "voice.wedge.death",
+                "voice.knight.grenade_evade", "voice.knight.reload", "voice.knight.heal",
+                "voice.knight.death");
         var cues = BotVoice.Cue.values();
         check(cues.length == expected.size()
                 && Arrays.stream(cues).map(c -> c.path).collect(Collectors.toSet()).equals(expected), "sound keys");
+        check(BotVoice.spotCue(BotRole.BLACK_DIV) == BotVoice.Cue.SPOT
+                && BotVoice.spotCue(BotRole.BLACK_DIV_ELITE) == BotVoice.Cue.SPOT
+                && BotVoice.spotCue(BotRole.WEDGE) == BotVoice.Cue.WEDGE_SPOT
+                && BotVoice.spotCue(BotRole.KNIGHT) == BotVoice.Cue.AGGRO
+                && BotVoice.spotCue(BotRole.ROGUE) == null, "spot role routing");
+        check(BotVoice.grenadeThrowCue(BotRole.WEDGE, true) == BotVoice.Cue.GAS
+                && BotVoice.grenadeThrowCue(BotRole.WEDGE, false) == BotVoice.Cue.WEDGE_GRENADE_THROW
+                && BotVoice.grenadeThrowCue(BotRole.BLACK_DIV, false) == BotVoice.Cue.GRENADE_THROW
+                && BotVoice.grenadeThrowCue(BotRole.KNIGHT, false) == null, "grenade throw role routing");
+        check(BotVoice.grenadeEvadeCue(BotRole.WEDGE) == BotVoice.Cue.WEDGE_GRENADE_EVADE
+                && BotVoice.grenadeEvadeCue(BotRole.KNIGHT) == BotVoice.Cue.KNIGHT_GRENADE_EVADE
+                && BotVoice.grenadeEvadeCue(BotRole.BLACK_DIV_ELITE) == BotVoice.Cue.GRENADE_EVADE
+                && BotVoice.grenadeEvadeCue(BotRole.ROGUE) == null, "grenade evade role routing");
+        check(BotVoice.reloadCue(BotRole.WEDGE) == BotVoice.Cue.WEDGE_RELOAD
+                && BotVoice.reloadCue(BotRole.KNIGHT) == BotVoice.Cue.KNIGHT_RELOAD
+                && BotVoice.reloadCue(BotRole.BLACK_DIV) == BotVoice.Cue.RELOAD
+                && BotVoice.reloadCue(BotRole.ROGUE) == null, "reload role routing");
+        check(BotVoice.healCue(BotRole.WEDGE) == BotVoice.Cue.WEDGE_HEAL
+                && BotVoice.healCue(BotRole.KNIGHT) == BotVoice.Cue.KNIGHT_HEAL
+                && BotVoice.healCue(BotRole.BLACK_DIV) == BotVoice.Cue.HEAL
+                && BotVoice.healCue(BotRole.ROGUE) == null, "heal role routing");
+        check(BotVoice.deathCue(BotRole.WEDGE) == BotVoice.Cue.WEDGE_DEATH
+                && BotVoice.deathCue(BotRole.KNIGHT) == BotVoice.Cue.KNIGHT_DEATH
+                && BotVoice.deathCue(BotRole.BLACK_DIV_ELITE) == BotVoice.Cue.DEATH
+                && BotVoice.deathCue(BotRole.ROGUE) == null, "death role routing");
         var gate = new BotVoice.Cooldowns();
         var first = new UUID(1, 1);
         var second = new UUID(1, 2);
@@ -48,6 +78,10 @@ public final class LootVoiceRegression {
         check(gate.claim("sea", "engine", second, BotVoice.Cue.GRENADE_EVADE, 61), "urgent interrupt");
         check(!gate.claim("sea", "engine", first, BotVoice.Cue.GRENADE_EVADE, 61), "urgent dedupe");
         check(gate.claim("sea", "engine", second, BotVoice.Cue.DEATH, 61), "death interrupt");
+        check(gate.claim("sea", "engine", first, BotVoice.Cue.WEDGE_GRENADE_EVADE, 61), "wedge evade interrupt");
+        check(gate.claim("sea", "engine", first, BotVoice.Cue.WEDGE_DEATH, 61), "wedge death interrupt");
+        check(gate.claim("sea", "engine", first, BotVoice.Cue.KNIGHT_GRENADE_EVADE, 61), "knight evade interrupt");
+        check(gate.claim("sea", "engine", first, BotVoice.Cue.KNIGHT_DEATH, 61), "knight death interrupt");
 
         for (var role : BotRole.values()) {
             var kit = CorpseLoot.Kit.forRole(role);
