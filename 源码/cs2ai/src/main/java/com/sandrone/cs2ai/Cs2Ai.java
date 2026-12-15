@@ -88,6 +88,24 @@ public final class Cs2Ai {
         }
     }
 
+    static void broadcastAppearance(TrainingBot bot) {
+        if (instance == null || bot.raid == null) return;
+        var viewers = instance.botViewers.get(bot.getUUID());
+        if (viewers == null || viewers.isEmpty()) return;
+        viewers.removeIf(viewer -> viewer.isRemoved() || viewer.hasDisconnected() || viewer.connection == null);
+        if (viewers.isEmpty()) {
+            instance.botViewers.remove(bot.getUUID());
+            return;
+        }
+        var payload = BotAppearanceWire.forBot(bot);
+        for (var viewer : viewers) {
+            if (viewer.connection.isAcceptingMessages()
+                    && NetworkRegistry.hasChannel(viewer.connection, BotAppearanceWire.TYPE.id())) {
+                PacketDistributor.sendToPlayer(viewer, payload);
+            }
+        }
+    }
+
     public Cs2Ai(IEventBus modBus, ModContainer container) {
         instance = this;
         CorpseLoot.register();
@@ -120,6 +138,7 @@ public final class Cs2Ai {
             BotWire.register(event);
             RaidDoorWire.register(event, (payload, context) -> {});
             BotSkinWire.register(event, (payload, context) -> {});
+            BotAppearanceWire.register(event, (payload, context) -> {});
             ExpeditionEditorWire.register(event, (payload, context) -> {}, (payload, context) ->
                     context.enqueueWork(() -> {
                         if (context.player() instanceof ServerPlayer player) expeditionEditor.edit(player, payload);
@@ -170,6 +189,9 @@ public final class Cs2Ai {
                 PacketDistributor.sendToPlayer(viewer, new BotWire(bot.getUUID(), 1));
                 if (bot.skinPng.length > 0 && NetworkRegistry.hasChannel(viewer.connection, BotSkinWire.TYPE.id())) {
                     PacketDistributor.sendToPlayer(viewer, new BotSkinWire(bot.getUUID(), bot.skinPng, bot.slimSkin));
+                }
+                if (bot.raid != null && NetworkRegistry.hasChannel(viewer.connection, BotAppearanceWire.TYPE.id())) {
+                    PacketDistributor.sendToPlayer(viewer, BotAppearanceWire.forBot(bot));
                 }
             } else if (fallback.add(viewer.getUUID()) && BotConfig.debugLogging()) {
                 com.mojang.logging.LogUtils.getLogger().info("[cs2ai] {} viewer(s) using vanilla bot appearance", fallback.size());
