@@ -1,0 +1,94 @@
+package com.sandrone.cs2ai;
+
+import com.mojang.logging.LogUtils;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.UUID;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.inventory.ChestMenu;
+import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.event.entity.player.PlayerContainerEvent;
+
+/** Exactly one live run per ship. Nothing is awarded during staging or crash recovery. */
+final class RaidRecap {
+    private static RaidRecap current;
+    private final UUID match = UUID.randomUUID();
+    private final java.util.Map<UUID, RaidLoop.Member> players = new java.util.HashMap<>();
+    private final Set<BlockPos> searched = new HashSet<>();
+    private final ServerLevel level;
+    private final RaidRules rules;
+    private final int party;
+    private int retiredRescues;
+
+    private RaidRecap(RaidRules rules, ServerLevel level, Collection<RaidLoop.Member> members) {
+        this.level = level;
+        this.rules = rules;
+        this.party = members.size();
+        members.forEach(m -> players.put(m.id, m));
+    }
+
+    static void register(IEventBus bus) {
+        bus.addListener((net.neoforged.neoforge.event.server.ServerStoppedEvent event) -> current = null);
+        bus.addListener((PlayerContainerEvent.Open event) -> {
+            var run = current;
+            if (run == null || !(event.getEntity() instanceof ServerPlayer player) || player.level() != run.level
+                    || !run.players.containsKey(player.getUUID()) || !(event.getContainer() instanceof ChestMenu menu)
+                    || !(menu.getContainer() instanceof BarrelBlockEntity barrel)) return;
+            var pos = barrel.getBlockPos();
+            if (run.rules.caches.contains(pos)) run.searched.add(pos.immutable());
+        });
+    }
+
+    static void begin(RaidRules rules, ServerLevel level, Collection<RaidLoop.Member> members) {
+        current = new RaidRecap(rules, level, members);
+    }
+
+    static void leave(RaidRules rules, RaidLoop.Member member) {
+        var run = current;
+        if (run == null || rules != run.rules || run.players.remove(member.id) == null) return;
+        run.retiredRescues += member.rescues;
+        run.record(member, "退出或重连超时", false, false, false, run.retiredRescues
+                + run.players.values().stream().mapToInt(m -> m.rescues).sum());
+    }
+
+    private boolean atPad(RaidLoop.Member member) {
+        var p = member.player;
+        return p != null && !p.hasDisconnected() && p.level() == level && member.up() && p.isAlive()
+                && rules.pad.has(p.blockPosition());
+    }
+
+    static void finish(RaidRules rules, ServerLevel level, Collection<RaidLoop.Member> members,
+                       String result, boolean success) {
+        var run = current;
+        if (run == null || rules != run.rules || level != run.level) return;
+        current = null;
+        // Calculate everyone at the same physical instant. The extraction trigger is only one teammate.
+        boolean everyone = success && members.size() == run.party && members.stream().allMatch(run::atPad);
+        int rescues = run.retiredRescues + members.stream().mapToInt(m -> m.rescues).sum();
+        for (var m : members) {
+            if (run.players.remove(m.id) != null) run.record(m, result, success, success && run.atPad(m), everyone, rescues);
+        }
+    }
+
+    private void record(RaidLoop.Member m, String reason, boolean success, boolean arrived, boolean everyone, int rescues) {
+        try {
+            int ticks = Math.clamp(RaidRules.LIMIT - rules.left, 0, RaidRules.LIMIT);
+            var result = new RaidRecords.Result(match, rules.mapVersion, party, rules.stage, ticks,
+                    reason, success, arrived, everyone, rescues, m.rescues, m.downs, searched.size(), rules.caches.size());
+            var row = RaidRecords.get(level.getServer()).record(m.id, result);
+            if (row == null || m.player == null || m.player.hasDisconnected()) return;
+            m.tell("§b破冰船 · " + reason + " §f" + RaidRecords.duration(ticks) + "  阶段 " + rules.stage + "/7");
+            m.tell("§7小队救援 " + rescues + " 次（你 " + m.rescues + " 次） · 个人倒地 " + m.downs
+                    + " 次 · 已搜物资点 " + searched.size() + "/" + rules.caches.size());
+            if (success) m.tell(arrived ? "§6" + result.awards() + " · " + row.getString("Comparison")
+                    : "§7小队撤离成功 · 你未在 H 区站立撤离，不计个人最佳");
+        } catch (RuntimeException failure) {
+            // A history error must never interrupt inventory or map recovery.
+            LogUtils.getLogger().error("[cs2raid] cannot save result for {}", m.id, failure);
+        }
+    }
+}

@@ -13,5 +13,9 @@
   "key.cs2fairplay.watch_previous": "上一名观战目标",
   "key.cs2fairplay.watch_next": "下一名观战目标",
   "key.cs2fairplay.watch_exit": "解说退出附身",
-  "key.cs2fairplay.cast_highlight": "解说高亮所有参赛者"
+  "key.cs2fairplay.cast_highlight": "解说高亮所有参赛者",
+  "key.categories.cs2fairplay.challenge": "CS2 合作挑战",
+  "key.cs2fairplay.skill.heal": "急救",
+  "key.cs2fairplay.skill.barrier": "集体屏障",
+  "key.cs2fairplay.skill.freeze": "冻结"
 }

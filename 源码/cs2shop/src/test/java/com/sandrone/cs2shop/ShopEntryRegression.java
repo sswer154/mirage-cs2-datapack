@@ -67,6 +67,15 @@ final class ShopEntryRegression {
                 && lore.stream().anyMatch(line -> line.getString().contains("战备配装"))
                 && lore.stream().anyMatch(line -> line.getString().contains("撤离")), "raid instructions");
         var picker = LobbyMenu.modeOptions(LobbyMenu.Mode.PVE);
+        for (var state : List.of("4/4 · 队伍已满", "1/4 · 可加入", "3/4 · 突袭进行中", "暂未开放 · 缺少 cs2ai")) {
+            var live = LobbyMenu.modeEntries(LobbyMenu.Mode.PVE,
+                    java.util.Map.of(LobbyMenu.Mode.PVE, List.of("1–4 人", "标准 10 波", "2/4 人 · 待准备 1 人")), state);
+            var options = LobbyMenu.modeOptions(LobbyMenu.Mode.PVE, live);
+            var detail = live.getLast().display().get(DataComponents.LORE).lines().stream().map(Component::getString).toList();
+            check(options.getLast().status().equals(state) && options.getLast().detail().equals(detail)
+                    && options.getLast().detail().getFirst().contains("50 分钟")
+                    && options.get(3).status().equals("2/4 人 · 待准备 1 人"), "picker mirrors live cards: " + state);
+        }
         var option = picker.getLast();
         check(option.name().equals(title.getString()) && !option.selected() && picker.get(3).selected()
                 && option.action().equals("icebreaker") && LobbyMenu.Mode.byId(option.action()) == null

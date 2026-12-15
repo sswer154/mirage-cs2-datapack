@@ -10,7 +10,9 @@ import net.minecraft.nbt.StringTag;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class LobbyPickerAccess {
-    record Option(String name, String action, boolean selected) {}
+    record Option(String name, String action, boolean selected, String status, List<String> detail) {
+        Option(String name, String action, boolean selected) { this(name, action, selected, "", List.of()); }
+    }
     private record Session(int token, WeakReference<ShopMenu> menu, List<Option> options) {}
     private static final Map<ServerPlayer, Session> SESSIONS = new WeakHashMap<>();
 
@@ -32,17 +34,34 @@ public final class LobbyPickerAccess {
     static int open(ServerPlayer player, String title, List<Option> options) {
         if (!(player.containerMenu instanceof ShopMenu menu) || options.isEmpty() || !supported(player)) return 0;
         int token = player.getRandom().nextInt(1, Integer.MAX_VALUE);
+        return send(player, menu, title, options, token, false);
+    }
+
+    static void refreshModes(ServerPlayer player, List<ShopDefinition.ShopEntry> cards, LobbyMenu.Mode selected) {
+        var session = SESSIONS.get(player);
+        if (session == null || session.menu().get() != player.containerMenu
+                || !(player.containerMenu instanceof ShopMenu menu)
+                || !session.options().getLast().action().equals("icebreaker")) return;
+        var options = LobbyMenu.modeOptions(selected, cards);
+        if (!session.options().equals(options)) send(player, menu, "选择模式", options, session.token(), true);
+    }
+
+    private static int send(ServerPlayer player, ShopMenu menu, String title, List<Option> options, int token, boolean update) {
         var data = new CompoundTag();
+        data.putBoolean("update", update);
         data.putInt("token", token);
         data.putInt("container", menu.containerId);
         data.putString("title", title);
         var rows = new ListTag();
+        var details = new ListTag();
         for (int index = 0; index < options.size(); index++) {
             var option = options.get(index);
-            rows.add(StringTag.valueOf(option.name()));
+            rows.add(StringTag.valueOf(option.name() + (option.status().isBlank() ? "" : " · " + option.status())));
+            details.add(StringTag.valueOf(String.join("\n", option.detail())));
             if (option.selected()) data.putString("current", Integer.toString(index));
         }
         data.put("choices", rows);
+        data.put("details", details);
         try {
             Class.forName("com.sandrone.cs2ai.LobbyPickerWire").getMethod("open", ServerPlayer.class, CompoundTag.class)
                     .invoke(null, player, data);

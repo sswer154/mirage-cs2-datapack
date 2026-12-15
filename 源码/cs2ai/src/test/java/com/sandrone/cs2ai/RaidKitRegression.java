@@ -96,6 +96,7 @@ public final class RaidKitRegression {
         check(RaidKitAmmo.reserve(180, 120, false) == 300 && RaidKitAmmo.reserve(180, -1, false) == 180,
                 "mixed reserves cannot be reduced by a negative count");
         repairKit();
+        RaidRecordRegression.run();
         System.out.println("RaidKitRegression PASS (18 full kits, armor/pack, repair kits, slot and reserve bounds)");
     }
 }

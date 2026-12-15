@@ -6,12 +6,11 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
-import net.minecraft.network.protocol.game.ClientboundSetCarriedItemPacket;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.effect.MobEffectInstance;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 
 /** Only restore state the raid owns. Never replace a player's complete NBT, capabilities or advancements. */
@@ -23,6 +22,23 @@ final class RaidWorldPlayer {
                 || tag.equals("cs2_raid_down") || tag.equals("cs2_gasmask_active");
     }
 
+    static boolean preflight(List<ServerPlayer> party) {
+        for (var player : party) {
+            try {
+                capture(player);
+            } catch (RuntimeException failure) {
+                com.mojang.logging.LogUtils.getLogger().error("Cannot preserve raid inventory {}", player.getUUID(), failure);
+                String reason = InventorySnapshot.safeMenu(player)
+                        ? " 的背包暂时无法保存，请联系管理员检查日志。"
+                        : " 先关闭工作台等外部容器，再重新准备。";
+                var message = Component.literal("出击暂停 · " + player.getScoreboardName() + reason);
+                party.forEach(member -> member.sendSystemMessage(message));
+                return false;
+            }
+        }
+        return true;
+    }
+
     static CompoundTag capture(ServerPlayer player) {
         var data = new CompoundTag();
         data.putString("dimension", player.level().dimension().location().toString());
@@ -31,7 +47,6 @@ final class RaidWorldPlayer {
         data.putDouble("z", player.getZ());
         data.putFloat("yaw", player.getYRot());
         data.putFloat("pitch", player.getXRot());
-        data.putInt("mode", player.gameMode.getGameModeForPlayer().getId());
         player.getAbilities().addSaveData(data);
         player.getFoodData().addAdditionalSaveData(data);
         data.putBoolean("invulnerable", player.isInvulnerable());
@@ -40,10 +55,12 @@ final class RaidWorldPlayer {
         data.putInt("fire", player.getRemainingFireTicks());
         data.putInt("frozen", player.getTicksFrozen());
         data.putInt("air", player.getAirSupply());
-        data.putInt("unlocked", RaidKit.unlocked(player));
-        var inventory = player.getInventory();
-        data.put("inventory", inventory.save(new ListTag()));
-        data.putInt("selected", inventory.selected);
+        try {
+            InventorySnapshot.captureItems(player, data);
+            InventorySnapshot.prepare(player, data, false);
+        } catch (ReflectiveOperationException | LinkageError failure) {
+            throw new IllegalStateException("无法保存破冰船入场背包", failure);
+        }
         var effects = new ListTag();
         for (var effect : player.getActiveEffects()) effects.add(effect.save());
         data.put("effects", effects);
@@ -53,18 +70,57 @@ final class RaidWorldPlayer {
         return data;
     }
 
+    static void clearForEntry(ServerPlayer player) {
+        try {
+            // Only a completed world checkpoint may authorize destructive inventory changes.
+            var snapshot = RaidWorld.get(player.serverLevel()).checkedEntry(player.getUUID());
+            InventorySnapshot.clear(player, new ChallengeSlots(player, snapshot));
+        } catch (ReflectiveOperationException | LinkageError failure) {
+            throw new IllegalStateException("无法隔离破冰船入场背包", failure);
+        }
+    }
+
+    // Pre-upgrade raids saved only ordinary slots and the unlocked count.
+    static CompoundTag inventoryRecord(CompoundTag data) {
+        if (!data.contains("inventory")) {
+            if (!InventorySnapshot.complete(data)) throw new IllegalStateException("破冰船入场记录不完整");
+            return data;
+        }
+        if (data.contains("Items") || data.contains("Unlocked") || data.contains("Carried") || data.contains("Craft")
+                || !(data.get("inventory") instanceof ListTag items) || !InventorySnapshot.validSlots(items)
+                || !data.contains("selected", Tag.TAG_INT) || !data.contains("unlocked", Tag.TAG_INT)
+                || data.getInt("unlocked") < -1)
+            throw new IllegalStateException("旧版破冰船入场记录无效");
+        var snapshot = new CompoundTag();
+        snapshot.put("Items", items.copy());
+        snapshot.putInt("Selected", data.getInt("selected"));
+        return snapshot;
+    }
+
     static void restore(ServerPlayer player, CompoundTag data) {
-        player.setForcedPose(null);
+        try {
+            restoreChecked(player, data);
+        } catch (ReflectiveOperationException | LinkageError failure) {
+            throw new IllegalStateException("无法返还破冰船入场背包", failure);
+        }
+    }
+
+    private static void restoreChecked(ServerPlayer player, CompoundTag data) throws ReflectiveOperationException {
+        var snapshot = inventoryRecord(data);
+        boolean legacy = data.contains("inventory");
+        var contents = InventorySnapshot.prepare(player, snapshot, legacy);
+        if (legacy && data.getInt("unlocked") >= 0 && RaidKit.unlocked(player) < 0)
+            throw new IllegalStateException("旧版破冰船背包需要 InventoryFree");
+        if (!data.contains("mode", Tag.TAG_INT) || data.getInt("mode") < 0 || data.getInt("mode") > 3)
+            throw new IllegalStateException("缺少破冰船入场游戏模式");
         var dimension = ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse(data.getString("dimension")));
         var level = player.serverLevel().getServer().getLevel(dimension);
         if (level == null) throw new IllegalStateException("Missing lobby dimension " + dimension);
-        player.stopUsingItem();
-        player.containerMenu.setCarried(ItemStack.EMPTY);
-        player.inventoryMenu.clearCraftingContent();
-        player.closeContainer();
+        InventorySnapshot.clear(player, contents.slots());
+        player.setForcedPose(null);
         player.setCamera(player);
         player.stopRiding();
-        player.setGameMode(GameType.byId(data.getInt("mode")));
+        InventorySnapshot.setMode(player, GameType.byId(data.getInt("mode")));
         player.getAbilities().loadSaveData(data);
         player.onUpdateAbilities();
         player.setInvulnerable(data.getBoolean("invulnerable"));
@@ -76,15 +132,8 @@ final class RaidWorldPlayer {
         for (var label : List.copyOf(player.getTags())) if (owned(label)) player.removeTag(label);
         for (var tag : data.getList("labels", Tag.TAG_STRING)) player.addTag(tag.getAsString());
 
-        var inventory = player.getInventory();
-        inventory.clearContent();
-        RaidKit.restoreSlots(player, data.getInt("unlocked"));
-        inventory.load(data.getList("inventory", Tag.TAG_COMPOUND));
-        inventory.selected = data.getInt("selected");
-        inventory.setChanged();
-        player.inventoryMenu.sendAllDataToRemote();
-        player.connection.send(new ClientboundSetCarriedItemPacket(inventory.selected));
-
+        if (legacy) RaidKit.restoreSlots(player, data.getInt("unlocked"));
+        InventorySnapshot.write(player, contents, snapshot);
         player.removeAllEffects();
         var effects = data.getList("effects", Tag.TAG_COMPOUND);
         for (int i = 0; i < effects.size(); i++) {

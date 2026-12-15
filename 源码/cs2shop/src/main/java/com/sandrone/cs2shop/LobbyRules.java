@@ -125,6 +125,33 @@ final class LobbyRules {
         return selected(server).equals(STANDARD);
     }
 
+    static String duration(MinecraftServer server, LobbyMenu.Mode mode, String submode) {
+        if (mode == LobbyMenu.Mode.PVE) return switch (submode) {
+            case "endless" -> "无尽波次 · 无固定总时长";
+            case "campaign", "weekly", "expedition" -> "时长按关卡进度与地图配置";
+            default -> "标准 10 波 · 时长随推进变化";
+        };
+        var root = LobbyMenu.configuration(server);
+        var config = mode.deathmatch() ? root.getCompound(mode.id + "_rules") : root;
+        var presets = config.getCompound("presets");
+        var selected = config.getString("preset");
+        var preset = presets.getCompound(presets.contains(selected) ? selected : STANDARD);
+        if (mode == LobbyMenu.Mode.BOMB) {
+            if (submode.equals("training")) return "训练 · 按练习进度结束";
+            int rounds = previewValue(preset, RULES, "reg_rounds");
+            int seconds = previewValue(preset, RULES, "round");
+            return "常规 " + rounds + " 回合 · 回合计时 " + seconds + " 秒";
+        }
+        int minutes = previewValue(preset, DM_RULES, "minutes");
+        return minutes > 0 ? "限时 " + minutes + " 分钟 · 达标可提前结束" : "未设倒计时 · 按目标结算";
+    }
+
+    private static int previewValue(CompoundTag preset, List<Rule> rules, String key) {
+        var rule = rules.stream().filter(r -> r.field.equals(key)).findFirst().orElseThrow();
+        int value = preset.contains(key) ? preset.getInt(key) : rule.defaultValue;
+        return Arrays.stream(rule.values).anyMatch(n -> n == value) ? value : rule.defaultValue;
+    }
+
     private static int value(MinecraftServer server, Rule rule) {
         if (rule.field.endsWith("_on")) {
             String base = rule.field.substring(0, rule.field.length() - 3);

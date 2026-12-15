@@ -150,6 +150,11 @@ final class RaidZones {
         for (var bot : units) if (bot.isAlive()) bot.raid.forget(player);
     }
 
+    void disconnect(ServerPlayer player) {
+        onDown(player);
+        players.remove(player);
+    }
+
     void update(ServerPlayer player) {
         players.add(player);
         String current = "";

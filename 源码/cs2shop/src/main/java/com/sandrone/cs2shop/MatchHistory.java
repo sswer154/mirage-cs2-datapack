@@ -77,6 +77,10 @@ final class MatchHistory extends SavedData {
                     return show(player, HistoryPage.current(player));
                 })
                 .then(query)
+                .then(Commands.literal("raid").executes(ctx -> HistoryPage.raid(ctx.getSource().getPlayerOrException(), 0))
+                        .then(Commands.argument("page", IntegerArgumentType.integer(0, 99))
+                                .executes(ctx -> HistoryPage.raid(ctx.getSource().getPlayerOrException(),
+                                        IntegerArgumentType.getInteger(ctx, "page")))))
                 .then(record)
                 .then(Commands.literal("player").requires(source -> source.hasPermission(2))
                         .then(Commands.argument("name", StringArgumentType.greedyString())
@@ -159,6 +163,15 @@ final class MatchHistory extends SavedData {
 
     static Map<Mode, Totals> totalsOf(ServerPlayer viewer, UUID target) {
         return get(viewer.server).totals.getOrDefault(target, new EnumMap<>(Mode.class));
+    }
+
+    static CompoundTag raidHistory(MinecraftServer server, UUID target) {
+        try {
+            return (CompoundTag) Class.forName("com.sandrone.cs2ai.RaidStatus")
+                    .getMethod("history", MinecraftServer.class, UUID.class).invoke(null, server, target);
+        } catch (ReflectiveOperationException | LinkageError unavailable) {
+            return null;
+        }
     }
 
     private static int openPlayer(ServerPlayer player, String name) {

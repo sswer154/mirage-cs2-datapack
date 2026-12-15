@@ -11,13 +11,15 @@ import org.lwjgl.glfw.GLFW;
 import net.minecraft.world.item.ItemStack;
 
 final class EditorPicker extends Screen {
-    record Choice(String key, String name, ItemStack item) {
+    record Choice(String key, String name, ItemStack item, String details) {
+        Choice(String key, String name, ItemStack item) { this(key, name, item, ""); }
         Choice(String key, String name) { this(key, name, ItemStack.EMPTY); }
     }
     record Anchor(int left, int top, int right, int bottom) {}
     private final Screen parent;
-    private final List<Choice> source;
-    private final String current;
+    private List<Choice> source;
+    private String current;
+    private int lobbyToken;
     private final Consumer<Choice> select;
     private final Anchor anchor;
     private List<Choice> filtered;
@@ -62,6 +64,21 @@ final class EditorPicker extends Screen {
     }
 
     private int listTop() { return top + 45; }
+
+    EditorPicker lobby(int token) {
+        this.lobbyToken = token;
+        return this;
+    }
+
+    void refreshLobby(int token, List<Choice> choices, String current) {
+        if (token == 0 || token != lobbyToken || search == null) return;
+        this.source = choices;
+        this.current = current;
+        String query = search.getValue().strip().toLowerCase(Locale.ROOT);
+        filtered = source.stream().filter(c -> c.name.toLowerCase(Locale.ROOT).contains(query)).toList();
+        cursor = Math.min(cursor, Math.max(0, filtered.size() - 1));
+        offset = Math.min(offset, maxOffset());
+    }
     private int maxOffset() { return Math.max(0, filtered.size() - rows); }
     private int trackX() { return left + boxWidth - 12; }
 
@@ -74,9 +91,11 @@ final class EditorPicker extends Screen {
         g.fill(left,top,left+boxWidth,top+53+rows*18,0xFF15232F);
         g.drawString(font,title,left+8,top+8,0xFFFFFFFF);
         ItemStack hovered = ItemStack.EMPTY;
+        String details = "";
         for (int row=0;row<rows && row+offset<filtered.size();row++) {
             int index=row+offset, y0=listTop()+row*18;
             var choice=filtered.get(index);
+            if (x >= left + 8 && x < trackX() && y >= y0 && y < y0 + 17) details = choice.details;
             boolean marked=choice.key.equals(current);
             g.fill(left+8,y0,trackX()-3,y0+17,index==cursor ? 0xFF395C76 : marked ? 0xFF2A4740 : 0xFF223342);
             int textLeft = left + 12;
@@ -96,6 +115,11 @@ final class EditorPicker extends Screen {
         }
         super.render(g,x,y,delta);
         if (!hovered.isEmpty()) g.renderTooltip(font, hovered, x, y);
+        else if (!details.isBlank()) {
+            int lineWidth = Math.max(100, Math.min(220, Math.max(x, width - x) - 26));
+            var lines = details.lines().flatMap(line -> font.split(Component.literal(line), lineWidth).stream()).toList();
+            g.renderTooltip(font, lines, x, y);
+        }
     }
 
     private void choose(int index) {

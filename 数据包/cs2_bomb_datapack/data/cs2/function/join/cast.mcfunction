@@ -1,5 +1,7 @@
 scoreboard players reset @s cs2_join_cast
 scoreboard players enable @s cs2_join_cast
+execute if entity @s[tag=cs2_raid_member] run return run tellraw @s {"text":"请先退出破冰船小队。","color":"red"}
+execute if entity @s[tag=cs2_icebreaker] run return run tellraw @s {"text":"请先退出破冰船小队。","color":"red"}
 execute if score @s cs2_dm matches 1 run return run tellraw @s {"text":"请先退出死斗，再转为解说。","color":"red"}
 execute if score @s cs2_pve matches 1 run return run tellraw @s {"text":"请先退出挑战，再转为解说。","color":"red"}
 # 只有非参赛者才能转解说，避免从 T/CT 拉人影响回合人数/胜负

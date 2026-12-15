@@ -68,16 +68,24 @@ final class ChallengeHudRegression {
                 && feed.changed(119, interrupted), "lock and release reach the HUD before the next heartbeat");
 
         var view = new ChallengeHud.View();
+        check(!view.canCast("A"), "no skill input outside a challenge");
         view.accept(frame);
+        check(!view.canCast("A"), "no skill input during rest");
+        view.accept(sample(-1, false));
+        check(view.canCast("A") && !view.canCast("乙") && !view.canCast("C") && !view.canCast("D")
+                && !view.canCast("guest"), "only active roster members can use shortcuts");
         view.accept(Frame.TOGGLE);
         view.accept(battle);
+        check(view.canCast("A"), "hidden HUD keeps skills enabled");
         check(view.hidden() && view.visible() == null, "heartbeat cannot unhide a disabled panel");
         view.accept(Frame.TOGGLE);
         check(view.visible().equals(battle), "show latest state");
         view.accept(Frame.CLEAR);
-        check(view.visible() == null, "clear immediately on exit");
+        check(!view.canCast("A") && view.visible() == null, "clear immediately on exit");
         view.accept(frame);
+        view.accept(battle);
         for (int i = 0; i < 80; i++) view.tick();
+        check(!view.canCast("A"), "stale challenge cannot consume keys");
         check(view.visible() == null, "clear after a missed exit signal");
 
         for (int width : new int[]{256, 320, 400, 512, 854, 1920}) {

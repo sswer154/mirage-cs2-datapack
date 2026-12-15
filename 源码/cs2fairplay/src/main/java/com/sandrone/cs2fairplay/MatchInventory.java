@@ -2,11 +2,9 @@ package com.sandrone.cs2fairplay;
 
 import net.minecraft.commands.Commands;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.ListTag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.protocol.game.ClientboundSetCarriedItemPacket;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.level.GameType;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.common.NeoForge;
@@ -38,6 +36,10 @@ final class MatchInventory {
                 .requires(source -> source.hasPermission(2))
                 .then(Commands.literal("save").executes(context ->
                         save(context.getSource().getPlayerOrException())))
+                .then(Commands.literal("can_raid").executes(context -> {
+                    var player = context.getSource().getPlayerOrException();
+                    return !hasSaved(player) && !Deathmatch.hasPendingReturn(player) ? 1 : 0;
+                }))
                 .then(Commands.literal("has_saved").executes(context ->
                         hasSharedSnapshot(context.getSource().getPlayerOrException()) ? 1 : 0))
                 .then(Commands.literal("sync").executes(context ->
@@ -46,27 +48,62 @@ final class MatchInventory {
                         restore(context.getSource().getPlayerOrException()))));
     }
 
-    static int save(ServerPlayer player) {
-        if (ChallengeMode.hasReturn(player)) return 0;
-        if (player.hasData(SAVED)) {
-            return 1;
+    // Only the exact pre-upgrade format may omit the menu and hidden items.
+    static boolean legacy(CompoundTag snapshot) {
+        return snapshot.size() == 2 && snapshot.contains("Items") && snapshot.contains("Selected");
+    }
+
+    private static InventorySnapshot.Contents prepare(ServerPlayer player, CompoundTag snapshot)
+            throws ReflectiveOperationException {
+        return InventorySnapshot.prepare(player, snapshot, legacy(snapshot));
+    }
+
+    // Preflight the entire deathmatch roster before changing teams or consuming the lobby.
+    static boolean preflight(ServerPlayer player) {
+        if (ChallengeMode.hasReturn(player) || ModeOwnership.raid(player)) return false;
+        try {
+            if (player.hasData(SAVED)) prepare(player, player.getData(SAVED));
+            else {
+                var snapshot = new CompoundTag();
+                InventorySnapshot.captureItems(player, snapshot);
+                prepare(player, snapshot);
+            }
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            report(player, failure);
+            return false;
         }
-        player.closeContainer();
-        Inventory inventory = player.getInventory();
-        CompoundTag snapshot = new CompoundTag();
-        snapshot.put("Items", inventory.save(new ListTag()));
-        snapshot.putInt("Selected", inventory.selected);
-        player.setData(SAVED, snapshot);
-        return 1;
+    }
+
+    static int save(ServerPlayer player) {
+        if (ChallengeMode.hasReturn(player) || ModeOwnership.raid(player)) return 0;
+        if (player.hasData(SAVED)) return preflight(player) ? 1 : 0;
+        try {
+            var snapshot = new CompoundTag();
+            InventorySnapshot.captureItems(player, snapshot);
+            var contents = prepare(player, snapshot);
+            player.setData(SAVED, snapshot);
+            if (!player.hasData(SAVED) || !snapshot.equals(player.getData(SAVED)))
+                throw new IllegalStateException("入队背包保存失败");
+            // The bomb datapack and Deathmatch clear ordinary slots after accepting entry.
+            // Saving by itself must not empty the visible inventory.
+            InventorySnapshot.isolateMenuAndSlots(player, contents.slots());
+            return 1;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            report(player, failure);
+            return 0;
+        }
     }
 
     static boolean hasSaved(ServerPlayer player) {
         return player.hasData(SAVED) || ChallengeMode.hasReturn(player);
     }
 
-    // Lobby login, deathmatch cleanup and /cs2inventory must never consume a challenge return.
+    // Bomb rejoin runs even in the deathmatch lobby, before cs2_dm is set. Only the
+    // owning mode may consume a deathmatch / challenge record during that window.
     private static boolean hasSharedSnapshot(ServerPlayer player) {
-        return player.hasData(SAVED) && !ChallengeMode.hasReturn(player);
+        return player.hasData(SAVED) && !ChallengeMode.hasReturn(player) && !ModeOwnership.raid(player)
+                && !Deathmatch.hasPendingReturn(player);
     }
 
     static CompoundTag legacyChallengeInventory(ServerPlayer player) {
@@ -78,68 +115,47 @@ final class MatchInventory {
     }
 
     static boolean recoverUnassigned(ServerPlayer player) {
-        return player.getTeam() == null && (!hasSaved(player) || restore(player) == 1);
+        return !ModeOwnership.raid(player) && player.getTeam() == null && (!hasSaved(player) || restore(player) == 1);
     }
 
     static int restore(ServerPlayer player) {
-        return restoreResult(player) == RestoreResult.RESTORED ? 1 : 0;
+        return hasSharedSnapshot(player) && restoreResult(player) == RestoreResult.RESTORED ? 1 : 0;
     }
 
     static RestoreResult restoreResult(ServerPlayer player) {
-        if (ChallengeMode.hasReturn(player)) return RestoreResult.FAILED;
-        if (!player.hasData(SAVED)) {
-            return RestoreResult.NO_SAVED;
-        }
-        CompoundTag snapshot = player.getData(SAVED);
-        if (!(snapshot.get("Items") instanceof ListTag items)) {
-            invalidSnapshot(player);
+        if (ChallengeMode.hasReturn(player) || ModeOwnership.raid(player)) return RestoreResult.FAILED;
+        if (!player.hasData(SAVED)) return RestoreResult.NO_SAVED;
+        // Vanilla saves neither the cursor nor the crafting area. Keep the attachment for next login.
+        if (!player.isAlive() || player.hasDisconnected() || !player.server.isRunning()) return RestoreResult.FAILED;
+        var snapshot = player.getData(SAVED);
+        try {
+            var contents = prepare(player, snapshot);
+            GameType mode = legacy(snapshot) ? Deathmatch.originalMode(player) : GameType.byId(snapshot.getInt("mode"));
+            // The cast command is a transition into spectator mode, not an exit to the lobby.
+            if (player.getTeam() != null && "cs2_cast".equals(player.getTeam().getName())) mode = GameType.SPECTATOR;
+            InventorySnapshot.clear(player, contents.slots());
+            InventorySnapshot.setMode(player, mode);
+            InventorySnapshot.write(player, contents, snapshot);
+            player.removeData(SAVED);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            report(player, failure);
             return RestoreResult.FAILED;
         }
-        // Decode into a temporary inventory so a missing item or corrupt slot cannot
-        // replace the player's current inventory with only part of the snapshot.
-        Inventory restored = decode(player, items);
-        if (restored == null) {
-            invalidSnapshot(player);
-            return RestoreResult.FAILED;
-        }
-        int selected = snapshot.getInt("Selected");
-        restored.selected = selected >= 0 && selected < 9 ? selected : 0;
-
-        player.closeContainer();
-        Inventory inventory = player.getInventory();
-        inventory.replaceWith(restored);
-        inventory.setChanged();
-        player.removeData(SAVED);
-
-        sync(player);
         player.sendSystemMessage(Component.literal("已返还入队前的背包物品。"));
         return RestoreResult.RESTORED;
     }
 
-    static Inventory decode(ServerPlayer player, ListTag items) {
-        if (!ChallengeInventory.validSlots(items)) return null;
-        Inventory restored = new Inventory(player);
-        restored.load(items);
-        int restoredStacks = 0;
-        for (int slot = 0; slot < restored.getContainerSize(); slot++) {
-            if (!restored.getItem(slot).isEmpty()) restoredStacks++;
-        }
-        // Inventory.load silently skips unknown stacks. Never accept a partial decode.
-        return restoredStacks == items.size() ? restored : null;
-    }
-
     static int sync(ServerPlayer player) {
-        player.inventoryMenu.broadcastFullState();
-        if (player.containerMenu != player.inventoryMenu) {
-            player.containerMenu.broadcastFullState();
-        }
-        player.connection.send(new ClientboundSetCarriedItemPacket(player.getInventory().selected));
+        InventorySnapshot.sync(player);
         return 1;
     }
 
-    private static int invalidSnapshot(ServerPlayer player) {
-        Cs2FairPlay.LOGGER.error("Cannot restore the saved CS2 inventory for {}", player.getUUID());
-        player.sendSystemMessage(Component.literal("暂时无法返还背包，保存记录仍在。请联系管理员。"));
-        return 0;
+    private static void report(ServerPlayer player, Throwable failure) {
+        Cs2FairPlay.LOGGER.error("Cannot save or restore CS2 inventory for {}", player.getUUID(), failure);
+        String text = player.hasData(SAVED)
+                ? "背包核对失败，原始记录已保留。请联系管理员，修复后重新登录或退出队伍重试。"
+                : !InventorySnapshot.safeMenu(player) ? "请先关闭工作台等外部容器，再加入队伍。"
+                : "无法完整保存背包，请联系管理员检查背包模组与日志。";
+        player.sendSystemMessage(Component.literal(text));
     }
 }

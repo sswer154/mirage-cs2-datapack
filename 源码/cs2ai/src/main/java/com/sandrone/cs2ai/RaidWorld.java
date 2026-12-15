@@ -167,6 +167,13 @@ final class RaidWorld extends SavedData {
         return players.contains(player.toString());
     }
 
+    CompoundTag checkedEntry(UUID player) {
+        var data = players.getCompound(player.toString());
+        if (!active() || !InventorySnapshot.complete(data))
+            throw new IllegalStateException("Missing raid checkpoint for " + player);
+        return data;
+    }
+
     private static ResourceLocation key(String file) {
         return ResourceLocation.fromNamespaceAndPath("cs2", "icebreaker/" + file + ".json");
     }
@@ -364,11 +371,27 @@ final class RaidWorld extends SavedData {
         String id = player.getStringUUID();
         if (!players.contains(id)) return;
         var server = player.serverLevel().getServer();
-        RaidWorldPlayer.restore(player, players.getCompound(id));
-        // The logout event precedes vanilla's player save. Persist the restored inventory before forgetting it.
-        if (server.getPlayerList().getPlayer(player.getUUID()) == player) server.getPlayerList().saveAll();
+        // Cursor and crafting inputs are not part of vanilla player saves. A disconnected player
+        // must receive the complete snapshot on login, after the inventory menu has been created.
+        if (!server.isRunning() || player.hasDisconnected() || server.getPlayerList().getPlayer(player.getUUID()) != player)
+            return;
+        restoreRecord(id, data -> RaidWorldPlayer.restore(player, data),
+                server.getPlayerList()::saveAll, () -> checkpoint(server.overworld()));
+    }
+
+    void restoreRecord(String id, Consumer<CompoundTag> restore, Runnable persistPlayer, Runnable checkpoint) {
+        if (!players.contains(id)) return;
+        var original = players.getCompound(id);
+        restore.accept(original.copy());
+        persistPlayer.run();
         players.remove(id);
-        checkpoint(server.overworld());
+        try {
+            checkpoint.run();
+        } catch (RuntimeException failure) {
+            players.put(id, original);
+            setDirty();
+            throw failure;
+        }
     }
 
     void reset(ServerLevel level) {

@@ -350,6 +350,18 @@ public class ShopMenu extends AbstractContainerMenu {
 
 
     void tickChallenge() {
+        if (LobbyMenu.isPage(def.id()) && (owner.tickCount + owner.getId()) % 20 == 0 && shown.containsKey(31)
+                && shown.get(31).commands().contains("cs2lobby click icebreaker")) {
+            var cards = LobbyMenu.liveModes(owner);
+            for (var entry : cards) {
+                var current = display(entry);
+                if (!ItemStack.matches(container.getItem(entry.slot()), current)) {
+                    container.setItem(entry.slot(), current);
+                    shown.put(entry.slot(), entry);
+                }
+            }
+            LobbyPickerAccess.refreshModes(owner, cards, LobbyMenu.displayedMode(owner));
+        }
         if (challenge != null && owner.tickCount % 10 == 0) {
             challenge.render(container, false);
             container.setItem(49, balanceIcon());

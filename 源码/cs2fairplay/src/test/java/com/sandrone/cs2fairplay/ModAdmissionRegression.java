@@ -12,7 +12,7 @@ public final class ModAdmissionRegression {
         var fpHash = "a".repeat(64);
         var strict = new ModAdmission.Policy(true, Set.of(fpHash), Set.of());
         var normal = new ModAdmission.Policy(false, Set.of(), Set.of());
-        var fpEntry = new ModAdmission.Entry("cs2fairplay", "0.7.4", fpHash);
+        var fpEntry = new ModAdmission.Entry("cs2fairplay", "0.7.5", fpHash);
 
         // 1. Official 2.1.0 radar accepted in both normal & strict modes with 0 unapproved.
         var radar210 = new ModAdmission.Entry("nearbyradar", "2.1.0",

@@ -8,6 +8,15 @@ def generateLayout = tasks.register('generateCs2ConfigLayout', Sync) {
         filter { line -> line.replace('package cs2_config_package;', "package ${layoutPackage};") }
         into(layoutPackage.replace('.', '/'))
     }
+    // The two mods have separate class loaders and can be installed independently.
+    if (project.name in ['cs2fairplay', 'cs2ai']) {
+        from(file('../match-support')) {
+            include '*.java'
+            filteringCharset = 'UTF-8'
+            filter { line -> line.replace('package cs2_inventory_package;', "package ${layoutPackage};") }
+            into(layoutPackage.replace('.', '/'))
+        }
+    }
     into(layoutOutput)
     inputs.property('packageName', layoutPackage)
 }
