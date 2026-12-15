@@ -152,11 +152,11 @@ record ChallengeRules(int restSeconds, Integer perkRestSeconds, int credits, int
             waves.add(new Wave(4 + 2*n, 450 + n*70, n == 10 ? "boss" : n == 5 ? "elite" : "", types));
         }
         return new ChallengeRules(25, 35, 1200, 12, 5, 3, 3, DEFAULT_TEAM_HEALTH, Map.of(
-                "normal", new Enemy(19,3,0,0.35,3,new Armor(0,1,10)),
-                "quick", new Enemy(15,2,0,0.40,3,new Armor(0,0.5,5)),
-                "heavy", new Enemy(35,5,0,0.3,5,new Armor(8,2,20)),
-                "elite", new Enemy(42,1,12,0.36,7,new Armor(10,2,20)),
-                "boss", new Enemy(140,1,45,0.35,7,new Armor(20,0,20))), waves, null);
+                "normal", new Enemy(19,3,0,0.29,3,new Armor(0,1,10)),
+                "quick", new Enemy(15,2,0,0.33,3,new Armor(0,0.5,5)),
+                "heavy", new Enemy(35,5,0,0.25,5,new Armor(8,2,20)),
+                "elite", new Enemy(42,1,12,0.30,7,new Armor(10,2,20)),
+                "boss", new Enemy(140,1,45,0.29,7,new Armor(20,0,20))), waves, null);
     }
 
     static void reload(ResourceManager resources) {

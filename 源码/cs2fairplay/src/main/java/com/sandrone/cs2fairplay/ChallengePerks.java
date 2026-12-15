@@ -411,9 +411,8 @@ final class ChallengePerks {
 
     void applyDowned(ServerPlayer p) {
         ProneServer.reset(p);
-        p.setSprinting(false);
         p.stopUsingItem();
-        p.setForcedPose(Pose.SWIMMING);
+        maintainDownedPose(p);
         var speed = p.getAttribute(Attributes.MOVEMENT_SPEED);
         if (speed != null) {
             speed.addOrUpdateTransientModifier(new AttributeModifier(
@@ -422,15 +421,25 @@ final class ChallengePerks {
         ChallengeMode.setDownedGlow(p, true);
     }
 
-    void clearDowned(ServerPlayer p) {
+    static void maintainDownedPose(ServerPlayer p) {
+        p.setSprinting(false);
+        if (p.getForcedPose() != Pose.SWIMMING) p.setForcedPose(Pose.SWIMMING);
+        if (p.getPose() != Pose.SWIMMING) p.setPose(Pose.SWIMMING);
+    }
+
+    static void clearDowned(ServerPlayer p) {
+        p.setForcedPose(null);
+        ProneServer.reset(p);
         var speed = p.getAttribute(Attributes.MOVEMENT_SPEED);
         if (speed != null) speed.removeModifier(DOWNED_SLOW);
         ChallengeMode.setDownedGlow(p, false);
-        if (p.getForcedPose() == Pose.SWIMMING) p.setForcedPose(null);
-        ProneServer.reset(p);
     }
 
     void resetHelp() { helper = null; progress = 0; }
+
+    int rescuePercent(ChallengePerks rescuer) {
+        return Math.min(100, progress * 100 / (100 - rescuer.amount(Perk.MEDIC)));
+    }
 
     void clearDownState() {
         until = 0;
@@ -469,10 +478,13 @@ final class ChallengePerks {
         clearDowned(p);
         p.setHealth(Math.min(recoveryHealth(), p.getMaxHealth()));
         int seconds = (protectedUntil - now + 19) / 20;
-        p.sendSystemMessage(Component.literal("§a已恢复行动" + (seconds > 0 ? " · " + seconds + " 秒保护" : "")));
+        var message = Component.literal("§a已恢复行动" + (seconds > 0 ? " · " + seconds + " 秒保护" : ""));
+        p.sendSystemMessage(message);
+        p.displayClientMessage(message, true);
     }
 
     static void clear(ServerPlayer p) {
+        clearDowned(p);
         ChallengeGuns.clear(p);
         suspendResistance(p);
         // Legacy transient modifiers may still exist on an entity restored across an upgrade.
@@ -481,8 +493,5 @@ final class ChallengePerks {
         p.getAttribute(Attributes.JUMP_STRENGTH).removeModifier(BONUS);
         p.getAttribute(Attributes.MAX_HEALTH).removeModifier(BONUS);
         p.getAttribute(Attributes.MOVEMENT_SPEED).removeModifier(BONUS);
-        p.getAttribute(Attributes.MOVEMENT_SPEED).removeModifier(DOWNED_SLOW);
-        if (p.getForcedPose() == Pose.SWIMMING) p.setForcedPose(null);
-        ProneServer.reset(p);
     }
 }

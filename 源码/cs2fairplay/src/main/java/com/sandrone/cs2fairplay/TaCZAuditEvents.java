@@ -47,10 +47,7 @@ final class TaCZAuditEvents {
                 if (amount == null) MatchFairPlay.broadcastGunAction(player, action);
                 InputAuditServer.action(player, action, amount == null ? "1" : String.valueOf(amount.invoke(event)));
             } else if (side.invoke(event) == LogicalSide.CLIENT && amount == null) {
-                if (action.equals("fire")) {
-                    ProneClient.fired(shooter);
-                    ClientHitTrace.recordLocalShot(shooter);
-                }
+                if (action.equals("fire")) ProneClient.fired(shooter);
                 InputAuditClient.weapon(shooter, action);
             }
         } catch (ReflectiveOperationException e) {

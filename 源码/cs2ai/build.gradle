@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'com.sandrone.cs2ai'
-version = '0.5.1'
+version = '0.5.2'
 base { archivesName = 'cs2ai' }
 
 apply from: '../cs2-config-layout.gradle'
@@ -45,6 +45,11 @@ sourceSets {
     client {
         compileClasspath += main.output + main.compileClasspath
         runtimeClasspath += main.output + main.runtimeClasspath
+    }
+    test {
+        // BotAppearanceRegression exercises the client-side WedgeYsmBridge matcher.
+        compileClasspath += client.output
+        runtimeClasspath += client.output
     }
 }
 

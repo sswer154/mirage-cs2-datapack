@@ -168,8 +168,8 @@ public final class ChallengeRegression {
         ChallengeAmmoRegression.verify();
         ChallengeRecoveryRegression.verifyRewards(rules);
         var speeds = java.util.Map.of(
-                "normal", 0.35, "quick", 0.40, "heavy", 0.30, "elite", 0.36, "boss", 0.35,
-                "shade", 0.39, "screamer", 0.325, "healer", 0.315, "splitter", 0.335, "spore", 0.31);
+                "normal", 0.29, "quick", 0.33, "heavy", 0.25, "elite", 0.30, "boss", 0.29,
+                "shade", 0.32, "screamer", 0.27, "healer", 0.26, "splitter", 0.28, "spore", 0.26);
         speeds.forEach((kind, speed) -> check(rules.enemies().get(kind).speed() == speed, kind + " speed"));
         legacy.enemies().forEach((kind, enemy) -> check(enemy.speed() == speeds.get(kind), kind + " fallback speed"));
         var custom = gson.fromJson(raw, com.google.gson.JsonObject.class);
@@ -221,6 +221,7 @@ public final class ChallengeRegression {
         scores = ChallengeBoard.ranked(scores, new Score("p12", "name", 12, 90));
         scores = ChallengeBoard.ranked(scores, new Score("p12", "name", 12, 120));
         check(scores.size() == 10 && scores.getFirst().ticks() == 90 && scores.getLast().cleared() == 3, "best ten");
+        ChallengeInventoryRegression.verify();
         System.out.println("Challenge regression passed");
     }
 }

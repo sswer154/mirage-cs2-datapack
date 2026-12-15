@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
@@ -21,6 +22,7 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
@@ -94,6 +96,46 @@ final class RaidLoop {
             player.displayClientMessage(Component.literal(text), true);
         }
 
+        void startBleed(Vec3 position, Consumer<Pose> forcePose) {
+            cancel();
+            noticeTicks = 0;
+            bleed = RaidRules.BLEED;
+            anchor = position;
+            stay = 0;
+            forcePose.accept(Pose.SWIMMING);
+        }
+
+        boolean beingRescued(Iterable<Member> team) {
+            for (var h : team) if (h.up() && h.target == this) return true;
+            return false;
+        }
+
+        boolean stepBleed(Iterable<Member> team, Consumer<Pose> forcePose) {
+            if (bleed <= 0) return false;
+            if (!beingRescued(team) && --bleed == 0) {
+                dead = true;
+                forcePose.accept(null);
+                return true;
+            }
+            forcePose.accept(Pose.SWIMMING);
+            return false;
+        }
+
+        boolean stepRescue(Iterable<Member> team, Consumer<Pose> forceTargetPose) {
+            if (++progress < RaidRules.RESCUE) return false;
+            var rescued = target;
+            rescued.bleed = 0;
+            forceTargetPose.accept(null);
+            // A second helper must not carry progress into the next knockdown.
+            for (var h : team) if (h.target == rescued) h.cancel();
+            return true;
+        }
+
+        String bleedStatus(Iterable<Member> team) {
+            return "§c倒地 " + Math.ceilDiv(bleed, 20) + "s"
+                    + (beingRescued(team) ? " §a救援中 · 流血倒计时已锁定" : "");
+        }
+
         String startRepair(RaidRules rules, Repair action, int selected, Function<EquipmentSlot, ItemStack> equipped) {
             if (!up()) return "倒地时无法修补";
             if (action.bench()) {
@@ -163,8 +205,11 @@ final class RaidLoop {
             level = e.getServer().overworld();
             world = RaidWorld.get(level);
             if (world.active()) {
-                RaidZones.recover(level);
-                world.reset(level);
+                try {
+                    RaidZones.recover(level);
+                } finally {
+                    world.reset(level);
+                }
                 LogUtils.getLogger().info("[cs2raid] restored interrupted raid");
             }
         });
@@ -704,10 +749,8 @@ final class RaidLoop {
         var p = m.player;
         p.setHealth(1);
         if (!m.up()) return;
-        m.cancel();
-        m.bleed = RaidRules.BLEED;
-        m.anchor = p.position();
-        m.stay = 0;
+        m.startBleed(p.position(), p::setForcedPose);
+        p.setSprinting(false);
         p.stopUsingItem();
         p.closeContainer();
         p.stopRiding();
@@ -725,6 +768,7 @@ final class RaidLoop {
     private static void rescue(Member m, Member t) {
         if (m.target == t || !canRescue(m, t)) return;
         m.cancel();
+        m.noticeTicks = 0;
         m.target = t;
         m.slot = m.player.getInventory().selected;
         m.tell("开始救援，保持 3 格内且视线畅通");
@@ -763,14 +807,13 @@ final class RaidLoop {
                 open(m.gate.id());
                 m.cancel();
             }
-        } else if (++m.progress >= RaidRules.RESCUE) {
+        } else {
             var t = m.target;
-            t.bleed = 0;
+            if (!m.stepRescue(squad.values(), t.player::setForcedPose)) return;
             t.player.removeTag(DOWN);
             t.player.setHealth(Math.min(8, t.player.getMaxHealth()));
             t.player.invulnerableTime = 20;
             announce(t.player.getScoreboardName() + " 已被救起");
-            m.cancel();
         }
     }
 
@@ -779,8 +822,7 @@ final class RaidLoop {
         p.setDeltaMovement(Vec3.ZERO);
         if (m.anchor.distanceToSqr(p.position()) > .01) p.teleportTo(m.anchor.x, m.anchor.y, m.anchor.z);
         p.setHealth(1);
-        if (--m.bleed > 0) return;
-        m.dead = true;
+        if (!m.stepBleed(squad.values(), p::setForcedPose)) return;
         p.removeTag(DOWN);
         p.setGameMode(GameType.SPECTATOR);
         transfer(m);
@@ -807,6 +849,7 @@ final class RaidLoop {
     }
 
     private static void tick() {
+        RaidWorld.Time.MIDNIGHT.apply(level);
         if (--run.left <= 0) { finish("50 分钟超时，撤离失败"); return; }
         if (run.blast > 0) countdown();
         if (!run.reward && zones.wedgeDead()) {
@@ -818,7 +861,6 @@ final class RaidLoop {
             if (p.level() != level) { finish("队员离开地图，撤离失败"); return; }
             if (!m.up()) {
                 m.stay = 0;
-                if (!m.dead) bleed(m);
             } else {
                 int next = run.walk(p.blockPosition());
                 if (next != run.stage) stage(next);
@@ -828,9 +870,14 @@ final class RaidLoop {
                     if (++m.stay >= run.extractTicks) { finish("撤离成功，破冰船通关！"); return; }
                 } else m.stay = 0;
             }
+        }
+        // Resolve every helper's channel first, independent of squad insertion order.
+        for (var m : squad.values()) {
+            if (m.bleed > 0) bleed(m);
             if (m.noticeTicks > 0) m.noticeTicks--;
-            if (m.door != null || m.repair != null || run.left % 5 == 0 && (m.noticeTicks == 0 || !m.up() || run.blast > 0))
-                p.displayClientMessage(Component.literal(status(m)), true);
+            if (m.door != null || m.repair != null || m.target != null || m.bleed > 0
+                    || run.left % 5 == 0 && (m.noticeTicks == 0 || !m.up() || run.blast > 0))
+                m.player.displayClientMessage(Component.literal(status(m)), true);
         }
         checkTeam();
     }
@@ -847,11 +894,11 @@ final class RaidLoop {
     private static String status(Member m) {
         int sec = (run.left + 19) / 20;
         String goal = m.dead ? "观战 · /cs2raid leave"
-                : m.bleed > 0 ? "§c倒地 " + ((m.bleed + 19) / 20) + "s"
+                : m.bleed > 0 ? m.bleedStatus(squad.values())
                 : m.door != null ? bar(m.door.label(), m.progress, m.door.ticks())
                 : m.repair != null ? bar("修补护甲", m.progress, RaidRules.REPAIR_TICKS)
                 : run.blast > 0 ? "§c立即后退！" + Math.ceilDiv(run.blast, 20) + "s"
-                : m.target != null ? bar("救援", m.progress, RaidRules.RESCUE)
+                : m.target != null ? bar("救援 · 流血倒计时已锁定", m.progress, RaidRules.RESCUE)
                 : m.gate != null ? bar(m.gate.name(), m.progress, m.gate.ticks())
                 : m.stay > 0 ? bar("撤离", m.stay, run.extractTicks) : run.objective();
         return "%02d:%02d · 共享 %d 分 · %s".formatted(sec / 60, sec % 60, run.points, goal);
@@ -875,16 +922,22 @@ final class RaidLoop {
             p.closeContainer();
             resize();
         } else {
-            transfer(m);
-            restore(p);
-            checkTeam();
+            try {
+                transfer(m);
+            } finally {
+                restore(p);
+                checkTeam();
+            }
         }
     }
 
     private static void restore(ServerPlayer p) {
         try {
             if (world.pending(p.getUUID())) world.restore(p);
-            else p.closeContainer();
+            else {
+                if (p.removeTag(DOWN)) p.setForcedPose(null);
+                p.closeContainer();
+            }
             RaidDoorWire.sync(p, false);
         } catch (RuntimeException ex) {
             LogUtils.getLogger().error("[cs2raid] pending login recovery for {}", p.getUUID(), ex);
@@ -895,14 +948,14 @@ final class RaidLoop {
         if (closing || squad.isEmpty() && run == null && (world == null || !world.active())) return;
         closing = true;
         try {
-            LogUtils.getLogger().info("[cs2raid] {} | stage={} points={}", result, run == null ? 0 : run.stage,
-                    run == null ? 0 : run.points);
-            announce(result);
-            for (var m : squad.values()) {
-                m.cancel();
-                restore(m.player);
-            }
             try {
+                LogUtils.getLogger().info("[cs2raid] {} | stage={} points={}", result, run == null ? 0 : run.stage,
+                        run == null ? 0 : run.points);
+                announce(result);
+                for (var m : squad.values()) {
+                    m.cancel();
+                    restore(m.player);
+                }
                 if (zones != null) zones.clear();
                 var drops = new java.util.ArrayList<net.minecraft.world.entity.Entity>();
                 for (var entity : level.getAllEntities()) if (entity.getTags().contains("cs2_raid_drop")) drops.add(entity);

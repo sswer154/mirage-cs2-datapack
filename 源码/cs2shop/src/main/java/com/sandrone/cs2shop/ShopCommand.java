@@ -64,7 +64,7 @@ public final class ShopCommand {
                                     : ResourceLocation.fromNamespaceAndPath("cs2", raw);
                             ShopDefinition def = definition(player, id);
                             if (def == null) {
-                                ctx.getSource().sendFailure(Component.literal("找不到菜单: " + raw));
+                                ctx.getSource().sendFailure(unavailable(id));
                                 return 0;
                             }
                             return menu.switchTo(def) ? 1 : open(player, id);
@@ -112,10 +112,15 @@ public final class ShopCommand {
         Cs2Shop.debug("请求打开 {} -> {}", player.getScoreboardName(), id);
         ShopDefinition def = definition(player, id);
         if (def == null) {
-            player.sendSystemMessage(Component.literal("找不到菜单: " + id));
+            player.sendSystemMessage(unavailable(id));
             return 0;
         }
         return open(player, def);
+    }
+
+    static Component unavailable(ResourceLocation id) {
+        return Component.literal(ChallengeShop.ID.equals(id)
+                ? "补给商店在波间休整时开放。" : "找不到菜单: " + id);
     }
 
     private static ShopDefinition definition(ServerPlayer player, ResourceLocation id) {

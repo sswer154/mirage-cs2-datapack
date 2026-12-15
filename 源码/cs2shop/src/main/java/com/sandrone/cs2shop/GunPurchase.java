@@ -262,6 +262,7 @@ final class GunPurchase {
             return 0;
         }
         removeExternalAttachmentComponents(gun);
+        var vacated = replaced;
         Map<Integer, ItemStack> reserve = Map.of();
         if (challenge) {
             String newId = newData.copyTag().getString("GunId");
@@ -273,7 +274,9 @@ final class GunPurchase {
                 }
             }
             var supply = ChallengeReserve.from(gun);
-            var plan = supply.plan(inventory, replaced, target, exchange.slots());
+            // Only the gun receipt contributes to the quote. Discarded boxes free space at zero credit.
+            vacated = supply.vacatedSlots(inventory, replaced, stack -> isGun(stack) ? ChallengeReserve.caliber(stack) : null);
+            var plan = supply.plan(inventory, vacated, target, exchange.slots());
             if (plan.isEmpty()) {
                 player.sendSystemMessage(Component.literal("背包装不下随附的 " + supply.count() + " 发备弹，未换购、未扣分。"));
                 return 0;
@@ -294,27 +297,36 @@ final class GunPurchase {
                 tag.putUUID(PURCHASE_OWNER, player.getUUID());
             });
         }
-        var before = new HashMap<Integer, ItemStack>();
-        for (int index : replaced) before.put(index, inventory.getItem(index));
-        for (int index : reserve.keySet()) before.put(index, inventory.getItem(index));
-        before.put(target, inventory.getItem(target));
         int oldBalance = free ? 0 : balance.value();
-        try {
-            for (int index : replaced) inventory.setItem(index, ItemStack.EMPTY);
-            inventory.setItem(target, gun);
-            reserve.forEach(inventory::setItem);
-            inventory.setChanged();
+        deliver(inventory, vacated, target, gun, reserve, () -> {
             if (!free) board.getOrCreatePlayerScore(player, money).set(remaining);
             if (receipt != null) LEDGERS.get(player.server).record(receipt);
-        } catch (RuntimeException ex) {
-            before.forEach(inventory::setItem);
-            inventory.setChanged();
+        }, () -> {
             if (!free) board.getOrCreatePlayerScore(player, money).set(oldBalance);
-            throw ex;
-        }
+        });
         if (!free && refund > 0) player.sendSystemMessage(Component.literal(challenge
                 ? "旧品折抵 " + refund + " 分，实付 " + (price - refund) + " 分。" : "旧枪退款 $" + refund + "。"));
         return 1;
+    }
+
+    static void deliver(Container inventory, List<Integer> vacated, int target, ItemStack gun,
+                        Map<Integer, ItemStack> reserve, Runnable settle, Runnable rollback) {
+        var before = new HashMap<Integer, ItemStack>();
+        for (int index : vacated) before.put(index, inventory.getItem(index));
+        for (int index : reserve.keySet()) before.put(index, inventory.getItem(index));
+        before.put(target, inventory.getItem(target));
+        try {
+            for (int index : vacated) inventory.setItem(index, ItemStack.EMPTY);
+            inventory.setItem(target, gun);
+            reserve.forEach(inventory::setItem);
+            inventory.setChanged();
+            settle.run();
+        } catch (RuntimeException | LinkageError ex) {
+            before.forEach(inventory::setItem);
+            inventory.setChanged();
+            rollback.run();
+            throw ex;
+        }
     }
 
     private static void removeExternalAttachmentComponents(ItemStack stack) {

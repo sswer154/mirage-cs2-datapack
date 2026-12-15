@@ -15,14 +15,14 @@ DATA = PACK / "data/cs2"
 PAGES = {"rifles": 1, "smg": 2, "sniper": 3, "dmr": 3, "shotguns": 4, "mg": 5, "pistols": 6}
 SLOTS = {f"A{i:02}": slot for i, slot in enumerate((10, 11, 12, 19, 20, 21, 28, 29, 30, 37, 38, 39), 1)}
 SLOTS.update(B01=14, B02=15)
-VERSIONS = {"cs2fairplay": "0.7.0", "cs2shop": "0.4.7", "cs2coopmodels": "0.2.0"}
+VERSIONS = {"cs2fairplay": "0.7.4", "cs2shop": "0.4.9", "cs2coopmodels": "0.2.0"}
 # 实测后定案的挑战商品表。运行时仍由数据包控制，展示名只从死斗分类页读取。
 STOCK = {
     "A01": ("m16", "M16A4（全息）", 1, 550),
     "A02": ("zk383", "ZK-383", 1, 650),
     "A03": ("p90", "P90", 1, 750),
     "A04": ("m249", "M249", 3, 1250),
-    "A05": ("scar", "SCAR-L", 3, 1400),
+    "A05": ("scar_full", "满改 SCAR-L", 3, 1400),
     "A06": ("fnfal", "FN FAL", 3, 1500),
     "A07": ("qbz191", "191式突击步枪", 5, 2150),
     "A08": ("aug", "AUG突击步枪", 5, 2250),
@@ -124,7 +124,8 @@ def check_artifacts():
     mods = ROOT / "模组/mods"
     docs = (ROOT / "源码/cs2fairplay/合作挑战.md").read_text(encoding="utf-8-sig")
     require("挑战平衡.md" in docs and (ROOT / "源码/cs2fairplay/挑战平衡.md").is_file(), "缺少挑战平衡文档")
-    classes = {"cs2fairplay": ["ChallengeServices", "ChallengeMode$WaveReward", "ChallengeRules$Pacing",
+    classes = {"cs2fairplay": ["ChallengeInventory", "ChallengeSlots", "ChallengeShopItem",
+                               "ChallengeServices", "ChallengeMode$WaveReward", "ChallengeRules$Pacing",
                                "ChallengeGunRules", "ChallengeGuns", "ChallengeGuns$Update", "ChallengeGunTaCZ",
                                "ChallengeReady", "ChallengeStyle", "ChallengeHud", "ChallengeHudClient"],
                "cs2coopmodels": ["CoopSyncWire", "CoopEnemyTracker", "CoopHitboxResolver", "client/VariantCoopModel",

@@ -8,7 +8,12 @@ import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.phys.Vec3;
 
 /** Exercise the shipped files and their production validation without bootstrapping a game server. */
@@ -150,6 +155,75 @@ public final class RaidWorldRegression {
         }
     }
 
+    private static void timeRecovery(boolean restart, boolean daylight) throws Exception {
+        var file = Files.createTempFile("icebreaker-time", ".dat");
+        var level = Files.createTempFile("icebreaker-level", ".dat");
+        try {
+            var raid = new RaidWorld(new CompoundTag());
+            var original = new RaidWorld.Time(6_000_000_123L, daylight);
+            var now = new AtomicLong(original.dayTime());
+            var rules = new GameRules();
+            var cycle = rules.getRule(GameRules.RULE_DAYLIGHT);
+            cycle.set(daylight, null);
+            Runnable fail = () -> { throw new IllegalStateException("simulated failure"); };
+            try {
+                raid.recordTime(original, fail);
+                throw new AssertionError("failed checkpoint accepted");
+            } catch (IllegalStateException expected) {
+                check(!raid.active(), "no time mutation before durable snapshot");
+            }
+            raid.recordTime(original, () -> {
+                check(raid.active() && now.get() == original.dayTime(), "journal first");
+                raid.setDirty();
+                raid.save(file.toFile(), null);
+            });
+            RaidWorld.Time.MIDNIGHT.apply(now.get(), rules, null, now::set);
+            var recovered = restart
+                    ? new RaidWorld(NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap()).getCompound("data"))
+                    : raid;
+            check(recovered.active(), "time-only recovery");
+            try {
+                recovered.recordTime(RaidWorld.Time.MIDNIGHT, () -> {});
+                throw new AssertionError("overwrote pending time");
+            } catch (IllegalStateException expected) {
+                check(recovered.active(), "keep original snapshot");
+            }
+            var root = new CompoundTag();
+            var data = new CompoundTag();
+            root.put("Data", data);
+            data.putLong("DayTime", now.get());
+            data.put("GameRules", rules.createTag());
+            NbtIo.writeCompressed(root, level);
+            recovered.restoreTime(time -> time.apply(now.get(), rules, null, now::set));
+            check(now.get() == original.dayTime() && cycle.get() == daylight, "full time and rule restored");
+            try {
+                recovered.finishReset(() -> original.verify(level), () -> {});
+                throw new AssertionError("discarded journal with stale level.dat");
+            } catch (IllegalStateException expected) {
+                check(recovered.active(), "keep journal on failed world save");
+            }
+            data.putLong("DayTime", now.get());
+            data.put("GameRules", rules.createTag());
+            NbtIo.writeCompressed(root, level);
+            try {
+                recovered.finishReset(() -> original.verify(level), fail);
+                throw new AssertionError("missing final checkpoint failure");
+            } catch (IllegalStateException expected) {
+                check(recovered.active(), "keep journal on failed final checkpoint");
+            }
+            recovered.finishReset(() -> original.verify(level), () -> {
+                recovered.setDirty();
+                recovered.save(file.toFile(), null);
+            });
+            var clean = NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap()).getCompound("data");
+            check(!clean.contains("dayTime") && !clean.contains("daylight") && !new RaidWorld(clean).active(),
+                    "do not roll back a future session");
+        } finally {
+            Files.deleteIfExists(file);
+            Files.deleteIfExists(level);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         var map = read("raid_v3.json");
         repairBench(map);
@@ -186,6 +260,11 @@ public final class RaidWorldRegression {
         invalid = loot.deepCopy();
         invalid.getAsJsonObject("pools").getAsJsonArray("medical").add("blowtorch");
         reject(map, invalid, "quest item in loot");
+        RaidDoorRegression.bootstrap();
+        timeRecovery(false, true);
+        timeRecovery(true, true);
+        timeRecovery(true, false);
+        new RaidWorld(new CompoundTag()).restoreTime(t -> { throw new AssertionError("legacy time mutation"); });
         System.out.println("RaidWorldRegression passed (shipped V3-Doors and synthetic variants)");
     }
 }

@@ -1,0 +1,146 @@
+package com.sandrone.cs2fairplay;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.MethodInsnNode;
+
+final class ChallengeInventoryRegression {
+    private static void check(boolean pass, String label) {
+        if (!pass) throw new AssertionError(label);
+    }
+
+    // ServerPlayer needs a running world. Inspect the actual compiled event handlers as well as
+    // exercising the NBT, ItemStack and inventory operations below in a bootstrapped registry.
+    private static void order(Class<?> owner, String method, String... expected) throws Exception {
+        var node = new ClassNode();
+        try (var stream = owner.getResourceAsStream(owner.getSimpleName() + ".class")) {
+            new ClassReader(stream).accept(node, ClassReader.SKIP_FRAMES);
+        }
+        var body = node.methods.stream().filter(m -> m.name.equals(method)).findFirst().orElseThrow();
+        var calls = new ArrayList<String>();
+        for (var op : body.instructions) if (op instanceof MethodInsnNode call) calls.add(call.name);
+        int at = 0;
+        for (String name : expected) {
+            int index = calls.indexOf(name);
+            check(index >= at, owner.getSimpleName() + "." + method + " " + name + " out of order " + calls);
+            at = index + 1;
+        }
+    }
+
+    static void verify() throws Exception {
+        order(ChallengeMode.class, "start", "capture", "prepare", "enter");
+        order(ChallengeMode.class, "enter", "eligible", "setData", "hasReturn", "getData", "clear", "activate");
+        order(ChallengeInventory.class, "clear", "detachMenu", "closeContainer", "clearContent");
+        order(ChallengeInventory.class, "restore", "prepare", "clear", "setGameMode", "teleport", "restore",
+                "replaceWith", "apply", "sync", "save");
+        order(ChallengeMode.class, "restore", "isAlive", "restore", "removeData");
+        order(ChallengeMode.class, "death", "hasReturn", "setCanceled", "setHealth", "markDead", "clearDowned", "respawn");
+        order(ChallengeMode.class, "rescue", "maintainDownedPose", "tick", "expireDowned", "clearDowned", "setGameMode", "recover");
+        order(ChallengePerks.class, "applyDowned", "maintainDownedPose");
+        order(ChallengePerks.class, "maintainDownedPose", "setForcedPose", "setPose");
+        order(ChallengePerks.class, "recover", "finishRecovery", "clearDowned");
+        order(ChallengePerks.class, "clear", "clearDowned");
+        order(ChallengePerks.class, "clearDowned", "setForcedPose", "reset");
+        order(ChallengeMode.class, "playerDrops", "hasReturn", "getDrops", "clear", "setCanceled");
+        order(MatchInventory.class, "restoreResult", "hasReturn", "decode", "replaceWith");
+        order(ChallengeMode.class, "rejoin", "restore");
+        order(ChallengeMode.class, "respawn", "restore");
+
+        net.neoforged.fml.loading.LoadingModList.of(List.of(), List.of(), List.of(), new ArrayList<>(), Map.of());
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+        var snapshot = new CompoundTag();
+        snapshot.putString("dimension", "minecraft:overworld");
+        for (var key : List.of("x", "y", "z")) snapshot.putDouble(key, 10);
+        snapshot.putInt("mode", 1);
+        snapshot.putFloat("health", 20);
+        snapshot.putInt("foodLevel", 19);
+        snapshot.putInt("Selected", 8);
+        snapshot.putInt("Unlocked", 12);
+        var hidden = new ListTag();
+        var hiddenStack = new CompoundTag();
+        hiddenStack.putInt("Slot", 34);
+        hidden.add(new ItemStack(Items.LAPIS_LAZULI, 7).save(registries, hiddenStack));
+        snapshot.put("Locked", hidden);
+        var items = new ListTag();
+        for (int i = 0; i < 41; i++) {
+            var tag = new CompoundTag();
+            tag.putByte("Slot", (byte) (i < 36 ? i : i == 40 ? 150 : i - 36 + 100));
+            items.add(new ItemStack(Items.GOLD_INGOT, i + 1).save(registries, tag));
+        }
+        snapshot.put("Items", items);
+        snapshot.putInt("StackCount", 41);
+        snapshot.put("Carried", new ItemStack(Items.EMERALD, 23).save(registries));
+        var craft = new ListTag();
+        for (int i = 0; i < 4; i++) craft.add(new ItemStack(Items.REDSTONE, i + 1).save(registries));
+        snapshot.put("Craft", craft);
+
+        var bytes = new ByteArrayOutputStream();
+        NbtIo.writeCompressed(snapshot, bytes);
+        var reloaded = NbtIo.readCompressed(new ByteArrayInputStream(bytes.toByteArray()), NbtAccounter.unlimitedHeap());
+        check(ChallengeInventory.complete(reloaded) && snapshot.equals(reloaded), "restart and signed offhand slot");
+        var menu = ChallengeInventory.decodeMenu(registries, reloaded);
+        check(menu.carried().is(Items.EMERALD) && menu.carried().getCount() == 23, "full backpack plus cursor");
+        for (int i = 0; i < 4; i++) check(menu.craft()[i].getCount() == i + 1, "crafting input " + i);
+        var original = new Inventory(null);
+        original.selected = reloaded.getInt("Selected");
+        for (int i = 0; i < 41; i++) original.setItem(i, ItemStack.parse(registries, items.getCompound(i)).orElseThrow());
+        var target = new Inventory(null);
+        target.setItem(8, new ItemStack(Items.DIAMOND));
+        target.replaceWith(original);
+        check(target.selected == 8 && target.getContainerSize() == 41, "selected hotbar");
+        for (int i = 0; i < 41; i++) check(target.getItem(i).getCount() == i + 1, "replace slot " + i);
+
+        for (String key : List.of("mode", "Items", "Selected", "Carried", "Craft", "Locked", "Unlocked", "health")) {
+            var damaged = snapshot.copy();
+            damaged.remove(key);
+            check(!ChallengeInventory.complete(damaged), "reject missing " + key);
+        }
+        reloaded.remove("Locked");
+        reloaded.putInt("Unlocked", -1);
+        check(ChallengeInventory.complete(reloaded), "InventoryFree absent");
+        items.getCompound(40).putByte("Slot", (byte) 35);
+        check(!ChallengeInventory.complete(snapshot), "duplicate slot");
+        items.getCompound(40).putByte("Slot", (byte) 99);
+        check(!ChallengeInventory.complete(snapshot), "invalid slot");
+        items.remove(40);
+        check(!ChallengeInventory.complete(snapshot), "truncated inventory");
+        reloaded.getList("Craft", net.minecraft.nbt.Tag.TAG_COMPOUND).remove(3);
+        check(!ChallengeInventory.complete(reloaded), "truncated crafting grid");
+        var diamond = new ItemStack(Items.DIAMOND);
+        check(!ChallengeShopItem.matches(diamond), "ignore normal diamonds");
+        CustomData.update(DataComponents.CUSTOM_DATA, diamond, data -> {
+            data.putBoolean("cs2_shop_item", true);
+            data.putString("cs2_shop_id", "challenge/main");
+        });
+        check(ChallengeShopItem.matches(diamond), "recognize moved shop item");
+        target.setItem(8, diamond);
+        for (int i = 9; i < 36; i++) target.setItem(i, ItemStack.EMPTY);
+        var supply = new ChallengeAmmo.Supply(9);
+        supply.order(net.minecraft.resources.ResourceLocation.parse("tacz:9mm"), 60);
+        for (int i = 0; i < 36; i++) if (target.getItem(i).isEmpty()) supply.empty(i);
+        check(supply.plan(id -> 60).isEmpty(), "diamond occupies last free accessible slot");
+        supply.empty(7);
+        check(supply.plan(id -> 60).keySet().equals(java.util.Set.of(7)), "use only the newly available slot");
+        System.out.println("Challenge inventory regression passed (41 slots, cursor, crafting, locked slots, restart, death and restore order)");
+    }
+}

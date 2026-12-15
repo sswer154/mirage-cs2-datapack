@@ -14,16 +14,23 @@ final class ChallengeHudRegression {
 
     private static Frame sample(int restTicks, boolean ready) {
         return new Frame("ENDLESS", 15, 0, restTicks, List.of(
-                new Member("A", 23.5f, 24, 2.5f, Status.ACTIVE, 0, ready, 13),
-                new Member("乙", 1, 20, 0, Status.DOWN, 513, true, 2),
-                new Member("C", 0, 0, 0, Status.SPECTATOR, 0, true, 4),
-                new Member("D", 0, 0, 0, Status.OFFLINE, 0, true, 0)));
+                new Member("A", 23.5f, 24, 2.5f, Status.ACTIVE, 0, true, ready, 13),
+                new Member("乙", 1, 20, 0, Status.DOWN, 513, false, true, 2),
+                new Member("C", 0, 0, 0, Status.SPECTATOR, 0, true, true, 4),
+                new Member("D", 0, 0, 0, Status.OFFLINE, 0, true, true, 0)));
     }
 
     static void run() {
         var frame = sample(700, true);
         check(frame.readiness().equals("1/1"), "only actionable players contribute to HUD readiness");
         check(frame.cards().stream().filter(Member::ready).count() == 1, "invalid ready bits removed");
+        check(frame.cards().stream().noneMatch(Member::rescuing), "only downed players may have a locked timer");
+        var locked = new Member("乙", 1, 20, 0, Status.DOWN, 1, true, false, 15);
+        var bleeding = new Member("乙", 1, 20, 0, Status.DOWN, 1, false, false, 15);
+        var rescue = new Frame("ENDLESS", 15, 19, -1, List.of(locked));
+        var interrupted = new Frame("ENDLESS", 15, 19, -1, List.of(bleeding));
+        check(locked.downLabel(9).contains("已锁定 1s") && bleeding.downLabel(1).equals("倒地 0s"),
+                "client interpolation stops only during rescue");
         check(frame.progress(0).equals("休整 35s   准备 1/1"), "compact header");
         check(ChallengeHud.seconds(21, 0) == 2 && ChallengeHud.seconds(20, 19) == 1
                 && ChallengeHud.seconds(20, 21) == 0, "round seconds upward and stop at zero");
@@ -31,7 +38,7 @@ final class ChallengeHudRegression {
                 && ChallengeHud.amount(.02f).equals("<0.1"), "fractional HP and shields remain visible");
         var buffer = Unpooled.buffer();
         try {
-            for (var packet : List.of(frame, sample(-1, false), Frame.CLEAR, Frame.TOGGLE)) {
+            for (var packet : List.of(frame, sample(-1, false), rescue, interrupted, Frame.CLEAR, Frame.TOGGLE)) {
                 Frame.CODEC.encode(buffer.clear(), packet);
                 check(buffer.readableBytes() <= 128, "four-member sample is small");
                 var decoded = Frame.CODEC.decode(buffer);
@@ -57,6 +64,8 @@ final class ChallengeHudRegression {
         check(feed.changed(114, battle) && battle.progress(0).equals("剩余 19"), "roster change and combat counter");
         feed.reset(List.of());
         check(feed.changed(115, battle), "new session refreshes unconditionally");
+        check(feed.changed(116, interrupted) && feed.changed(117, rescue) && !feed.changed(118, rescue)
+                && feed.changed(119, interrupted), "lock and release reach the HUD before the next heartbeat");
 
         var view = new ChallengeHud.View();
         view.accept(frame);

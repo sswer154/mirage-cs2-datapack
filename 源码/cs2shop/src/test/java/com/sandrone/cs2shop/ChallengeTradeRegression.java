@@ -1,7 +1,12 @@
 package com.sandrone.cs2shop;
 
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.Container;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 final class ChallengeTradeRegression {
     private static void check(boolean condition, String label) {
@@ -10,6 +15,31 @@ final class ChallengeTradeRegression {
 
     private static ChallengeCatalog.Offer offer(String sku, int price, int wave) {
         return new ChallengeCatalog.Offer(sku, 0, price, wave, sku, "");
+    }
+
+    static void verifyDelivery(Container bag, List<Integer> vacated, int target, Map<Integer, ItemStack> reserve) {
+        var offer = offer("A05", 1400, 3);
+        var quote = GunPurchase.appraise(offer, new ChallengeCatalog.Window(17, 3, 1000), null, false, target);
+        var gun = new ItemStack(Items.ARROW);
+        var before = new ItemStack[bag.getContainerSize()];
+        for (int i = 0; i < before.length; i++) before[i] = bag.getItem(i).copy();
+        int[] credit = {1500};
+        Runnable charge = () -> credit[0] = ChallengeCatalog.balanceAfter(credit[0], quote.discount(), offer.cost());
+        var failure = new IllegalStateException("simulated settlement failure");
+        try {
+            GunPurchase.deliver(bag, vacated, target, gun, reserve, () -> {
+                charge.run();
+                check(bag.getItem(target) == gun && credit[0] == 100, "boxes grant no credit");
+                throw failure;
+            }, () -> credit[0] = 1500);
+            throw new AssertionError("settlement failure was swallowed");
+        } catch (IllegalStateException expected) {
+            check(expected == failure && credit[0] == 1500, "failed settlement restores credit");
+            for (int i = 0; i < before.length; i++)
+                check(ItemStack.matches(before[i], bag.getItem(i)), "restored original at " + i);
+        }
+        GunPurchase.deliver(bag, vacated, target, gun, reserve, charge, () -> credit[0] = 1500);
+        check(bag.getItem(target) == gun && credit[0] == 100, "successful retry pays exactly the quoted price");
     }
 
     static void verify() {

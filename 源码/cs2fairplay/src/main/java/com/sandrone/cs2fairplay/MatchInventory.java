@@ -39,7 +39,7 @@ final class MatchInventory {
                 .then(Commands.literal("save").executes(context ->
                         save(context.getSource().getPlayerOrException())))
                 .then(Commands.literal("has_saved").executes(context ->
-                        context.getSource().getPlayerOrException().hasData(SAVED) ? 1 : 0))
+                        hasSharedSnapshot(context.getSource().getPlayerOrException()) ? 1 : 0))
                 .then(Commands.literal("sync").executes(context ->
                         sync(context.getSource().getPlayerOrException())))
                 .then(Commands.literal("restore").executes(context ->
@@ -47,6 +47,7 @@ final class MatchInventory {
     }
 
     static int save(ServerPlayer player) {
+        if (ChallengeMode.hasReturn(player)) return 0;
         if (player.hasData(SAVED)) {
             return 1;
         }
@@ -60,7 +61,20 @@ final class MatchInventory {
     }
 
     static boolean hasSaved(ServerPlayer player) {
-        return player.hasData(SAVED);
+        return player.hasData(SAVED) || ChallengeMode.hasReturn(player);
+    }
+
+    // Lobby login, deathmatch cleanup and /cs2inventory must never consume a challenge return.
+    private static boolean hasSharedSnapshot(ServerPlayer player) {
+        return player.hasData(SAVED) && !ChallengeMode.hasReturn(player);
+    }
+
+    static CompoundTag legacyChallengeInventory(ServerPlayer player) {
+        return player.hasData(SAVED) ? player.getData(SAVED) : null;
+    }
+
+    static void finishLegacyChallenge(ServerPlayer player) {
+        player.removeData(SAVED);
     }
 
     static boolean recoverUnassigned(ServerPlayer player) {
@@ -72,6 +86,7 @@ final class MatchInventory {
     }
 
     static RestoreResult restoreResult(ServerPlayer player) {
+        if (ChallengeMode.hasReturn(player)) return RestoreResult.FAILED;
         if (!player.hasData(SAVED)) {
             return RestoreResult.NO_SAVED;
         }
@@ -82,15 +97,8 @@ final class MatchInventory {
         }
         // Decode into a temporary inventory so a missing item or corrupt slot cannot
         // replace the player's current inventory with only part of the snapshot.
-        Inventory restored = new Inventory(player);
-        restored.load(items);
-        int restoredStacks = 0;
-        for (int slot = 0; slot < restored.getContainerSize(); slot++) {
-            if (!restored.getItem(slot).isEmpty()) {
-                restoredStacks++;
-            }
-        }
-        if (restoredStacks != items.size()) {
+        Inventory restored = decode(player, items);
+        if (restored == null) {
             invalidSnapshot(player);
             return RestoreResult.FAILED;
         }
@@ -108,7 +116,19 @@ final class MatchInventory {
         return RestoreResult.RESTORED;
     }
 
-    private static int sync(ServerPlayer player) {
+    static Inventory decode(ServerPlayer player, ListTag items) {
+        if (!ChallengeInventory.validSlots(items)) return null;
+        Inventory restored = new Inventory(player);
+        restored.load(items);
+        int restoredStacks = 0;
+        for (int slot = 0; slot < restored.getContainerSize(); slot++) {
+            if (!restored.getItem(slot).isEmpty()) restoredStacks++;
+        }
+        // Inventory.load silently skips unknown stacks. Never accept a partial decode.
+        return restoredStacks == items.size() ? restored : null;
+    }
+
+    static int sync(ServerPlayer player) {
         player.inventoryMenu.broadcastFullState();
         if (player.containerMenu != player.inventoryMenu) {
             player.containerMenu.broadcastFullState();

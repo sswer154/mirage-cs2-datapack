@@ -88,8 +88,6 @@ public final class Cs2FairPlay {
         var current = VersionMarker.CURRENT;
         markers.playToServer(INSTALLED.type(), StreamCodec.unit(INSTALLED), (payload, context) -> {});
         markers.playToServer(current.type(), StreamCodec.unit(current), (payload, context) -> {});
-        AckWire.register(markers);
-        HitClaim.register(markers);
         Taser.registerPayload(markers);
         ProneWire.register(markers);
         ChallengeGuns.registerPayload(markers);

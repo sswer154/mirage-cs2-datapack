@@ -1,9 +1,12 @@
 package com.sandrone.cs2shop;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -27,7 +30,9 @@ record ChallengeReserve(ResourceLocation ammo, int capacity, int ironCapacity, B
     int count() { return 2 * capacity; }
 
     // Resolve on the game thread against the current TaCZ pack. cs2shop can still load without TaCZ.
-    static ChallengeReserve from(ItemStack gun) {
+    private record GunData(Class<?> api, Object data, ResourceLocation ammo) {}
+
+    private static GunData resolve(ItemStack gun) {
         var id = ResourceLocation.parse(gun.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY)
                 .copyTag().getString("GunId"));
         try {
@@ -36,12 +41,27 @@ record ChallengeReserve(ResourceLocation ammo, int capacity, int ironCapacity, B
                     .invoke(null, id)).orElseThrow(() -> new IllegalStateException("缺少挑战物品 " + id));
             var data = index.getClass().getMethod("getGunData").invoke(index);
             var ammo = (ResourceLocation) data.getClass().getMethod("getAmmoId").invoke(data);
-            var ammoIndex = ((Optional<?>) api.getMethod("getCommonAmmoIndex", ResourceLocation.class)
+            if (ammo == null) throw new IllegalStateException("缺少挑战口径 " + id);
+            return new GunData(api, data, ammo);
+        } catch (ReflectiveOperationException | LinkageError e) {
+            throw new IllegalStateException("TaCZ 物品数据不可用 " + id, e);
+        }
+    }
+
+    static ResourceLocation caliber(ItemStack gun) {
+        return resolve(gun).ammo();
+    }
+
+    static ChallengeReserve from(ItemStack gun) {
+        var info = resolve(gun);
+        var ammo = info.ammo();
+        try {
+            var ammoIndex = ((Optional<?>) info.api().getMethod("getCommonAmmoIndex", ResourceLocation.class)
                     .invoke(null, ammo)).orElseThrow(() -> new IllegalStateException("缺少挑战备弹 " + ammo));
             int capacity = (int) Class.forName("com.tacz.guns.util.AttachmentDataUtils")
                     .getMethod("getAmmoCountWithAttachment", ItemStack.class,
                             Class.forName("com.tacz.guns.resource.pojo.data.gun.GunData"))
-                    .invoke(null, gun, data);
+                    .invoke(null, gun, info.data());
             var stacks = (Supplier<?>) Class.forName("com.tacz.guns.config.sync.SyncConfig")
                     .getField("AMMO_BOX_STACK_SIZE").get(null);
             int stackSize = (int) ammoIndex.getClass().getMethod("getStackSize").invoke(ammoIndex);
@@ -51,7 +71,7 @@ record ChallengeReserve(ResourceLocation ammo, int capacity, int ironCapacity, B
             var empty = (ResourceLocation) Class.forName("com.tacz.guns.api.DefaultAssets").getField("EMPTY_AMMO_ID").get(null);
             return new ChallengeReserve(ammo, capacity, ironCapacity, new Boxes(box, empty, boxApi, boxApi.cast(box)));
         } catch (ReflectiveOperationException | LinkageError e) {
-            throw new IllegalStateException("TaCZ 备弹数据不可用 " + id, e);
+            throw new IllegalStateException("TaCZ 备弹数据不可用 " + ammo, e);
         }
     }
 
@@ -63,9 +83,13 @@ record ChallengeReserve(ResourceLocation ammo, int capacity, int ironCapacity, B
             return api.getMethod(name, ItemStack.class).invoke(accessor, stack);
         }
 
+        private boolean finite(ItemStack stack) throws ReflectiveOperationException {
+            return stack.is(item) && !(boolean) read("isCreative", stack)
+                    && !(boolean) read("isAllTypeCreative", stack);
+        }
+
         private Contents inspect(ItemStack stack) throws ReflectiveOperationException {
-            if (!stack.is(item) || stack.getCount() != 1 || (boolean) read("isCreative", stack)
-                    || (boolean) read("isAllTypeCreative", stack)) return null;
+            if (stack.getCount() != 1 || !finite(stack)) return null;
             return new Contents((ResourceLocation) read("getAmmoId", stack), (int) read("getAmmoCount", stack),
                     (int) read("getAmmoLevel", stack));
         }
@@ -81,8 +105,36 @@ record ChallengeReserve(ResourceLocation ammo, int capacity, int ironCapacity, B
         }
     }
 
-    // Stage copies only. Replaced guns vacate their slots except for the new gun's target.
-    Optional<Map<Integer, ItemStack>> plan(Container inventory, List<Integer> replaced, int target, int availableSlots) {
+    // The incoming gun never protects old reserves, even when its calibre matches.
+    // Inspect the whole bag and offhand, but delivery below still respects InventoryFree.
+    List<Integer> vacatedSlots(Container inventory, List<Integer> replaced, Function<ItemStack, ResourceLocation> caliber) {
+        if (replaced.isEmpty()) return replaced;
+        var oldCalibers = new HashSet<ResourceLocation>();
+        var otherKeptCalibers = new HashSet<ResourceLocation>();
+        for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
+            if (slot >= Inventory.INVENTORY_SIZE && slot != Inventory.SLOT_OFFHAND) continue;
+            var id = caliber.apply(inventory.getItem(slot));
+            if (id == null || boxes.emptyId().equals(id)) continue;
+            if (replaced.contains(slot)) oldCalibers.add(id);
+            else otherKeptCalibers.add(id);
+        }
+        oldCalibers.removeAll(otherKeptCalibers);
+        if (oldCalibers.isEmpty()) return replaced;
+        var vacated = new ArrayList<>(replaced);
+        try {
+            for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
+                if (slot >= Inventory.INVENTORY_SIZE && slot != Inventory.SLOT_OFFHAND) continue;
+                var stack = inventory.getItem(slot);
+                if (boxes.finite(stack) && oldCalibers.contains(boxes.read("getAmmoId", stack))) vacated.add(slot);
+            }
+        } catch (ReflectiveOperationException | LinkageError ex) {
+            throw new IllegalStateException("无法核对挑战旧弹药盒", ex);
+        }
+        return vacated;
+    }
+
+    // Stage copies only. Cleared boxes and guns are free except for the new gun's target.
+    Optional<Map<Integer, ItemStack>> plan(Container inventory, List<Integer> vacated, int target, int availableSlots) {
         int slots = Math.min(availableSlots, Math.min(Inventory.INVENTORY_SIZE, inventory.getContainerSize()));
         if (target < 0 || target >= slots) return Optional.empty();
         var result = new HashMap<Integer, ItemStack>();
@@ -92,7 +144,7 @@ record ChallengeReserve(ResourceLocation ammo, int capacity, int ironCapacity, B
             for (int pass = 0; pass < 3 && left > 0; pass++) {
                 for (int slot = 0; slot < slots && left > 0; slot++) {
                     if (slot == target || result.containsKey(slot)) continue;
-                    var stack = replaced.contains(slot) ? ItemStack.EMPTY : inventory.getItem(slot);
+                    var stack = vacated.contains(slot) ? ItemStack.EMPTY : inventory.getItem(slot);
                     if (stack.isEmpty() != (pass == 2)) continue;
                     var current = stack.isEmpty() ? new Contents(ammo, 0, DIAMOND_LEVEL) : boxes.inspect(stack);
                     if (current == null || current.level() < 0 || current.level() > DIAMOND_LEVEL

@@ -240,19 +240,8 @@ public final class InputAuditServer {
     }
 
     @SubscribeEvent
-    public static void practiceTargetJoined(net.neoforged.neoforge.event.entity.EntityJoinLevelEvent event) {
-        LagCompensation.targetJoined(event.getEntity());
-    }
-
-    @SubscribeEvent
-    public static void practiceTargetLeft(net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent event) {
-        LagCompensation.targetLeft(event.getEntity());
-    }
-
-    @SubscribeEvent
     public static void starting(ServerStartingEvent event) {
         visibilityMode = loadVisibilityMode();
-        LagCompensation.loadConfig();
         MatchReview.loadConfig();
         event.getServer().sendSystemMessage(Component.literal(
                 "可见性过滤默认值：" + (visibilityMode == VisibilityStudy.Mode.FILTER ? "开启" : "关闭")));
@@ -333,7 +322,6 @@ public final class InputAuditServer {
         lastTickNanoTime = nowNanos;
         sealPending(false);
         var server = event.getServer();
-        LagCompensation.recordTick(server);
         if (active == null) {
             if (auditSessionActive(server)) begin(server);
             if (active == null) return;
@@ -455,7 +443,6 @@ public final class InputAuditServer {
     @SubscribeEvent
     public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
-            LagCompensation.forget(player);
             if (active != null) {
                 var log = active.players.get(player.getUUID());
                 if (log != null && log.connection == player) closePlayer(player.getServer(), active, log);
@@ -469,9 +456,6 @@ public final class InputAuditServer {
 
     @SubscribeEvent
     public static void login(PlayerEvent.PlayerLoggedInEvent event) {
-        if (event.getEntity() instanceof ServerPlayer loggedIn) {
-            HitClaim.sync(loggedIn);
-        }
         if (event.getEntity() instanceof ServerPlayer player && channel(player, AuditWire.Finish.TYPE)) {
             for (var match : FINISHED.values()) {
                 var log = match.players.get(player.getUUID());
@@ -581,7 +565,6 @@ public final class InputAuditServer {
         active = null;
         FINISHED.clear();
         LAST_PLAYER_REPORT_MS.clear();
-        LagCompensation.clear();
         lastTickNanoTime = 0L;
         pendingReview = null;
         uploadEnabled = false;
@@ -657,11 +640,10 @@ public final class InputAuditServer {
     static void onShootHitObserved(ServerPlayer shooter, ServerPlayer victim, int bulletEntityId,
                                    String gunId, boolean headshot) {
         var server = shooter.getServer();
-        var lagComp = LagCompensation.consumeForBullet(bulletEntityId);
         if (active == null || server == null || !auditParticipant(shooter) || shooter.isSpectator()) return;
         active.timeline.onHitObserved(shooter.getUUID(), shooter.getScoreboardName(), victim.getScoreboardName(),
                 bulletEntityId, headshot, round(server), active.tick(server), server.getTickCount(), gunId,
-                rtt(shooter), lastTickDurationMs, avgMsptMs(server), lagComp);
+                rtt(shooter), lastTickDurationMs, avgMsptMs(server));
     }
 
     static void onShootDamageSettled(ServerPlayer shooter, ServerPlayer victim, int bulletEntityId,
