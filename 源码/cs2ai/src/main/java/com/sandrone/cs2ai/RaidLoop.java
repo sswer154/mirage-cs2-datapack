@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
@@ -19,6 +20,7 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
@@ -37,6 +39,7 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.item.ItemTossEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.event.entity.living.LivingEntityUseItemEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
@@ -55,19 +58,75 @@ final class RaidLoop {
     private static RaidZones zones;
     private static boolean closing;
 
+    // A null hand denotes the free bench. The exact held stack must survive the entire kit action.
+    record Repair(Vec3 origin, InteractionHand hand, ItemStack kit) {
+        boolean bench() { return hand == null; }
+    }
+
     static final class Member {
         final ServerPlayer player;
         final RaidKit.Cart cart = new RaidKit.Cart();
-        boolean voted, supplied, dead;
-        int bleed, stay, progress, slot;
+        boolean voted, supplied, repaired, dead;
+        int bleed, stay, progress, slot, noticeTicks;
+        long benchClick = Long.MIN_VALUE;
         Vec3 anchor;
         RaidRules.Gate gate;
         RaidDoors.Action door;
+        Repair repair;
         Member target;
         Member(ServerPlayer player) { this.player = player; }
         boolean up() { return !dead && bleed == 0; }
-        void cancel() { progress = 0; gate = null; door = null; target = null; }
+        void cancel() {
+            var active = repair;
+            progress = 0;
+            gate = null;
+            door = null;
+            target = null;
+            repair = null;
+            if (active != null && !active.bench() && player != null && player.getUseItem() == active.kit()) {
+                player.stopUsingItem();
+            }
+        }
         void tell(String text) { player.sendSystemMessage(Component.literal(text)); }
+
+        void notice(String text) {
+            noticeTicks = 40;
+            player.displayClientMessage(Component.literal(text), true);
+        }
+
+        String startRepair(RaidRules rules, Repair action, int selected, Function<EquipmentSlot, ItemStack> equipped) {
+            if (!up()) return "倒地时无法修补";
+            if (action.bench()) {
+                if (rules.stage < 2) return "尚未到达此阶段";
+                if (!rules.nearRepairBench(action.origin())) return "请靠近护甲检修台";
+                if (repaired) return "本局已使用免费护甲检修台";
+            } else if (!RaidKit.isRepairKit(action.kit())) return "请手持护甲维修套件";
+            if (!RaidArmor.damaged(equipped)) return "§7当前护甲完好，无需修补";
+            cancel();
+            noticeTicks = 0;
+            slot = selected;
+            repair = action;
+            return null;
+        }
+
+        boolean stepRepair(RaidRules rules, int selected, Vec3 position, ItemStack using,
+                           Function<EquipmentSlot, ItemStack> equipped) {
+            if (repair == null) return false;
+            boolean valid = repair.bench() ? !repaired && rules.stage >= 2 && rules.nearRepairBench(position)
+                    : using == repair.kit() && RaidKit.isRepairKit(using) && position.distanceToSqr(repair.origin()) <= 4;
+            if (!valid || !up() || slot != selected) {
+                cancel();
+                return false;
+            }
+            if (++progress < RaidRules.REPAIR_TICKS) return false;
+            boolean free = repair.bench();
+            cancel();
+            if (!RaidArmor.damaged(equipped)) return false;
+            RaidArmor.repair(equipped);
+            if (free) repaired = true;
+            else using.shrink(1);
+            return true;
+        }
 
         void startDoor(RaidRules rules, BlockPos lower, BlockState state, int selected) {
             if (!up() || !RaidDoors.handOpenable(state) || state.getValue(DoorBlock.HALF) != DoubleBlockHalf.LOWER
@@ -137,14 +196,27 @@ final class RaidLoop {
             }
         });
         bus.addListener(EventPriority.HIGHEST, RaidLoop::block);
+        // Iron ingots have no built-in use timer. Keep vanilla's use/release packets
+        // and stop using explicitly on completion, before the item timer can expire.
+        bus.addListener((LivingEntityUseItemEvent.Start e) -> {
+            Member m = member(e.getEntity());
+            if (m != null && m.repair != null && e.getItem() == m.repair.kit() && !m.repair.bench())
+                e.setDuration(RaidRules.REPAIR_TICKS + 2);
+        });
         bus.addListener(EventPriority.HIGHEST, (PlayerInteractEvent.RightClickItem e) -> {
             Member m = member(e.getEntity());
             if (m == null) return;
-            if (!m.up() || "green_flare".equals(token(e.getItemStack()))) {
+            // A vanilla iron block can produce both use-on and use-item for the same click.
+            // Never turn a rejected free repair into a paid repair or a flare launch.
+            boolean bench = m.benchClick == level.getGameTime();
+            boolean kit = RaidKit.isRepairKit(e.getItemStack());
+            if (!m.up() || bench || kit || "green_flare".equals(token(e.getItemStack()))) {
                 e.setCanceled(true);
                 e.setCancellationResult(InteractionResult.SUCCESS);
-                if (m.up()) extract(m);
-            } else m.cancel();
+                if (!m.up() || bench) return;
+                if (kit) startRepair(m, e.getHand());
+                else extract(m);
+            } else if (m.repair == null) m.cancel();
         });
         bus.addListener(EventPriority.HIGHEST, (PlayerInteractEvent.EntityInteractSpecific e) -> {
             Member m = member(e.getEntity());
@@ -190,6 +262,11 @@ final class RaidLoop {
         if (run == null || closing || !(entity instanceof ServerPlayer p)) return null;
         var m = squad.get(p.getUUID());
         return m != null && m.player == p ? m : null;
+    }
+
+    static void lowArmor(ServerPlayer player) {
+        var m = member(player);
+        if (m != null) m.notice("§c护甲耐久不足 25%，建议使用维修套件或搜刮敌人护甲更换");
     }
 
     private static int score(ScoreHolder holder, String name) {
@@ -409,6 +486,14 @@ final class RaidLoop {
         var pos = e.getPos();
         var state = level.getBlockState(pos);
         var station = run.stations.get(pos);
+        boolean bench = station != null && station.id().equals("repair_bench");
+        if (bench || RaidKit.isRepairKit(e.getItemStack())) {
+            if (bench) m.benchClick = level.getGameTime();
+            e.setCanceled(true);
+            e.setCancellationResult(InteractionResult.SUCCESS);
+            if (m.up()) startRepair(m, bench ? null : e.getHand());
+            return;
+        }
         var gate = gateAt(pos);
         boolean normal = RaidDoors.handOpenable(state);
         String locked = RaidDoors.lockedMessage(state);
@@ -422,7 +507,7 @@ final class RaidLoop {
         boolean flare = "green_flare".equals(token(e.getItemStack()));
         if (m.up() && station == null && gate == null && lower == null && !flare) {
             if (run.caches.contains(pos)) {
-                if (m.target != null || m.door != null) m.cancel();
+                if (m.target != null || m.door != null || m.repair != null) m.cancel();
                 return;
             }
             if (level.getBlockEntity(pos) == null && token(e.getItemStack()).isEmpty()) return;
@@ -494,6 +579,10 @@ final class RaidLoop {
     }
 
     private static void collect(Member m, RaidRules.Station s) {
+        if (s.id().equals("repair_bench")) {
+            startRepair(m, null);
+            return;
+        }
         m.cancel();
         if (run.stage < s.stage()) { m.tell("尚未到达此阶段"); return; }
         if (s.id().equals("armory")) {
@@ -507,6 +596,20 @@ final class RaidLoop {
             run.taken.add(s.id());
             m.tell("获得 " + s.name());
         } else m.tell("请腾出一个背包格");
+    }
+
+    private static void startRepair(Member m, InteractionHand hand) {
+        // Repeated block/item packets from one held click must not restart the timer.
+        if (m.repair != null) return;
+        var p = m.player;
+        var action = new Repair(p.position(), hand, hand == null ? ItemStack.EMPTY : p.getItemInHand(hand));
+        String error = m.startRepair(run, action, p.getInventory().selected, p::getItemBySlot);
+        if (error != null) {
+            m.notice(error);
+            return;
+        }
+        if (!action.bench()) p.startUsingItem(hand);
+        p.displayClientMessage(Component.literal(status(m)), true);
     }
 
     private static String denied(Member m, RaidRules.Gate g) {
@@ -600,6 +703,7 @@ final class RaidLoop {
         p.closeContainer();
         p.stopRiding();
         p.addTag(DOWN);
+        zones.onDown(p);
         zones.update(p);
         announce("§c" + p.getScoreboardName() + " 倒地！靠近右键持续救援 20 秒");
     }
@@ -618,6 +722,19 @@ final class RaidLoop {
     }
 
     private static void channel(Member m) {
+        if (m.repair != null) {
+            var p = m.player;
+            var action = m.repair;
+            var using = !action.bench() && p.isUsingItem() && p.getUsedItemHand() == action.hand()
+                    && p.getUseItem() == p.getItemInHand(action.hand()) ? p.getUseItem() : ItemStack.EMPTY;
+            if (m.stepRepair(run, p.getInventory().selected, p.position(), using, p::getItemBySlot)) {
+                p.getInventory().setChanged();
+                p.containerMenu.broadcastChanges();
+                level.playSound(null, p.blockPosition(), SoundEvents.ANVIL_USE, SoundSource.PLAYERS, 1, 1);
+                m.notice("§a全身护甲已修补至满耐久");
+            } else if (m.repair == null) m.notice("§7修补中断，未消耗套件或免费次数");
+            return;
+        }
         if (m.door != null) {
             var action = m.stepDoor(m.player.getInventory().selected, m.player.position(),
                     level.getBlockState(m.door.pos()), run.interactReach);
@@ -702,7 +819,9 @@ final class RaidLoop {
                     if (++m.stay >= run.extractTicks) { finish("撤离成功，破冰船通关！"); return; }
                 } else m.stay = 0;
             }
-            if (m.door != null || run.left % 5 == 0) p.displayClientMessage(Component.literal(status(m)), true);
+            if (m.noticeTicks > 0) m.noticeTicks--;
+            if (m.door != null || m.repair != null || run.left % 5 == 0 && (m.noticeTicks == 0 || !m.up() || run.blast > 0))
+                p.displayClientMessage(Component.literal(status(m)), true);
         }
         checkTeam();
     }
@@ -721,6 +840,7 @@ final class RaidLoop {
         String goal = m.dead ? "观战 · /cs2raid leave"
                 : m.bleed > 0 ? "§c倒地 " + ((m.bleed + 19) / 20) + "s"
                 : m.door != null ? bar(m.door.label(), m.progress, m.door.ticks())
+                : m.repair != null ? bar("修补护甲", m.progress, RaidRules.REPAIR_TICKS)
                 : run.blast > 0 ? "§c立即后退！" + Math.ceilDiv(run.blast, 20) + "s"
                 : m.target != null ? bar("救援", m.progress, RaidRules.RESCUE)
                 : m.gate != null ? bar(m.gate.name(), m.progress, m.gate.ticks())
@@ -741,6 +861,7 @@ final class RaidLoop {
         if (closing) return;
         var m = squad.remove(p.getUUID());
         if (m == null) return;
+        m.cancel();
         if (run == null) {
             p.closeContainer();
             resize();
@@ -768,7 +889,10 @@ final class RaidLoop {
             LogUtils.getLogger().info("[cs2raid] {} | stage={} points={}", result, run == null ? 0 : run.stage,
                     run == null ? 0 : run.points);
             announce(result);
-            for (var m : squad.values()) restore(m.player);
+            for (var m : squad.values()) {
+                m.cancel();
+                restore(m.player);
+            }
             try {
                 if (zones != null) zones.clear();
                 var drops = new java.util.ArrayList<net.minecraft.world.entity.Entity>();

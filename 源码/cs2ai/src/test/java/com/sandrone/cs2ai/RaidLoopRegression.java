@@ -2,11 +2,20 @@ package com.sandrone.cs2ai;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.tacz.guns.api.event.common.GunFireEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.EnumMap;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.ICancellableEvent;
+import net.neoforged.fml.LogicalSide;
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
+import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 
 public final class RaidLoopRegression {
     private static void check(boolean ok, String label) {
@@ -93,6 +102,80 @@ public final class RaidLoopRegression {
         reject(map, "station without any blocks");
     }
 
+    private static void repairs(JsonObject map) {
+        var rules = new RaidRules(map, 1200);
+        var member = new RaidLoop.Member(null);
+        var gear = new EnumMap<EquipmentSlot, ItemStack>(EquipmentSlot.class);
+        for (var slot : RaidArmor.SLOTS) gear.put(slot, RaidArmor.create(4, slot, null));
+        var kit = RaidKit.supply("repair_kit");
+        var pos = Vec3.atCenterOf(new BlockPos(-5, 76, -56));
+        var paid = new RaidLoop.Repair(pos, InteractionHand.MAIN_HAND, kit);
+        var free = new RaidLoop.Repair(pos, null, ItemStack.EMPTY);
+        check(member.startRepair(rules, paid, 3, gear::get) != null && kit.getCount() == 1, "no wear, no kit");
+        gear.values().forEach(piece -> piece.setDamageValue(50));
+        check(member.startRepair(rules, free, 3, gear::get) != null && !member.repaired, "stage one");
+        rules.stage = 2;
+        Runnable start = () -> {
+            check(member.startRepair(rules, paid, 3, gear::get) == null, "begin repair");
+            check(!member.stepRepair(rules, 3, pos, kit, gear::get) && member.progress == 1, "first tick");
+        };
+        Runnable cancelled = () -> check(member.repair == null && member.progress == 0 && kit.getCount() == 1
+                && !member.repaired && gear.values().stream().allMatch(piece -> piece.getDamageValue() == 50),
+                "interrupt without payment or partial repair");
+        for (var event : List.<ICancellableEvent>of(
+                new GunFireEvent(null, ItemStack.EMPTY, LogicalSide.SERVER) {
+                    @Override public void postEventToKubeJS(GunFireEvent ignored) {}
+                }, new AttackEntityEvent(null, null), new LivingIncomingDamageEvent(null, null))) {
+            start.run();
+            RaidLoop.interrupt(member, event);
+            cancelled.run();
+        }
+        start.run();
+        member.cancel();
+        cancelled.run();
+        start.run();
+        member.stepRepair(rules, 4, pos, kit, gear::get);
+        cancelled.run();
+        start.run();
+        member.stepRepair(rules, 3, pos, ItemStack.EMPTY, gear::get);
+        cancelled.run();
+        start.run();
+        member.stepRepair(rules, 3, pos, kit.copy(), gear::get);
+        cancelled.run();
+        start.run();
+        member.stepRepair(rules, 3, pos.add(2.01, 0, 0), kit, gear::get);
+        cancelled.run();
+        start.run();
+        member.bleed = 1;
+        member.stepRepair(rules, 3, pos, kit, gear::get);
+        cancelled.run();
+        member.bleed = 0;
+        check(member.startRepair(rules, free, 3, gear::get) == null, "bench stage 2");
+        member.stepRepair(rules, 3, pos.add(5.01, 0, 0), ItemStack.EMPTY, gear::get);
+        cancelled.run();
+        for (var action : List.of(paid, free)) {
+            if (action.bench()) {
+                check(member.startRepair(rules, free, 3, gear::get) != null && !member.repaired, "perfect armor");
+                gear.values().forEach(piece -> piece.setDamageValue(50));
+                rules.stage = 3;
+            }
+            check(member.startRepair(rules, action, 3, gear::get) == null, "valid start");
+            var boundary = pos.add(action.bench() ? 5 : 2, 0, 0);
+            for (int t = 1; t <= 200; t++) {
+                boolean done = member.stepRepair(rules, 3, boundary, action.kit(), gear::get);
+                check(done == (t == 200), "200t duration " + t);
+                if (!done) check(!member.repaired && (action.bench() || kit.getCount() == 1)
+                        && RaidArmor.damaged(gear::get) && member.progress == t, "no early charge");
+            }
+            check(kit.isEmpty() && member.repair == null && member.repaired == action.bench()
+                    && gear.values().stream().allMatch(piece -> piece.getDamageValue() == 0), "repair full set");
+        }
+        gear.get(EquipmentSlot.FEET).setDamageValue(1);
+        check(member.startRepair(rules, free, 3, gear::get).contains("已使用") && rules.points == 1200,
+                "free bench only once");
+        check(new RaidLoop.Member(null).startRepair(rules, free, 3, gear::get) == null, "per member");
+    }
+
     public static void main(String[] args) throws Exception {
         var map = JsonParser.parseString(Files.readString(Path.of(
                 "../../数据包/cs2_bomb_datapack/data/cs2/icebreaker/raid_v3.json"))).getAsJsonObject();
@@ -132,6 +215,8 @@ public final class RaidLoopRegression {
                 && RaidRules.blastDamage(5)>0 && RaidRules.blastDamage(5.01)==0, "radius");
         check(r.left == 60000 && RaidRules.BLEED==2400 && RaidRules.RESCUE==400, "limits");
         flexibleRules(map);
+        RaidDoorRegression.bootstrap();
+        repairs(map);
         System.out.println("RaidLoopRegression passed");
         RaidDoorRegression.main(args);
     }

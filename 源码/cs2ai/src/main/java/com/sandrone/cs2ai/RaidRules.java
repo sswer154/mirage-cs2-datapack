@@ -15,7 +15,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Single server thread. Only the gate transition may advance into a locked area. */
 final class RaidRules {
-    static final int LIMIT = 60000, BLEED = 2400, RESCUE = 400;
+    static final int LIMIT = 60000, BLEED = 2400, RESCUE = 400, REPAIR_TICKS = 200;
     static final Map<String, Integer> GATE_TICKS = Map.of("engine", 60, "chain", 160,
             "code_1", 80, "code_2", 80, "frozen", 100, "captain", 60, "return", 80);
     static final String WARNING = "全队未携带 C4，将无法炸开锁链门进入 Wedge 与舰桥，只能搜寻信号棒并花费留存积分在停机坪撤离！再次点击确认继续出击。";
@@ -136,6 +136,11 @@ final class RaidRules {
         data.getAsJsonObject("interactions").entrySet().forEach(entry -> {
             var o = entry.getValue().getAsJsonObject();
             String id = entry.getKey();
+            if (id.equals("repair_bench") && (integer(o.get("stage")) != 2
+                    || integer(o.get("usesPerPlayerPerRaid")) != 1 || integer(o.get("cost")) != 0
+                    || integer(o.get("repairTicks")) != REPAIR_TICKS)) {
+                throw new IllegalArgumentException("Invalid repair bench rules");
+            }
             var s = new Station(id, o.has("itemId") ? o.get("itemId").getAsString() : id,
                     o.get("name").getAsString(), o.get("stage").getAsInt());
             var blocks = oneOrMany(o, "block", e -> pos(e.getAsJsonArray()));
@@ -162,6 +167,14 @@ final class RaidRules {
             throw new IllegalArgumentException("Missing stage progression zone");
         BlockPos p = pos(data.getAsJsonObject("checkpoints").getAsJsonObject("slope").getAsJsonArray("feet"));
         slope = new Box(p.offset(-4, -4, -6), p.offset(4, 2, 6));
+    }
+
+    boolean nearRepairBench(Vec3 position) {
+        for (var entry : stations.entrySet()) {
+            if (entry.getValue().id().equals("repair_bench")
+                    && position.distanceToSqr(Vec3.atCenterOf(entry.getKey())) <= 25) return true;
+        }
+        return false;
     }
 
     int walk(BlockPos p) {

@@ -59,7 +59,7 @@ def navigationRegression = tasks.register('navigationRegression', JavaExec) {
 }
 tasks.named('check') { dependsOn navigationRegression }
 
-['RaidRegression', 'RaidTacticsRegression', 'LootVoiceRegression', 'RaidKitRegression', 'RaidWorldRegression', 'RaidZonesRegression', 'RaidLoopRegression'].each { suite ->
+['RaidRegression', 'RaidTacticsRegression', 'LootVoiceRegression', 'RaidKitRegression', 'RaidWorldRegression', 'RaidZonesRegression', 'RaidLoopRegression', 'RaidArmorRegression'].each { suite ->
     def testRaid = tasks.register(suite.uncapitalize(), JavaExec) {
         dependsOn testClasses
         classpath = sourceSets.test.runtimeClasspath

@@ -22,7 +22,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
@@ -34,9 +33,11 @@ final class RaidKit {
     private record Catalog(Offer[] slots, int baseGroups) {}
     private static Catalog catalog;
     private static final int[] PACKS = {9, 12, 18, 27};
+    static final int REPAIR_SLOT = 38, SLOT_COUNT = REPAIR_SLOT + 1;
     private static final List<String> TOOLS = List.of("armor_0", "armor_4", "armor_5", "armor_6", "",
             "pack_9", "pack_12", "pack_18", "pack_27", "mask", "c4", "cs2:he", "cs2:impact",
-            "cs2:flash", "cs2:smoke", "cs2:teargas", "medkit", "bandage", "primary_ammo", "secondary_ammo");
+            "cs2:flash", "cs2:smoke", "cs2:teargas", "medkit", "bandage", "primary_ammo", "secondary_ammo",
+            "repair_kit");
 
     private RaidKit() {}
 
@@ -53,7 +54,7 @@ final class RaidKit {
         var json = JsonParser.parseReader(reader).getAsJsonObject();
         int groups = json.get("baseGroups").getAsInt();
         if (groups < 1 || groups > 5) throw new IllegalArgumentException("baseGroups");
-        var slots = new Offer[38];
+        var slots = new Offer[SLOT_COUNT];
         var unique = new HashSet<String>();
         for (var element : json.getAsJsonArray("items")) {
             var obj = element.getAsJsonObject();
@@ -93,7 +94,7 @@ final class RaidKit {
 
     static final class Cart {
         boolean warned, ready;
-        private final int[] quantities = new int[38];
+        private final int[] quantities = new int[SLOT_COUNT];
 
         Cart() { quantities[18] = quantities[23] = 1; }
 
@@ -119,7 +120,12 @@ final class RaidKit {
             else if (slot <= 26) choose(23, 26, add ? slot : 23);
             else {
                 if (slot == 36 && selected(0, 15) < 0 || slot == 37 && selected(16, 17) < 0) return;
-                int limit = slot <= 28 ? 1 : slot < 36 ? 36 : Math.max(0, maxGroups - baseGroups());
+                int limit = switch (slot) {
+                    case 27, 28 -> 1;
+                    case 36, 37 -> Math.max(0, maxGroups - baseGroups());
+                    case REPAIR_SLOT -> 4;
+                    default -> 36;
+                };
                 quantities[slot] = Math.clamp(quantities[slot] + (add ? 1 : -1), 0, limit);
             }
         }
@@ -129,14 +135,18 @@ final class RaidKit {
 
     static int cost(Cart cart) {
         int sum = 0;
-        for (int i = 0; i < 38; i++) if (cart.count(i) > 0) sum += offer(i).price * cart.count(i);
+        for (int i = 0; i < SLOT_COUNT; i++) if (cart.count(i) > 0) sum += offer(i).price * cart.count(i);
         return sum;
+    }
+
+    static boolean carriedSupply(int slot) {
+        return (slot >= 28 && slot <= 35) || slot == REPAIR_SLOT;
     }
 
     static int used(Cart cart) {
         int slots = 0;
         for (int i = 0; i < 18; i++) slots += 2 * cart.count(i);
-        for (int i = 28; i < 36; i++) slots += cart.count(i);
+        for (int i = 28; i < SLOT_COUNT; i++) if (carriedSupply(i)) slots += cart.count(i);
         return slots;
     }
 
@@ -181,6 +191,16 @@ final class RaidKit {
     static ItemStack supply(String id) {
         if (id.equals("ammo")) return RaidKitAmmo.box(ResourceLocation.parse("tacz:58x42"), 1);
         if (id.equals("c4")) return RaidLoop.item(id);
+        if (id.equals("repair_kit")) {
+            var stack = new ItemStack(Items.IRON_INGOT);
+            var tag = new CompoundTag();
+            tag.putBoolean("cs2_raid", true);
+            tag.putString("cs2_util", id);
+            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+            stack.set(DataComponents.ITEM_NAME, Component.literal("护甲维修套件"));
+            stack.set(DataComponents.MAX_STACK_SIZE, 1);
+            return stack;
+        }
         if (!id.equals("smoke") && !id.equals("medkit") && !id.equals("bandage")) {
             var grenade = GrenadeManager.raidItem(id, 1);
             grenade.set(DataComponents.MAX_STACK_SIZE, 1);
@@ -205,16 +225,17 @@ final class RaidKit {
         return stack;
     }
 
-    static ItemStack armor(int slot, boolean helmet) {
-        Item item = switch (slot) {
-            case 19 -> helmet ? Items.IRON_HELMET : Items.IRON_CHESTPLATE;
-            case 20 -> helmet ? Items.DIAMOND_HELMET : Items.DIAMOND_CHESTPLATE;
-            case 21 -> helmet ? Items.NETHERITE_HELMET : Items.NETHERITE_CHESTPLATE;
-            default -> throw new IllegalArgumentException("armor");
-        };
-        var armor = new ItemStack(item);
-        armor.set(DataComponents.ITEM_NAME, Component.literal(offer(slot).name + (helmet ? " · 头盔" : " · 防弹衣")));
-        return armor;
+    static boolean isRepairKit(ItemStack stack) {
+        if (stack.isEmpty() || !stack.is(Items.IRON_INGOT)) return false;
+        var data = stack.get(DataComponents.CUSTOM_DATA);
+        if (data == null) return false;
+        var tag = data.copyTag();
+        return tag.getBoolean("cs2_raid") && "repair_kit".equals(tag.getString("cs2_util"));
+    }
+
+    static ItemStack armor(ServerPlayer player, int slot, EquipmentSlot piece) {
+        // The catalog binds slots 19–21 to tiers 4–6.
+        return RaidArmor.create(slot - 15, piece, player.registryAccess());
     }
 
     static void equip(ServerPlayer player, Cart cart) {
@@ -229,7 +250,8 @@ final class RaidKit {
             boxes.add(RaidKitAmmo.box(ammo(gun), baseGroups() + cart.count(i < 16 ? 36 : 37)));
         }
         gear.addAll(boxes);
-        for (int slot = 28; slot <= 35; slot++) {
+        for (int slot = 28; slot < SLOT_COUNT; slot++) {
+            if (!carriedSupply(slot)) continue;
             for (int n = 0; n < cart.count(slot); n++) gear.add(supply(offer(slot).id.replace("cs2:", "")));
         }
 
@@ -237,10 +259,9 @@ final class RaidKit {
         if (gear.size() != used(cart) || gear.size() > available(player)) throw new IllegalStateException("背包空间不足");
         var inv = player.getInventory();
         for (int i = 0; i < gear.size(); i++) inv.setItem(i, gear.get(i));
-        int armor = cart.selected(18, 21);
-        if (armor > 18) {
-            player.setItemSlot(EquipmentSlot.HEAD, armor(armor, true));
-            player.setItemSlot(EquipmentSlot.CHEST, armor(armor, false));
+        int armorSlot = cart.selected(18, 21);
+        if (armorSlot > 18) {
+            for (var piece : RaidArmor.SLOTS) player.setItemSlot(piece, armor(player, armorSlot, piece));
         }
         if (mask(cart)) player.addTag("cs2_gasmask_active");
         else player.removeTag("cs2_gasmask_active");

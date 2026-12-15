@@ -93,8 +93,29 @@ public final class BotNavigationRegression {
         check(BotOpenDoorGoal.findDoor(upper, clear, feet, path, Vec3.ZERO, null) == null, "past path node");
     }
 
+    private static void proximity() {
+        var feet = new Vec3(-5.5, 76, -56.5);
+        for (var role : BotRole.values()) {
+            boolean special = role == BotRole.WEDGE || role == BotRole.BLACK_DIV_ELITE;
+            for (double dy : new double[]{-2, 0, 2}) {
+                for (int sign : new int[]{-1, 1}) {
+                    check(RaidCombat.sensesThroughCover(role, feet, feet.add(4 * sign, dy, 0)) == special,
+                            role + " lateral boundary");
+                    check(RaidCombat.sensesThroughCover(role, feet, feet.add(0, dy, 4 * sign)) == special,
+                            role + " front and rear boundary");
+                    check(RaidCombat.sensesThroughCover(role, feet, feet.add(2 * sign, dy, -3)) == special,
+                            role + " diagonal");
+                }
+            }
+            check(!RaidCombat.sensesThroughCover(role, feet, feet.add(4, 0, .001)), "circular radius");
+            check(!RaidCombat.sensesThroughCover(role, feet, feet.add(0, 2.001, 0)), "upper floor");
+            check(!RaidCombat.sensesThroughCover(role, feet, feet.add(0, -2.001, 0)), "lower floor");
+        }
+    }
+
     public static void main(String[] args) {
         RaidDoorRegression.bootstrap();
+        proximity();
         doorNavigation();
         trajectory("straight", t -> new Vec3(t * .2, 0, 0), 160, null);
         trajectory("long wall", t -> new Vec3(0, 0, t * .2), 160, null);

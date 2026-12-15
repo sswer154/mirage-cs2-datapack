@@ -29,6 +29,7 @@ final class RaidTactics {
     private int nextThrow;
     private int gap;
     private int peeks;
+    private int forcedHideUntil;
 
     boolean evading() { return state == Phase.EVADE; }
     String phase() { return state.name(); }
@@ -54,6 +55,37 @@ final class RaidTactics {
         squad.fired(member, now, gap);
     }
 
+    void retreatAfterDown(TrainingBot bot, int now) {
+        beginReturn(now, true);
+        bot.cancelMedical(now);
+        if (post != null) RaidMovement.approach(bot, post.hide(), .33, now);
+    }
+
+    void beginReturn(int now, boolean afterDown) {
+        state = Phase.RETURN;
+        motionDeadline = now + 14;
+        if (afterDown) forcedHideUntil = now + 40;
+    }
+
+    void beginHide(int now, int duration) {
+        state = Phase.HIDE;
+        cycle.hide(now, duration);
+    }
+
+    boolean beginSlide(int now, BotRole role, AimEscalation.Stage aim) {
+        if (state != Phase.HIDE || now < forcedHideUntil) return false;
+        if (cycle.hidden(now) && !(role == BotRole.WEDGE && aim == AimEscalation.Stage.HEAD)) return false;
+        state = Phase.SLIDE;
+        motionDeadline = now + 14;
+        return true;
+    }
+
+    void beginPeek(int now, int duration, int budget) {
+        state = Phase.PEEK;
+        peeks++;
+        cycle.expose(now, duration, budget);
+    }
+
     boolean tick(TrainingBot bot, BotRole role, String zoneId, LivingEntity target, Vec3 lastSeen, boolean los, int now) {
         bot.updateMagazine(now);
         bot.updatePosture(now);
@@ -63,6 +95,19 @@ final class RaidTactics {
             return false;
         }
         bot.sprint(false, now);
+        // Returning to the reserved post must outlive the downed target. A new
+        // contact during this time may be tracked without abandoning the return.
+        if (now < forcedHideUntil && post != null) {
+            targetId = target == null ? null : target.getUUID();
+            if (state != Phase.HIDE) {
+                var move = RaidMovement.approach(bot, post.hide(), .33, now);
+                if (move == RaidMovement.Move.ARRIVED) beginHide(now, forcedHideUntil - now);
+                else if (lastSeen != null && (move == RaidMovement.Move.BLOCKED || now >= motionDeadline))
+                    plan(bot, lastSeen, now, true);
+            }
+            if (state == Phase.HIDE) reloadInCover(bot, role, now);
+            return false;
+        }
         if (target == null || lastSeen == null || !target.isAlive()) {
             if (state != Phase.IDLE) {
                 bot.cancelMedical(now);
@@ -97,16 +142,18 @@ final class RaidTactics {
         }
         boolean boss = role == BotRole.WEDGE;
         if (post == null) plan(bot, lastSeen, now, false);
-        boolean ready = maneuver(bot, lastSeen, los, now, boss);
+        boolean ready = maneuver(bot, lastSeen, los, now, role);
         if (state == Phase.HEAL) return false;
-        boolean loading = bot.isReloading();
-        if (state == Phase.HIDE || bot.emptyMagazine() && !post.covered()) {
-            bot.reloadIfNeeded(now, true);
-        }
-        if (!loading && bot.isReloading()) BotVoice.emit(bot, zone, BotVoice.reloadCue(role));
+        if (state == Phase.HIDE || bot.emptyMagazine() && !post.covered()) reloadInCover(bot, role, now);
         if (!ready || !los || bot.isReloading()) return false;
         gap = boss ? 3 : 3 + bot.getRandom().nextInt(5);
         return squad.permit(member, now);
+    }
+
+    private void reloadInCover(TrainingBot bot, BotRole role, int now) {
+        boolean loading = bot.isReloading();
+        bot.reloadIfNeeded(now, true);
+        if (!loading && bot.isReloading()) BotVoice.emit(bot, zone, BotVoice.reloadCue(role));
     }
 
     private void plan(TrainingBot bot, Vec3 threat, int now, boolean rotate) {
@@ -117,14 +164,8 @@ final class RaidTactics {
         bot.brain.trace(now, "raid_cover", post.covered() ? "protected" : "open_lane", post.hide());
     }
 
-    private void hide(TrainingBot bot, int now, boolean boss) {
-        state = Phase.HIDE;
-        int duration = boss ? PeekCycle.wedgeHide(bot.getRandom().nextInt())
-                : post.covered() || peeks > 0 ? 9 + bot.getRandom().nextInt(10) : 0;
-        cycle.hide(now, duration);
-    }
-
-    private boolean maneuver(TrainingBot bot, Vec3 threat, boolean los, int now, boolean boss) {
+    private boolean maneuver(TrainingBot bot, Vec3 threat, boolean los, int now, BotRole role) {
+        boolean boss = role == BotRole.WEDGE;
         if (state == Phase.FLANK) {
             var move = squad.ownsFlank(member, now)
                     ? RaidMovement.approach(bot, flank, .22, now) : RaidMovement.Move.BLOCKED;
@@ -155,11 +196,15 @@ final class RaidTactics {
                     if (bot.distanceToSqr(post.hide()) > .0025) return false;
                 }
             }
-            hide(bot, now, boss);
+            int duration = boss ? PeekCycle.wedgeHide(bot.getRandom().nextInt())
+                    : post.covered() || peeks > 0 ? 9 + bot.getRandom().nextInt(10) : 0;
+            beginHide(now, duration);
         }
         if (state == Phase.HIDE || state == Phase.HEAL) {
             boolean healing = state == Phase.HEAL;
-            if (healing || bot.getHealth() <= bot.getMaxHealth() * .48f && !bot.isReloading()) {
+            var aim = bot.raid.aim.stage();
+            boolean press = boss && aim == AimEscalation.Stage.HEAD && now >= forcedHideUntil;
+            if (healing || !press && bot.getHealth() <= bot.getMaxHealth() * .48f && !bot.isReloading()) {
                 boolean safe = !los && RaidMovement.concealed(bot, bot.position(), threat);
                 if (bot.tryMedical(now, safe)) {
                     if (!healing && bot.raid != null) BotVoice.emit(bot, zone, BotVoice.healCue(bot.raid.role));
@@ -168,9 +213,7 @@ final class RaidTactics {
                 }
                 state = Phase.HIDE;
             }
-            if (cycle.hidden(now) || bot.isReloading()) return false;
-            state = Phase.SLIDE;
-            motionDeadline = now + 14;
+            if (bot.isReloading() || bot.emptyMagazine() || !beginSlide(now, role, aim)) return false;
         }
         if (state == Phase.SLIDE) {
             if (boss) squad.prioritize(member, now);
@@ -179,11 +222,9 @@ final class RaidTactics {
                 if (move == RaidMovement.Move.BLOCKED || now >= motionDeadline) plan(bot, threat, now, true);
                 return false;
             }
-            state = Phase.PEEK;
-            peeks++;
             int duration = boss ? PeekCycle.wedgeWindow(bot.getRandom().nextInt()) : 18 + bot.getRandom().nextInt(13);
             int budget = boss ? PeekCycle.wedgeBurst(bot.getRandom().nextInt()) : Integer.MAX_VALUE;
-            cycle.expose(now, duration, budget);
+            beginPeek(now, duration, budget);
             bot.brain.trace(now, "raid_peek", "window=" + duration + " budget=" + budget, post.peek());
             if (boss) BotVoice.emit(bot, zone, BotVoice.Cue.PEEK);
         }
@@ -193,8 +234,7 @@ final class RaidTactics {
                 return cycle.mayFire(now);
             }
             if (los && !bot.isReloading()) toss(bot, threat, boss, now);
-            state = Phase.RETURN;
-            motionDeadline = now + 14;
+            beginReturn(now, false);
             RaidMovement.approach(bot, post.hide(), .33, now);
         }
         return false;

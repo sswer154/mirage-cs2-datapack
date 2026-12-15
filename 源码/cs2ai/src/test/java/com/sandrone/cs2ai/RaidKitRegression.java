@@ -3,6 +3,10 @@ package com.sandrone.cs2ai;
 import java.io.StringReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
 
 public final class RaidKitRegression {
     private static void check(boolean ok, String message) {
@@ -18,6 +22,34 @@ public final class RaidKitRegression {
         }
     }
 
+    private static void repairKit() {
+        var offer = RaidKit.offer(38);
+        check(offer.id().equals("repair_kit") && offer.name().equals("护甲维修套件")
+                && offer.price() == 350, "slot 38 kit");
+        var cart = new RaidKit.Cart();
+        for (int i = 0; i < 5; i++) cart.change(38, true, 0);
+        check(cart.count(38) == 4 && RaidKit.cost(cart) == 1400 && RaidKit.used(cart) == 4,
+                "four independent repair kits, no gun or reserve required");
+        cart.change(38, false, 0);
+        check(RaidKit.cost(cart) == 1050 && RaidKit.used(cart) == 3, "kit refund");
+        cart.change(21, true, 0);
+        check(RaidKit.cost(cart) == 2150 && RaidKit.used(cart) == 3, "full armor occupies no pack slots");
+        for (int i = 0; i < 7; i++) cart.change(35, true, 0);
+        check(RaidKit.used(cart) > cart.pack(), "repair kits contribute to capacity check");
+
+        RaidDoorRegression.bootstrap();
+        var kit = RaidKit.supply(offer.id());
+        check(kit.is(Items.IRON_INGOT) && kit.getCount() == 1 && kit.getMaxStackSize() == 1
+                && kit.get(DataComponents.ITEM_NAME).getString().equals(offer.name()), "standard nonstacking kit");
+        var tag = kit.get(DataComponents.CUSTOM_DATA).copyTag();
+        check(tag.getBoolean("cs2_raid") && tag.getString("cs2_util").equals("repair_kit")
+                && RaidKit.isRepairKit(kit.copy()), "kit tags and recognition");
+        tag.remove("cs2_raid");
+        kit.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        check(!RaidKit.isRepairKit(kit) && !RaidKit.isRepairKit(new ItemStack(Items.IRON_INGOT))
+                && !RaidKit.isRepairKit(ItemStack.EMPTY), "unmarked tools rejected");
+    }
+
     public static void main(String[] args) throws Exception {
         var path = Path.of("../../数据包/cs2_bomb_datapack/data/cs2/icebreaker/loadout.json");
         var data = Files.readString(path);
@@ -26,6 +58,7 @@ public final class RaidKitRegression {
         reject(data.replace("tacz:qbz_191", "tacz:aa12"));
         reject(data.replace("AttachmentSCOPE", "MissingScope"));
         reject(data.replace("cs2:flash", "blowtorch"));
+        reject(data.replace("repair_kit", "unexpected_tool"));
         int[] prices = {1000, 1100, 1200, 1350, 1450, 1650, 1700, 1100, 1250, 1750, 1850, 900, 1250,
                 1600, 1700, 2000, 350, 500, 0, 300, 650, 1100, -1, 0, 200, 450, 800};
         for (int slot = 0; slot < prices.length; slot++) {
@@ -62,6 +95,7 @@ public final class RaidKitRegression {
                 && RaidKitAmmo.deficit(60, unlimited) == 0, "single-caliber creative reserve saturates");
         check(RaidKitAmmo.reserve(180, 120, false) == 300 && RaidKitAmmo.reserve(180, -1, false) == 180,
                 "mixed reserves cannot be reduced by a negative count");
-        System.out.println("RaidKitRegression PASS (18 full kits, independent armor/pack, slot and reserve bounds)");
+        repairKit();
+        System.out.println("RaidKitRegression PASS (18 full kits, armor/pack, repair kits, slot and reserve bounds)");
     }
 }

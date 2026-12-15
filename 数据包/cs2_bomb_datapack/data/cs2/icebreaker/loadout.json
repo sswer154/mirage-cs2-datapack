@@ -258,6 +258,12 @@
       "id": "secondary_ammo",
       "name": "副武器备弹盒加购 · 1 组",
       "price": 100
+    },
+    {
+      "slot": 38,
+      "id": "repair_kit",
+      "name": "护甲维修套件",
+      "price": 350
     }
   ]
 }

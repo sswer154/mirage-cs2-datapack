@@ -148,7 +148,7 @@ public final class Cs2Ai {
         bus.addListener(this::stop);
         bus.addListener(EventPriority.LOWEST, this::trackProjectile);
         bus.addListener(EventPriority.LOWEST, this::damage);
-        bus.addListener(EventPriority.LOWEST, RaidDamage::onHit);
+        RaidDamage.register(bus);
         bus.addListener(EventPriority.LOWEST, this::hurt);
         bus.addListener(EventPriority.LOWEST, this::targetDeath);
         bus.addListener((net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent event) -> {

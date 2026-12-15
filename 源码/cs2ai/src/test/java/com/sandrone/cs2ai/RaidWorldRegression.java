@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.Random;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.Vec3;
 
 /** Exercise the shipped files and their production validation without bootstrapping a game server. */
 public final class RaidWorldRegression {
@@ -127,8 +128,31 @@ public final class RaidWorldRegression {
         reject(map, empty, "empty pool");
     }
 
+    private static void repairBench(JsonObject map) {
+        var rules = new RaidRules(map, 0);
+        var lower = new BlockPos(-5, 76, -56);
+        var upper = lower.above();
+        var station = rules.stations.get(lower);
+        check(station != null && station == rules.stations.get(upper) && station.id().equals("repair_bench")
+                && station.stage() == 2 && RaidRules.REPAIR_TICKS == 200, "one shared stage-2 repair bench");
+        check(rules.nearRepairBench(Vec3.atCenterOf(lower).add(5, 0, 0))
+                && rules.nearRepairBench(Vec3.atCenterOf(upper).add(5, 0, 0))
+                && !rules.nearRepairBench(Vec3.atCenterOf(upper).add(5.01, 0, 0)), "five-block bench reach");
+        for (String key : Set.of("stage", "usesPerPlayerPerRaid", "cost", "repairTicks")) {
+            var invalid = map.deepCopy();
+            invalid.getAsJsonObject("interactions").getAsJsonObject("repair_bench").addProperty(key, 3);
+            try {
+                new RaidRules(invalid, 0);
+                throw new AssertionError("accepted invalid repair bench " + key);
+            } catch (IllegalArgumentException expected) {
+                // The free, once-per-raid action and the data pack must agree.
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         var map = read("raid_v3.json");
+        repairBench(map);
         var loot = read("loot.json");
         var plan = RaidWorldPlan.parse(map, loot);
         check(plan.faces().size() == 120 && plan.caches().size() == 33, "V3-Doors coverage");
@@ -147,8 +171,10 @@ public final class RaidWorldRegression {
                 seen.addAll(items);
             }
         }
-        check(seen.containsAll(Set.of("speed", "regeneration", "ammo", "medkit", "bandage", "impact")),
+        check(seen.containsAll(Set.of("speed", "regeneration", "ammo", "medkit", "bandage", "impact", "repair_kit")),
                 "missing supplies");
+        var supply = loot.getAsJsonObject("pools").getAsJsonArray("supply");
+        check(supply.contains(new com.google.gson.JsonPrimitive("repair_kit")), "kit in supply barrels");
         var duplicate = map.deepCopy();
         var caches = duplicate.getAsJsonArray("loot");
         caches.set(1, caches.get(0));

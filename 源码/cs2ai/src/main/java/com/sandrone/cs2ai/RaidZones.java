@@ -8,12 +8,15 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
@@ -86,6 +89,13 @@ final class RaidZones {
         return List.copyOf(zones);
     }
 
+    static ItemStack spawnArmor(BotRole role, EquipmentSlot slot, HolderLookup.Provider registries) {
+        if (role.armorTier == 0) return ItemStack.EMPTY;
+        var piece = RaidArmor.create(role.armorTier, slot, registries);
+        piece.setDamageValue((int) Math.round(piece.getMaxDamage() * .15));
+        return piece;
+    }
+
     void spawn(int stage) {
         if (spawned.contains(stage)) return;
         var added = new ArrayList<TrainingBot>();
@@ -109,6 +119,12 @@ final class RaidZones {
                     bot.raidMatch = this;
                     bot.brain.setExpeditionBounds(zone.bounds);
                     bot.configureRaid(config, partySize);
+                    for (var slot : RaidArmor.SLOTS) {
+                        var piece = spawnArmor(point.role, slot, level.registryAccess());
+                        if (piece.isEmpty()) continue;
+                        bot.setItemSlot(slot, piece);
+                        bot.setDropChance(slot, 0);
+                    }
                     bot.addTag(BOT);
                     bot.addTag("cs2_role." + point.role.name());
                 }
@@ -128,6 +144,10 @@ final class RaidZones {
 
     boolean participating(ServerPlayer player) {
         return players.contains(player) && standing(player);
+    }
+
+    void onDown(ServerPlayer player) {
+        for (var bot : units) if (bot.isAlive()) bot.raid.forget(player);
     }
 
     void update(ServerPlayer player) {

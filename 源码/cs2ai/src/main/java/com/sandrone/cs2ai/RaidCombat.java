@@ -8,6 +8,7 @@ import java.util.UUID;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.Projectile;
@@ -62,6 +63,7 @@ final class RaidCombat {
 
     boolean accepts(LivingEntity actor) {
         return actor instanceof ServerPlayer player && actor.level() == level && !actor.isRemoved()
+                && !player.getTags().contains("cs2_raid_down")
                 && (bot.raidMatch == null ? ExpeditionRun.inPhase(level.getServer()) && ExpeditionRun.participating(player)
                         : bot.raidMatch.participating(player)) && !player.isCreative()
                 && (player.getTags().contains("cs2_icebreaker") || player.getTags().contains("cs2_exploration"))
@@ -73,22 +75,25 @@ final class RaidCombat {
     }
 
     private boolean inRange(LivingEntity actor) {
-        return accepts(actor) && bot.distanceToSqr(actor) <= rangeSquared;
+        return bot.distanceToSqr(actor) <= rangeSquared && accepts(actor);
     }
 
     void alert(LivingEntity actor, Vec3 origin) {
-        if (inRange(actor) && (target == null || target == actor && !sighted)) {
-            target = (ServerPlayer) actor;
-            lastSeen = origin;
-            lastContactAt = level.getServer().getTickCount();
-        }
+        if (target != null && target != actor || !inRange(actor)) return;
+        int now = level.getServer().getTickCount();
+        // A previously sighted opponent may be behind cover again. Refresh the
+        // last known position without granting visual aim credit to the recipient.
+        if (sighted && lastContactAt == now) return;
+        target = (ServerPlayer) actor;
+        lastSeen = origin;
+        lastContactAt = now;
     }
 
     // Use the last observation or report only. An unseen player's live position
     // must never steer door interactions after contact is lost.
     Vec3 doorTarget(int now) {
         if (target == null || !target.isAlive() || tactics.evading() || now - lastContactAt >= 120
-                || bot.committedTreatment() || bot.hasEffect(MobEffects.BLINDNESS)) return null;
+                || bot.committedTreatment() || blinded()) return null;
         return lastSeen;
     }
 
@@ -107,9 +112,19 @@ final class RaidCombat {
 
     void forget(LivingEntity actor) {
         if (target != actor) return;
-        interrupt();
+        boolean down = !actor.isAlive() || actor.getTags().contains("cs2_raid_down");
+        boolean close = actor.level() == level && bot.distanceToSqr(actor) <= rangeSquared;
+        if (aim.releaseTarget(role == BotRole.WEDGE && sighted && down, close, blinded(), tactics.evading())) {
+            tactics.retreatAfterDown(bot, level.getServer().getTickCount());
+        }
+        sighted = false;
+        authorizedAt = -1;
         target = null;
         lastSeen = null;
+    }
+
+    private boolean blinded() {
+        return bot.hasEffect(MobEffects.BLINDNESS) || GrenadeManager.inTeargas(bot);
     }
 
     private boolean clear(Vec3 point) {
@@ -122,7 +137,7 @@ final class RaidCombat {
     }
 
     private void acquire(ServerPlayer player) {
-        interrupt();
+        // AimEscalation owns target changes, including Wedge's post-down handoff.
         target = player;
         sighted = true;
         lastSeen = player.position();
@@ -130,6 +145,34 @@ final class RaidCombat {
         delay = 5 + bot.getRandom().nextInt(4);
         side = bot.getRandom().nextBoolean() ? 1 : -1;
         BotVoice.emit(bot, zoneId, BotVoice.spotCue(role));
+    }
+
+    private static boolean proximityRole(BotRole role) {
+        return role == BotRole.BLACK_DIV_ELITE || role == BotRole.WEDGE;
+    }
+
+    static boolean sensesThroughCover(BotRole role, Vec3 origin, Vec3 player) {
+        if (!proximityRole(role)) return false;
+        double dx = origin.x - player.x, dz = origin.z - player.z;
+        return dx * dx + dz * dz <= 16 && Math.abs(player.y - origin.y) <= 2;
+    }
+
+    private ServerPlayer senseNearby(List<TrainingBot> peers) {
+        if (!proximityRole(role)) return null;
+        ServerPlayer best = null;
+        for (var player : level.players()) {
+            if (!sensesThroughCover(role, bot.position(), player.position()) || !accepts(player)) continue;
+            // Report every close contact immediately, even when already fighting another player.
+            for (var peer : peers) {
+                if (peer != bot && peer.isAlive() && sameZone(peer) && proximityRole(peer.raid.role)) {
+                    peer.raid.alert(player, player.position());
+                }
+            }
+            if (player == target || best == null || best != target && bot.distanceToSqr(player) < bot.distanceToSqr(best)) {
+                best = player;
+            }
+        }
+        return best;
     }
 
     private boolean scan() {
@@ -163,31 +206,40 @@ final class RaidCombat {
     void tick(int now, List<TrainingBot> peers) {
         authorizedAt = -1;
         if ((now & 63) == 0) spent.keySet().removeIf(key -> now - key.tick > 200);
-        boolean blind = bot.hasEffect(MobEffects.BLINDNESS) || GrenadeManager.inTeargas(bot);
+        boolean blind = blinded();
         if (target != null && !inRange(target)) forget(target);
-        boolean los = !blind && !tactics.evading() && scan();
-        if (los) {
+        boolean searching = !blind && !tactics.evading();
+        var nearby = searching ? senseNearby(peers) : null;
+        if (nearby != null && (nearby != target || !sighted)) acquire(nearby);
+        boolean contact = searching && (nearby != null || scan());
+        if (contact) {
             lastSeen = target.position();
             lastContactAt = now;
-            share(peers, now);
+            // Only actual sightings go to the regular squad on its normal cadence.
+            if (nearby == null || now >= reportAt && sees(target)) share(peers, now);
         }
-        boolean permit = tactics.tick(bot, role, zoneId, blind ? null : target, lastSeen, los, now);
+        if (searching) aim.tick(target, now, contact, role.fastAim(), delay);
+        boolean permit = tactics.tick(bot, role, zoneId, blind ? null : target, lastSeen, contact, now);
+        if (blind || tactics.evading()) interrupt();
         if (blind || tactics.evading() || target == null) {
-            interrupt();
             bot.aimWeapon(false, now);
             return;
         }
-        aim.tick(target, now, los, role.fastAim(), delay);
-        Vec3 point = los ? aim.point(bot.getEyePosition(), target.getBoundingBox(), target.getEyeY(),
+        Vec3 point = contact ? aim.point(bot.getEyePosition(), target.getBoundingBox(), target.getEyeY(),
                 side, .55 + .40 * bot.getRandom().nextDouble()) : lastSeen.add(0, 1.2, 0);
         Vec3 toward = point.subtract(bot.getEyePosition());
         float yaw = (float) Math.toDegrees(Math.atan2(-toward.x, toward.z));
         float pitch = (float) -Math.toDegrees(Math.atan2(toward.y, toward.horizontalDistance()));
+        float turn = aim.turnFraction(now);
+        if (turn < 1) {
+            yaw = bot.getYRot() + turn * Mth.wrapDegrees(yaw - bot.getYRot());
+            pitch = bot.getXRot() + turn * (pitch - bot.getXRot());
+        }
         bot.setYRot(yaw);
         bot.setYHeadRot(yaw);
         bot.setXRot(pitch);
-        bot.aimWeapon(los && !bot.isReloading() && !bot.isSprinting(), now);
-        if (!permit || !los || now < nextShot || aim.stage() == AimEscalation.Stage.ACQUIRING || !clear(point)) return;
+        bot.aimWeapon(contact && !bot.isReloading() && !bot.isSprinting(), now);
+        if (!permit || !contact || now < nextShot || !aim.ready(now) || !clear(point)) return;
         aimPoint = point;
         authorizedAt = now;
         if (bot.shootAt(pitch, yaw, now) && bot.lastServerShotTick == now) {
@@ -201,7 +253,7 @@ final class RaidCombat {
 
     boolean canFire(int now) {
         return now == authorizedAt && bot.isAlive() && !tactics.evading()
-                && aim.stage() != AimEscalation.Stage.ACQUIRING && !bot.hasEffect(MobEffects.BLINDNESS);
+                && aim.ready(now) && !blinded();
     }
 
     void launch(Projectile bullet, int now) {
@@ -215,8 +267,7 @@ final class RaidCombat {
     double limit(ServerPlayer player, int tick, double total) {
         // Multiple pellets can arrive on different ticks. They share the trigger's per-victim budget.
         var key = new Shot(player.getUUID(), tick);
-        double remaining = damage.cap() - spent.getOrDefault(key, 0d);
-        double bounded = Math.clamp(total * damage.outgoing(), 0, Math.max(0, remaining));
+        double bounded = damage.bounded(total, spent.getOrDefault(key, 0d));
         spent.merge(key, bounded, Double::sum);
         return bounded;
     }

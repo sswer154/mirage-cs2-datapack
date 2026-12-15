@@ -4,7 +4,10 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.EnumSet;
 import java.util.List;
+import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.world.entity.EquipmentSlot;
 
 public final class RaidZonesRegression {
     private static void check(boolean ok, String reason) {
@@ -20,7 +23,32 @@ public final class RaidZonesRegression {
         }
     }
 
+    private static void spawnEquipment() {
+        RaidDoorRegression.bootstrap();
+        var registries = VanillaRegistries.createLookup();
+        int[] tiers = {0, 4, 4, 5, 6};
+        int[] helmets = {0, 24, 24, 32, 39};
+        int[] body = {0, 39, 39, 51, 63};
+        var slots = EnumSet.noneOf(EquipmentSlot.class);
+        for (var slot : RaidArmor.SLOTS) check(slots.add(slot), "duplicate armor slot " + slot);
+        check(slots.equals(EnumSet.of(EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET)),
+                "full suit");
+        for (var role : BotRole.values()) {
+            int index = role.ordinal();
+            check(role.armorTier == tiers[index], role + " armor tier");
+            for (var slot : slots) {
+                var piece = RaidZones.spawnArmor(role, slot, registries);
+                check(piece.isEmpty() == (role == BotRole.ROGUE), role + " spawn " + slot);
+                if (piece.isEmpty()) continue;
+                check(RaidArmor.tier(piece) == tiers[index], role + " tier " + slot);
+                int expected = slot == EquipmentSlot.HEAD ? helmets[index] : body[index];
+                check(piece.getDamageValue() == expected, role + " initial wear " + slot);
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        spawnEquipment();
         var data = JsonParser.parseString(Files.readString(Path.of(
                 "../../数据包/cs2_bomb_datapack/data/cs2/icebreaker/raid_v3.json"))).getAsJsonObject();
         var names = List.of("BotZoneMash_t1", "BotZoneEngineCenter", "BotZoneStern", "BotZoneKorr_t2",
@@ -29,7 +57,9 @@ public final class RaidZonesRegression {
                          {12, 8, 5, 7, 3, 6, 6}, {13, 8, 5, 8, 3, 6, 6}};
         int[] stages = {1, 2, 3, 4, 4, 5, 6};
         int[] totals = {33, 40, 47, 49};
+        int[] knightHealth = {28, 32, 36, 41};
         for (int p = 1; p <= 4; p++) {
+            int[] health = {20, knightHealth[p - 1], 24, 34, 140};
             var plan = RaidZones.read(data, p);
             check(plan.size() == names.size(), "zone count");
             int sum = 0;
@@ -44,6 +74,7 @@ public final class RaidZonesRegression {
                         default -> BotRole.BLACK_DIV;
                     };
                     check(unit.role() == expected, "role " + unit);
+                    check(unit.role().health(p) == health[expected.ordinal()], "spawn health " + p + "/" + expected);
                     check(plan.stream().filter(z -> z.bounds().contains(unit.pos())).count() == 1, "exclusive zone");
                     check(RaidCombat.inZone(List.of("cs2_zone." + zone.id()), zone.id()), "same zone");
                     check(!RaidCombat.inZone(List.of("cs2_zone." + names.get((i + 1) % names.size())), zone.id()), "peer");

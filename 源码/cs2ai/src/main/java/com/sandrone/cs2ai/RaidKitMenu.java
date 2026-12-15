@@ -5,6 +5,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.ChestMenu;
@@ -37,8 +38,8 @@ final class RaidKitMenu extends ChestMenu {
 
     private ItemStack icon(int slot, RaidKit.Offer offer) {
         if (slot < 18) return RaidKit.gun(offer);
-        if (slot >= 19 && slot <= 21) return RaidKit.armor(slot, false);
-        if (slot >= 28 && slot <= 35) return RaidKit.supply(offer.id().replace("cs2:", ""));
+        if (slot >= 19 && slot <= 21) return RaidKit.armor(owner, slot, EquipmentSlot.CHEST);
+        if (RaidKit.carriedSupply(slot)) return RaidKit.supply(offer.id().replace("cs2:", ""));
         return new ItemStack(switch (slot) {
             case 18 -> Items.ARMOR_STAND;
             case 23 -> Items.LEATHER;
@@ -52,16 +53,17 @@ final class RaidKitMenu extends ChestMenu {
 
     private String note(int slot) {
         if (slot < 18) return (slot < 16 ? "主武器" : "副武器") + " · 附 " + RaidKit.baseGroups() + " 组钻石盒备弹";
-        if (slot < 22) return slot == 18 ? "不穿戴防具" : "含头盔与胸甲，不影响背包容量";
+        if (slot < 22) return slot == 18 ? "不穿戴防具" : "含全套四件护甲，不影响背包容量；6 级甲附保护 I";
         if (slot < 27) return RaidKit.unlocked(owner) < 0 ? "未启用锁格，当前可用 36 格" : "固定解锁格数，与护甲独立";
         if (slot == 27) return "出击时自动启用，/cs2raid mask 切换，不占头盔";
         if (slot == 28) return "炸开锁链门，前往 Wedge 战区";
         if (slot < 36) return "每份占用 1 格";
+        if (slot == RaidKit.REPAIR_SLOT) return "持续右键 10 秒修满全身护甲耐久 · 每份占用 1 格";
         return "先选对应武器，备弹并入随枪钻石盒";
     }
 
     private void draw() {
-        for (int i = 0; i < 38; i++) {
+        for (int i = 0; i < RaidKit.SLOT_COUNT; i++) {
             var offer = RaidKit.offer(i);
             if (offer == null) continue;
             if (i < 18 && !RaidKit.registered(offer)) {
@@ -82,7 +84,7 @@ final class RaidKitMenu extends ChestMenu {
                 (left < 0 ? "§c超出 " + -left + " 分" : "§a留存 " + left + " 分并入全队行动积分池"),
                 "§7停机坪撤离需要绿色信号棒和全队 1500 分");
         put(47, new ItemStack(Items.BOOK), "§b战备说明", "上两行选择主、副武器，第三行选择护甲和背包",
-                "第四行选择道具，第五行购买同口径备弹", "左键加购，右键退回，重复选择武器将替换同类");
+                "第四行选择道具，第五行购买同口径备弹与维修套件（限 4 份）", "左键加购，右键退回，重复选择武器将替换同类");
         put(49, new ItemStack(Items.CHEST), (used > limit ? "§c" : "§a") + space,
                 "枪与基础盒各占一格，额外备弹并入盒内", "预留空间用于搜刮与任务物品");
         warned = cart.warned;
@@ -112,7 +114,7 @@ final class RaidKitMenu extends ChestMenu {
         if (type == ClickType.PICKUP && (button == 0 || button == 1)) {
             if (slot == 53 && button == 0) {
                 RaidLoop.ready(owner);
-            } else if (slot >= 0 && slot < 38 && RaidKit.offer(slot) != null) {
+            } else if (slot >= 0 && slot < RaidKit.SLOT_COUNT && RaidKit.offer(slot) != null) {
                 if (slot < 18 && button == 0 && !RaidKit.registered(RaidKit.offer(slot))) {
                     owner.sendSystemMessage(Component.literal("§c服务器缺少对应枪包或配件"));
                 } else {

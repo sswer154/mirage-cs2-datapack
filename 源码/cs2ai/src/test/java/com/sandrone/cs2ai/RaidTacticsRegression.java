@@ -78,6 +78,59 @@ public final class RaidTacticsRegression {
         check(squad.permit(bots[1], next + 2), "expire unloaded boss priority");
     }
 
+    private static AimEscalation headAim() {
+        var aim = new AimEscalation();
+        var player = new Object();
+        for (int t = 0; t <= 40; t++) aim.tick(player, t, true, true, 5);
+        check(aim.ready(40) && aim.stage() == AimEscalation.Stage.HEAD, "Wedge reached level four");
+        return aim;
+    }
+
+    private static void wedgeHandoff() {
+        var aim = headAim();
+        var tactics = new RaidTactics();
+        tactics.beginHide(41, 26);
+        check(!tactics.beginSlide(41, BotRole.BLACK_DIV_ELITE, aim.stage()), "elite waits");
+        check(!tactics.beginSlide(41, BotRole.WEDGE, AimEscalation.Stage.CHEST), "level three waits");
+        check(tactics.beginSlide(41, BotRole.WEDGE, aim.stage()) && tactics.phase().equals("SLIDE"),
+                "level four exits hide immediately");
+        tactics.beginPeek(46, 18, 5);
+        check(tactics.phase().equals("PEEK"), "peek on arrival");
+        int progress = aim.progress();
+        check(aim.releaseTarget(true, true, false, false), "down during combat");
+        tactics.beginReturn(50, true);
+        check(tactics.phase().equals("RETURN"), "cut short the active peek");
+        tactics.beginHide(55, 16);
+        var next = new Object();
+        for (int t = 50; t < 90; t++) {
+            aim.tick(t < 65 ? null : next, t, false, true, 8);
+            check(!aim.ready(t) && aim.stage() == AimEscalation.Stage.HEAD && aim.progress() == progress,
+                    "neither waiting nor an ally report spends the switch buffer");
+            check(!tactics.beginSlide(t, BotRole.WEDGE, aim.stage()), "forced hide includes tick 39");
+        }
+        check(tactics.beginSlide(90, BotRole.WEDGE, aim.stage()), "forced hide expires at 40 ticks");
+        float facing = 0;
+        for (int t = 90; t <= 95; t++) {
+            aim.tick(next, t, true, true, 8);
+            facing += (180 - facing) * aim.turnFraction(t);
+            check(Math.abs(facing - (t - 89) * 30) < .001, "turn toward the next player over the buffer");
+            check(aim.stage() == AimEscalation.Stage.HEAD && aim.ready(t) == (t == 95),
+                    "new contact keeps HEAD and pays exactly five ticks");
+        }
+        for (int cause = 0; cause < 4; cause++) {
+            var lost = headAim();
+            check(!lost.releaseTarget(cause != 0, cause != 1, cause == 2, cause == 3),
+                    "ordinary loss, distance, blindness/gas and HE override handoff");
+            check(lost.stage() == AimEscalation.Stage.ACQUIRING && lost.progress() == 0,
+                    "interruption clears aim");
+        }
+        check(aim.releaseTarget(true, true, false, false), "second down");
+        aim.reset();
+        aim.tick(new Object(), 130, true, true, 8);
+        check(aim.stage() == AimEscalation.Stage.ACQUIRING && !aim.ready(135),
+                "interruption while waiting clears retained aim and switch buffer");
+    }
+
     private static void flankAndUtility() {
         var squad = new RaidSquad();
         UUID a = new UUID(0, 1), b = new UUID(0, 2);
@@ -105,6 +158,7 @@ public final class RaidTacticsRegression {
 
     public static void main(String[] args) {
         cadence();
+        wedgeHandoff();
         stagger();
         flankAndUtility();
         System.out.println("Raid tactics regression passed");

@@ -12,7 +12,7 @@ import net.minecraft.world.level.Level;
 /** Validate the raid's block edits and ticket range before touching chunks or players. */
 record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int maxRolls, ChunkTickets chunkTickets) {
     private static final Set<String> SUPPLIES = Set.of("medkit", "bandage", "ammo", "he", "impact",
-            "flash", "smoke", "teargas", "speed", "regeneration");
+            "flash", "smoke", "teargas", "speed", "regeneration", "repair_kit");
 
     record ChunkTickets(int minChunkX, int maxChunkX, int minChunkZ, int maxChunkZ) {
         static final ChunkTickets DEFAULT = new ChunkTickets(-2, 1, -9, 8);

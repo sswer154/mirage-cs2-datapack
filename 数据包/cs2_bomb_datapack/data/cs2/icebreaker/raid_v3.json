@@ -89,6 +89,14 @@
       "target": "existing_same_caliber_ammo_box",
       "sharedUseLimitAcrossBlocks": true
     },
+    "repair_bench": {
+      "name": "机库护甲检修台（免费修补 1 次）",
+      "stage": 2,
+      "blocks": [[-5, 76, -56], [-5, 77, -56]],
+      "usesPerPlayerPerRaid": 1,
+      "cost": 0,
+      "repairTicks": 200
+    },
     "green_flare": {
       "name": "绿色信号棒",
       "stage": 1,

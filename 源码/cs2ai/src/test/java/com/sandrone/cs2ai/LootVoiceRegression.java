@@ -1,17 +1,51 @@
 package com.sandrone.cs2ai;
 
+import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
-/** The production cooldowns and spawn budgets do not require a Minecraft bootstrap. */
+/** Voice cooldowns, spawn budgets and the transfer of real, worn raid gear. */
 public final class LootVoiceRegression {
     private static void check(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
     }
 
+    private static void armorLoot() {
+        RaidDoorRegression.bootstrap();
+        var registries = VanillaRegistries.createLookup();
+        var stock = new ArrayDeque<ItemStack>();
+        CorpseLoot.packArmor(ItemStack.EMPTY, stock);
+        CorpseLoot.packArmor(new ItemStack(Items.NETHERITE_HELMET), stock);
+        check(stock.isEmpty(), "empty slots and unmarked armor");
+        var eligible = Set.of(BotRole.BLACK_DIV, BotRole.BLACK_DIV_ELITE, BotRole.WEDGE);
+        for (var role : BotRole.values()) {
+            check(role.blackFox() == eligible.contains(role), role + " corpse eligibility");
+            if (!role.blackFox()) continue;
+            for (var slot : RaidArmor.SLOTS) {
+                var piece = RaidZones.spawnArmor(role, slot, registries);
+                var broken = piece.copy();
+                broken.setDamageValue(broken.getMaxDamage());
+                CorpseLoot.packArmor(broken, stock);
+                check(stock.isEmpty(), role + " broken " + slot);
+                piece.setDamageValue(piece.getMaxDamage() - 1);
+                var before = piece.copy();
+                CorpseLoot.packArmor(piece, stock);
+                CorpseLoot.packArmor(piece, stock);
+                check(piece.isEmpty() && stock.size() == 1, role + " transfer once " + slot);
+                var recovered = stock.removeFirst();
+                check(ItemStack.isSameItemSameComponents(before, recovered)
+                        && recovered.isEnchanted() == (role == BotRole.WEDGE), role + " preserve gear " + slot);
+            }
+        }
+    }
+
     public static void main(String[] args) {
+        armorLoot();
         check(CorpseLoot.SIZE == 3 * 9, "standard chest size");
         check(BotVoice.RANGE == 24, "3D voice range");
         var expected = Set.of(

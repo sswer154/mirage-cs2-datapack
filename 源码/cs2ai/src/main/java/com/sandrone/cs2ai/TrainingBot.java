@@ -190,8 +190,8 @@ final class TrainingBot extends Vindicator {
     }
 
     @Override protected void hurtArmor(DamageSource source, float damage) {
-        if (mode != Mode.EXPEDITION) return;
-        for (var slot : java.util.List.of(EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET)) {
+        if (mode != Mode.EXPEDITION || RaidDamage.resolving(this, source)) return;
+        for (var slot : RaidArmor.SLOTS) {
             var item = getItemBySlot(slot);
             if (item.getItem() instanceof net.minecraft.world.item.ArmorItem) {
                 item.hurtAndBreak(Math.max(1, (int) (damage / 4)), this, slot);

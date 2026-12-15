@@ -4,20 +4,24 @@ import java.util.Locale;
 
 /** Raid roles are independent of the legacy difficulty and squad assignment. */
 enum BotRole {
-    ROGUE(20, .60, 9),
-    KNIGHT(42, .80, 10),
-    BLACK_DIV(32, .85, 10),
-    BLACK_DIV_ELITE(48, 1.00, 11),
-    WEDGE(180, 1.10, 12);
+    ROGUE(20, .60, 10, .00f, 0),
+    KNIGHT(28, .80, 12, .00f, 4),
+    BLACK_DIV(24, .85, 12, .10f, 4),
+    BLACK_DIV_ELITE(34, 1.00, 15, .20f, 5),
+    WEDGE(140, 1.10, 19, .20f, 6);
 
     final int health;
     final double damage;
     final int cap;
+    final float apBonus;
+    final int armorTier;
 
-    BotRole(int health, double damage, int cap) {
+    BotRole(int health, double damage, int cap, float apBonus, int armorTier) {
         this.health = health;
         this.damage = damage;
         this.cap = cap;
+        this.apBonus = apBonus;
+        this.armorTier = armorTier;
     }
 
     int health(int players) {
