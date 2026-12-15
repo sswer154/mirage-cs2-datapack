@@ -1,5 +1,6 @@
 package com.sandrone.cs2ai;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.nio.file.Files;
@@ -7,6 +8,7 @@ import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Random;
 import java.util.Set;
+import net.minecraft.core.BlockPos;
 
 /** Exercise the shipped files and their production validation without bootstrapping a game server. */
 public final class RaidWorldRegression {
@@ -28,14 +30,113 @@ public final class RaidWorldRegression {
         }
     }
 
+    static JsonObject gate(JsonObject map, String id) {
+        for (var raw : map.getAsJsonArray("gates")) {
+            var g = raw.getAsJsonObject();
+            if (id.equals(g.get("id").getAsString())) return g;
+        }
+        throw new AssertionError("Missing test gate " + id);
+    }
+
+    // Keep the shipped route but replace the geometry in memory while awaiting the actual V3 world.
+    static JsonObject v3(JsonObject base) {
+        var map = base.deepCopy();
+        map.addProperty("mapId", "Icebreaker-Raid-V3-Doors");
+        map.addProperty("mapVersion", "3.1-doors");
+        map.add("chunkTickets", JsonParser.parseString("""
+                {"minChunkX":-3,"maxChunkX":2,"minChunkZ":-10,"maxChunkZ":9}
+                """));
+        var loot = new JsonArray();
+        loot.add(map.getAsJsonArray("loot").get(0));
+        map.add("loot", loot);
+        for (var raw : map.getAsJsonArray("gates")) {
+            var g = raw.getAsJsonObject();
+            var single = new JsonArray();
+            single.add(g.getAsJsonArray("blocks").get(0));
+            g.add("blocks", single);
+        }
+        var engine = gate(map, "engine");
+        engine.remove("face");
+        engine.remove("interactBlock");
+        engine.add("interactBlocks", JsonParser.parseString("[[-9,69,24],[9,69,24]]"));
+        engine.add("faces", JsonParser.parseString("""
+                [{"min":[-8,68,24],"max":[-8,69,24]}, {"min":[8,68,24],"max":[8,69,24]}]
+                """));
+        engine.add("blocks", JsonParser.parseString("""
+                [{"block":[-8,68,24],"state":"minecraft:iron_door"}, {"block":[-8,69,24],"state":"minecraft:iron_door"},
+                 {"block":[8,68,24],"state":"minecraft:iron_door"}, {"block":[8,69,24],"state":"minecraft:iron_door"}]
+                """));
+        return map;
+    }
+
+    private static void flexiblePlan(JsonObject base, JsonObject loot) {
+        var map = v3(base);
+        var plan = RaidWorldPlan.parse(map, loot);
+        check(plan.chunkTickets().equals(new RaidWorldPlan.ChunkTickets(-3, 2, -10, 9)), "custom ticket range");
+        check(plan.faces().size() == 10 && plan.caches().size() == 1, "variable gate and cache counts");
+        check(plan.faces().stream().filter(f -> f.gate().equals("engine")).count() == 4, "linked gate cells");
+        check(plan.faces().stream().anyMatch(f -> f.pos().equals(new BlockPos(8, 69, 24))), "second face");
+
+        var bad = map.deepCopy();
+        bad.addProperty("mapVersion", "4.1");
+        reject(bad, loot, "cross-version map");
+        bad = map.deepCopy();
+        bad.getAsJsonObject("chunkTickets").addProperty("minChunkX", 3);
+        reject(bad, loot, "inverted ticket range");
+        bad = map.deepCopy();
+        bad.getAsJsonObject("chunkTickets").remove("maxChunkZ");
+        reject(bad, loot, "partial ticket range");
+        bad = map.deepCopy();
+        bad.getAsJsonArray("gates").remove(1);
+        reject(bad, loot, "missing gate");
+        bad = map.deepCopy();
+        gate(bad, "chain").addProperty("id", "engine");
+        reject(bad, loot, "duplicate gate");
+        bad = map.deepCopy();
+        gate(bad, "captain").addProperty("id", "unknown");
+        reject(bad, loot, "unknown gate");
+        bad = map.deepCopy();
+        gate(bad, "frozen").add("blocks", new JsonArray());
+        reject(bad, loot, "empty gate");
+        bad = map.deepCopy();
+        var cells = gate(bad, "engine").getAsJsonArray("blocks");
+        cells.add(cells.get(0));
+        reject(bad, loot, "duplicate gate cell");
+        bad = map.deepCopy();
+        gate(bad, "engine").getAsJsonArray("blocks").get(0).getAsJsonObject()
+                .add("block", JsonParser.parseString("[0,68,24]"));
+        reject(bad, loot, "gap between faces");
+        bad = map.deepCopy();
+        gate(bad, "engine").getAsJsonArray("blocks").get(0).getAsJsonObject()
+                .add("block", JsonParser.parseString("[-9,69,24]"));
+        reject(bad, loot, "button outside gate face");
+        bad = map.deepCopy();
+        bad.getAsJsonArray("loot").get(0).getAsJsonObject().add("block", JsonParser.parseString("[8,68,24]"));
+        reject(bad, loot, "cache overlaps gate");
+        bad = map.deepCopy();
+        bad.add("loot", new JsonArray());
+        reject(bad, loot, "no caches");
+        for (var pool : Set.of("", "  ", "missing")) {
+            bad = map.deepCopy();
+            bad.getAsJsonArray("loot").get(0).getAsJsonObject().addProperty("pool", pool);
+            reject(bad, loot, "invalid pool name " + pool);
+        }
+        var empty = loot.deepCopy();
+        var usedPool = map.getAsJsonArray("loot").get(0).getAsJsonObject().get("pool").getAsString();
+        empty.getAsJsonObject("pools").add(usedPool, new JsonArray());
+        reject(map, empty, "empty pool");
+    }
+
     public static void main(String[] args) throws Exception {
-        var map = read("raid_v4.json");
+        var map = read("raid_v3.json");
         var loot = read("loot.json");
         var plan = RaidWorldPlan.parse(map, loot);
-        check(plan.faces().size() == 69 && plan.caches().size() == 33, "V4.1 coverage");
-        check(plan.faces().stream().filter(f -> f.gate().equals("frozen") && f.pos().y() == 109
-                && f.state().equals("minecraft:blue_ice")).count() == 15, "horizontal ice");
-        check(plan.faces().stream().filter(f -> f.gate().equals("return") && f.pos().x() == 6).count() == 9,
+        check(plan.faces().size() == 120 && plan.caches().size() == 33, "V3-Doors coverage");
+        check(plan.chunkTickets().equals(new RaidWorldPlan.ChunkTickets(-2, 1, -9, 8)), "default ticket range");
+        check(plan.faces().stream().filter(f -> f.gate().equals("frozen")
+                && (f.state().equals("minecraft:blue_ice") || f.state().equals("minecraft:packed_ice"))).count() == 12,
+                "horizontal ice");
+        check(plan.faces().stream().filter(f -> f.gate().equals("return")).count() == 40,
                 "bridge shortcut");
         var random = new Random(411);
         var seen = new HashSet<String>();
@@ -52,15 +153,13 @@ public final class RaidWorldRegression {
         var caches = duplicate.getAsJsonArray("loot");
         caches.set(1, caches.get(0));
         reject(duplicate, loot, "duplicate barrel");
-        var damaged = map.deepCopy();
-        damaged.getAsJsonArray("gates").get(0).getAsJsonObject().getAsJsonArray("blocks").remove(1);
-        reject(damaged, loot, "incomplete gate");
+        flexiblePlan(map, loot);
         var invalid = loot.deepCopy();
         invalid.addProperty("minRolls", 0);
         reject(map, invalid, "empty caches");
         invalid = loot.deepCopy();
         invalid.getAsJsonObject("pools").getAsJsonArray("medical").add("blowtorch");
         reject(map, invalid, "quest item in loot");
-        System.out.println("V4.1 world plan regression passed: 69 gates cells, 33 barrels, " + seen.size() + " items");
+        System.out.println("RaidWorldRegression passed (shipped V3-Doors and synthetic variants)");
     }
 }

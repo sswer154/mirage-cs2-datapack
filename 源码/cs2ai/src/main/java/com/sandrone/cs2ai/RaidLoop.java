@@ -22,10 +22,17 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.scores.ScoreHolder;
 import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.ICancellableEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.item.ItemTossEvent;
@@ -48,18 +55,47 @@ final class RaidLoop {
     private static RaidZones zones;
     private static boolean closing;
 
-    private static final class Member {
+    static final class Member {
         final ServerPlayer player;
         final RaidKit.Cart cart = new RaidKit.Cart();
         boolean voted, supplied, dead;
         int bleed, stay, progress, slot;
         Vec3 anchor;
         RaidRules.Gate gate;
+        RaidDoors.Action door;
         Member target;
         Member(ServerPlayer player) { this.player = player; }
         boolean up() { return !dead && bleed == 0; }
-        void cancel() { progress = 0; gate = null; target = null; }
+        void cancel() { progress = 0; gate = null; door = null; target = null; }
         void tell(String text) { player.sendSystemMessage(Component.literal(text)); }
+
+        void startDoor(RaidRules rules, BlockPos lower, BlockState state, int selected) {
+            if (!up() || !RaidDoors.handOpenable(state) || state.getValue(DoorBlock.HALF) != DoubleBlockHalf.LOWER
+                    || door != null && door.pos().equals(lower)) return;
+            cancel();
+            slot = selected;
+            boolean open = !state.getValue(DoorBlock.OPEN);
+            door = new RaidDoors.Action(lower.immutable(), open,
+                    open ? rules.normalDoorOpenTicks : rules.normalDoorCloseTicks);
+        }
+
+        RaidDoors.Action stepDoor(int selected, Vec3 from, BlockState state, double reach) {
+            if (door == null) return null;
+            if (!up() || slot != selected || !door.valid(state, from, reach)) {
+                cancel();
+                return null;
+            }
+            if (++progress < door.ticks()) return null;
+            var completed = door;
+            cancel();
+            return completed;
+        }
+    }
+
+    static void interrupt(Member m, ICancellableEvent e) {
+        if (m == null) return;
+        m.cancel();
+        if (!m.up()) e.setCanceled(true);
     }
 
     static void register() {
@@ -123,27 +159,9 @@ final class RaidLoop {
                 if (m.up() && other != null && e.getHand() == InteractionHand.MAIN_HAND) rescue(m, other);
             }
         });
-        bus.addListener(EventPriority.HIGHEST, (GunFireEvent e) -> {
-            Member m = member(e.getShooter());
-            if (m != null) {
-                m.cancel();
-                if (!m.up()) e.setCanceled(true);
-            }
-        });
-        bus.addListener(EventPriority.HIGHEST, (AttackEntityEvent e) -> {
-            Member m = member(e.getEntity());
-            if (m != null) {
-                m.cancel();
-                if (!m.up()) e.setCanceled(true);
-            }
-        });
-        bus.addListener(EventPriority.HIGHEST, (LivingIncomingDamageEvent e) -> {
-            Member m = member(e.getEntity());
-            if (m != null) {
-                m.cancel();
-                if (!m.up()) e.setCanceled(true);
-            }
-        });
+        bus.addListener(EventPriority.HIGHEST, (GunFireEvent e) -> interrupt(member(e.getShooter()), e));
+        bus.addListener(EventPriority.HIGHEST, (AttackEntityEvent e) -> interrupt(member(e.getEntity()), e));
+        bus.addListener(EventPriority.HIGHEST, (LivingIncomingDamageEvent e) -> interrupt(member(e.getEntity()), e));
         bus.addListener(EventPriority.HIGHEST, (LivingDeathEvent e) -> {
             Member m = member(e.getEntity());
             if (m == null) return;
@@ -306,6 +324,7 @@ final class RaidLoop {
                 player.removeTag(MASK);
                 player.removeTag(DOWN);
                 player.addTag("cs2_icebreaker");
+                RaidDoorWire.sync(player, true);
                 RaidKit.equip(player, t.cart);
                 var v = spawn.getAsJsonArray("party").get(i++).getAsJsonArray();
                 player.teleportTo(level, v.get(0).getAsDouble(), v.get(1).getAsDouble(), v.get(2).getAsDouble(),
@@ -317,7 +336,7 @@ final class RaidLoop {
             stage(1);
         } catch (Exception error) {
             LogUtils.getLogger().warn("[cs2raid] rejected start", error);
-            finish("出击中止，请检查 V4.1 世界、配置与装备");
+            finish("出击中止，请检查破冰船世界、配置与装备");
         }
     }
 
@@ -364,29 +383,76 @@ final class RaidLoop {
         return ItemStack.EMPTY;
     }
 
+    static boolean isGateBlock(Level source, BlockPos pos) {
+        return run != null && source == level && world.isGateBlock(pos);
+    }
+
+    private static RaidRules.Gate gateAt(BlockPos pos) {
+        for (var gate : run.gates.values()) if (gate.matches(pos)) return gate;
+        return null;
+    }
+
+    static boolean reservedDoor(Level source, BlockPos lower) {
+        if (run == null || source != level) return false;
+        var upper = lower.above();
+        return run.stations.containsKey(lower) || run.stations.containsKey(upper)
+                || gateAt(lower) != null || gateAt(upper) != null;
+    }
+
+    static void onBotDoorOpened(ServerLevel source, BlockPos lowerPos, boolean initialOpen) {
+        if (run != null && source == level) world.recordDoor(source, lowerPos, initialOpen);
+    }
+
     private static void block(PlayerInteractEvent.RightClickBlock e) {
         Member m = member(e.getEntity());
-        if (m == null) return;
+        if (m == null || m.player.level() != level) return;
         var pos = e.getPos();
+        var state = level.getBlockState(pos);
         var station = run.stations.get(pos);
-        var gate = run.gates.values().stream().filter(g -> g.matches(pos)).findFirst().orElse(null);
+        var gate = gateAt(pos);
+        boolean normal = RaidDoors.handOpenable(state);
+        String locked = RaidDoors.lockedMessage(state);
+        BlockPos lower = null;
+        if (normal || locked != null) {
+            lower = RaidDoors.lowerPos(pos, state);
+            var otherHalf = pos.equals(lower) ? lower.above() : lower;
+            if (station == null) station = run.stations.get(otherHalf);
+            if (gate == null) gate = gateAt(otherHalf);
+        }
         boolean flare = "green_flare".equals(token(e.getItemStack()));
-        if (m.up() && (station != null || gate != null || flare || run.caches.contains(pos)) && m.target != null) m.cancel();
-        if (m.up() && station == null && gate == null && !flare && (run.caches.contains(pos)
-                || level.getBlockEntity(pos) == null && token(e.getItemStack()).isEmpty())) return;
+        if (m.up() && station == null && gate == null && lower == null && !flare) {
+            if (run.caches.contains(pos)) {
+                if (m.target != null || m.door != null) m.cancel();
+                return;
+            }
+            if (level.getBlockEntity(pos) == null && token(e.getItemStack()).isEmpty()) return;
+        }
         e.setCanceled(true);
         e.setCancellationResult(InteractionResult.SUCCESS);
-        if (!m.up() || e.getHand() != InteractionHand.MAIN_HAND || !pos.closerToCenterThan(m.player.position(), 5)) return;
+        if (!m.up() || e.getHand() != InteractionHand.MAIN_HAND) return;
+        if (m.target != null) m.cancel();
+        if (station == null && gate == null && locked != null) {
+            m.tell(locked);
+            return;
+        }
+        if (m.player.position().distanceToSqr(Vec3.atCenterOf(lower == null ? pos : lower))
+                > run.interactReach * run.interactReach) return;
         if (station != null) collect(m, station);
         else if (gate != null) startGate(m, gate);
+        else if (normal) startDoor(m, lower);
         else if (flare) extract(m);
+    }
+
+    private static void startDoor(Member m, BlockPos lower) {
+        m.startDoor(run, lower, level.getBlockState(lower), m.player.getInventory().selected);
+        if (m.door != null) m.player.displayClientMessage(Component.literal(status(m)), true);
     }
 
     // Accessible alternative when a mod intercepts use or a marker is in air.
     private static void nearest(Member m) {
         var p = m.player;
         if (run.pad.has(p.blockPosition())) { extract(m); return; }
-        double best = 16;
+        double best = Math.nextUp(run.interactReach * run.interactReach);
         RaidRules.Station station = null;
         RaidRules.Gate gate = null;
         for (var e : run.stations.entrySet()) {
@@ -394,12 +460,37 @@ final class RaidLoop {
             if (d < best) { best = d; station = e.getValue(); }
         }
         for (var g : run.gates.values()) {
-            double d = p.position().distanceToSqr(g.face().center());
+            if (run.opened.contains(g.id())) continue;
+            double d = g.distanceToSqr(p.position());
             if (d < best) { best = d; gate = g; }
         }
         if (gate != null) startGate(m, gate);
         else if (station != null) collect(m, station);
-        else m.tell("请靠近交互点");
+        else {
+            // Only scan on explicit /use. Never load chunks or search beyond the player's use range.
+            double reach = Math.min(run.interactReach, p.blockInteractionRange() + 1);
+            int radius = (int) Math.ceil(reach);
+            best = Math.nextUp(reach * reach);
+            var here = p.blockPosition();
+            BlockPos door = null;
+            for (var pos : BlockPos.betweenClosed(here.offset(-radius, -radius, -radius),
+                    here.offset(radius, radius, radius))) {
+                double d = p.position().distanceToSqr(Vec3.atCenterOf(pos));
+                if (d >= best || !level.hasChunkAt(pos)) continue;
+                var state = level.getBlockState(pos);
+                if (RaidDoors.handOpenable(state) && state.getValue(DoorBlock.HALF) == DoubleBlockHalf.LOWER
+                        && !reservedDoor(level, pos)) {
+                    var hit = level.clip(new ClipContext(p.getEyePosition(), Vec3.atCenterOf(pos).add(0, .5, 0),
+                            ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, p));
+                    if (hit.getType() != HitResult.Type.MISS && !hit.getBlockPos().equals(pos)
+                            && !hit.getBlockPos().equals(pos.above())) continue;
+                    best = d;
+                    door = pos.immutable();
+                }
+            }
+            if (door == null) m.tell("请靠近交互点");
+            else startDoor(m, door);
+        }
     }
 
     private static void collect(Member m, RaidRules.Station s) {
@@ -419,7 +510,7 @@ final class RaidLoop {
     }
 
     private static String denied(Member m, RaidRules.Gate g) {
-        if (m.player.position().distanceToSqr(g.face().center()) > 36) return "请靠近门禁";
+        if (g.distanceToSqr(m.player.position()) > run.interactReach * run.interactReach) return "请靠近门禁";
         return run.denied(g, m.player.blockPosition(), !find(m, "engine_keycard").isEmpty(),
                 !find(m, "c4").isEmpty(), !find(m, "blowtorch").isEmpty(), zones.roomsClear());
     }
@@ -432,7 +523,7 @@ final class RaidLoop {
         if (g.id().equals("chain")) {
             find(m, "c4").shrink(1);
             run.blast = g.ticks();
-            announce("§cC4 已安放，8 秒后爆炸！退到 5 格以外！");
+            announce("§cC4 已安放，" + Math.ceilDiv(run.blast, 20) + " 秒后爆炸！退到 5 格以外！");
         } else {
             m.gate = g;
             m.slot = m.player.getInventory().selected;
@@ -459,7 +550,7 @@ final class RaidLoop {
     }
 
     private static void countdown() {
-        var center = run.gates.get("chain").face().center();
+        var center = run.gates.get("chain").center();
         BlockPos pos = BlockPos.containing(center);
         int ticks = --run.blast;
         if (ticks > 0) {
@@ -493,7 +584,8 @@ final class RaidLoop {
         flare.shrink(1);
         var v = m.player.position();
         level.sendParticles(ParticleTypes.HAPPY_VILLAGER, v.x, v.y + 3, v.z, 60, .5, 1.8, .5, .1);
-        announce("已发射绿色信号棒，扣除 " + run.fee + " 分。留在 H 区 15 秒，离开将重新计时。");
+        announce("已发射绿色信号棒，扣除 " + run.fee + " 分。留在 H 区 "
+                + Math.ceilDiv(run.extractTicks, 20) + " 秒，离开将重新计时。");
     }
 
     private static void down(Member m) {
@@ -526,6 +618,15 @@ final class RaidLoop {
     }
 
     private static void channel(Member m) {
+        if (m.door != null) {
+            var action = m.stepDoor(m.player.getInventory().selected, m.player.position(),
+                    level.getBlockState(m.door.pos()), run.interactReach);
+            if (action != null) {
+                RaidDoors.setOpen(level, action.pos(), action.targetOpen(),
+                        (pos, initial) -> world.recordDoor(level, pos, initial));
+            } else if (m.door == null) m.tell("交互中断，进度已清零");
+            return;
+        }
         if (m.gate == null && m.target == null) return;
         if (m.slot != m.player.getInventory().selected || m.gate != null && denied(m, m.gate) != null
                 || m.target != null && !canRescue(m, m.target)) {
@@ -601,22 +702,26 @@ final class RaidLoop {
                     if (++m.stay >= run.extractTicks) { finish("撤离成功，破冰船通关！"); return; }
                 } else m.stay = 0;
             }
-            if (run.left % 5 == 0) p.displayClientMessage(Component.literal(status(m)), true);
+            if (m.door != null || run.left % 5 == 0) p.displayClientMessage(Component.literal(status(m)), true);
         }
         checkTeam();
     }
 
     private static String bar(String label, int elapsed, int ticks) {
-        int filled = 10 * elapsed / ticks;
+        int filled = (int) (10L * elapsed / ticks);
+        int remaining = ticks - elapsed;
+        String time = remaining <= 18 ? "0." + Math.ceilDiv(remaining, 2)
+                : Integer.toString(Math.ceilDiv(remaining, 20));
         return label + " §a" + "▰".repeat(filled) + "§7" + "▱".repeat(10 - filled)
-                + " §f" + ((ticks - elapsed + 19) / 20) + "s";
+                + " §f" + time + "s";
     }
 
     private static String status(Member m) {
         int sec = (run.left + 19) / 20;
         String goal = m.dead ? "观战 · /cs2raid leave"
                 : m.bleed > 0 ? "§c倒地 " + ((m.bleed + 19) / 20) + "s"
-                : run.blast > 0 ? "§c立即后退！" + ((run.blast + 19) / 20) + "s"
+                : m.door != null ? bar(m.door.label(), m.progress, m.door.ticks())
+                : run.blast > 0 ? "§c立即后退！" + Math.ceilDiv(run.blast, 20) + "s"
                 : m.target != null ? bar("救援", m.progress, RaidRules.RESCUE)
                 : m.gate != null ? bar(m.gate.name(), m.progress, m.gate.ticks())
                 : m.stay > 0 ? bar("撤离", m.stay, run.extractTicks) : run.objective();
@@ -650,6 +755,7 @@ final class RaidLoop {
         try {
             if (world.pending(p.getUUID())) world.restore(p);
             else p.closeContainer();
+            RaidDoorWire.sync(p, false);
         } catch (RuntimeException ex) {
             LogUtils.getLogger().error("[cs2raid] pending login recovery for {}", p.getUUID(), ex);
         }

@@ -53,9 +53,8 @@ final class RaidZones {
             var zone = raw.getAsJsonObject();
             String id = zone.get("zoneId").getAsString();
             int stage = zone.get("stage").getAsInt();
-            var box = zone.getAsJsonObject("aabb");
-            // V4 stores both corners as inclusive block coordinates. AABB excludes its upper face.
-            var bounds = new AABB(xyz(box.getAsJsonArray("min")), xyz(box.getAsJsonArray("max")).add(1, 1, 1));
+            var box = new RaidRules.Box(zone.getAsJsonObject("aabb"));
+            var bounds = AABB.encapsulatingFullBlocks(box.min(), box.max());
             var spawns = zone.getAsJsonArray("spawns");
             int count = zone.getAsJsonArray("counts").get(partySize - 1).getAsInt();
             if (!RaidCombat.validZone(id) || !ids.add(id) || count < 1 || count > spawns.size()
@@ -80,7 +79,7 @@ final class RaidZones {
             }
             zones.add(new Zone(id, stage, bounds, List.copyOf(selected)));
         }
-        if (zones.size() != 7 || !ids.contains(ROOMS) || bosses != 1
+        if (!ids.contains(ROOMS) || bosses != 1
                 || points.size() != map.getAsJsonArray("enemyTotals").get(partySize - 1).getAsInt()) {
             throw new IllegalArgumentException("破冰船战区、首领或总人数配置不完整");
         }

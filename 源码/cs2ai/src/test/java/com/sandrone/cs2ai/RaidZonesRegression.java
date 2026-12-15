@@ -22,7 +22,7 @@ public final class RaidZonesRegression {
 
     public static void main(String[] args) throws Exception {
         var data = JsonParser.parseString(Files.readString(Path.of(
-                "../../数据包/cs2_bomb_datapack/data/cs2/icebreaker/raid_v4.json"))).getAsJsonObject();
+                "../../数据包/cs2_bomb_datapack/data/cs2/icebreaker/raid_v3.json"))).getAsJsonObject();
         var names = List.of("BotZoneMash_t1", "BotZoneEngineCenter", "BotZoneStern", "BotZoneKorr_t2",
                 "BotZoneChain", "BotZoneWedge", "BotZoneRooms");
         int[][] sizes = {{10, 4, 3, 5, 3, 4, 4}, {11, 6, 4, 6, 3, 5, 5},
@@ -51,10 +51,10 @@ public final class RaidZonesRegression {
                 }
             }
             check(sum == totals[p - 1], "total " + p);
-            check(plan.get(3).bounds().contains(-16.5, 75.99, 9.5), "lower deck");
-            check(!plan.get(3).bounds().contains(-16.5, 76, 9.5)
-                    && plan.get(4).bounds().contains(-16.5, 76, 9.5), "chain approach");
-            System.out.println("V4.1 raid roster P=" + p + " total=" + sum + " validated");
+            check(plan.get(3).bounds().contains(-16.5, 72.5, -55.5), "west uturn deck");
+            check(!plan.get(3).bounds().contains(17.5, 80.5, 25.5)
+                    && plan.get(4).bounds().contains(17.5, 80.5, 25.5), "chain approach");
+            System.out.println("V3-Doors raid roster P=" + p + " total=" + sum + " validated");
         }
         reject(data, 0);
         reject(data, 5);

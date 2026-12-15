@@ -1,0 +1,3069 @@
+{
+  "mapId": "Icebreaker-Raid-V3-Doors",
+  "mapVersion": "3.1-doors",
+  "schemaVersion": 4,
+  "minecraft": "1.21.1",
+  "dimension": "minecraft:overworld",
+  "chunkTickets": {
+    "minChunkX": -2,
+    "maxChunkX": 1,
+    "minChunkZ": -9,
+    "maxChunkZ": 8
+  },
+  "doors": {
+    "normalOpenTicks": 16,
+    "normalCloseTicks": 12,
+    "interactReach": 5
+  },
+  "spawn": {
+    "feet": [
+      0,
+      72,
+      119
+    ],
+    "pos": [
+      0.5,
+      72,
+      119.5
+    ],
+    "yaw": 180,
+    "pitch": 0,
+    "party": [
+      [
+        0.5,
+        72,
+        119.5
+      ],
+      [
+        -1.5,
+        72,
+        119.5
+      ],
+      [
+        2.5,
+        72,
+        119.5
+      ],
+      [
+        0.5,
+        72,
+        117.5
+      ]
+    ]
+  },
+  "interactions": {
+    "armory": {
+      "name": "五联补给柜",
+      "stage": 1,
+      "blocks": [
+        [
+          19,
+          69,
+          7
+        ],
+        [
+          20,
+          69,
+          7
+        ],
+        [
+          21,
+          69,
+          7
+        ],
+        [
+          22,
+          69,
+          7
+        ],
+        [
+          23,
+          69,
+          7
+        ]
+      ],
+      "groups": 5,
+      "usesPerPlayerPerRaid": 1,
+      "refillTarget": 5,
+      "cost": 0,
+      "target": "existing_same_caliber_ammo_box",
+      "sharedUseLimitAcrossBlocks": true
+    },
+    "green_flare": {
+      "name": "绿色信号棒",
+      "stage": 1,
+      "block": [
+        0,
+        72,
+        108
+      ],
+      "guaranteed": true,
+      "quantity": 1,
+      "random": false
+    },
+    "engine_keycard": {
+      "name": "轮机舱钥匙卡",
+      "stage": 1,
+      "block": [
+        -3,
+        73,
+        59
+      ],
+      "unlocks": "engine",
+      "guaranteed": true,
+      "quantity": 1,
+      "random": false
+    },
+    "blowtorch_engine": {
+      "name": "酒精喷灯 · 轮机检修台",
+      "stage": 2,
+      "block": [
+        -7,
+        61,
+        -26
+      ],
+      "guaranteed": true,
+      "quantity": 1,
+      "random": false,
+      "itemId": "blowtorch",
+      "raidOnly": true,
+      "shop": false,
+      "unlocks": "frozen"
+    },
+    "blowtorch_crew": {
+      "name": "酒精喷灯 · 船员工具间",
+      "stage": 6,
+      "block": [
+        2,
+        89,
+        66
+      ],
+      "guaranteed": true,
+      "quantity": 1,
+      "random": false,
+      "itemId": "blowtorch",
+      "raidOnly": true,
+      "shop": false,
+      "unlocks": "frozen"
+    }
+  },
+  "botZones": [
+    {
+      "zoneId": "BotZoneMash_t1",
+      "name": "前舱与下层战斗厅",
+      "stage": 1,
+      "aabb": {
+        "min": [
+          -21,
+          68,
+          8
+        ],
+        "max": [
+          18,
+          75,
+          102
+        ]
+      },
+      "counts": [
+        10,
+        11,
+        12,
+        13
+      ],
+      "selection": "first N positions including boss",
+      "spawns": [
+        {
+          "id": "BotZoneMash_t1_01",
+          "role": "knight",
+          "feet": [
+            0,
+            68,
+            47
+          ],
+          "pos": [
+            0.5,
+            68,
+            47.5
+          ],
+          "yaw": -20
+        },
+        {
+          "id": "BotZoneMash_t1_02",
+          "role": "rogue",
+          "feet": [
+            -11,
+            72,
+            57
+          ],
+          "pos": [
+            -10.5,
+            72,
+            57.5
+          ],
+          "yaw": 0
+        },
+        {
+          "id": "BotZoneMash_t1_03",
+          "role": "rogue",
+          "feet": [
+            11,
+            72,
+            47
+          ],
+          "pos": [
+            11.5,
+            72,
+            47.5
+          ],
+          "yaw": 10
+        },
+        {
+          "id": "BotZoneMash_t1_04",
+          "role": "rogue",
+          "feet": [
+            -5,
+            72,
+            50
+          ],
+          "pos": [
+            -4.5,
+            72,
+            50.5
+          ],
+          "yaw": -90
+        },
+        {
+          "id": "BotZoneMash_t1_05",
+          "role": "rogue",
+          "feet": [
+            4,
+            68,
+            61
+          ],
+          "pos": [
+            4.5,
+            68,
+            61.5
+          ],
+          "yaw": 80
+        },
+        {
+          "id": "BotZoneMash_t1_06",
+          "role": "rogue",
+          "feet": [
+            -13,
+            68,
+            49
+          ],
+          "pos": [
+            -12.5,
+            68,
+            49.5
+          ],
+          "yaw": -80
+        },
+        {
+          "id": "BotZoneMash_t1_07",
+          "role": "rogue",
+          "feet": [
+            18,
+            68,
+            55
+          ],
+          "pos": [
+            18.5,
+            68,
+            55.5
+          ],
+          "yaw": 0
+        },
+        {
+          "id": "BotZoneMash_t1_08",
+          "role": "rogue",
+          "feet": [
+            -1,
+            68,
+            74
+          ],
+          "pos": [
+            -0.5,
+            68,
+            74.5
+          ],
+          "yaw": 170
+        },
+        {
+          "id": "BotZoneMash_t1_09",
+          "role": "rogue",
+          "feet": [
+            15,
+            68,
+            34
+          ],
+          "pos": [
+            15.5,
+            68,
+            34.5
+          ],
+          "yaw": -25
+        },
+        {
+          "id": "BotZoneMash_t1_10",
+          "role": "rogue",
+          "feet": [
+            5,
+            68,
+            51
+          ],
+          "pos": [
+            5.5,
+            68,
+            51.5
+          ],
+          "yaw": 160
+        },
+        {
+          "id": "BotZoneMash_t1_11",
+          "role": "rogue",
+          "feet": [
+            -11,
+            72,
+            39
+          ],
+          "pos": [
+            -10.5,
+            72,
+            39.5
+          ],
+          "yaw": -15
+        },
+        {
+          "id": "BotZoneMash_t1_12",
+          "role": "rogue",
+          "feet": [
+            -18,
+            68,
+            66
+          ],
+          "pos": [
+            -17.5,
+            68,
+            66.5
+          ],
+          "yaw": 175
+        },
+        {
+          "id": "BotZoneMash_t1_13",
+          "role": "rogue",
+          "feet": [
+            12,
+            68,
+            62
+          ],
+          "pos": [
+            12.5,
+            68,
+            62.5
+          ],
+          "yaw": 100
+        }
+      ]
+    },
+    {
+      "zoneId": "BotZoneEngineCenter",
+      "name": "轮机舱与环形猫道",
+      "stage": 2,
+      "aabb": {
+        "min": [
+          -18,
+          56,
+          -39
+        ],
+        "max": [
+          18,
+          75,
+          6
+        ]
+      },
+      "counts": [
+        4,
+        6,
+        8,
+        8
+      ],
+      "selection": "first N positions including boss",
+      "spawns": [
+        {
+          "id": "BotZoneEngineCenter_01",
+          "role": "black_division",
+          "feet": [
+            10,
+            68,
+            -10
+          ],
+          "pos": [
+            10.5,
+            68,
+            -9.5
+          ],
+          "yaw": 5
+        },
+        {
+          "id": "BotZoneEngineCenter_02",
+          "role": "black_division",
+          "feet": [
+            -10,
+            64,
+            -19
+          ],
+          "pos": [
+            -9.5,
+            64,
+            -18.5
+          ],
+          "yaw": -10
+        },
+        {
+          "id": "BotZoneEngineCenter_03",
+          "role": "black_division",
+          "feet": [
+            0,
+            60,
+            -16
+          ],
+          "pos": [
+            0.5,
+            60,
+            -15.5
+          ],
+          "yaw": 0
+        },
+        {
+          "id": "BotZoneEngineCenter_04",
+          "role": "black_division",
+          "feet": [
+            -6,
+            68,
+            -32
+          ],
+          "pos": [
+            -5.5,
+            68,
+            -31.5
+          ],
+          "yaw": -40
+        },
+        {
+          "id": "BotZoneEngineCenter_05",
+          "role": "black_division",
+          "feet": [
+            10,
+            64,
+            -19
+          ],
+          "pos": [
+            10.5,
+            64,
+            -18.5
+          ],
+          "yaw": 5
+        },
+        {
+          "id": "BotZoneEngineCenter_06",
+          "role": "black_division",
+          "feet": [
+            -9,
+            60,
+            -9
+          ],
+          "pos": [
+            -8.5,
+            60,
+            -8.5
+          ],
+          "yaw": 0
+        },
+        {
+          "id": "BotZoneEngineCenter_07",
+          "role": "black_division",
+          "feet": [
+            -10,
+            68,
+            -19
+          ],
+          "pos": [
+            -9.5,
+            68,
+            -18.5
+          ],
+          "yaw": -5
+        },
+        {
+          "id": "BotZoneEngineCenter_08",
+          "role": "black_division",
+          "feet": [
+            10,
+            60,
+            -29
+          ],
+          "pos": [
+            10.5,
+            60,
+            -28.5
+          ],
+          "yaw": 0
+        }
+      ]
+    },
+    {
+      "zoneId": "BotZoneStern",
+      "name": "舰尾停机坪",
+      "stage": 3,
+      "aabb": {
+        "min": [
+          -23,
+          76,
+          -125
+        ],
+        "max": [
+          23,
+          79,
+          -64
+        ]
+      },
+      "counts": [
+        3,
+        4,
+        5,
+        5
+      ],
+      "selection": "first N positions including boss",
+      "spawns": [
+        {
+          "id": "BotZoneStern_01",
+          "role": "black_division",
+          "feet": [
+            -5,
+            76,
+            -88
+          ],
+          "pos": [
+            -4.5,
+            76,
+            -87.5
+          ],
+          "yaw": -15
+        },
+        {
+          "id": "BotZoneStern_02",
+          "role": "black_division",
+          "feet": [
+            14,
+            76,
+            -96
+          ],
+          "pos": [
+            14.5,
+            76,
+            -95.5
+          ],
+          "yaw": 25
+        },
+        {
+          "id": "BotZoneStern_03",
+          "role": "black_division",
+          "feet": [
+            -11,
+            76,
+            -109
+          ],
+          "pos": [
+            -10.5,
+            76,
+            -108.5
+          ],
+          "yaw": -10
+        },
+        {
+          "id": "BotZoneStern_04",
+          "role": "black_division",
+          "feet": [
+            5,
+            76,
+            -114
+          ],
+          "pos": [
+            5.5,
+            76,
+            -113.5
+          ],
+          "yaw": 10
+        },
+        {
+          "id": "BotZoneStern_05",
+          "role": "black_division",
+          "feet": [
+            8,
+            76,
+            -83
+          ],
+          "pos": [
+            8.5,
+            76,
+            -82.5
+          ],
+          "yaw": 40
+        }
+      ]
+    },
+    {
+      "zoneId": "BotZoneKorr_t2",
+      "name": "西舷下平台外侧与 U 形弯",
+      "stage": 4,
+      "aabb": {
+        "min": [
+          -27,
+          71,
+          -79
+        ],
+        "max": [
+          -14,
+          75,
+          -42
+        ]
+      },
+      "counts": [
+        5,
+        6,
+        7,
+        8
+      ],
+      "selection": "first N positions including boss",
+      "spawns": [
+        {
+          "id": "BotZoneKorr_t2_01",
+          "role": "black_division",
+          "feet": [
+            -21,
+            72,
+            -69
+          ],
+          "pos": [
+            -20.5,
+            72,
+            -68.5
+          ],
+          "yaw": -90
+        },
+        {
+          "id": "BotZoneKorr_t2_02",
+          "role": "black_division",
+          "feet": [
+            -24,
+            72,
+            -64
+          ],
+          "pos": [
+            -23.5,
+            72,
+            -63.5
+          ],
+          "yaw": -120
+        },
+        {
+          "id": "BotZoneKorr_t2_03",
+          "role": "black_division",
+          "feet": [
+            -19,
+            72,
+            -62
+          ],
+          "pos": [
+            -18.5,
+            72,
+            -61.5
+          ],
+          "yaw": -135
+        },
+        {
+          "id": "BotZoneKorr_t2_04",
+          "role": "black_division",
+          "feet": [
+            -17,
+            72,
+            -76
+          ],
+          "pos": [
+            -16.5,
+            72,
+            -75.5
+          ],
+          "yaw": 0
+        },
+        {
+          "id": "BotZoneKorr_t2_05",
+          "role": "black_division",
+          "feet": [
+            -23,
+            72,
+            -73
+          ],
+          "pos": [
+            -22.5,
+            72,
+            -72.5
+          ],
+          "yaw": -40
+        },
+        {
+          "id": "BotZoneKorr_t2_06",
+          "role": "black_division",
+          "feet": [
+            -15,
+            72,
+            -64
+          ],
+          "pos": [
+            -14.5,
+            72,
+            -63.5
+          ],
+          "yaw": 135
+        },
+        {
+          "id": "BotZoneKorr_t2_07",
+          "role": "black_division",
+          "feet": [
+            -26,
+            72,
+            -68
+          ],
+          "pos": [
+            -25.5,
+            72,
+            -67.5
+          ],
+          "yaw": -85
+        },
+        {
+          "id": "BotZoneKorr_t2_08",
+          "role": "black_division",
+          "feet": [
+            -20,
+            72,
+            -56
+          ],
+          "pos": [
+            -19.5,
+            72,
+            -55.5
+          ],
+          "yaw": 175
+        }
+      ]
+    },
+    {
+      "zoneId": "BotZoneChain",
+      "name": "东甲板锁链门前",
+      "stage": 4,
+      "aabb": {
+        "min": [
+          13,
+          76,
+          8
+        ],
+        "max": [
+          25,
+          83,
+          31
+        ]
+      },
+      "counts": [
+        3,
+        3,
+        3,
+        3
+      ],
+      "selection": "first N positions including boss",
+      "spawns": [
+        {
+          "id": "BotZoneChain_01",
+          "role": "black_division",
+          "feet": [
+            19,
+            80,
+            30
+          ],
+          "pos": [
+            19.5,
+            80,
+            30.5
+          ],
+          "yaw": 125
+        },
+        {
+          "id": "BotZoneChain_02",
+          "role": "black_division",
+          "feet": [
+            15,
+            80,
+            29
+          ],
+          "pos": [
+            15.5,
+            80,
+            29.5
+          ],
+          "yaw": -100
+        },
+        {
+          "id": "BotZoneChain_03",
+          "role": "black_division",
+          "feet": [
+            21,
+            76,
+            23
+          ],
+          "pos": [
+            21.5,
+            76,
+            23.5
+          ],
+          "yaw": 160
+        }
+      ]
+    },
+    {
+      "zoneId": "BotZoneWedge",
+      "name": "体育室、餐厅与档案区",
+      "stage": 5,
+      "aabb": {
+        "min": [
+          -21,
+          80,
+          33
+        ],
+        "max": [
+          21,
+          87,
+          85
+        ]
+      },
+      "counts": [
+        4,
+        5,
+        6,
+        6
+      ],
+      "selection": "first N positions including boss",
+      "spawns": [
+        {
+          "id": "BotZoneWedge_01",
+          "role": "wedge",
+          "feet": [
+            0,
+            80,
+            50
+          ],
+          "pos": [
+            0.5,
+            80,
+            50.5
+          ],
+          "yaw": -60
+        },
+        {
+          "id": "BotZoneWedge_02",
+          "role": "elite",
+          "feet": [
+            11,
+            80,
+            46
+          ],
+          "pos": [
+            11.5,
+            80,
+            46.5
+          ],
+          "yaw": 170
+        },
+        {
+          "id": "BotZoneWedge_03",
+          "role": "elite",
+          "feet": [
+            -5,
+            80,
+            56
+          ],
+          "pos": [
+            -4.5,
+            80,
+            56.5
+          ],
+          "yaw": -100
+        },
+        {
+          "id": "BotZoneWedge_04",
+          "role": "elite",
+          "feet": [
+            10,
+            80,
+            76
+          ],
+          "pos": [
+            10.5,
+            80,
+            76.5
+          ],
+          "yaw": 180
+        },
+        {
+          "id": "BotZoneWedge_05",
+          "role": "elite",
+          "feet": [
+            -11,
+            84,
+            58
+          ],
+          "pos": [
+            -10.5,
+            84,
+            58.5
+          ],
+          "yaw": -10
+        },
+        {
+          "id": "BotZoneWedge_06",
+          "role": "elite",
+          "feet": [
+            4,
+            84,
+            74
+          ],
+          "pos": [
+            4.5,
+            84,
+            74.5
+          ],
+          "yaw": 130
+        }
+      ]
+    },
+    {
+      "zoneId": "BotZoneRooms",
+      "name": "会议室与船员舱",
+      "stage": 6,
+      "aabb": {
+        "min": [
+          -21,
+          88,
+          32
+        ],
+        "max": [
+          21,
+          99,
+          78
+        ]
+      },
+      "counts": [
+        4,
+        5,
+        6,
+        6
+      ],
+      "selection": "first N positions including boss",
+      "spawns": [
+        {
+          "id": "BotZoneRooms_01",
+          "role": "black_division",
+          "feet": [
+            11,
+            88,
+            49
+          ],
+          "pos": [
+            11.5,
+            88,
+            49.5
+          ],
+          "yaw": 180
+        },
+        {
+          "id": "BotZoneRooms_02",
+          "role": "black_division",
+          "feet": [
+            -6,
+            88,
+            57
+          ],
+          "pos": [
+            -5.5,
+            88,
+            57.5
+          ],
+          "yaw": -120
+        },
+        {
+          "id": "BotZoneRooms_03",
+          "role": "black_division",
+          "feet": [
+            -11,
+            92,
+            53
+          ],
+          "pos": [
+            -10.5,
+            92,
+            53.5
+          ],
+          "yaw": -170
+        },
+        {
+          "id": "BotZoneRooms_04",
+          "role": "black_division",
+          "feet": [
+            11,
+            96,
+            57
+          ],
+          "pos": [
+            11.5,
+            96,
+            57.5
+          ],
+          "yaw": 180
+        },
+        {
+          "id": "BotZoneRooms_05",
+          "role": "black_division",
+          "feet": [
+            11,
+            92,
+            63
+          ],
+          "pos": [
+            11.5,
+            92,
+            63.5
+          ],
+          "yaw": 130
+        },
+        {
+          "id": "BotZoneRooms_06",
+          "role": "black_division",
+          "feet": [
+            -10,
+            96,
+            69
+          ],
+          "pos": [
+            -9.5,
+            96,
+            69.5
+          ],
+          "yaw": -110
+        }
+      ]
+    }
+  ],
+  "enemyTotals": [
+    33,
+    40,
+    47,
+    49
+  ],
+  "loot": [
+    {
+      "id": "cache_01",
+      "stage": 1,
+      "feet": [
+        1,
+        72,
+        107
+      ],
+      "block": [
+        1,
+        72,
+        108
+      ],
+      "pool": "supply"
+    },
+    {
+      "id": "cache_02",
+      "stage": 1,
+      "feet": [
+        12,
+        68,
+        98
+      ],
+      "block": [
+        12,
+        69,
+        99
+      ],
+      "pool": "supply"
+    },
+    {
+      "id": "cache_03",
+      "stage": 1,
+      "feet": [
+        -12,
+        68,
+        85
+      ],
+      "block": [
+        -12,
+        69,
+        86
+      ],
+      "pool": "supply"
+    },
+    {
+      "id": "cache_04",
+      "stage": 1,
+      "feet": [
+        -11,
+        68,
+        39
+      ],
+      "block": [
+        -9,
+        69,
+        39
+      ],
+      "pool": "supply"
+    },
+    {
+      "id": "cache_05",
+      "stage": 1,
+      "feet": [
+        10,
+        68,
+        33
+      ],
+      "block": [
+        10,
+        69,
+        32
+      ],
+      "pool": "supply"
+    },
+    {
+      "id": "cache_06",
+      "stage": 1,
+      "feet": [
+        7,
+        72,
+        54
+      ],
+      "block": [
+        8,
+        73,
+        54
+      ],
+      "pool": "medical"
+    },
+    {
+      "id": "cache_07",
+      "stage": 1,
+      "feet": [
+        -6,
+        72,
+        59
+      ],
+      "block": [
+        -5,
+        73,
+        59
+      ],
+      "pool": "medical"
+    },
+    {
+      "id": "cache_08",
+      "stage": 1,
+      "feet": [
+        -17,
+        72,
+        66
+      ],
+      "block": [
+        -17,
+        73,
+        65
+      ],
+      "pool": "potion"
+    },
+    {
+      "id": "cache_09",
+      "stage": 2,
+      "feet": [
+        17,
+        64,
+        -7
+      ],
+      "block": [
+        18,
+        64,
+        -7
+      ],
+      "pool": "supply"
+    },
+    {
+      "id": "cache_10",
+      "stage": 2,
+      "feet": [
+        17,
+        64,
+        -25
+      ],
+      "block": [
+        18,
+        64,
+        -25
+      ],
+      "pool": "supply"
+    },
+    {
+      "id": "cache_11",
+      "stage": 2,
+      "feet": [
+        -17,
+        68,
+        -25
+      ],
+      "block": [
+        -18,
+        68,
+        -25
+      ],
+      "pool": "supply"
+    },
+    {
+      "id": "cache_12",
+      "stage": 2,
+      "feet": [
+        11,
+        68,
+        -38
+      ],
+      "block": [
+        10,
+        69,
+        -38
+      ],
+      "pool": "supply"
+    },
+    {
+      "id": "cache_13",
+      "stage": 2,
+      "feet": [
+        -3,
+        76,
+        -46
+      ],
+      "block": [
+        -4,
+        76,
+        -46
+      ],
+      "pool": "supply"
+    },
+    {
+      "id": "cache_14",
+      "stage": 2,
+      "feet": [
+        -9,
+        72,
+        -38
+      ],
+      "block": [
+        -10,
+        73,
+        -38
+      ],
+      "pool": "medical"
+    },
+    {
+      "id": "cache_15",
+      "stage": 2,
+      "feet": [
+        3,
+        76,
+        -58
+      ],
+      "block": [
+        4,
+        76,
+        -58
+      ],
+      "pool": "potion"
+    },
+    {
+      "id": "cache_16",
+      "stage": 3,
+      "feet": [
+        4,
+        76,
+        -75
+      ],
+      "block": [
+        3,
+        76,
+        -75
+      ],
+      "pool": "supply"
+    },
+    {
+      "id": "cache_17",
+      "stage": 4,
+      "feet": [
+        -13,
+        72,
+        -73
+      ],
+      "block": [
+        -15,
+        74,
+        -73
+      ],
+      "pool": "medical"
+    },
+    {
+      "id": "cache_18",
+      "stage": 4,
+      "feet": [
+        -13,
+        72,
+        -61
+      ],
+      "block": [
+        -15,
+        74,
+        -61
+      ],
+      "pool": "supply"
+    },
+    {
+      "id": "cache_19",
+      "stage": 5,
+      "feet": [
+        -7,
+        84,
+        70
+      ],
+      "block": [
+        -8,
+        86,
+        70
+      ],
+      "pool": "supply"
+    },
+    {
+      "id": "cache_20",
+      "stage": 5,
+      "feet": [
+        7,
+        84,
+        70
+      ],
+      "block": [
+        8,
+        86,
+        70
+      ],
+      "pool": "supply"
+    },
+    {
+      "id": "cache_21",
+      "stage": 5,
+      "feet": [
+        1,
+        84,
+        70
+      ],
+      "block": [
+        0,
+        86,
+        70
+      ],
+      "pool": "potion"
+    },
+    {
+      "id": "cache_22",
+      "stage": 6,
+      "feet": [
+        18,
+        88,
+        35
+      ],
+      "block": [
+        19,
+        88,
+        35
+      ],
+      "pool": "supply"
+    },
+    {
+      "id": "cache_23",
+      "stage": 6,
+      "feet": [
+        -7,
+        88,
+        67
+      ],
+      "block": [
+        -6,
+        88,
+        67
+      ],
+      "pool": "supply"
+    },
+    {
+      "id": "cache_24",
+      "stage": 6,
+      "feet": [
+        -20,
+        92,
+        44
+      ],
+      "block": [
+        -19,
+        92,
+        44
+      ],
+      "pool": "supply"
+    },
+    {
+      "id": "cache_25",
+      "stage": 6,
+      "feet": [
+        18,
+        92,
+        68
+      ],
+      "block": [
+        19,
+        92,
+        68
+      ],
+      "pool": "supply"
+    },
+    {
+      "id": "cache_26",
+      "stage": 6,
+      "feet": [
+        -14,
+        96,
+        67
+      ],
+      "block": [
+        -15,
+        96,
+        67
+      ],
+      "pool": "supply"
+    },
+    {
+      "id": "cache_27",
+      "stage": 6,
+      "feet": [
+        -3,
+        88,
+        51
+      ],
+      "block": [
+        -4,
+        88,
+        51
+      ],
+      "pool": "medical"
+    },
+    {
+      "id": "cache_28",
+      "stage": 6,
+      "feet": [
+        15,
+        92,
+        47
+      ],
+      "block": [
+        15,
+        92,
+        46
+      ],
+      "pool": "medical"
+    },
+    {
+      "id": "cache_29",
+      "stage": 6,
+      "feet": [
+        6,
+        96,
+        75
+      ],
+      "block": [
+        7,
+        96,
+        75
+      ],
+      "pool": "potion"
+    },
+    {
+      "id": "cache_30",
+      "stage": 6,
+      "feet": [
+        19,
+        100,
+        47
+      ],
+      "block": [
+        20,
+        100,
+        47
+      ],
+      "pool": "supply"
+    },
+    {
+      "id": "cache_31",
+      "stage": 6,
+      "feet": [
+        -19,
+        100,
+        63
+      ],
+      "block": [
+        -20,
+        100,
+        63
+      ],
+      "pool": "supply"
+    },
+    {
+      "id": "cache_32",
+      "stage": 6,
+      "feet": [
+        8,
+        104,
+        60
+      ],
+      "block": [
+        9,
+        104,
+        60
+      ],
+      "pool": "potion"
+    },
+    {
+      "id": "cache_33",
+      "stage": 6,
+      "feet": [
+        -4,
+        104,
+        58
+      ],
+      "block": [
+        -4,
+        104,
+        57
+      ],
+      "pool": "medical"
+    }
+  ],
+  "extraction": {
+    "stage": 3,
+    "aabb": {
+      "min": [
+        -5,
+        76,
+        -106
+      ],
+      "max": [
+        5,
+        78,
+        -96
+      ]
+    },
+    "center": [
+      0.5,
+      76,
+      -100.5
+    ],
+    "sharedCost": 1500,
+    "countdownTicks": 300,
+    "requires": [
+      "green_flare"
+    ],
+    "consumes": [
+      "green_flare"
+    ],
+    "reinforcements": false
+  },
+  "checkpoints": {
+    "spawn": {
+      "name": "舰首主甲板",
+      "feet": [
+        0,
+        72,
+        119
+      ],
+      "stage": 1
+    },
+    "helipad": {
+      "name": "H 撤离区",
+      "feet": [
+        0,
+        76,
+        -101
+      ],
+      "stage": 3
+    },
+    "slope": {
+      "name": "西舷 S10 下平台",
+      "feet": [
+        -12,
+        72,
+        -69
+      ],
+      "stage": 4
+    }
+  },
+  "gates": [
+    {
+      "id": "engine",
+      "name": "轮机舱 · 四联刷卡门",
+      "face": {
+        "min": [
+          16,
+          72,
+          7
+        ],
+        "max": [
+          17,
+          74,
+          7
+        ]
+      },
+      "interactBlock": [
+        16,
+        73,
+        7
+      ],
+      "openOnlyFromApproach": false,
+      "ticks": 60,
+      "blocks": [
+        {
+          "block": [
+            16,
+            72,
+            7
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            17,
+            72,
+            7
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            16,
+            73,
+            7
+          ],
+          "state": "minecraft:waxed_chiseled_copper"
+        },
+        {
+          "block": [
+            17,
+            73,
+            7
+          ],
+          "state": "minecraft:yellow_concrete"
+        },
+        {
+          "block": [
+            16,
+            74,
+            7
+          ],
+          "state": "minecraft:iron_block"
+        },
+        {
+          "block": [
+            17,
+            74,
+            7
+          ],
+          "state": "minecraft:iron_block"
+        },
+        {
+          "block": [
+            -17,
+            72,
+            7
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            -16,
+            72,
+            7
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            -17,
+            73,
+            7
+          ],
+          "state": "minecraft:waxed_chiseled_copper"
+        },
+        {
+          "block": [
+            -16,
+            73,
+            7
+          ],
+          "state": "minecraft:yellow_concrete"
+        },
+        {
+          "block": [
+            -17,
+            74,
+            7
+          ],
+          "state": "minecraft:iron_block"
+        },
+        {
+          "block": [
+            -16,
+            74,
+            7
+          ],
+          "state": "minecraft:iron_block"
+        },
+        {
+          "block": [
+            16,
+            68,
+            7
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            17,
+            68,
+            7
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            16,
+            69,
+            7
+          ],
+          "state": "minecraft:waxed_chiseled_copper"
+        },
+        {
+          "block": [
+            17,
+            69,
+            7
+          ],
+          "state": "minecraft:yellow_concrete"
+        },
+        {
+          "block": [
+            16,
+            70,
+            7
+          ],
+          "state": "minecraft:iron_block"
+        },
+        {
+          "block": [
+            17,
+            70,
+            7
+          ],
+          "state": "minecraft:iron_block"
+        },
+        {
+          "block": [
+            -17,
+            68,
+            7
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            -16,
+            68,
+            7
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            -17,
+            69,
+            7
+          ],
+          "state": "minecraft:waxed_chiseled_copper"
+        },
+        {
+          "block": [
+            -16,
+            69,
+            7
+          ],
+          "state": "minecraft:yellow_concrete"
+        },
+        {
+          "block": [
+            -17,
+            70,
+            7
+          ],
+          "state": "minecraft:iron_block"
+        },
+        {
+          "block": [
+            -16,
+            70,
+            7
+          ],
+          "state": "minecraft:iron_block"
+        },
+        {
+          "block": [
+            -13,
+            72,
+            -9
+          ],
+          "state": "minecraft:iron_block"
+        },
+        {
+          "block": [
+            -13,
+            72,
+            -8
+          ],
+          "state": "minecraft:iron_block"
+        },
+        {
+          "block": [
+            -13,
+            73,
+            -9
+          ],
+          "state": "minecraft:waxed_chiseled_copper"
+        },
+        {
+          "block": [
+            -13,
+            73,
+            -8
+          ],
+          "state": "minecraft:waxed_chiseled_copper"
+        },
+        {
+          "block": [
+            13,
+            72,
+            -9
+          ],
+          "state": "minecraft:iron_block"
+        },
+        {
+          "block": [
+            13,
+            72,
+            -8
+          ],
+          "state": "minecraft:iron_block"
+        },
+        {
+          "block": [
+            13,
+            73,
+            -9
+          ],
+          "state": "minecraft:waxed_chiseled_copper"
+        },
+        {
+          "block": [
+            13,
+            73,
+            -8
+          ],
+          "state": "minecraft:waxed_chiseled_copper"
+        }
+      ],
+      "faces": [
+        {
+          "min": [
+            16,
+            72,
+            7
+          ],
+          "max": [
+            17,
+            74,
+            7
+          ]
+        },
+        {
+          "min": [
+            -17,
+            72,
+            7
+          ],
+          "max": [
+            -16,
+            74,
+            7
+          ]
+        },
+        {
+          "min": [
+            16,
+            68,
+            7
+          ],
+          "max": [
+            17,
+            70,
+            7
+          ]
+        },
+        {
+          "min": [
+            -17,
+            68,
+            7
+          ],
+          "max": [
+            -16,
+            70,
+            7
+          ]
+        },
+        {
+          "min": [
+            -13,
+            72,
+            -9
+          ],
+          "max": [
+            -13,
+            73,
+            -8
+          ]
+        },
+        {
+          "min": [
+            13,
+            72,
+            -9
+          ],
+          "max": [
+            13,
+            73,
+            -8
+          ]
+        }
+      ],
+      "interactBlocks": [
+        [
+          16,
+          73,
+          7
+        ],
+        [
+          -17,
+          73,
+          7
+        ],
+        [
+          16,
+          69,
+          7
+        ],
+        [
+          -17,
+          69,
+          7
+        ]
+      ],
+      "blockCount": 32
+    },
+    {
+      "id": "chain",
+      "name": "东甲板 · 双链重闸",
+      "face": {
+        "min": [
+          17,
+          80,
+          32
+        ],
+        "max": [
+          18,
+          82,
+          32
+        ]
+      },
+      "interactBlock": [
+        17,
+        81,
+        32
+      ],
+      "openOnlyFromApproach": false,
+      "ticks": 160,
+      "blocks": [
+        {
+          "block": [
+            17,
+            80,
+            32
+          ],
+          "state": "minecraft:polished_blackstone"
+        },
+        {
+          "block": [
+            18,
+            80,
+            32
+          ],
+          "state": "minecraft:polished_blackstone"
+        },
+        {
+          "block": [
+            17,
+            81,
+            32
+          ],
+          "state": "minecraft:waxed_chiseled_copper"
+        },
+        {
+          "block": [
+            18,
+            81,
+            32
+          ],
+          "state": "minecraft:waxed_chiseled_copper"
+        },
+        {
+          "block": [
+            17,
+            82,
+            32
+          ],
+          "state": "minecraft:chiseled_tuff_bricks"
+        },
+        {
+          "block": [
+            18,
+            82,
+            32
+          ],
+          "state": "minecraft:chiseled_tuff_bricks"
+        }
+      ],
+      "countdownTicks": 160,
+      "blockCount": 6
+    },
+    {
+      "id": "code_1",
+      "name": "档案层 · 一号密码门",
+      "face": {
+        "min": [
+          17,
+          84,
+          32
+        ],
+        "max": [
+          18,
+          86,
+          32
+        ]
+      },
+      "interactBlock": [
+        17,
+        85,
+        32
+      ],
+      "openOnlyFromApproach": false,
+      "ticks": 80,
+      "blocks": [
+        {
+          "block": [
+            17,
+            84,
+            32
+          ],
+          "state": "minecraft:polished_blackstone"
+        },
+        {
+          "block": [
+            18,
+            84,
+            32
+          ],
+          "state": "minecraft:polished_blackstone"
+        },
+        {
+          "block": [
+            17,
+            85,
+            32
+          ],
+          "state": "minecraft:sea_lantern"
+        },
+        {
+          "block": [
+            18,
+            85,
+            32
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            17,
+            86,
+            32
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            18,
+            86,
+            32
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            -18,
+            84,
+            32
+          ],
+          "state": "minecraft:polished_blackstone"
+        },
+        {
+          "block": [
+            -17,
+            84,
+            32
+          ],
+          "state": "minecraft:polished_blackstone"
+        },
+        {
+          "block": [
+            -18,
+            85,
+            32
+          ],
+          "state": "minecraft:sea_lantern"
+        },
+        {
+          "block": [
+            -17,
+            85,
+            32
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            -18,
+            86,
+            32
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            -17,
+            86,
+            32
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        }
+      ],
+      "faces": [
+        {
+          "min": [
+            17,
+            84,
+            32
+          ],
+          "max": [
+            18,
+            86,
+            32
+          ]
+        },
+        {
+          "min": [
+            -18,
+            84,
+            32
+          ],
+          "max": [
+            -17,
+            86,
+            32
+          ]
+        }
+      ],
+      "interactBlocks": [
+        [
+          17,
+          85,
+          32
+        ],
+        [
+          -18,
+          85,
+          32
+        ]
+      ],
+      "blockCount": 12
+    },
+    {
+      "id": "code_2",
+      "name": "上层甲板 · 二号密码门",
+      "face": {
+        "min": [
+          14,
+          97,
+          33
+        ],
+        "max": [
+          15,
+          99,
+          33
+        ]
+      },
+      "interactBlock": [
+        14,
+        98,
+        33
+      ],
+      "openOnlyFromApproach": false,
+      "ticks": 80,
+      "blocks": [
+        {
+          "block": [
+            14,
+            97,
+            33
+          ],
+          "state": "minecraft:chiseled_tuff_bricks"
+        },
+        {
+          "block": [
+            15,
+            97,
+            33
+          ],
+          "state": "minecraft:chiseled_tuff_bricks"
+        },
+        {
+          "block": [
+            14,
+            98,
+            33
+          ],
+          "state": "minecraft:sea_lantern"
+        },
+        {
+          "block": [
+            15,
+            98,
+            33
+          ],
+          "state": "minecraft:light_blue_concrete"
+        },
+        {
+          "block": [
+            14,
+            99,
+            33
+          ],
+          "state": "minecraft:iron_block"
+        },
+        {
+          "block": [
+            15,
+            99,
+            33
+          ],
+          "state": "minecraft:iron_block"
+        },
+        {
+          "block": [
+            -15,
+            97,
+            33
+          ],
+          "state": "minecraft:chiseled_tuff_bricks"
+        },
+        {
+          "block": [
+            -14,
+            97,
+            33
+          ],
+          "state": "minecraft:chiseled_tuff_bricks"
+        },
+        {
+          "block": [
+            -15,
+            98,
+            33
+          ],
+          "state": "minecraft:sea_lantern"
+        },
+        {
+          "block": [
+            -14,
+            98,
+            33
+          ],
+          "state": "minecraft:light_blue_concrete"
+        },
+        {
+          "block": [
+            -15,
+            99,
+            33
+          ],
+          "state": "minecraft:iron_block"
+        },
+        {
+          "block": [
+            -14,
+            99,
+            33
+          ],
+          "state": "minecraft:iron_block"
+        }
+      ],
+      "faces": [
+        {
+          "min": [
+            14,
+            97,
+            33
+          ],
+          "max": [
+            15,
+            99,
+            33
+          ]
+        },
+        {
+          "min": [
+            -15,
+            97,
+            33
+          ],
+          "max": [
+            -14,
+            99,
+            33
+          ]
+        }
+      ],
+      "interactBlocks": [
+        [
+          14,
+          98,
+          33
+        ],
+        [
+          -15,
+          98,
+          33
+        ]
+      ],
+      "blockCount": 12
+    },
+    {
+      "id": "frozen",
+      "name": "顶甲板 · 冻结舱口",
+      "face": {
+        "min": [
+          2,
+          107,
+          59
+        ],
+        "max": [
+          3,
+          108,
+          61
+        ]
+      },
+      "interactBlock": [
+        2,
+        108,
+        59
+      ],
+      "openOnlyFromApproach": false,
+      "ticks": 100,
+      "blocks": [
+        {
+          "block": [
+            2,
+            107,
+            59
+          ],
+          "state": "minecraft:packed_ice"
+        },
+        {
+          "block": [
+            2,
+            108,
+            59
+          ],
+          "state": "minecraft:blue_ice"
+        },
+        {
+          "block": [
+            2,
+            107,
+            60
+          ],
+          "state": "minecraft:packed_ice"
+        },
+        {
+          "block": [
+            2,
+            108,
+            60
+          ],
+          "state": "minecraft:blue_ice"
+        },
+        {
+          "block": [
+            2,
+            107,
+            61
+          ],
+          "state": "minecraft:packed_ice"
+        },
+        {
+          "block": [
+            2,
+            108,
+            61
+          ],
+          "state": "minecraft:blue_ice"
+        },
+        {
+          "block": [
+            3,
+            107,
+            59
+          ],
+          "state": "minecraft:packed_ice"
+        },
+        {
+          "block": [
+            3,
+            108,
+            59
+          ],
+          "state": "minecraft:blue_ice"
+        },
+        {
+          "block": [
+            3,
+            107,
+            60
+          ],
+          "state": "minecraft:packed_ice"
+        },
+        {
+          "block": [
+            3,
+            108,
+            60
+          ],
+          "state": "minecraft:blue_ice"
+        },
+        {
+          "block": [
+            3,
+            107,
+            61
+          ],
+          "state": "minecraft:packed_ice"
+        },
+        {
+          "block": [
+            3,
+            108,
+            61
+          ],
+          "state": "minecraft:blue_ice"
+        }
+      ],
+      "blockCount": 12
+    },
+    {
+      "id": "captain",
+      "name": "舰桥西翼 · 船长室",
+      "face": {
+        "min": [
+          -15,
+          104,
+          66
+        ],
+        "max": [
+          -15,
+          106,
+          67
+        ]
+      },
+      "interactBlock": [
+        -15,
+        105,
+        66
+      ],
+      "openOnlyFromApproach": false,
+      "ticks": 60,
+      "blocks": [
+        {
+          "block": [
+            -15,
+            104,
+            66
+          ],
+          "state": "minecraft:polished_blackstone"
+        },
+        {
+          "block": [
+            -15,
+            104,
+            67
+          ],
+          "state": "minecraft:polished_blackstone"
+        },
+        {
+          "block": [
+            -15,
+            105,
+            66
+          ],
+          "state": "minecraft:gold_block"
+        },
+        {
+          "block": [
+            -15,
+            105,
+            67
+          ],
+          "state": "minecraft:waxed_chiseled_copper"
+        },
+        {
+          "block": [
+            -15,
+            106,
+            66
+          ],
+          "state": "minecraft:waxed_cut_copper"
+        },
+        {
+          "block": [
+            -15,
+            106,
+            67
+          ],
+          "state": "minecraft:waxed_cut_copper"
+        }
+      ],
+      "blockCount": 6
+    },
+    {
+      "id": "return",
+      "name": "舰桥内侧 · 返程密码门",
+      "face": {
+        "min": [
+          12,
+          104,
+          63
+        ],
+        "max": [
+          13,
+          106,
+          63
+        ]
+      },
+      "interactBlock": [
+        12,
+        105,
+        63
+      ],
+      "openOnlyFromApproach": true,
+      "ticks": 80,
+      "blocks": [
+        {
+          "block": [
+            12,
+            104,
+            63
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            13,
+            104,
+            63
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            12,
+            105,
+            63
+          ],
+          "state": "minecraft:sea_lantern"
+        },
+        {
+          "block": [
+            13,
+            105,
+            63
+          ],
+          "state": "minecraft:iron_block"
+        },
+        {
+          "block": [
+            12,
+            106,
+            63
+          ],
+          "state": "minecraft:blue_concrete"
+        },
+        {
+          "block": [
+            13,
+            106,
+            63
+          ],
+          "state": "minecraft:blue_concrete"
+        },
+        {
+          "block": [
+            -13,
+            104,
+            63
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            -12,
+            104,
+            63
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            -13,
+            105,
+            63
+          ],
+          "state": "minecraft:sea_lantern"
+        },
+        {
+          "block": [
+            -12,
+            105,
+            63
+          ],
+          "state": "minecraft:iron_block"
+        },
+        {
+          "block": [
+            -13,
+            106,
+            63
+          ],
+          "state": "minecraft:blue_concrete"
+        },
+        {
+          "block": [
+            -12,
+            106,
+            63
+          ],
+          "state": "minecraft:blue_concrete"
+        },
+        {
+          "block": [
+            16,
+            81,
+            25
+          ],
+          "state": "minecraft:chiseled_tuff_bricks"
+        },
+        {
+          "block": [
+            16,
+            82,
+            25
+          ],
+          "state": "minecraft:waxed_cut_copper"
+        },
+        {
+          "block": [
+            17,
+            81,
+            25
+          ],
+          "state": "minecraft:chiseled_tuff_bricks"
+        },
+        {
+          "block": [
+            17,
+            82,
+            25
+          ],
+          "state": "minecraft:waxed_cut_copper"
+        },
+        {
+          "block": [
+            16,
+            83,
+            25
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            16,
+            83,
+            26
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            16,
+            83,
+            27
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            17,
+            83,
+            25
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            17,
+            83,
+            26
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            17,
+            83,
+            27
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            12,
+            95,
+            29
+          ],
+          "state": "minecraft:waxed_chiseled_copper"
+        },
+        {
+          "block": [
+            12,
+            95,
+            30
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            13,
+            95,
+            29
+          ],
+          "state": "minecraft:waxed_chiseled_copper"
+        },
+        {
+          "block": [
+            13,
+            95,
+            30
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            -16,
+            81,
+            25
+          ],
+          "state": "minecraft:chiseled_tuff_bricks"
+        },
+        {
+          "block": [
+            -16,
+            82,
+            25
+          ],
+          "state": "minecraft:waxed_cut_copper"
+        },
+        {
+          "block": [
+            -17,
+            81,
+            25
+          ],
+          "state": "minecraft:chiseled_tuff_bricks"
+        },
+        {
+          "block": [
+            -17,
+            82,
+            25
+          ],
+          "state": "minecraft:waxed_cut_copper"
+        },
+        {
+          "block": [
+            -16,
+            83,
+            25
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            -16,
+            83,
+            26
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            -16,
+            83,
+            27
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            -17,
+            83,
+            25
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            -17,
+            83,
+            26
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            -17,
+            83,
+            27
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            -12,
+            95,
+            29
+          ],
+          "state": "minecraft:waxed_chiseled_copper"
+        },
+        {
+          "block": [
+            -12,
+            95,
+            30
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        },
+        {
+          "block": [
+            -13,
+            95,
+            29
+          ],
+          "state": "minecraft:waxed_chiseled_copper"
+        },
+        {
+          "block": [
+            -13,
+            95,
+            30
+          ],
+          "state": "minecraft:waxed_oxidized_cut_copper"
+        }
+      ],
+      "approachBox": {
+        "min": [
+          -14,
+          104,
+          64
+        ],
+        "max": [
+          14,
+          106,
+          68
+        ]
+      },
+      "faces": [
+        {
+          "min": [
+            12,
+            104,
+            63
+          ],
+          "max": [
+            13,
+            106,
+            63
+          ]
+        },
+        {
+          "min": [
+            -13,
+            104,
+            63
+          ],
+          "max": [
+            -12,
+            106,
+            63
+          ]
+        },
+        {
+          "min": [
+            16,
+            81,
+            25
+          ],
+          "max": [
+            17,
+            82,
+            25
+          ]
+        },
+        {
+          "min": [
+            16,
+            83,
+            25
+          ],
+          "max": [
+            17,
+            83,
+            27
+          ]
+        },
+        {
+          "min": [
+            12,
+            95,
+            29
+          ],
+          "max": [
+            13,
+            95,
+            30
+          ]
+        },
+        {
+          "min": [
+            -17,
+            81,
+            25
+          ],
+          "max": [
+            -16,
+            82,
+            25
+          ]
+        },
+        {
+          "min": [
+            -17,
+            83,
+            25
+          ],
+          "max": [
+            -16,
+            83,
+            27
+          ]
+        },
+        {
+          "min": [
+            -13,
+            95,
+            29
+          ],
+          "max": [
+            -12,
+            95,
+            30
+          ]
+        }
+      ],
+      "interactBlocks": [
+        [
+          12,
+          105,
+          63
+        ],
+        [
+          -13,
+          105,
+          63
+        ]
+      ],
+      "blockCount": 40
+    }
+  ]
+}

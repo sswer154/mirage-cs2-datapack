@@ -1,40 +1,124 @@
 package com.sandrone.cs2ai;
 
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.Vec3;
 
 public final class RaidLoopRegression {
     private static void check(boolean ok, String label) {
         if (!ok) throw new AssertionError(label);
     }
 
+    private static void reject(JsonObject map, String label) {
+        try {
+            new RaidRules(map, 0);
+            throw new AssertionError(label);
+        } catch (IllegalArgumentException expected) {
+            // Invalid rules must not start a round.
+        }
+    }
+
+    private static void flexibleRules(JsonObject base) {
+        var map = RaidWorldRegression.v3(base);
+        var chain = RaidWorldRegression.gate(map, "chain");
+        chain.remove("ticks");
+        chain.remove("countdownTicks");
+        check(new RaidRules(map, 0).gates.get("chain").ticks() == 160, "chain default without legacy duration");
+        chain.addProperty("countdownTicks", 120);
+        check(new RaidRules(map, 0).gates.get("chain").ticks() == 120, "legacy duration");
+        chain.addProperty("ticks", 47);
+        var ret = RaidWorldRegression.gate(map, "return");
+        ret.addProperty("ticks", 39);
+        ret.add("approachBox", JsonParser.parseString("{\"min\":[6,104,34],\"max\":[8,105,36]}"));
+        ret.add("face", JsonParser.parseString("{\"min\":[6,104,37],\"max\":[6,106,39]}"));
+        ret.add("interactBlock", JsonParser.parseString("[6,105,40]"));
+        ret.add("faces", JsonParser.parseString("[{\"min\":[12,104,37],\"max\":[12,106,39]}]"));
+        ret.add("interactBlocks", JsonParser.parseString("[[12,105,40]]"));
+        map.add("doors", JsonParser.parseString("{\"normalOpenTicks\":19,\"normalCloseTicks\":8,\"interactReach\":3.75}"));
+        var stations = map.getAsJsonObject("interactions");
+        var torch = stations.getAsJsonObject("blowtorch_engine");
+        torch.remove("block");
+        torch.add("blocks", JsonParser.parseString("[[-13,57,-27],[-13,61,-27]]"));
+        var armory = stations.getAsJsonObject("armory");
+        armory.remove("blocks");
+        armory.add("block", JsonParser.parseString("[13,69,25]"));
+
+        var rules = new RaidRules(map, 0);
+        check(rules.normalDoorOpenTicks == 19 && rules.normalDoorCloseTicks == 8 && rules.interactReach == 3.75,
+                "ordinary door overrides");
+        var engine = rules.gates.get("engine");
+        check(engine.matches(new BlockPos(-8,68,24)) && engine.matches(new BlockPos(8,69,24))
+                && !engine.matches(new BlockPos(0,68,24)), "both faces and gap");
+        check(engine.matches(new BlockPos(-9,69,24)) && engine.matches(new BlockPos(9,69,24)), "both buttons");
+        check(engine.distanceToSqr(new Vec3(8.5,68.5,23.5)) == 1
+                && engine.distanceToSqr(new Vec3(-9.5,69.5,24.5)) == 1, "reach from either side");
+        check(engine.center().equals(new Vec3(.5,69,24.5)), "paired gate center");
+        var bridge = rules.gates.get("return");
+        check(bridge.matches(new BlockPos(6,104,37)) && bridge.matches(new BlockPos(12,104,37))
+                && bridge.matches(new BlockPos(6,105,40)) && bridge.matches(new BlockPos(12,105,40)),
+                "single and array keys together");
+        check(bridge.ticks() == 39 && rules.gates.get("chain").ticks() == 47, "explicit ticks take precedence");
+        rules.opened.add("frozen");
+        check(bridge.allowedSide(new BlockPos(6,104,34)) && bridge.allowedSide(new BlockPos(8,105,36))
+                && rules.denied(bridge, new BlockPos(7,104,35), false,false,false,false) == null,
+                "approach box includes edges and supersedes X test");
+        check(!bridge.allowedSide(new BlockPos(5,104,35)) && !bridge.allowedSide(new BlockPos(7,104,37))
+                && !bridge.allowedSide(new BlockPos(7,106,35)), "approach box rejects outside X/Z/Y");
+        var stock = rules.stations.get(new BlockPos(-13,57,-27));
+        check(stock != null && stock == rules.stations.get(new BlockPos(-13,61,-27))
+                && stock.item().equals("blowtorch"), "multi-block station shares stock");
+        check(rules.stations.values().stream().filter(s -> s.id().equals("armory")).count() == 1,
+                "single-block armory");
+        var split = map.deepCopy();
+        split.getAsJsonArray("botZones").add(JsonParser.parseString("""
+                {"zoneId":"BotZoneExtra","stage":1,"aabb":{"min":[19,68,61],"max":[20,71,62]},
+                 "counts":[1,1,1,1],"spawns":[{"role":"rogue","pos":[19.5,68,61.5],"yaw":90}]}
+                """));
+        split.add("enemyTotals", JsonParser.parseString("[34,41,48,50]"));
+        check(RaidZones.read(split, 1).size() == 8, "manifest controls zone count");
+        var invalid = map.deepCopy();
+        invalid.getAsJsonObject("doors").addProperty("interactReach", 0);
+        reject(invalid, "zero reach");
+        invalid = map.deepCopy();
+        invalid.getAsJsonObject("doors").addProperty("normalCloseTicks", 1.5);
+        reject(invalid, "fractional duration");
+        invalid = map.deepCopy();
+        RaidWorldRegression.gate(invalid, "captain").addProperty("ticks", -1);
+        reject(invalid, "negative duration");
+        torch.remove("blocks");
+        reject(map, "station without any blocks");
+    }
+
     public static void main(String[] args) throws Exception {
         var map = JsonParser.parseString(Files.readString(Path.of(
-                "../../数据包/cs2_bomb_datapack/data/cs2/icebreaker/raid_v4.json"))).getAsJsonObject();
+                "../../数据包/cs2_bomb_datapack/data/cs2/icebreaker/raid_v3.json"))).getAsJsonObject();
         for (int i = 1; i <= 4; ++i) {
             check(RaidRules.budget(i) == List.of(5200,4500,4200,4000).get(i-1), "budget");
         }
         var r = new RaidRules(map, 1499);
+        check(r.normalDoorOpenTicks == 16 && r.normalDoorCloseTicks == 12 && r.interactReach == 5, "door defaults");
         check(r.gates.values().stream().map(RaidRules.Gate::ticks).toList()
                 .equals(List.of(60,160,80,80,100,60,80)), "gate durations");
-        var p = new BlockPos(5,104,38);
+        var p = new BlockPos(0,104,65);
         var ret = r.gates.get("return");
         check(r.denied(ret,p,true,true,true,true) != null, "sequence");
         r.opened.add("frozen");
         check(r.denied(ret,p,false,false,false,true) == null, "bridge");
-        check(r.denied(ret,p.east(),true,true,true,true) != null, "one way");
+        check(r.denied(ret,new BlockPos(0,104,62),true,true,true,true) != null, "one way");
         check(r.denied(r.gates.get("engine"),p,false,true,true,true) != null, "key");
         check(r.denied(r.gates.get("chain"),p,false,true,true,true) != null, "no skip");
         check(r.denied(r.gates.get("code_2"),p,true,true,true,true) != null, "crew");
-        check(r.stations.get(new BlockPos(-8,57,-26)) == r.stations.get(new BlockPos(-8,61,-26)), "torch alias");
+        check(r.stations.containsKey(new BlockPos(-7,61,-26)) && !r.stations.containsKey(new BlockPos(-8,61,-26)),
+                "no implicit station coordinates");
         check(r.stations.values().stream().filter(s -> s.id().equals("armory")).count()==5, "armory");
         r.stage = 2;
-        check(r.walk(new BlockPos(0,76,-78))==3, "pad");
+        check(r.walk(new BlockPos(0,76,-101))==3, "pad");
         r.stage = 3;
-        check(r.walk(new BlockPos(0,76,-78))==3 && r.walk(new BlockPos(11,72,-52))==4, "fork");
+        check(r.walk(new BlockPos(0,76,-101))==3 && r.walk(new BlockPos(-12,72,-69))==4, "fork");
         check(!r.signal(true, true) && !r.paid && r.points == 1499, "short");
         r.stage = 5;
         r.award(false);
@@ -47,6 +131,8 @@ public final class RaidLoopRegression {
         check(RaidRules.blastDamage(2)>=20 && RaidRules.blastDamage(3)>RaidRules.blastDamage(5)
                 && RaidRules.blastDamage(5)>0 && RaidRules.blastDamage(5.01)==0, "radius");
         check(r.left == 60000 && RaidRules.BLEED==2400 && RaidRules.RESCUE==400, "limits");
+        flexibleRules(map);
         System.out.println("RaidLoopRegression passed");
+        RaidDoorRegression.main(args);
     }
 }

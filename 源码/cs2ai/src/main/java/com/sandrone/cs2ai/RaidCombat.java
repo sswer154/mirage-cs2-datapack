@@ -28,6 +28,7 @@ final class RaidCombat {
     private record Shot(UUID victim, int tick) {}
     private ServerPlayer target;
     private Vec3 lastSeen;
+    private int lastContactAt;
     private boolean sighted;
     private int reportAt;
     private int delay;
@@ -79,7 +80,16 @@ final class RaidCombat {
         if (inRange(actor) && (target == null || target == actor && !sighted)) {
             target = (ServerPlayer) actor;
             lastSeen = origin;
+            lastContactAt = level.getServer().getTickCount();
         }
+    }
+
+    // Use the last observation or report only. An unseen player's live position
+    // must never steer door interactions after contact is lost.
+    Vec3 doorTarget(int now) {
+        if (target == null || !target.isAlive() || tactics.evading() || now - lastContactAt >= 120
+                || bot.committedTreatment() || bot.hasEffect(MobEffects.BLINDNESS)) return null;
+        return lastSeen;
     }
 
     void interrupt() {
@@ -159,6 +169,7 @@ final class RaidCombat {
         boolean los = !blind && !tactics.evading() && scan();
         if (los) {
             lastSeen = target.position();
+            lastContactAt = now;
             share(peers, now);
         }
         boolean permit = tactics.tick(bot, role, zoneId, blind ? null : target, lastSeen, los, now);

@@ -118,6 +118,7 @@ public final class Cs2Ai {
                         if (context.player() instanceof ServerPlayer player) LobbyPickerWire.select(player, payload);
                     }));
             BotWire.register(event);
+            RaidDoorWire.register(event, (payload, context) -> {});
             BotSkinWire.register(event, (payload, context) -> {});
             ExpeditionEditorWire.register(event, (payload, context) -> {}, (payload, context) ->
                     context.enqueueWork(() -> {

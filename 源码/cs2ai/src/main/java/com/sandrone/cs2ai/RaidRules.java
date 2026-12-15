@@ -5,14 +5,19 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
 /** Single server thread. Only the gate transition may advance into a locked area. */
 final class RaidRules {
     static final int LIMIT = 60000, BLEED = 2400, RESCUE = 400;
+    static final Map<String, Integer> GATE_TICKS = Map.of("engine", 60, "chain", 160,
+            "code_1", 80, "code_2", 80, "frozen", 100, "captain", 60, "return", 80);
     static final String WARNING = "全队未携带 C4，将无法炸开锁链门进入 Wedge 与舰桥，只能搜寻信号棒并花费留存积分在停机坪撤离！再次点击确认继续出击。";
 
     static int budget(int n) {
@@ -25,11 +30,42 @@ final class RaidRules {
         };
     }
 
+    static int integer(JsonElement value) {
+        if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber())
+            throw new IllegalArgumentException("Expected integer, got " + value);
+        try {
+            return value.getAsBigDecimal().intValueExact();
+        } catch (ArithmeticException e) {
+            throw new IllegalArgumentException("Invalid integer " + value, e);
+        }
+    }
+
+    private static int ticks(JsonObject o, String key, int fallback) {
+        int value = o.has(key) ? integer(o.get(key)) : fallback;
+        if (value <= 0) throw new IllegalArgumentException("Invalid " + key);
+        return value;
+    }
+
     static BlockPos pos(JsonArray a) {
-        return new BlockPos(a.get(0).getAsInt(), a.get(1).getAsInt(), a.get(2).getAsInt());
+        if (a == null || a.size() != 3) throw new IllegalArgumentException("Expected XYZ");
+        return new BlockPos(integer(a.get(0)), integer(a.get(1)), integer(a.get(2)));
+    }
+
+    // Some manifests keep the legacy first entry alongside the full array.
+    private static <T> List<T> oneOrMany(JsonObject o, String key, Function<JsonElement, T> read) {
+        var values = new LinkedHashSet<T>();
+        if (o.has(key)) values.add(read.apply(o.get(key)));
+        if (o.has(key + "s")) {
+            for (var e : o.getAsJsonArray(key + "s")) values.add(read.apply(e));
+        }
+        return List.copyOf(values);
     }
 
     record Box(BlockPos min, BlockPos max) {
+        Box {
+            if (min.getX() > max.getX() || min.getY() > max.getY() || min.getZ() > max.getZ())
+                throw new IllegalArgumentException("Inverted bounds " + min + " .. " + max);
+        }
         Box(JsonObject o) { this(pos(o.getAsJsonArray("min")), pos(o.getAsJsonArray("max"))); }
         boolean has(BlockPos p) {
             return min.getX() <= p.getX() && p.getX() <= max.getX()
@@ -37,10 +73,42 @@ final class RaidRules {
                     && min.getZ() <= p.getZ() && p.getZ() <= max.getZ();
         }
         Vec3 center() { return Vec3.atCenterOf(min).add(Vec3.atCenterOf(max)).scale(.5); }
+        double distanceToSqr(Vec3 p) {
+            // Match interaction reach against the nearest block center, even on a wide face.
+            return p.distanceToSqr(Math.clamp(Math.floor(p.x), min.getX(), max.getX()) + .5,
+                    Math.clamp(Math.floor(p.y), min.getY(), max.getY()) + .5,
+                    Math.clamp(Math.floor(p.z), min.getZ(), max.getZ()) + .5);
+        }
     }
-    record Gate(String id, String name, Box face, BlockPos button, int ticks, boolean insideOnly) {
-        boolean matches(BlockPos p) { return button.equals(p) || face.has(p); }
-        boolean allowedSide(BlockPos p) { return !insideOnly || p.getX() < face.min.getX(); }
+    record Gate(String id, String name, List<Box> faces, List<BlockPos> buttons, int ticks,
+                boolean insideOnly, Box approachBox) {
+        static Gate read(JsonObject g) {
+            String id = g.has("id") ? g.get("id").getAsString() : "";
+            var faces = oneOrMany(g, "face", e -> new Box(e.getAsJsonObject()));
+            if (!GATE_TICKS.containsKey(id) || faces.isEmpty()) throw new IllegalArgumentException("Invalid gate " + id);
+            String duration = id.equals("chain") && !g.has("ticks") ? "countdownTicks" : "ticks";
+            return new Gate(id, g.has("name") ? g.get("name").getAsString() : id, faces,
+                    oneOrMany(g, "interactBlock", e -> pos(e.getAsJsonArray())),
+                    RaidRules.ticks(g, duration, GATE_TICKS.get(id)),
+                    g.has("openOnlyFromApproach") && g.get("openOnlyFromApproach").getAsBoolean(),
+                    g.has("approachBox") ? new Box(g.getAsJsonObject("approachBox")) : null);
+        }
+        boolean onFace(BlockPos p) { return faces.stream().anyMatch(face -> face.has(p)); }
+        boolean matches(BlockPos p) { return buttons.contains(p) || onFace(p); }
+        boolean allowedSide(BlockPos p) {
+            return !insideOnly || (approachBox != null ? approachBox.has(p) : p.getX() < faces.getFirst().min.getX());
+        }
+        double distanceToSqr(Vec3 p) {
+            double nearest = Double.POSITIVE_INFINITY;
+            for (var face : faces) nearest = Math.min(nearest, face.distanceToSqr(p));
+            for (var button : buttons) nearest = Math.min(nearest, p.distanceToSqr(Vec3.atCenterOf(button)));
+            return nearest;
+        }
+        Vec3 center() {
+            Vec3 sum = Vec3.ZERO;
+            for (var face : faces) sum = sum.add(face.center());
+            return sum.scale(1.0 / faces.size());
+        }
     }
     record Station(String id, String item, String name, int stage) {}
     final Map<BlockPos, Station> stations = new LinkedHashMap<>();
@@ -48,36 +116,33 @@ final class RaidRules {
     final Set<String> opened = new HashSet<>(), taken = new HashSet<>();
     final Set<BlockPos> caches = new HashSet<>();
     final Box pad, stern, bend, guards, slope;
-    final int fee, extractTicks;
+    final int fee, extractTicks, normalDoorOpenTicks, normalDoorCloseTicks;
+    final double interactReach;
     int stage = 1, left = LIMIT, points, blast;
     boolean paid, reward;
 
     RaidRules(JsonObject data, int reserve) {
         points = reserve;
-        for (JsonElement e : data.getAsJsonArray("gates")) {
-            var g = e.getAsJsonObject();
-            String id = g.get("id").getAsString();
-            int ticks = switch (id) {
-                case "chain" -> g.get("countdownTicks").getAsInt();
-                case "engine", "captain" -> 60;
-                case "code_1", "code_2", "return" -> 80;
-                case "frozen" -> 100;
-                default -> throw new IllegalArgumentException(id);
-            };
-            gates.put(id, new Gate(id, g.get("name").getAsString(), new Box(g.getAsJsonObject("face")),
-                    pos(g.getAsJsonArray("interactBlock")), ticks, g.get("openOnlyFromApproach").getAsBoolean()));
+        var doors = data.has("doors") ? data.getAsJsonObject("doors") : new JsonObject();
+        normalDoorOpenTicks = ticks(doors, "normalOpenTicks", 16);
+        normalDoorCloseTicks = ticks(doors, "normalCloseTicks", 12);
+        interactReach = doors.has("interactReach") ? doors.get("interactReach").getAsDouble() : 5;
+        if (!Double.isFinite(interactReach) || interactReach <= 0) throw new IllegalArgumentException("Invalid interactReach");
+        for (var e : data.getAsJsonArray("gates")) {
+            var gate = Gate.read(e.getAsJsonObject());
+            if (gates.putIfAbsent(gate.id, gate) != null) throw new IllegalArgumentException("Duplicate gate " + gate.id);
         }
+        if (!gates.keySet().equals(GATE_TICKS.keySet())) throw new IllegalArgumentException("Incomplete gate set");
         data.getAsJsonObject("interactions").entrySet().forEach(entry -> {
             var o = entry.getValue().getAsJsonObject();
             String id = entry.getKey();
             var s = new Station(id, o.has("itemId") ? o.get("itemId").getAsString() : id,
                     o.get("name").getAsString(), o.get("stage").getAsInt());
-            if (id.equals("armory")) {
-                for (var block : o.getAsJsonArray("blocks")) stations.put(pos(block.getAsJsonArray()), s);
-            } else {
-                stations.put(pos(o.getAsJsonArray("block")), s);
-                // V4.1 records the lower interaction block. Both decks share this single stock.
-                if (id.equals("blowtorch_engine")) stations.put(new BlockPos(-8, 61, -26), s);
+            var blocks = oneOrMany(o, "block", e -> pos(e.getAsJsonArray()));
+            if (blocks.isEmpty()) throw new IllegalArgumentException("Missing interaction block for " + id);
+            for (var block : blocks) {
+                if (stations.putIfAbsent(block, s) != null)
+                    throw new IllegalArgumentException("Conflicting stations at " + block);
             }
         });
         for (var e : data.getAsJsonArray("loot")) caches.add(pos(e.getAsJsonObject().getAsJsonArray("block")));
@@ -93,6 +158,8 @@ final class RaidRules {
         stern = areas.get("BotZoneStern");
         bend = areas.get("BotZoneKorr_t2");
         guards = areas.get("BotZoneChain");
+        if (stern == null || bend == null || guards == null)
+            throw new IllegalArgumentException("Missing stage progression zone");
         BlockPos p = pos(data.getAsJsonObject("checkpoints").getAsJsonObject("slope").getAsJsonArray("feet"));
         slope = new Box(p.offset(-4, -4, -6), p.offset(4, 2, 6));
     }
@@ -105,7 +172,7 @@ final class RaidRules {
 
     String denied(Gate gate, BlockPos from, boolean key, boolean c4, boolean torch, boolean clear) {
         if (opened.contains(gate.id)) return "已开启";
-        if (!gate.allowedSide(from)) return "只能从舰桥内侧开启";
+        if (!gate.allowedSide(from)) return gate.id.equals("return") ? "只能从舰桥内侧开启" : "请从指定的一侧开启";
         return switch (gate.id) {
             case "engine" -> key ? null : "需要轮机舱钥匙卡";
             case "chain" -> stage < 4 ? "先经过停机坪和外舷" : blast > 0 ? "倒计时中，请后退" : c4 ? null : "需要 C4";
@@ -132,7 +199,7 @@ final class RaidRules {
         return d > 5 ? 0 : d <= 2 ? 40 : (float) (20 - (d - 2) * 2);
     }
     String objective() {
-        if (paid) return "停留在 H 区 15 秒";
+        if (paid) return "停留在 H 区 " + Math.ceilDiv(extractTicks, 20) + " 秒";
         return switch (stage) {
             case 1 -> "信号间取绿棒，医务室取卡，开启轮机舱";
             case 2 -> "穿过轮机舱，前往停机坪";

@@ -25,10 +25,10 @@ import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.monster.Vindicator;
-import net.minecraft.world.entity.ai.goal.OpenDoorGoal;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.pathfinder.PathType;
 import net.minecraft.world.phys.Vec3;
 
 final class TrainingBot extends Vindicator {
@@ -374,6 +374,16 @@ final class TrainingBot extends Vindicator {
     }
 
     @Override
+    protected void customServerAiStep() {
+        // Vindicator replaces this flag with the vanilla village raid state each
+        // tick. Preserve our own setting, including the disabled editor preview.
+        var evaluator = getNavigation().getNodeEvaluator();
+        boolean canOpen = evaluator.canOpenDoors();
+        super.customServerAiStep();
+        evaluator.setCanOpenDoors(canOpen);
+    }
+
+    @Override
     protected EntityDimensions getDefaultDimensions(Pose pose) {
         return switch (pose) {
             case CROUCHING -> CROUCH_DIMENSIONS;
@@ -390,12 +400,12 @@ final class TrainingBot extends Vindicator {
             BlockPos nextPos = path.getNextNodePos();
             Vec3 next = Vec3.atBottomCenterOf(nextPos);
             if (distanceToSqr(next) <= 1.7 * 1.7 && Math.abs(next.y - getY()) <= .4) {
+                PathType door = BotNavigation.doorType(level(), nextPos, level().getBlockState(nextPos),
+                        getNavigation().getNodeEvaluator().canOpenDoors());
                 Pose ahead = BotNavigation.clearance(this, next);
-                if (ahead == null) {
-                    // Completely blocked node is not a low-clearance passage; trigger replan instead of going prone.
-                    if (!net.minecraft.world.level.block.DoorBlock.isWoodenDoor(level(), nextPos)) {
-                        getNavigation().stop();
-                    }
+                if (door == PathType.BLOCKED || ahead == null) {
+                    // Keep the path until the door goal opens a wooden or copper door.
+                    if (door != PathType.WALKABLE_DOOR) getNavigation().stop();
                 } else if (ahead == Pose.SWIMMING || required == Pose.STANDING) {
                     required = ahead;
                 }
@@ -689,7 +699,7 @@ final class TrainingBot extends Vindicator {
         setInvulnerable(true);
     }
 
-    @Override protected void registerGoals() { goalSelector.addGoal(0, new OpenDoorGoal(this, false)); }
+    @Override protected void registerGoals() { goalSelector.addGoal(0, new BotOpenDoorGoal(this)); }
     @Override public boolean shouldBeSaved() { return false; }
     @Override public boolean removeWhenFarAway(double distance) { return false; }
     @Override protected boolean shouldDespawnInPeaceful() { return false; }
