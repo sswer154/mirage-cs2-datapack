@@ -1,0 +1,268 @@
+package com.sandrone.cs2fairplay;
+
+import java.util.List;
+import java.util.Locale;
+
+/** Challenge difficulty presets. NORMAL preserves the 0.7.7 baseline identically. */
+enum ChallengeDifficulty {
+    NORMAL("normal", "普通", "", "", 10, 1.0, 1.0, 1.0, 0, 0, 0, 1.0, 0, 0, 0, 600, 1.0,
+            60, false, 0, 0, 0, 0, 0, 0.0, 0f, 0, 0.0, 0),
+    HARD("hard", "困难", "§6[困难]", ":H", 10, 1.25, 1.35, 1.05, 0, 2, 1, 1.10, 0, 200, 100, 500, 0.80,
+            200, true, 40, 2, 1, 55, 80, 2.5, 0.5f, 200, 4.0, 80),
+    HELL("hell", "地狱", "§c[地狱]", ":X", 15, 1.25, 1.75, 1.08, 1, 4, 2, 1.20, 100, 200, 100, 400, 0.75,
+            400, true, 22, 4, 2, 28, 120, 3.0, 1.0f, 140, 5.0, 100);
+
+    private final String id;
+    private final String label;
+    private final String badge;
+    private final String hudSuffix;
+    private final int targetWaves;
+    private final double healthScale;
+    private final double damageScale;
+    private final double speedScale;
+    private final int resistanceBonus;
+    private final int extraLimit;
+    private final int spawnIntervalDelta;
+    private final double rewardMultiplier;
+    private final int startCreditsReduction;
+    private final int firstRestReductionTicks;
+    private final int restReductionTicks;
+    private final int downedTicks;
+    private final double bossCooldownScale;
+    private final int relayTicks;
+    private final boolean relayPersistsOnLeave;
+    private final int relaySpawnIntervalTicks;
+    private final int evacAmbushBase;
+    private final int evacAmbushPerPlayer;
+    private final int evacSpawnIntervalTicks;
+    private final int sporeZoneTicks;
+    private final double sporeZoneRadius;
+    private final float sporeZoneDamagePerHalfSec;
+    private final int shadeAuraIntervalTicks;
+    private final double shadeAuraRadius;
+    private final int shadeAuraDurationTicks;
+
+    ChallengeDifficulty(String id, String label, String badge, String hudSuffix, int targetWaves,
+                        double healthScale, double damageScale, double speedScale, int resistanceBonus,
+                        int extraLimit, int spawnIntervalDelta, double rewardMultiplier,
+                        int startCreditsReduction, int firstRestReductionTicks, int restReductionTicks,
+                        int downedTicks, double bossCooldownScale, int relayTicks, boolean relayPersistsOnLeave,
+                        int relaySpawnIntervalTicks, int evacAmbushBase, int evacAmbushPerPlayer,
+                        int evacSpawnIntervalTicks, int sporeZoneTicks, double sporeZoneRadius,
+                        float sporeZoneDamagePerHalfSec, int shadeAuraIntervalTicks, double shadeAuraRadius,
+                        int shadeAuraDurationTicks) {
+        this.id = id;
+        this.label = label;
+        this.badge = badge;
+        this.hudSuffix = hudSuffix;
+        this.targetWaves = targetWaves;
+        this.healthScale = healthScale;
+        this.damageScale = damageScale;
+        this.speedScale = speedScale;
+        this.resistanceBonus = resistanceBonus;
+        this.extraLimit = extraLimit;
+        this.spawnIntervalDelta = spawnIntervalDelta;
+        this.rewardMultiplier = rewardMultiplier;
+        this.startCreditsReduction = startCreditsReduction;
+        this.firstRestReductionTicks = firstRestReductionTicks;
+        this.restReductionTicks = restReductionTicks;
+        this.downedTicks = downedTicks;
+        this.bossCooldownScale = bossCooldownScale;
+        this.relayTicks = relayTicks;
+        this.relayPersistsOnLeave = relayPersistsOnLeave;
+        this.relaySpawnIntervalTicks = relaySpawnIntervalTicks;
+        this.evacAmbushBase = evacAmbushBase;
+        this.evacAmbushPerPlayer = evacAmbushPerPlayer;
+        this.evacSpawnIntervalTicks = evacSpawnIntervalTicks;
+        this.sporeZoneTicks = sporeZoneTicks;
+        this.sporeZoneRadius = sporeZoneRadius;
+        this.sporeZoneDamagePerHalfSec = sporeZoneDamagePerHalfSec;
+        this.shadeAuraIntervalTicks = shadeAuraIntervalTicks;
+        this.shadeAuraRadius = shadeAuraRadius;
+        this.shadeAuraDurationTicks = shadeAuraDurationTicks;
+    }
+
+    String id() { return id; }
+    String label() { return label; }
+    String badge() { return badge; }
+    String hudSuffix() { return hudSuffix; }
+    int targetWaves() { return targetWaves; }
+    double healthScale() { return healthScale; }
+    double damageScale() { return damageScale; }
+    double speedScale() { return speedScale; }
+    int resistanceBonus() { return resistanceBonus; }
+    int extraLimit() { return extraLimit; }
+    int spawnIntervalDelta() { return spawnIntervalDelta; }
+    double rewardMultiplier() { return rewardMultiplier; }
+    int downedTicks() { return downedTicks; }
+    double bossCooldownScale() { return bossCooldownScale; }
+    int relayTicks() { return relayTicks; }
+    boolean relayPersistsOnLeave() { return relayPersistsOnLeave; }
+    int relaySpawnIntervalTicks() { return relaySpawnIntervalTicks; }
+    int evacSpawnIntervalTicks() { return evacSpawnIntervalTicks; }
+    int sporeZoneTicks() { return sporeZoneTicks; }
+    double sporeZoneRadius() { return sporeZoneRadius; }
+    float sporeZoneDamagePerHalfSec() { return sporeZoneDamagePerHalfSec; }
+    int shadeAuraIntervalTicks() { return shadeAuraIntervalTicks; }
+    double shadeAuraRadius() { return shadeAuraRadius; }
+    int shadeAuraDurationTicks() { return shadeAuraDurationTicks; }
+
+    int evacAmbushCount(int teamSize) {
+        if (evacAmbushBase <= 0 && evacAmbushPerPlayer <= 0) return 0;
+        return evacAmbushBase + evacAmbushPerPlayer * Math.clamp(teamSize, 1, 4);
+    }
+
+    int startCredits(int baseCredits) {
+        return Math.max(0, baseCredits - startCreditsReduction);
+    }
+
+    int firstRestTicks(int baseTicks) {
+        return this == NORMAL ? baseTicks : Math.max(200, baseTicks - firstRestReductionTicks);
+    }
+
+    int firstRestSeconds(int baseSeconds) {
+        return firstRestTicks(baseSeconds * 20) / 20;
+    }
+
+    int restTicks(int baseTicks) {
+        return this == NORMAL ? baseTicks : Math.max(200, baseTicks - restReductionTicks);
+    }
+
+    int perkRestTicks(int baseTicks) {
+        return this == NORMAL ? baseTicks : Math.max(200, baseTicks - restReductionTicks);
+    }
+
+    int scaledBossCooldown(int baseTicks) {
+        return Math.max(20, (int) Math.round(baseTicks * bossCooldownScale));
+    }
+
+    static ChallengeDifficulty parse(String raw) {
+        if (raw == null || raw.isBlank()) return NORMAL;
+        return switch (raw.trim().toLowerCase(Locale.ROOT)) {
+            case "hard" -> HARD;
+            case "hell" -> HELL;
+            default -> NORMAL;
+        };
+    }
+
+    static ChallengeDifficulty fromHudMode(String mode) {
+        if (mode == null) return NORMAL;
+        if (mode.endsWith(HELL.hudSuffix)) return HELL;
+        if (mode.endsWith(HARD.hudSuffix)) return HARD;
+        return NORMAL;
+    }
+
+    static String stripHudSuffix(String mode) {
+        if (mode == null) return "";
+        if (mode.endsWith(HELL.hudSuffix)) return mode.substring(0, mode.length() - HELL.hudSuffix.length());
+        if (mode.endsWith(HARD.hudSuffix)) return mode.substring(0, mode.length() - HARD.hudSuffix.length());
+        return mode;
+    }
+
+    ChallengeDifficulty effectiveForMode(boolean weekly) {
+        return weekly ? HARD : this;
+    }
+
+    static boolean isSpecial(String kind) {
+        return switch (kind) {
+            case "splitter", "spore", "shade", "screamer", "healer" -> true;
+            default -> false;
+        };
+    }
+
+    static boolean isRegular(String kind) {
+        return switch (kind) {
+            case "normal", "quick", "heavy" -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * Resistance effect level (0 = absent, 1..4 = Resistance I..IV).
+     * Never returns 5 (100% immunity in vanilla Minecraft).
+     */
+    int effectiveResistance(String kind, int baseResistance, boolean hardenedSkin) {
+        int res = Math.max(0, baseResistance) + resistanceBonus;
+        if (hardenedSkin) {
+            if (isSpecial(kind)) {
+                res += 1;
+            } else if (isRegular(kind)) {
+                res = res == 0 ? 1 : res + 1;
+            }
+        }
+        int cap = isRegular(kind) ? 3 : 4;
+        return Math.min(cap, res);
+    }
+
+    int maxSporePerWave(int wave) {
+        return this == HELL && wave >= 10 ? 2 : 1;
+    }
+
+    List<String> eventPool() {
+        return switch (this) {
+            case NORMAL -> List.of("感染爆发", "紧急补给", "迷雾", "双倍积分", "护盾充能");
+            case HARD -> List.of("皮肤硬化", "感染爆发", "迷雾", "双倍积分", "护盾充能", "紧急补给");
+            case HELL -> List.of("皮肤硬化", "迷雾", "感染爆发", "皮肤硬化", "双倍积分", "护盾充能", "迷雾");
+        };
+    }
+
+    boolean triggersEvent(int wave, int cycleLength) {
+        if (this == HELL) {
+            return wave >= 2 && wave % 2 == 0;
+        }
+        int slot = (wave - 1) % Math.max(1, cycleLength);
+        return slot % 3 == 1 && slot <= 7;
+    }
+
+    String relayReinforcementKind(int index) {
+        if (this == HELL) {
+            return switch (Math.floorMod(index, 7)) {
+                case 1 -> "quick";
+                case 2 -> "heavy";
+                case 4 -> "shade";
+                case 5 -> "splitter";
+                default -> "normal";
+            };
+        }
+        return index % 3 == 1 ? "quick" : "normal";
+    }
+
+    String evacAmbushKind(int index) {
+        if (this == HELL) {
+            return switch (Math.floorMod(index, 8)) {
+                case 0 -> "heavy";
+                case 1 -> "quick";
+                case 2 -> "shade";
+                case 3 -> "splitter";
+                case 4 -> "spore";
+                case 5 -> "screamer";
+                case 6 -> "healer";
+                default -> "heavy";
+            };
+        }
+        return switch (Math.floorMod(index, 4)) {
+            case 0 -> "heavy";
+            case 1 -> "quick";
+            case 2 -> "shade";
+            default -> "normal";
+        };
+    }
+
+    String evacReinforcementKind(int index) {
+        if (this == HELL) {
+            return switch (Math.floorMod(index, 6)) {
+                case 0 -> "quick";
+                case 1 -> "heavy";
+                case 2 -> "shade";
+                case 3 -> "splitter";
+                case 4 -> "screamer";
+                default -> "normal";
+            };
+        }
+        return switch (Math.floorMod(index, 4)) {
+            case 1 -> "quick";
+            case 2 -> "heavy";
+            default -> "normal";
+        };
+    }
+}

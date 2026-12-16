@@ -174,6 +174,7 @@ public final class ChallengeRegression {
         var rules = gson.fromJson(raw, ChallengeRules.class).checked();
         verifyGrowth(legacy);
         ChallengePacingRegression.run(rules);
+        ChallengeDifficultyRegression.run(rules);
         ChallengeGunRegression.run();
         ChallengeReadyRegression.run(rules, raw);
         ChallengeSynergyRegression.run();

@@ -120,19 +120,32 @@ final class ChallengeHud {
             return ready + "/" + eligible;
         }
 
+        ChallengeDifficulty difficulty() {
+            return ChallengeDifficulty.fromHudMode(mode);
+        }
+
+        String baseMode() {
+            return ChallengeDifficulty.stripHudSuffix(mode);
+        }
+
         String modeLabel() {
-            return switch (mode) {
+            String base = switch (baseMode()) {
                 case "SURVIVAL" -> "生存";
                 case "CAMPAIGN", "EVACUATION", "RELAY" -> "战役";
                 case "ENDLESS" -> "无尽";
                 case "WEEKLY" -> "每周";
                 default -> "挑战";
             };
+            return switch (difficulty()) {
+                case HARD -> base + "·困";
+                case HELL -> base + "·狱";
+                case NORMAL -> base;
+            };
         }
 
         String progress(int elapsed) {
             if (restTicks >= 0) return "休整 " + seconds(restTicks, elapsed) + "s   准备 " + readiness();
-            return switch (mode) {
+            return switch (baseMode()) {
                 case "EVACUATION" -> "撤离集合";
                 case "RELAY" -> "终端同步";
                 default -> "剩余 " + enemies;

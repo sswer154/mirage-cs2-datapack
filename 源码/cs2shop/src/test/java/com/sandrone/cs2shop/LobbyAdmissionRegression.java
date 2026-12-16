@@ -107,6 +107,39 @@ final class LobbyAdmissionRegression {
         check(starts.equals(List.of("cs2challenge start", "cs2challenge start campaign", "cs2challenge start endless",
                 "cs2challenge start weekly", "cs2challenge start", "cs2dm start", "cs2dm start_team")),
                 "one start per mode, no per-player joins");
+
+        // Difficulty dispatch & backwards-compatible fallback
+        starts.clear();
+        check(LobbyMenu.effectiveChallengeDifficulty("weekly", "hell").equals("hard"), "weekly locks to hard");
+        check(LobbyMenu.effectiveChallengeDifficulty("weekly", "normal").equals("hard"), "weekly normal locks to hard");
+        check(LobbyMenu.effectiveChallengeDifficulty("campaign", "hell").equals("hell"), "campaign allows hell");
+        check(LobbyMenu.effectiveChallengeDifficulty("standard", "bad").equals("normal"), "invalid falls back to normal");
+        // Without difficulty subcommands on old cs2fairplay, falls back to base command without crashing
+        check(LobbyAdmission.launch(dispatcher, "op", Mode.PVE, "campaign", "hell") == 1, "fallback on old fairplay");
+        check(starts.equals(List.of("cs2challenge start campaign")), "old fairplay fallback command");
+
+        // With difficulty subcommands registered (cs2fairplay 0.7.8+)
+        starts.clear();
+        var diffDispatcher = new CommandDispatcher<String>();
+        var pve2 = literal("start").requires("op"::equals).executes(ctx -> { starts.add(ctx.getInput()); return 1; });
+        for (String d : List.of("normal", "hard", "hell"))
+            pve2.then(literal(d).executes(ctx -> { starts.add(ctx.getInput()); return 1; }));
+        for (String variant : List.of("campaign", "endless", "weekly")) {
+            var v = literal(variant).executes(ctx -> { starts.add(ctx.getInput()); return 1; });
+            for (String d : List.of("normal", "hard", "hell"))
+                v.then(literal(d).executes(ctx -> { starts.add(ctx.getInput()); return 1; }));
+            pve2.then(v);
+        }
+        diffDispatcher.register(literal("cs2challenge").then(pve2));
+        check(LobbyAdmission.launch(diffDispatcher, "op", Mode.PVE, "standard", "normal") == 1, "normal survival");
+        check(LobbyAdmission.launch(diffDispatcher, "op", Mode.PVE, "standard", "hard") == 1, "hard survival");
+        check(LobbyAdmission.launch(diffDispatcher, "op", Mode.PVE, "campaign", "hell") == 1, "hell campaign");
+        check(LobbyAdmission.launch(diffDispatcher, "op", Mode.PVE, "endless", "hell") == 1, "hell endless");
+        check(LobbyAdmission.launch(diffDispatcher, "op", Mode.PVE, "weekly", "hell") == 1, "weekly ignores hell");
+        check(LobbyAdmission.launch(diffDispatcher, "op", Mode.PVE, "expedition", "hell") == 1, "expedition ignores hell");
+        check(starts.equals(List.of("cs2challenge start", "cs2challenge start hard",
+                "cs2challenge start campaign hell", "cs2challenge start endless hell",
+                "cs2challenge start weekly", "cs2challenge start")), "difficulty-aware dispatch");
     }
 
     private static void offlineWaiting() {
