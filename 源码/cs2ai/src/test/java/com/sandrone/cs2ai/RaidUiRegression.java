@@ -8,12 +8,53 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
 
 import static com.sandrone.cs2ai.RaidBallot.Choice.*;
 
 final class RaidUiRegression {
     private static void check(boolean ok, String message) {
         if (!ok) throw new AssertionError(message);
+    }
+
+    private static void torches(RaidRules rules) {
+        var pos = new BlockPos(0, 81, 73);
+        var kitchen = rules.stations.get(pos);
+        var crew = rules.stations.get(new BlockPos(2, 89, 66));
+        check(kitchen != null && kitchen.id().equals("blowtorch_kitchen") && kitchen.item().equals("blowtorch")
+                && RaidSupplies.label(kitchen).contains("餐厅后厨"), "3F kitchen furnace");
+        check(crew != null && crew.id().equals("blowtorch_crew") && crew.item().equals(kitchen.item()), "crew spare");
+        rules.stage = 4;
+        check(RaidSupplies.state(rules, kitchen, Map.of(), "").contains("阶段 5"), "kitchen not open early");
+        rules.stage = 5;
+        check(RaidSupplies.state(rules, kitchen, Map.of(), "").contains("待领取")
+                && RaidSupplies.state(rules, crew, Map.of(), "").contains("阶段 6"), "Wedge stage");
+
+        var world = RaidDoorRegression.grid(Map.of(pos, Blocks.BLAST_FURNACE.defaultBlockState(),
+                pos.south(), Blocks.LIGHT_BLUE_STAINED_GLASS.defaultBlockState(),
+                pos.above(2), Blocks.OAK_PLANKS.defaultBlockState()));
+        var center = Vec3.atCenterOf(pos);
+        java.util.function.Predicate<Vec3> visible = eye -> RaidSupplies.visible(kitchen, pos,
+                world.clip(new ClipContext(eye, center, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE,
+                        CollisionContext.empty())));
+        check(visible.test(center.add(0, .12, -2)) && !visible.test(center.add(0, .12, 2))
+                && !visible.test(center.add(0, 4.12, 0)), "reach furnace inside kitchen only");
+
+        rules.taken.add(kitchen.id());
+        rules.stage = 6;
+        check(RaidSupplies.state(rules, crew, Map.of("blowtorch", "A"), "").contains("备用"), "alternate torch");
+        rules.taken.add(crew.id());
+        var first = RaidLoop.item(kitchen).copy();
+        var second = RaidLoop.item(crew).copy();
+        check(RaidLoop.token(first).equals("blowtorch") && RaidLoop.token(second).equals("blowtorch"),
+                "both station items unlock the same hatch");
+        check(rules.taken.remove(RaidLoop.stockId(first)) && rules.taken.contains(crew.id())
+                && rules.taken.remove(RaidLoop.stockId(second)), "handoff copies retain independent station stock");
+        rules.opened.add("frozen");
+        check(RaidSupplies.done(rules, kitchen.item()) && RaidSupplies.done(rules, crew.item()), "hatch completes both");
     }
 
     static void run(JsonObject map) {
@@ -60,10 +101,7 @@ final class RaidUiRegression {
         check(RaidSupplies.state(rules, card, Map.of(card.item(), "B"), "").contains("已领取"), "taken");
         rules.opened.add("locker");
         check(RaidSupplies.done(rules, card.item()), "card consumed by correct room");
-        var torch = rules.stations.values().stream().filter(s -> s.id().equals("blowtorch_crew")).findFirst().orElseThrow();
-        check(RaidSupplies.state(rules, torch, Map.of(), "").contains("阶段 6"), "later stock locked");
-        rules.stage = 6;
-        check(RaidSupplies.state(rules, torch, Map.of("blowtorch", "A"), "").contains("备用"), "alternate torch");
+        torches(rules);
         int idValue = 726001;
         for (String key : List.of("green_flare", "engine_keycard", "blowtorch", "c4")) {
             var stack = RaidLoop.item(key);

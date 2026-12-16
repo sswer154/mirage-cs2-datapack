@@ -7,6 +7,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import net.minecraft.world.scores.DisplaySlot;
+import net.minecraft.world.scores.Team;
 
 public final class BotAppearanceRegression {
     private static void check(boolean ok, String label) {
@@ -14,6 +16,7 @@ public final class BotAppearanceRegression {
     }
 
     public static void main(String[] args) throws Exception {
+        RaidDoorRegression.bootstrap();
         // 1. Verify only Wedge requests YSM model "黑色酒狐"; all other roles use skin + 3D gear.
         for (BotRole role : BotRole.values()) {
             var raidId = UUID.randomUUID();
@@ -35,6 +38,14 @@ public final class BotAppearanceRegression {
         BotAppearanceWire.CODEC.encode(buf, wire);
         var decoded = BotAppearanceWire.CODEC.decode(buf);
         check(wire.equals(decoded) && buf.readableBytes() == 0, "BotAppearanceWire round-trip");
+
+        // YSM's player renderer can decide visibility separately from RenderNameTagEvent.
+        var proxy = WedgeYsmBridge.proxyProfile(wire.entity());
+        var team = WedgeYsmBridge.newProxyTeam();
+        check(proxy.getId().equals(wire.entity()) && proxy.getName().isEmpty(), "anonymous proxy retains bot UUID");
+        check(team.getNameTagVisibility() == Team.Visibility.NEVER, "YSM must hide the proxy from every team");
+        check(team.getScoreboard().getDisplayObjective(DisplaySlot.BELOW_NAME) == null
+                && team.getScoreboard().getPlayerTeams().isEmpty(), "no live score line or team registration");
 
         // 3. Verify YSM model matching across custom/ysm paths, .ysm suffix, and display names.
         Map<String, String> catalog1 = new LinkedHashMap<>();
@@ -60,6 +71,6 @@ public final class BotAppearanceRegression {
             check(BotSkins.valid(bytes), "valid 64x64 PNG: " + name);
         }
 
-        System.out.println("BotAppearanceRegression passed (5 skins, gear atlas, wire codec, Wedge YSM matcher)");
+        System.out.println("BotAppearanceRegression passed (5 skins, gear atlas, wire codec, Wedge YSM matcher and proxy)");
     }
 }

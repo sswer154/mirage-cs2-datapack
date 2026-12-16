@@ -360,19 +360,19 @@ public final class Cs2Ai {
         return spawn(source, pos, profile, matchSlot, null);
     }
 
-    static TrainingBot spawnRaid(CommandSourceStack source, Vec3 pos, BotAuthoring.Setup setup) {
-        int id = instance.spawn(source, pos, setup.profile(), -2, setup, true);
+    static TrainingBot spawnRaid(CommandSourceStack source, Vec3 pos, BotAuthoring.Setup setup, RaidZones.Zone zone) {
+        int id = instance.spawn(source, pos, setup.profile(), -2, setup, zone);
         // A freshly loaded chunk may not yet be tracked by ServerLevel.getEntity.
         if (id > 0) for (var bot : instance.bots) if (bot.getId() == id) return bot;
-        throw new IllegalStateException("破冰船生成失败 " + setup.name() + " " + pos);
+        throw new IllegalStateException("破冰船生成失败 " + zone.id() + " " + setup.name() + " " + pos);
     }
 
     private int spawn(CommandSourceStack source, Vec3 pos, BotProfile profile, int matchSlot, BotAuthoring.Setup preview) {
-        return spawn(source, pos, profile, matchSlot, preview, false);
+        return spawn(source, pos, profile, matchSlot, preview, null);
     }
 
     private int spawn(CommandSourceStack source, Vec3 pos, BotProfile profile, int matchSlot,
-                      BotAuthoring.Setup preview, boolean raidPlacement) {
+                      BotAuthoring.Setup preview, RaidZones.Zone raidZone) {
         if (profile == null) return fail(source, "难度可选 easy、normal、hard。");
         if (preview == null && (matchSlot < 0 ? !trainingActive(source.getServer()) : !deathmatchActive(source.getServer()))) {
             return fail(source, "当前比赛无法召唤 Bot。");
@@ -448,7 +448,9 @@ public final class Cs2Ai {
         var bot = new TrainingBot(level, profile, stack, magazine, bolt, emptyReloadTicks, tacticalReloadTicks, pos,
                 source.getRotation().y, weaponSight, this::shareContact, matchSlot == -3 ? previewWork : work, debug);
         if (preview == null || matchSlot == -2 || matchSlot == -3) {
-            var spawn = BotNavigation.spawnPosition(bot, pos);
+            var spawn = raidZone != null && raidZone.id().equals("BotZoneKorr_t2")
+                    ? BotNavigation.bendSpawn(bot, pos, raidZone.bounds())
+                    : BotNavigation.spawnPosition(bot, pos);
             if (spawn == null) {
                 // The server's match_spawn command returns -1 for temporary occupancy, 0 for failure.
                 if (matchSlot >= 0 && BotNavigation.hasSpawnGround(bot, pos)) return -1;
@@ -511,7 +513,7 @@ public final class Cs2Ai {
             if (toughness != null) toughness.setBaseValue(4);
         }
         // Hide the live label before the very first tracking packet, even for vanilla clients.
-        if (raidPlacement) bot.hideRaidName();
+        if (raidZone != null) bot.hideRaidName();
         if (!level.noCollision(bot) || !level.addFreshEntity(bot)) {
             return fail(source, "该位置被占用或无法生成训练 Bot。");
         }

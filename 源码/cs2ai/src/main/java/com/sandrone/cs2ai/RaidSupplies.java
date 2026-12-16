@@ -9,6 +9,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -31,15 +32,29 @@ final class RaidSupplies {
             case "armory" -> "弹药补给柜";
             case "green_flare" -> "绞车室 · " + s.name();
             case "engine_keycard" -> "医务室 · " + s.name();
-            case "blowtorch_engine", "blowtorch_crew" -> s.name();
+            case "blowtorch_kitchen", "blowtorch_engine", "blowtorch_crew" -> s.name();
             default -> "";
         };
+    }
+
+    // The kitchen furnace backs onto the dining room window. Both pickup paths require a clear
+    // line of sight to the same block as the marker. Older maps may use markers in air.
+    static boolean visible(RaidRules.Station station, BlockPos pos, BlockHitResult hit) {
+        if (hit.getType() == HitResult.Type.MISS) return !station.id().equals("blowtorch_kitchen");
+        return pos.equals(hit.getBlockPos());
+    }
+
+    static boolean canUse(ServerPlayer p, BlockPos pos, RaidRules.Station station) {
+        if (!station.id().equals("blowtorch_kitchen")) return true;
+        return p.serverLevel().hasChunkAt(pos) && visible(station, pos, p.serverLevel().clip(new ClipContext(
+                p.getEyePosition(), Vec3.atCenterOf(pos), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p)));
     }
 
     private static void add(Map<String,String> held, ItemStack stack, String name) {
         if (stack.isEmpty()) return;
         String id = RaidLoop.token(stack);
         if (!id.isEmpty()) held.putIfAbsent(id, name);
+        if (id.equals("blowtorch")) held.putIfAbsent(RaidLoop.stockId(stack), name);
     }
 
     private static Map<String,String> holders(Collection<RaidLoop.Member> squad) {
@@ -159,7 +174,7 @@ final class RaidSupplies {
             String title = label(s);
             if (title.isEmpty()) continue;
             String row = state(run, s, held, direction(p.blockPosition(), entry.getKey()));
-            if (held.containsKey(s.item())) row += " §a· " + held.get(s.item()) + " 持有";
+            if (held.containsKey(s.id())) row += " §a· " + held.get(s.id()) + " 持有";
             p.sendSystemMessage(Component.literal(title + " · " + row));
         }
         String armory = armoryStatus(run, p.position(), supplied(p, squad));
@@ -185,7 +200,7 @@ final class RaidSupplies {
                 var eye = p.getEyePosition();
                 var hit = p.serverLevel().clip(new ClipContext(eye, center, ClipContext.Block.OUTLINE,
                         ClipContext.Fluid.NONE, p));
-                if (hit.getType() == HitResult.Type.MISS || pos.equals(hit.getBlockPos())) {
+                if (visible(s, pos, hit)) {
                     boolean close = d <= run.interactReach * run.interactReach;
                     if (run.stage >= s.stage()) {
                         if (run.left % 10 == 0) {

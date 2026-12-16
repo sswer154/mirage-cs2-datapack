@@ -110,7 +110,7 @@ final class RaidZones {
                             .withRotation(new Vec2(0, point.yaw)).withSuppressedOutput();
                     var setup = new BotAuthoring.Setup(point.role.name(), BotProfile.HARD, point.role.health(partySize),
                             0, ResourceLocation.parse("tacz:m4a1"));
-                    var bot = Cs2Ai.spawnRaid(source, point.pos, setup);
+                    var bot = Cs2Ai.spawnRaid(source, point.pos, setup, zone);
                     added.add(bot);
                     if (!zone.bounds.contains(bot.position())) {
                         throw new IllegalStateException("避让后离开战区 " + zone.id + " " + bot.position());

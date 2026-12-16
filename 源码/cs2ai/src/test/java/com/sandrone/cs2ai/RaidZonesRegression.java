@@ -6,7 +6,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumSet;
 import java.util.List;
+import net.minecraft.core.BlockPos;
 import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.entity.EquipmentSlot;
 
 public final class RaidZonesRegression {
@@ -47,7 +50,21 @@ public final class RaidZonesRegression {
         }
     }
 
+    private static void bendFallback() {
+        var box = new AABB(-2, 68, -2, 3, 72, 3);
+        var start = new Vec3(.5, 68, .5);
+        var across = start.add(2, 0, 0);
+        check(BotNavigation.bendFallback(start, box, p -> p.x != 1.5, across::equals) == null,
+                "occupied point cannot displace a bot through the wall");
+        check(BotNavigation.bendFallback(start, box, p -> true, p -> p.y != 68) == null, "no deck change");
+        check(BotNavigation.bendFallback(start, box.move(-2, 0, 0), p -> true, across::equals) == null,
+                "stay in the assigned zone");
+        check(across.equals(BotNavigation.bendFallback(start, box, p -> true, across::equals)),
+                "free spot on a connected deck");
+    }
+
     public static void main(String[] args) throws Exception {
+        bendFallback();
         RaidHitEligibilityRegression.verify();
         spawnEquipment();
         var data = JsonParser.parseString(Files.readString(Path.of(
@@ -83,19 +100,29 @@ public final class RaidZonesRegression {
                 }
             }
             check(sum == totals[p - 1], "total " + p);
-            check(plan.get(3).bounds().contains(-16.5, 72.5, -55.5), "west uturn deck");
             var bend = plan.get(3);
-            check(bend.bounds().contains(-19.5, 72, -65.5) && bend.bounds().contains(.5, 72, -63.5)
-                    && bend.bounds().contains(17.5, 72, -58.5)
-                    && !bend.bounds().contains(-12, 75, -69), "cover the turn and return without the upper landing");
-            check(bend.placements().stream().anyMatch(u -> u.pos().distanceToSqr(-18.5, 72, -64.5) <= 16)
-                    && bend.placements().stream().anyMatch(u -> u.pos().x >= 0 && u.pos().x < 12 && u.pos().z < -62)
-                    && bend.placements().stream().anyMatch(u -> u.pos().x >= 14 && u.pos().z > -60),
-                    "even solo has a bend, corridor and return contact");
-            var slope = RaidRules.pos(data.getAsJsonObject("checkpoints").getAsJsonObject("slope").getAsJsonArray("feet"));
-            for (var unit : plan.get(3).placements()) {
-                double dist = Math.hypot(unit.pos().x - (slope.getX() + 0.5), unit.pos().z - (slope.getZ() + 0.5));
-                check(dist >= 11.0, "uturn spawn too close to S10 stairs: " + unit.pos() + " dist=" + dist);
+            var rules = new RaidRules(data, 0);
+            rules.stage = 3;
+            // Both stairs descend one more deck from the S10 landing to the same B1 passage.
+            for (int side : new int[] {-1, 1}) {
+                var landing = new BlockPos(16 * side, 68, -92);
+                check(rules.walk(landing) == 4 && bend.bounds().contains(landing.getBottomCenter()),
+                        "B1 stair entry " + side);
+                check(!bend.bounds().contains(16 * side, 72, -87)
+                        && !bend.bounds().contains(16 * side, 76, -101), "exclude 1F and helipad");
+                check(bend.placements().stream().anyMatch(u -> u.pos().x * side >= 16 && u.pos().z > -102)
+                        && bend.placements().stream().anyMatch(u -> u.pos().x * side >= 16 && u.pos().z < -110),
+                        "both entrances and turns even in solo " + side);
+            }
+            check(!bend.bounds().contains(1.5, 72, -63.5)
+                    && bend.placements().stream().anyMatch(u -> Math.abs(u.pos().x) < 4 && u.pos().z < -112),
+                    "B1 stern crossing, not the old engine-side corridor");
+            var helipad = RaidRules.pos(data.getAsJsonObject("checkpoints").getAsJsonObject("helipad")
+                    .getAsJsonArray("feet"));
+            for (var unit : bend.placements()) {
+                var pos = unit.pos();
+                check(pos.y == helipad.getY() - 8 && Math.abs(pos.z - helipad.getZ()) <= 20,
+                        "spawn under the helipad " + pos);
             }
             check(!plan.get(3).bounds().contains(17.5, 80.5, 25.5)
                     && plan.get(4).bounds().contains(17.5, 80.5, 25.5), "chain approach");

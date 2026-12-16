@@ -18,6 +18,7 @@ import net.minecraft.world.level.pathfinder.PathFinder;
 import net.minecraft.world.level.pathfinder.PathType;
 import net.minecraft.world.level.pathfinder.PathfindingContext;
 import net.minecraft.world.level.pathfinder.WalkNodeEvaluator;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 final class BotNavigation {
@@ -213,12 +214,40 @@ final class BotNavigation {
         return fits.test(requested) || nearby(requested, fits) != null;
     }
 
-    static Vec3 spawnPosition(TrainingBot bot, Vec3 requested) {
-        var level = (ServerLevel) bot.level();
-        Predicate<Vec3> clear = point -> standable(bot, point) && level.getEntitiesOfClass(
+    private static boolean vacant(TrainingBot bot, Vec3 point) {
+        return standable(bot, point) && bot.level().getEntitiesOfClass(
                 LivingEntity.class, bot.getBoundingBox().move(point.subtract(bot.position())).inflate(.01),
                 entity -> entity != bot && entity.isAlive() && !entity.isSpectator()).isEmpty();
-        return clear.test(requested) ? requested : nearby(requested, clear);
+    }
+
+    static Vec3 spawnPosition(TrainingBot bot, Vec3 requested) {
+        return vacant(bot, requested) ? requested : nearby(requested, p -> vacant(bot, p));
+    }
+
+    static Vec3 bendSpawn(TrainingBot bot, Vec3 requested, AABB bounds) {
+        if (vacant(bot, requested)) return requested;
+        return bendFallback(requested, bounds, p -> blockStandable(bot, p), p -> vacant(bot, p));
+    }
+
+    // Only walk cardinal edges on the same deck. A radial search can cross a bulkhead or take a stair.
+    static Vec3 bendFallback(Vec3 requested, AABB bounds, Predicate<Vec3> passable, Predicate<Vec3> free) {
+        var origin = BlockPos.containing(requested);
+        var queue = new java.util.ArrayDeque<BlockPos>();
+        var seen = new java.util.HashSet<BlockPos>();
+        queue.add(origin);
+        seen.add(origin);
+        while (!queue.isEmpty()) {
+            var here = queue.removeFirst();
+            for (var dir : Direction.Plane.HORIZONTAL) {
+                var next = here.relative(dir);
+                if (!seen.add(next)) continue;
+                var point = Vec3.atBottomCenterOf(next);
+                if (point.distanceToSqr(requested) > 6.25 || !bounds.contains(point) || !passable.test(point)) continue;
+                if (free.test(point)) return point;
+                queue.addLast(next);
+            }
+        }
+        return null;
     }
 
     static Vec3 nearby(Vec3 point, Predicate<Vec3> allowed) {

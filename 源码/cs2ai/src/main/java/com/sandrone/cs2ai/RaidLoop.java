@@ -56,6 +56,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 /** One physical ship per overworld. All transitions, including menu callbacks, run on its server thread. */
 final class RaidLoop {
     private static final String MASK = "cs2_gasmask_active", DOWN = "cs2_raid_down", TOKEN = "cs2ai_raid_item";
+    private static final String STOCK = "cs2ai_raid_station";
     private static final Map<UUID, Member> squad = new LinkedHashMap<>();
     private static final ReconnectWindow reconnect = new ReconnectWindow();
     private static ServerLevel level;
@@ -588,6 +589,19 @@ final class RaidLoop {
         return stack;
     }
 
+    // Both torches unlock the same gate, but a failed handoff must reopen only the source station.
+    static ItemStack item(RaidRules.Station station) {
+        var stack = item(station.item());
+        if (!station.id().equals(station.item()))
+            CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.putString(STOCK, station.id()));
+        return stack;
+    }
+
+    static String stockId(ItemStack stack) {
+        var data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        return data.contains(STOCK) ? data.getString(STOCK) : data.getString(TOKEN);
+    }
+
     static String token(ItemStack stack) {
         var data = stack.get(DataComponents.CUSTOM_DATA);
         return stack.isEmpty() || data == null ? "" : data.copyTag().getString(TOKEN);
@@ -669,8 +683,9 @@ final class RaidLoop {
         }
         if (m.player.position().distanceToSqr(Vec3.atCenterOf(lower == null ? pos : lower))
                 > run.interactReach * run.interactReach) return;
-        if (station != null) collect(m, station);
-        else if (gate != null || normal) {
+        if (station != null) {
+            if (RaidSupplies.canUse(m.player, pos, station)) collect(m, station);
+        } else if (gate != null || normal) {
             m.doorClick = level.getGameTime();
             if (gate != null) startGate(m, gate);
             else startDoor(m, lower);
@@ -692,7 +707,10 @@ final class RaidLoop {
         RaidRules.Gate gate = null;
         for (var e : run.stations.entrySet()) {
             double d = p.position().distanceToSqr(Vec3.atCenterOf(e.getKey()));
-            if (d < best) { best = d; station = e.getValue(); }
+            if (d < best && RaidSupplies.canUse(p, e.getKey(), e.getValue())) {
+                best = d;
+                station = e.getValue();
+            }
         }
         for (var g : run.gates.values()) {
             if (run.opened.contains(g.id())) continue;
@@ -743,7 +761,7 @@ final class RaidLoop {
                 m.tell(result.message());
             }
         } else if (run.taken.contains(s.id())) m.tell("本局已领取");
-        else if (RaidKit.give(m.player, item(s.item()))) {
+        else if (RaidKit.give(m.player, item(s))) {
             run.taken.add(s.id());
             announce(m.name + " 已领取 " + s.name());
         } else m.tell("请腾出一个背包格");
@@ -935,12 +953,26 @@ final class RaidLoop {
         p.sendSystemMessage(button("阵亡 [退出返回大厅]", "leave"));
     }
 
-    private static void transfer(Member m) {
-        for (String id : List.of("green_flare", "engine_keycard", "blowtorch", "c4")) {
-            var item = find(m, id);
-            if (item.isEmpty()) continue;
-            transfer(m, item);
+    // Include both independently claimed torches even when they belong to a single member.
+    private static List<ItemStack> missionItems(ServerPlayer p) {
+        var items = new ArrayList<ItemStack>();
+        var inv = p.getInventory();
+        for (int i = 0; i < inv.getContainerSize(); i++) {
+            var stack = inv.getItem(i);
+            if (!token(stack).isEmpty()) items.add(stack);
         }
+        var carried = p.containerMenu.getCarried();
+        if (!token(carried).isEmpty()) items.add(carried);
+        var grid = p.inventoryMenu.getCraftSlots();
+        for (int i = 0; i < grid.getContainerSize(); i++) {
+            var stack = grid.getItem(i);
+            if (!token(stack).isEmpty()) items.add(stack);
+        }
+        return items;
+    }
+
+    private static void transfer(Member m) {
+        for (var item : missionItems(m.player)) transfer(m, item);
     }
 
     private static void transfer(Member m, ItemStack item) {
@@ -951,10 +983,8 @@ final class RaidLoop {
                 return;
             }
         }
-        String id = token(item);
-        if (!id.equals("c4")) {
-            String stock = id.equals("blowtorch") ? (run.taken.contains("blowtorch_crew") ? "blowtorch_crew" : "blowtorch_engine") : id;
-            run.taken.remove(stock);
+        if (!token(item).equals("c4")) {
+            run.taken.remove(stockId(item));
             item.setCount(0);
         }
     }
@@ -1172,18 +1202,10 @@ final class RaidLoop {
         for (var other : squad.values()) if (other.target == m) other.cancel();
         ballot.votes.remove(m.id);
         zones.disconnect(p);
-        m.detached = InventorySnapshot.detachMenu(p);
         // Vanilla saves the live raid inventory. Only retain copies of objective items for a
         // possible timeout transfer; never give these copies to a returning player.
-        var held = new ArrayList<ItemStack>();
-        var inv = p.getInventory();
-        for (int i = 0; i < inv.getContainerSize(); i++) {
-            var item = inv.getItem(i);
-            if (!token(item).isEmpty()) held.add(item.copy());
-        }
-        if (!token(m.detached.carried()).isEmpty()) held.add(m.detached.carried().copy());
-        for (var item : m.detached.craft()) if (!token(item).isEmpty()) held.add(item.copy());
-        m.heldTokens = held;
+        m.heldTokens = missionItems(p).stream().map(ItemStack::copy).toList();
+        m.detached = InventorySnapshot.detachMenu(p);
         m.player = null;
         reconnect.disconnect(m.id, squad.size(), p.server.getTickCount());
         announce(m.name + " 暂时离线，保留席位 120 秒。");
