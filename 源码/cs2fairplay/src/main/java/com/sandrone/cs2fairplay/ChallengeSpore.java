@@ -31,6 +31,7 @@ final class ChallengeSpore {
     private Vec3 velocity;
     private int remaining;
     private boolean holding;
+    private Vec3 lastImpact;
 
     ChallengeSpore(Zombie mob, int damage) {
         this.mob = mob;
@@ -42,6 +43,12 @@ final class ChallengeSpore {
     boolean casting() { return target != null; }
 
     boolean holding() { return holding; }
+
+    Vec3 pollImpact() {
+        Vec3 impact = lastImpact;
+        lastImpact = null;
+        return impact;
+    }
 
     private void setHolding(boolean hold) {
         if (holding == hold) return;
@@ -122,7 +129,12 @@ final class ChallengeSpore {
                 closest = point.distanceToSqr(position);
             }
         }
-        if (first != null) first.hurt(level.damageSources().mobProjectile(mob, mob), damage);
+        if (first != null) {
+            first.hurt(level.damageSources().mobProjectile(mob, mob), damage);
+            lastImpact = first.position();
+        } else if (hit.getType() != HitResult.Type.MISS) {
+            lastImpact = end;
+        }
         position = first == null && hit.getType() == HitResult.Type.MISS && --remaining > 0 ? end : null;
     }
 }

@@ -127,6 +127,60 @@ final class LobbyMenu {
         return mode(server).submodes.contains(selected) ? selected : "standard";
     }
 
+    static final List<String> CHALLENGE_DIFFICULTIES = List.of("normal", "hard", "hell");
+
+    static String normalizeDifficulty(String raw) {
+        if (raw == null) return "normal";
+        return switch (raw.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "hard" -> "hard";
+            case "hell" -> "hell";
+            default -> "normal";
+        };
+    }
+
+    static String challengeDifficulty(MinecraftServer server) {
+        return normalizeDifficulty(configuration(server).getString("challenge_difficulty"));
+    }
+
+    static String effectiveChallengeDifficulty(String submode, String selected) {
+        return "weekly".equals(submode) ? "hard" : normalizeDifficulty(selected);
+    }
+
+    static String difficultyName(String id) {
+        return switch (normalizeDifficulty(id)) {
+            case "hard" -> "困难";
+            case "hell" -> "地狱";
+            default -> "普通";
+        };
+    }
+
+    private static Item difficultyIcon(String id) {
+        return switch (normalizeDifficulty(id)) {
+            case "hard" -> Items.GOLD_INGOT;
+            case "hell" -> Items.WITHER_SKELETON_SKULL;
+            default -> Items.EMERALD;
+        };
+    }
+
+    private static String[] difficultyDesc(String id) {
+        return switch (normalizeDifficulty(id)) {
+            case "hard" -> new String[]{
+                    "10 波进阶 · 血量 ×1.25 · 伤害 ×1.35 · 赏金 ×1.10",
+                    "特感提前登场 · 8 波精英突袭 · 新增「皮肤硬化」事件",
+                    "含削弱版同步终端防守(10s)、撤离伏击、孢子区与群隐"
+            };
+            case "hell" -> new String[]{
+                    "15 波高难 · 血量 ×1.25 · 伤害 ×1.75 · 赏金 ×1.20",
+                    "全员抗性 +1 级 · 同步终端 20s 无限刷怪(离开不中断)",
+                    "撤离点伏击+无限追兵 · 孢子区扣血 · 隐匿者群体隐身"
+            };
+            default -> new String[]{
+                    "10 波标准基准 · 保留全部原有数值与榜单",
+                    "适合熟悉地图、体验流派构筑与休闲合作"
+            };
+        };
+    }
+
     private static String scopeLabel(String scope) {
         var parts = scope.split("/", 2);
         return Mode.byId(parts[0]).name + " · " + submodeName(parts[1]);
@@ -352,6 +406,37 @@ final class LobbyMenu {
                     entries.add(modeIcon(slot, submodeIcon(mode, choice), selection.submode().equals(choice),
                             submodeName(choice), "submode " + choice, submodeDesc(mode, choice)));
                 }
+                if (mode == Mode.PVE && !"expedition".equals(selection.submode())) {
+                    String diff = effectiveChallengeDifficulty(selection.submode(), challengeDifficulty(server));
+                    boolean locked = "weekly".equals(selection.submode());
+                    entries.add(icon(40, difficultyIcon(diff),
+                            "挑战难度 · " + difficultyName(diff) + (locked ? "（每周锁定）" : ""),
+                            "page difficulty",
+                            locked ? "每周挑战固定困难难度，点击查看详情" : "点击切换 普通 / 困难 / 地狱"));
+                }
+            }
+            case "difficulty" -> {
+                if (mode != Mode.PVE || "expedition".equals(selection.submode())) return page(viewer, "home", "");
+                title = "选择挑战难度";
+                boolean locked = "weekly".equals(selection.submode());
+                String activeDiff = effectiveChallengeDifficulty(selection.submode(), challengeDifficulty(server));
+                entries.add(modeIcon(4, difficultyIcon(activeDiff), true,
+                        "当前挑战难度 · " + difficultyName(activeDiff), "",
+                        locked ? "每周挑战锁定为困难难度" : "影响生存 / 战役 / 无尽的敌人强度与机制",
+                        "各难度拥有独立排行榜，普通难度保留旧榜"));
+                int[] diffSlots = {20, 22, 24};
+                for (int i = 0; i < CHALLENGE_DIFFICULTIES.size(); i++) {
+                    String id = CHALLENGE_DIFFICULTIES.get(i);
+                    boolean chosen = activeDiff.equals(id);
+                    var lore = new ArrayList<>(List.of(difficultyDesc(id)));
+                    if (locked) {
+                        lore.add(id.equals("hard") ? "每周挑战固定使用此难度" : "每周挑战不可切换此难度");
+                    } else {
+                        lore.add(chosen ? "当前已选" : "点击切换并重置准备状态");
+                    }
+                    entries.add(modeIcon(diffSlots[i], difficultyIcon(id), chosen,
+                            difficultyName(id), "difficulty " + id, lore.toArray(String[]::new)));
+                }
             }
             case "maps", "edit_maps" -> {
                 boolean editing = name.equals("edit_maps");
@@ -473,12 +558,23 @@ final class LobbyMenu {
             }
             default -> {
                 entries.add(head(10, viewer, "我的战绩", "history", sideName(viewer), rosterStatus(viewer)));
-                entries.add(icon(12, mode.icon(), mode.name, "page modes", submodeName(selection.submode()),
+                String pveDiff = mode == Mode.PVE && !"expedition".equals(selection.submode())
+                        ? effectiveChallengeDifficulty(selection.submode(), challengeDifficulty(server)) : "";
+                entries.add(icon(12, mode.icon(), mode.name, "page modes",
+                        submodeName(selection.submode()) + (pveDiff.isEmpty() ? "" : " · " + difficultyName(pveDiff)),
                         "已加入 · " + (roster(server).size() + LobbyBots.list(server).size()) + " 人"));
                 entries.add(icon(14, Items.MAP, currentMap == null ? "选择地图" : currentMap.name(), "page maps",
                         mode.name + " · " + submodeName(selection.submode()), idle(server) ? "等待开赛" : "比赛进行中"));
                 entries.add(icon(16, Items.PLAYER_HEAD, "队伍", "page team", sideName(viewer)));
                 entries.add(raidShortcut());
+                if (!pveDiff.isEmpty()) {
+                    boolean locked = "weekly".equals(selection.submode());
+                    entries.add(icon(28, difficultyIcon(pveDiff),
+                            "挑战难度 · " + difficultyName(pveDiff) + (locked ? "（锁定）" : ""),
+                            "page difficulty",
+                            locked ? "每周挑战固定为困难难度" : "点击切换 普通 / 困难 / 地狱",
+                            difficultyDesc(pveDiff)[0]));
+                }
                 entries.add(icon(30, Items.BOOK, "规则", "page rules", LobbyRules.name(server)));
                 int side = side(viewer);
                 boolean ready = ready(viewer);
@@ -830,6 +926,19 @@ final class LobbyMenu {
                     forget(player);
                     return 1;
                 }))
+                .then(Commands.literal("difficulty").requires(src -> src.hasPermission(2))
+                        .then(Commands.argument("level", StringArgumentType.word()).executes(ctx -> {
+                            var server = ctx.getSource().getServer();
+                            if (!idle(server)) return LobbyMaps.reply(ctx.getSource(), "比赛已开始，无法更换难度", 0);
+                            String raw = StringArgumentType.getString(ctx, "level").toLowerCase(java.util.Locale.ROOT);
+                            if (!CHALLENGE_DIFFICULTIES.contains(raw))
+                                return LobbyMaps.reply(ctx.getSource(), "无效难度，可选：normal / hard / hell", 0);
+                            var config = configuration(server).copy();
+                            config.putString("challenge_difficulty", raw);
+                            save(server, config);
+                            resetReady(server, "挑战难度已切换为 " + difficultyName(raw));
+                            return 1;
+                        })))
                 .then(LobbyRules.command()));
     }
 
@@ -886,6 +995,7 @@ final class LobbyMenu {
             case "start" -> player.hasPermissions(2) || "cs2_cast".equals(teamName(player))
                     ? start(source) : LobbyMaps.reply(source, "只有管理员或解说能开赛", 0);
             case "mode", "submode", "map" -> select(player, args[0], arg, more);
+            case "difficulty" -> selectDifficulty(player, arg);
             case "bot" -> bot(player, arg, more);
             case "mapedit" -> LobbyMapEditor.click(player, arg, more);
             case "rule" -> LobbyRules.click(player, arg, more);
@@ -1024,6 +1134,27 @@ final class LobbyMenu {
     }
 
     static Mode displayedMode(ServerPlayer player) { return displayedSelection(player).mode(); }
+
+    private static int selectDifficulty(ServerPlayer player, String raw) {
+        var server = player.server;
+        var source = player.createCommandSourceStack();
+        if (RaidSeat.active(player)) return LobbyMaps.reply(source, "请先用 /cs2raid leave 退出破冰船", 0);
+        if (!idle(server)) return LobbyMaps.reply(source, "比赛已开始，无法更换难度", 0);
+        if (mode(server) != Mode.PVE || "expedition".equals(submode(server))) return page(player, "home", "");
+        if ("weekly".equals(submode(server))) {
+            LobbyMaps.reply(source, "每周挑战固定锁定为困难难度。", 0);
+            return page(player, "difficulty", "");
+        }
+        String normalized = raw == null ? "" : raw.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!CHALLENGE_DIFFICULTIES.contains(normalized)) return 0;
+        if (!normalized.equals(challengeDifficulty(server))) {
+            var config = configuration(server).copy();
+            config.putString("challenge_difficulty", normalized);
+            save(server, config);
+            resetReady(server, "挑战难度已切换为 " + difficultyName(normalized));
+        }
+        return page(player, "difficulty", "");
+    }
 
     private static int select(ServerPlayer player, String action, String arg, String pageIndex) {
         var server = player.server;
@@ -1365,7 +1496,10 @@ final class LobbyMenu {
         if (mode != Mode.BOMB) {
             // 模式端会调用 check_start 统一激活地图，使用同一批席位完成开赛。
             try {
-                int result = LobbyAdmission.launch(server.getCommands().getDispatcher(), source, mode, submode(server));
+                String diff = mode == Mode.PVE
+                        ? effectiveChallengeDifficulty(submode(server), challengeDifficulty(server))
+                        : "normal";
+                int result = LobbyAdmission.launch(server.getCommands().getDispatcher(), source, mode, submode(server), diff);
                 if (result > 0 && source.getEntity() instanceof ServerPlayer player
                         && player.containerMenu instanceof ShopMenu shop && shop.displays(PAGE)) player.closeContainer();
                 return result;

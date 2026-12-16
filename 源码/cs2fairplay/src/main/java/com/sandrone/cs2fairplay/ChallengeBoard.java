@@ -94,8 +94,21 @@ final class ChallengeBoard {
     }
 
     static String key(String map, String mode, String week, boolean team) {
-        // The 1.0 economy and enemy curves change every mode. Never merge records across rule sets.
-        return "coop_1/" + previousKey(map, mode, week, team);
+        return key(map, mode, ChallengeDifficulty.NORMAL, week, team);
+    }
+
+    static String key(String map, String mode, ChallengeDifficulty difficulty, String week, boolean team) {
+        // Normal retains the original coop_1 keys so existing records remain intact.
+        // Weekly always locks to HARD, using its own difficulty-scoped key.
+        var effective = difficulty.effectiveForMode(mode.equals("weekly"));
+        if (effective == ChallengeDifficulty.NORMAL) {
+            return "coop_1/" + previousKey(map, mode, week, team);
+        }
+        if (mode.equals("endless")) {
+            return "coop_1/endless_v2/" + map + "/" + effective.id() + "/" + (team ? "team" : "solo");
+        }
+        return "coop_1/" + mode + "/" + map + "/" + effective.id() + "/" + (team ? "team" : "solo")
+                + (mode.equals("weekly") ? "/" + week : "");
     }
 
     static String previousKey(String map, String mode, String week, boolean team) {
@@ -119,7 +132,11 @@ final class ChallengeBoard {
     private Set<UUID> defeated;
 
     void start(String map, String mode, String week, List<ServerPlayer> players, int now) {
-        key = key(map, mode, week, players.size() > 1);
+        start(map, mode, ChallengeDifficulty.NORMAL, week, players, now);
+    }
+
+    void start(String map, String mode, ChallengeDifficulty difficulty, String week, List<ServerPlayer> players, int now) {
+        key = key(map, mode, difficulty, week, players.size() > 1);
         ids = String.join(",", players.stream().map(p -> p.getUUID().toString()).sorted().toList());
         names = String.join("、", players.stream().map(ServerPlayer::getScoreboardName).toList());
         started = lastClear = now;
@@ -179,18 +196,26 @@ final class ChallengeBoard {
     }
 
     static int show(CommandSourceStack source, String map, String mode, boolean team, Edition edition) {
+        return show(source, map, mode, mode.equals("weekly") ? ChallengeDifficulty.HARD : ChallengeDifficulty.NORMAL,
+                team, edition);
+    }
+
+    static int show(CommandSourceStack source, String map, String mode, ChallengeDifficulty difficulty,
+                    boolean team, Edition edition) {
         String week = week();
         String locked = lockedMap(source.getServer(), week);
         if (mode.equals("weekly") && !locked.isEmpty()) map = locked;
         boolean endless = mode.equals("endless");
+        var effective = difficulty.effectiveForMode(mode.equals("weekly"));
         String boardKey = switch (edition) {
-            case CURRENT -> key(map, mode, week, team);
+            case CURRENT -> key(map, mode, effective, week, team);
             case PREVIOUS -> previousKey(map, mode, week, team);
             case LEGACY -> legacyKey(map, team);
         };
         var rows = read(source.getServer().getCommandStorage().get(ID), boardKey);
+        String diffTag = edition == Edition.CURRENT ? " · " + effective.label() : "";
         String title = switch (edition) {
-            case CURRENT -> (endless ? "无尽" : mode) + " · 合作挑战";
+            case CURRENT -> (endless ? "无尽" : mode) + diffTag + " · 合作挑战";
             case PREVIOUS -> (endless ? "无尽 v2" : mode) + " · 上版旧榜";
             case LEGACY -> "无尽 v1 · 旧榜（结算耗时）";
         };

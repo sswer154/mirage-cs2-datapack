@@ -49,8 +49,22 @@ final class LobbyAdmission {
 
     static <S> int launch(CommandDispatcher<S> dispatcher, S source, Mode mode, String submode)
             throws CommandSyntaxException {
+        return launch(dispatcher, source, mode, submode, "normal");
+    }
+
+    static <S> int launch(CommandDispatcher<S> dispatcher, S source, Mode mode, String submode, String difficulty)
+            throws CommandSyntaxException {
         String command = mode == Mode.PVE && List.of("campaign", "endless", "weekly").contains(submode)
                 ? mode.start + " " + submode : mode.start;
+        if (mode == Mode.PVE && !"expedition".equals(submode) && !"weekly".equals(submode)
+                && ("hard".equals(difficulty) || "hell".equals(difficulty))) {
+            List<String> path = List.of("campaign", "endless").contains(submode)
+                    ? List.of("cs2challenge", "start", submode, difficulty)
+                    : List.of("cs2challenge", "start", difficulty);
+            if (dispatcher.findNode(path) != null) {
+                command = command + " " + difficulty;
+            }
+        }
         return dispatcher.execute(command, source);
     }
 

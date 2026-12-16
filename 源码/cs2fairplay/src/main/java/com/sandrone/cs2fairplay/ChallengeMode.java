@@ -108,6 +108,12 @@ final class ChallengeMode {
     private int completed, weeklyModifier;
     private long weeklySeed;
     private Mode mode;
+    private ChallengeDifficulty difficulty = ChallengeDifficulty.NORMAL;
+    private boolean relayCompleted, relaySpawning;
+    private int relayNextSpawn, relaySpawnSeq;
+    private int evacNextSpawn, evacSpawnSeq;
+    private final List<ChallengeSporeZone> sporeZones = new ArrayList<>();
+    private final Map<UUID, Integer> cloakedUntil = new LinkedHashMap<>();
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> boards() {
         var builder = Commands.literal("top");
@@ -115,12 +121,19 @@ final class ChallengeMode {
             String name = type.name().toLowerCase(java.util.Locale.ROOT);
             var mode = Commands.literal(name);
             for (boolean team : List.of(false, true)) {
+                var defaultDiff = type == Mode.WEEKLY ? ChallengeDifficulty.HARD : ChallengeDifficulty.NORMAL;
                 var scope = Commands.literal(team ? "team" : "solo").executes(c -> ChallengeBoard.show(c.getSource(),
-                        mapName(c.getSource().getServer()), name, team, Edition.CURRENT));
+                        mapName(c.getSource().getServer()), name, defaultDiff, team, Edition.CURRENT));
+                if (type != Mode.WEEKLY) {
+                    for (var diff : ChallengeDifficulty.values()) {
+                        scope.then(Commands.literal(diff.id()).executes(c -> ChallengeBoard.show(c.getSource(),
+                                mapName(c.getSource().getServer()), name, diff, team, Edition.CURRENT)));
+                    }
+                }
                 scope.then(Commands.literal("previous").executes(c -> ChallengeBoard.show(
-                        c.getSource(), mapName(c.getSource().getServer()), name, team, Edition.PREVIOUS)));
+                        c.getSource(), mapName(c.getSource().getServer()), name, defaultDiff, team, Edition.PREVIOUS)));
                 if (type == Mode.ENDLESS) scope.then(Commands.literal("legacy").executes(c -> ChallengeBoard.show(
-                        c.getSource(), mapName(c.getSource().getServer()), name, team, Edition.LEGACY)));
+                        c.getSource(), mapName(c.getSource().getServer()), name, defaultDiff, team, Edition.LEGACY)));
                 mode.then(scope);
             }
             builder.then(mode);
@@ -138,17 +151,64 @@ final class ChallengeMode {
                 ? point.position().distanceToSqr(player.position()) : Double.POSITIVE_INFINITY;
     });
 
-    // Optional goal: hold any one marked terminal after the wave is clear.
-    private boolean synchronizedRelay(List<ServerPlayer> alive, int now) {
+    // Optional goal: hold or defend any marked terminal after the wave's main roster is cleared.
+    private boolean synchronizedRelay(MinecraftServer server, List<ServerPlayer> alive, int now) {
         var points = relays.get(wave);
-        if (points == null) return true;
-        var progress = campaign.relay(now, points, alive.stream().map(ServerPlayer::getUUID).toList());
-        if (progress.ticks() >= CampaignProgress.RELAY_TICKS) return true;
+        if (points == null || relayCompleted) return true;
+        var ids = alive.stream().map(ServerPlayer::getUUID).toList();
+        if (!difficulty.relayPersistsOnLeave()) {
+            var progress = campaign.relay(now, points, ids);
+            if (progress.ticks() >= CampaignProgress.RELAY_TICKS) {
+                relayCompleted = true;
+                return true;
+            }
+            if (now % 10 == 0 && progress.point() != null) {
+                var v = progress.point().position();
+                progress.point().level().sendParticles(ParticleTypes.END_ROD, v.x, v.y+1, v.z, 8, 0.3, 0.7, 0.3, 0);
+                announceHud(alive, "同步终端 " + net.minecraft.core.BlockPos.containing(v).toShortString()
+                        + " · 在 2.5 格内停留 3 秒 · " + progress.ticks() * 100 / CampaignProgress.RELAY_TICKS + "%");
+            }
+            return false;
+        }
+        int requiredTicks = difficulty.relayTicks();
+        var progress = campaign.relayPersistent(now, points, ids);
+        if (!progress.active()) {
+            if (now % 10 == 0 && progress.point() != null) {
+                var v = progress.point().position();
+                progress.point().level().sendParticles(ParticleTypes.END_ROD, v.x, v.y + 1, v.z, 8, 0.3, 0.7, 0.3, 0);
+                announceHud(alive, "同步终端 " + net.minecraft.core.BlockPos.containing(v).toShortString()
+                        + " · 靠近 2.5 格启动（防守 " + (requiredTicks / 20) + " 秒，离开不中断）");
+            }
+            return false;
+        }
+        if (progress.justStarted()) {
+            relaySpawning = true;
+            relaySpawnSeq = 0;
+            relayNextSpawn = now + Math.min(20, difficulty.relaySpawnIntervalTicks());
+            announce(server, "§c同步终端已启动 · 正在同步（" + (requiredTicks / 20)
+                    + " 秒，离开不中断计时），准备迎击增援！");
+        }
+        if (progress.ticks() >= requiredTicks) {
+            relaySpawning = false;
+            relayCompleted = true;
+            if (!unlock(server, Kind.RELAY, wave)) return false;
+            announce(server, "§a同步终端已完成 · 增援停止" + (enemies.isEmpty() ? "" : "，请清除场上残余敌人后进入休整"));
+            return true;
+        }
+        if (relaySpawning && difficulty.relaySpawnIntervalTicks() > 0
+                && now >= relayNextSpawn && enemies.size() < rules.limit(teamSize, wave, difficulty)) {
+            relayNextSpawn = now + difficulty.relaySpawnIntervalTicks();
+            String kind = difficulty.relayReinforcementKind(relaySpawnSeq++);
+            if (!rules.enemies().containsKey(kind)) kind = "normal";
+            spawnMob(now, pickEnemySpawn(alive), kind, true);
+        }
         if (now % 10 == 0 && progress.point() != null) {
             var v = progress.point().position();
-            progress.point().level().sendParticles(ParticleTypes.END_ROD, v.x, v.y+1, v.z, 8, 0.3, 0.7, 0.3, 0);
-            announceHud(alive, "同步终端 " + net.minecraft.core.BlockPos.containing(v).toShortString()
-                    + " · 在 2.5 格内停留 3 秒 · " + progress.ticks() * 100 / CampaignProgress.RELAY_TICKS + "%");
+            progress.point().level().sendParticles(ParticleTypes.END_ROD, v.x, v.y + 1, v.z, 10, 0.35, 0.8, 0.35, 0.01);
+            if (online(server).stream().noneMatch(p -> players.get(p.getUUID()).coop.down())) {
+                int leftSec = (requiredTicks - progress.ticks() + 19) / 20;
+                announceHud(alive, "§e同步终端防守 · 剩余 " + leftSec + " 秒（离开不中断）· 场上敌人 " + enemies.size());
+            }
         }
         return false;
     }
@@ -168,7 +228,7 @@ final class ChallengeMode {
         exits = readPoints(server, "exit");
         if (requested != Mode.CAMPAIGN) return true;
         if (exits.isEmpty() || exits.stream().anyMatch(p -> p.level() != starts.getFirst().level())) return false;
-        for (int n = 1; n <= rules.waves().size(); n++) {
+        for (int n = 1; n <= rules.totalWaves(difficulty); n++) {
             var relay = readPoints(server, "relay" + n);
             if (relay.stream().anyMatch(p -> p.level() != starts.getFirst().level())) return false;
             if (!relay.isEmpty()) relays.put(n, relay);
@@ -234,16 +294,18 @@ final class ChallengeMode {
     }
 
     private void rollEvent(MinecraftServer server, List<ServerPlayer> online) {
-        int slot = (wave - 1) % rules.waves().size();
-        if (slot == 0) {
+        int cycleLength = rules.totalWaves(difficulty);
+        int slot = (wave - 1) % cycleLength;
+        if (slot == 0 || events.isEmpty()) {
             events.clear();
-            events.addAll(List.of("感染爆发", "紧急补给", "迷雾", "双倍积分", "护盾充能"));
+            events.addAll(difficulty.eventPool());
             java.util.Collections.shuffle(events, random);
         }
         eventName = "";
-        if (slot % 3 != 1 || slot > 7) return;
+        if (!difficulty.triggersEvent(wave, cycleLength)) return;
         eventName = events.removeFirst();
-        announce(server, "§6本波事件 · " + eventName);
+        String note = "皮肤硬化".equals(eventName) ? "（普通怪获抗性强化，特感抗性 +1 级）" : "";
+        announce(server, "§6本波事件 · " + eventName + note);
         switch (eventName) {
             case "感染爆发" -> enemyCount += Math.max(1, enemyCount / 4);
             case "紧急补给" -> {
@@ -278,13 +340,25 @@ final class ChallengeMode {
         lockUntil = now + 20;
         boss.getPersistentData().putInt("Cs2CoopLockUntil", lockUntil);
         boss.getPersistentData().putInt("Cs2CoopBossPhase", bossPhase);
-        bossReadyTick = now + (bossPhase == 3 ? 25 : 55);
+        bossReadyTick = now + difficulty.scaledBossCooldown(bossPhase == 3 ? 25 : 55);
         String label = switch (bossPhase) {
             case 1 -> "增援抵达";
             case 2 -> "震荡加速";
             default -> "狂暴";
         };
-        if (bossPhase == 1) addMinions(teamSize + 1);
+        if (bossPhase == 1) {
+            addMinions(teamSize + (difficulty == ChallengeDifficulty.HELL ? 2 : 1));
+            var alive = online(server).stream().filter(this::standing).toList();
+            if (difficulty == ChallengeDifficulty.HARD && rules.enemies().containsKey("healer")) {
+                spawnMob(now, pickEnemySpawn(alive), "healer", true);
+            } else if (difficulty == ChallengeDifficulty.HELL) {
+                for (String escort : List.of("elite", "healer", "spore")) {
+                    if (rules.enemies().containsKey(escort)) spawnMob(now, pickEnemySpawn(alive), escort, true);
+                }
+            }
+        } else if (bossPhase == 2 && difficulty == ChallengeDifficulty.HELL) {
+            addMinions(teamSize);
+        }
         bar.setName(Component.literal("封锁区守卫 · " + label));
         announce(server, "§c首领阶段 · " + label + " · 转阶段保护 1 秒");
     }
@@ -529,11 +603,7 @@ final class ChallengeMode {
                     runCommand(player, "cs2shop open cs2:challenge/main");
                     return 1;
                 }))
-                .then(Commands.literal("start").requires(src -> src.hasPermission(2))
-                        .executes(ctx -> game(ctx.getSource().getServer()).start(ctx.getSource(), Mode.SURVIVAL))
-                        .then(Commands.literal("campaign").executes(c -> game(c.getSource().getServer()).start(c.getSource(), Mode.CAMPAIGN)))
-                        .then(Commands.literal("weekly").executes(c -> game(c.getSource().getServer()).start(c.getSource(), Mode.WEEKLY)))
-                        .then(Commands.literal("endless").executes(c -> game(c.getSource().getServer()).start(c.getSource(), Mode.ENDLESS))))
+                .then(startCommand())
                 .then(Commands.literal("stop").requires(src -> src.hasPermission(2)).executes(ctx -> {
                     var run = game(ctx.getSource().getServer());
                     if (run.session == null) return error(ctx.getSource(), "没有进行中的挑战。");
@@ -642,7 +712,26 @@ final class ChallengeMode {
         return 1;
     }
 
-    private int start(CommandSourceStack source, Mode requested) {
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> startCommand() {
+        var root = Commands.literal("start").requires(src -> src.hasPermission(2))
+                .executes(ctx -> game(ctx.getSource().getServer()).start(ctx.getSource(), Mode.SURVIVAL, null));
+        for (var diff : ChallengeDifficulty.values()) {
+            root.then(Commands.literal(diff.id())
+                    .executes(c -> game(c.getSource().getServer()).start(c.getSource(), Mode.SURVIVAL, diff)));
+        }
+        for (var variant : List.of(Mode.CAMPAIGN, Mode.ENDLESS, Mode.WEEKLY)) {
+            var branch = Commands.literal(variant.name().toLowerCase(java.util.Locale.ROOT))
+                    .executes(c -> game(c.getSource().getServer()).start(c.getSource(), variant, null));
+            for (var diff : ChallengeDifficulty.values()) {
+                branch.then(Commands.literal(diff.id())
+                        .executes(c -> game(c.getSource().getServer()).start(c.getSource(), variant, diff)));
+            }
+            root.then(branch);
+        }
+        return root;
+    }
+
+    private int start(CommandSourceStack source, Mode requested, ChallengeDifficulty explicitDifficulty) {
         var server = source.getServer();
         if (session != null || !idle(server)) return error(source, "请先结束当前对局。");
         // Plain start also handles authored expeditions. Explicit variants need their own scoped points.
@@ -674,8 +763,15 @@ final class ChallengeMode {
         }
         if (authored && requested != Mode.SURVIVAL) return error(source, "探索副本请使用原有 start 入口。");
         rules = ChallengeRules.current();
-        if (!loadStages(server, starts, requested))
+        ChallengeDifficulty resolvedDifficulty = authored ? ChallengeDifficulty.NORMAL
+                : (explicitDifficulty != null ? explicitDifficulty
+                        : ChallengeDifficulty.parse(server.getCommandStorage().get(LOBBY).getString("challenge_difficulty")))
+                        .effectiveForMode(requested == Mode.WEEKLY);
+        difficulty = resolvedDifficulty;
+        if (!loadStages(server, starts, requested)) {
+            difficulty = ChallengeDifficulty.NORMAL;
             return error(source, "战役需要同维度撤离点，且每个阶段的 stage 和 horde 必须成对配置。");
+        }
         if (GateSnapshots.count(server) != 0 && !GateSnapshots.restoreAll(server))
             return error(source, "有未还原的门禁快照，请检查日志并执行 /cs2challenge gates restore。");
         if (authored) {
@@ -720,8 +816,14 @@ final class ChallengeMode {
         weeklyModifier = mode == Mode.WEEKLY ? Math.floorMod((int) weeklySeed, 3) : -1;
         ranked = !authored;
         completed = 0;
-        board.start(mapId, mode.name().toLowerCase(java.util.Locale.ROOT), week, ready, server.getTickCount());
+        board.start(mapId, mode.name().toLowerCase(java.util.Locale.ROOT), difficulty, week, ready, server.getTickCount());
         evacuation = 0;
+        relayCompleted = false;
+        relaySpawning = false;
+        relayNextSpawn = relaySpawnSeq = 0;
+        evacNextSpawn = evacSpawnSeq = 0;
+        sporeZones.clear();
+        cloakedUntil.clear();
         campaign.reset();
         expedition = authored;
         playerPoints = mode == Mode.CAMPAIGN ? stages.getOrDefault(1, starts) : starts;
@@ -734,7 +836,8 @@ final class ChallengeMode {
         wave = 0;
         spawned = 0;
         enemyCount = 0;
-        nextWave = expedition ? -1 : server.getTickCount() + rules.firstRestTicks();
+        int firstRestTicks = difficulty.firstRestTicks(rules.firstRestTicks());
+        nextWave = expedition ? -1 : server.getTickCount() + firstRestTicks;
         setScore(server, STATE, "cs2_state", PHASE);
         if (expedition) pause.expedition(server, false, reconnect);
         int previous = score(server, SHOP_SESSION, "cs2_pve");
@@ -753,7 +856,7 @@ final class ChallengeMode {
         queue.clear();
         LobbyModeGate.consume(source);
         if (mode == Mode.WEEKLY) ChallengeBoard.lock(server, week, mapId);
-        if (mode == Mode.WEEKLY) announce(server, "§6每周挑战 · " + week + " · "
+        if (mode == Mode.WEEKLY) announce(server, "§6每周挑战 · 锁定困难难度 · " + week + " · "
                 + List.of("敌人数量 +25%", "起始积分减半", "敌人生命 +20%").get(weeklyModifier));
         if (!expedition) {
             for (var player : ready) {
@@ -763,8 +866,11 @@ final class ChallengeMode {
             }
         }
         if (!expedition) openBallot(server, ready);
+        String diffHeader = difficulty == ChallengeDifficulty.NORMAL ? "" : difficulty.badge() + " ";
+        String waveInfo = mode == Mode.ENDLESS ? "" : "（共 " + rules.totalWaves(difficulty) + " 波）";
         announce(server, expedition ? "探索开始 · 调查地图并找到撤离区。"
-                : "挑战开始 · " + rules.firstRestSeconds() + " 秒后进入第 1 波 · /cs2challenge shop · /cs2challenge pick");
+                : diffHeader + "挑战开始" + waveInfo + " · " + difficulty.firstRestSeconds(rules.firstRestSeconds())
+                        + " 秒后进入第 1 波 · /cs2challenge shop · /cs2challenge pick");
         return 1;
     }
 
@@ -780,7 +886,8 @@ final class ChallengeMode {
         ChallengeInventory.clear(player, slots);
         setScore(player.getServer(), player, "cs2_pve", 1);
         setScore(player.server, player, ChallengeServices.OBJECTIVE, 0);
-        setScore(player.getServer(), player, "cs2_pve_credit", weeklyModifier == 1 ? rules.credits()/2 : rules.credits());
+        int baseCredits = difficulty.startCredits(rules.credits());
+        setScore(player.getServer(), player, "cs2_pve_credit", weeklyModifier == 1 ? baseCredits / 2 : baseCredits);
         activate(player);
         if (player.gameMode.getGameModeForPlayer() != GameType.ADVENTURE)
             throw new IllegalStateException("无法进入冒险模式");
@@ -978,7 +1085,7 @@ final class ChallengeMode {
         if (!canBeSaved) return;
         event.setCanceled(true);
         p.setHealth(1);
-        state.startDown(run.ticks(p.server));
+        state.startDown(run.ticks(p.server), run.difficulty.downedTicks());
         state.applyDowned(p);
         run.announce(p.server, "§c" + row.name + " 倒地（已高亮标记）· 2.5 格内持续潜行救援");
         if (state.revives > 0) p.sendSystemMessage(ChallengePerks.button("使用一次自救", "revive"));
@@ -1169,8 +1276,10 @@ final class ChallengeMode {
         }
         int left = Math.max(0, enemyCount - spawned + enemies.size());
         boolean rest = nextWave >= 0;
-        String label = evacuation != 0 ? "EVACUATION" : !rest && left == 0 && relays.containsKey(wave) ? "RELAY" : mode.name();
-        hud.update(online, now, label, rest ? wave + 1 : wave, left, rest ? Math.max(0, nextWave - now) : -1, cards);
+        boolean inRelay = !rest && (relaySpawning || left == 0 && relays.containsKey(wave) && !relayCompleted);
+        String baseLabel = evacuation != 0 ? "EVACUATION" : inRelay ? "RELAY" : mode.name();
+        hud.update(online, now, baseLabel + difficulty.hudSuffix(), rest ? wave + 1 : wave, left,
+                rest ? Math.max(0, nextWave - now) : -1, cards);
     }
 
     private void tickSession(MinecraftServer server) {
@@ -1214,6 +1323,24 @@ final class ChallengeMode {
         }
         gates.tick(now, alive, playerPoints);
         if (evacuation != 0) {
+            if (difficulty.evacSpawnIntervalTicks() > 0 || !enemies.isEmpty() || !sporeZones.isEmpty()) {
+                if (!pruneEnemies(server)) return;
+                recovery.keySet().retainAll(enemies.keySet());
+                contributors.keySet().retainAll(enemies.keySet());
+                variants.keySet().retainAll(enemies.keySet());
+                spores.keySet().retainAll(enemies.keySet());
+                cloakedUntil.keySet().retainAll(enemies.keySet());
+                if (difficulty.evacSpawnIntervalTicks() > 0
+                        && now >= evacNextSpawn && enemies.size() < rules.limit(teamSize, wave, difficulty)) {
+                    evacNextSpawn = now + difficulty.evacSpawnIntervalTicks();
+                    String kind = difficulty.evacReinforcementKind(evacSpawnSeq++);
+                    if (!rules.enemies().containsKey(kind)) kind = "normal";
+                    spawnMob(now, pickEnemySpawn(alive), kind, true);
+                }
+                tickSpecial(now, alive);
+                tickSporeZones(now, alive);
+                if (!tickPursuit(server, now, alive)) return;
+            }
             evacuate(server, alive, now);
             return;
         }
@@ -1225,8 +1352,9 @@ final class ChallengeMode {
             contributors.keySet().retainAll(enemies.keySet());
             variants.keySet().retainAll(enemies.keySet());
             spores.keySet().retainAll(enemies.keySet());
-            if (spawned < enemyCount && enemies.size() < rules.limit(teamSize, wave) && now >= nextSpawn) {
-                nextSpawn = now + rules.spawnInterval(teamSize, wave);
+            cloakedUntil.keySet().retainAll(enemies.keySet());
+            if (spawned < enemyCount && enemies.size() < rules.limit(teamSize, wave, difficulty) && now >= nextSpawn) {
+                nextSpawn = now + rules.spawnInterval(teamSize, wave, difficulty);
                 if (!spawnEnemy(now, alive)) {
                     end(server, "刷怪失败，挑战已停止。请检查刷怪点。", Result.ABORTED);
                     return;
@@ -1234,11 +1362,17 @@ final class ChallengeMode {
                 spawned++;
             }
             tickSpecial(now, alive);
+            tickSporeZones(now, alive);
             if (!tickPursuit(server, now, alive)) return;
             tickBoss(now);
-            if (spawned == enemyCount && enemies.isEmpty()) {
-                if (!synchronizedRelay(alive, now)) return;
-                if (relays.containsKey(wave) && !unlock(server, Kind.RELAY, wave)) return;
+            if (spawned == enemyCount && relays.containsKey(wave) && !relayCompleted
+                    && (relaySpawning || enemies.isEmpty())) {
+                if (!synchronizedRelay(server, alive, now)) return;
+                if (!difficulty.relayPersistsOnLeave() && !unlock(server, Kind.RELAY, wave)) return;
+                // Persistent relay stops spawning and unlocks gates, then requires clearing remaining mobs before rest.
+                if (!enemies.isEmpty()) return;
+            }
+            if (spawned == enemyCount && enemies.isEmpty() && (!relays.containsKey(wave) || relayCompleted)) {
                 completed = wave;
                 board.cleared(now);
                 bar.removeAllPlayers();
@@ -1247,15 +1381,31 @@ final class ChallengeMode {
                     if (!unlock(server, Kind.EVACUATION, 0)) return;
                     evacuation = now + 90 * 20;
                     recoverAtTransition(server, now);
-                    announce(server, "§a最后任务 · 存活队员在同一撤离点 4 格内集合 5 秒");
+                    sporeZones.clear();
+                    cloakedUntil.clear();
+                    int ambush = difficulty.evacAmbushCount(teamSize);
+                    if (ambush > 0) {
+                        evacSpawnSeq = 0;
+                        evacNextSpawn = now + difficulty.evacSpawnIntervalTicks();
+                        for (int i = 0; i < ambush; i++) {
+                            String kind = difficulty.evacAmbushKind(i);
+                            if (!rules.enemies().containsKey(kind)) kind = "normal";
+                            spawnMob(now, exits.get(i % exits.size()), kind, true);
+                        }
+                        announce(server, "§c最后任务 · 撤离点发现伏击感染体，刷怪点无限增援已启动！存活队员在同一撤离点 4 格内集合 5 秒");
+                    } else {
+                        announce(server, "§a最后任务 · 存活队员在同一撤离点 4 格内集合 5 秒");
+                    }
                 } else end(server, "挑战通关 · 所有波次已清除", Result.VICTORY);
                 return;
             }
         }
-        if (now % 20 == 0 && online.stream().noneMatch(p -> players.get(p.getUUID()).coop.down())) {
+        if (now % 20 == 0 && !relaySpawning && online.stream().noneMatch(p -> players.get(p.getUUID()).coop.down())) {
             String status = nextWave >= 0 ? "休整 " + Math.max(0, (nextWave - now + 19) / 20) + " 秒"
                     : "剩余敌人 " + (enemyCount - spawned + enemies.size()) + waveReward.progress();
-            String baseText = "挑战 · 第 " + Math.max(1, wave) + "/" + (mode == Mode.ENDLESS ? "∞" : rules.waves().size()) + " 波 · " + status;
+            String diffPrefix = difficulty == ChallengeDifficulty.NORMAL ? "" : difficulty.badge() + " ";
+            String baseText = diffPrefix + "挑战 · 第 " + Math.max(1, wave) + "/"
+                    + (mode == Mode.ENDLESS ? "∞" : rules.totalWaves(difficulty)) + " 波 · " + status;
             for (var player : online) {
                 var coop = players.get(player.getUUID()).coop;
                 String suffix = "";
@@ -1282,9 +1432,14 @@ final class ChallengeMode {
         board.beginWave();
         waveStartedAt = now;
         campaign.reset();
+        relayCompleted = false;
+        relaySpawning = false;
+        relayNextSpawn = relaySpawnSeq = 0;
+        sporeZones.clear();
+        cloakedUntil.clear();
         freezeUntil = extra = pending = calls = 0;
         freeze.nextWave();
-        enemyCount = rules.initialCount(wave, teamSize, weeklyModifier == 0, mode == Mode.ENDLESS);
+        enemyCount = rules.initialCount(wave, teamSize, weeklyModifier == 0, mode == Mode.ENDLESS, difficulty);
         spawned = 0;
         nextSpawn = now;
         nextWave = -1;
@@ -1312,9 +1467,10 @@ final class ChallengeMode {
         }
         rollEvent(server, online);
         // Freeze after all opening modifiers. Later addMinions calls only change the combat total.
-        waveReward = new WaveReward(wave, enemyCount, rules.at(wave).reward(), "双倍积分".equals(eventName),
-                mode == Mode.ENDLESS || wave < rules.waves().size());
-        announce(server, "第 " + wave + " 波");
+        waveReward = new WaveReward(wave, enemyCount, rules.waveReward(wave, difficulty), "双倍积分".equals(eventName),
+                mode == Mode.ENDLESS || wave < rules.totalWaves(difficulty));
+        String diffTag = difficulty == ChallengeDifficulty.NORMAL ? "" : " · " + difficulty.badge();
+        announce(server, "第 " + wave + "/" + (mode == Mode.ENDLESS ? "∞" : rules.totalWaves(difficulty)) + " 波" + diffTag);
     }
 
     // A new ledger belongs to one wave of one run. Both kills and payouts are idempotent by UUID.
@@ -1387,8 +1543,11 @@ final class ChallengeMode {
     }
 
     private void rest(MinecraftServer server, List<ServerPlayer> online, int now) {
+        sporeZones.clear();
+        cloakedUntil.clear();
         boolean perkWave = wave % 2 == 0;
-        nextWave = now + (perkWave ? rules.perkRestTicks() : rules.restTicks());
+        nextWave = now + (perkWave ? difficulty.perkRestTicks(rules.perkRestTicks())
+                : difficulty.restTicks(rules.restTicks()));
         publishShop(server, wave + 1, nextWave);
         if (waveReward.initial <= 0 || waveReward.originals.size() != waveReward.initial)
             Cs2FairPlay.LOGGER.warn("Challenge wave {} registered {} original enemies, expected {}",
@@ -1432,11 +1591,13 @@ final class ChallengeMode {
             if (mob.getHealth() > 0) {
                 Cs2FairPlay.LOGGER.warn("Challenge wave {} lost live mob {} at {} ({})",
                         wave, mob.getUUID(), mob.blockPosition(), mob.getRemovalReason());
-                if (champion(mob)) {
-                    end(server, "精英或首领异常离场，挑战中止。请检查地图区块。", Result.ABORTED);
-                    return false;
+                if (evacuation == 0) {
+                    if (champion(mob)) {
+                        end(server, "精英或首领异常离场，挑战中止。请检查地图区块。", Result.ABORTED);
+                        return false;
+                    }
+                    lostLiveEnemy(server, "敌人异常离场");
                 }
-                lostLiveEnemy(server, "敌人异常离场");
             }
             iterator.remove();
         }
@@ -1459,7 +1620,7 @@ final class ChallengeMode {
                 case DISCARD -> {
                     Cs2FairPlay.LOGGER.warn("Challenge wave {} discarded unreachable {} at {}",
                             wave, mob.getUUID(), mob.blockPosition());
-                    lostLiveEnemy(server, "已移除无法到达队员的敌人");
+                    if (evacuation == 0) lostLiveEnemy(server, "已移除无法到达队员的敌人");
                     mob.discard();
                     iterator.remove();
                     continue;
@@ -1506,14 +1667,48 @@ final class ChallengeMode {
             var caster = spores.get(mob.getUUID());
             if (caster != null) {
                 caster.tick(now, alive, frozen);
+                var impact = caster.pollImpact();
+                if (impact != null && !frozen && difficulty.sporeZoneTicks() > 0) {
+                    var level = (net.minecraft.server.level.ServerLevel) mob.level();
+                    var ground = ChallengeSporeZone.snapToGround(level, impact);
+                    if (sporeZones.size() >= ChallengeSporeZone.MAX_ACTIVE) sporeZones.removeFirst();
+                    sporeZones.add(new ChallengeSporeZone(level, ground, difficulty.sporeZoneRadius(),
+                            now, difficulty.sporeZoneTicks(), difficulty.sporeZoneDamagePerHalfSec()));
+                }
                 if (hints.getBoolean("Cs2CoopCasting") != caster.casting())
                     hints.putBoolean("Cs2CoopCasting", caster.casting());
                 continue;
             }
             if (mob.isNoAi() != frozen) mob.setNoAi(frozen);
             if (frozen) continue;
-            if (("shade".equals(type) || "迷雾".equals(eventName)) && now % 10 == 0)
-                mob.setInvisible(alive.stream().noneMatch(p -> p.level() == mob.level() && p.distanceToSqr(mob) < 36));
+            if ("shade".equals(type) && difficulty.shadeAuraIntervalTicks() > 0
+                    && mob.tickCount >= 40 && (now + mob.getId()) % difficulty.shadeAuraIntervalTicks() == 0) {
+                double rSq = difficulty.shadeAuraRadius() * difficulty.shadeAuraRadius();
+                int expire = now + difficulty.shadeAuraDurationTicks();
+                boolean cloakedAny = false;
+                for (var other : enemies.values()) {
+                    if (other == mob || other == boss || "elite".equals(variants.get(other.getUUID()))
+                            || other.level() != mob.level()) continue;
+                    if (other.distanceToSqr(mob) <= rSq) {
+                        cloakedUntil.merge(other.getUUID(), expire, Math::max);
+                        cloakedAny = true;
+                    }
+                }
+                if (cloakedAny) {
+                    hints.putInt("Cs2CoopPulseUntil", reconnect.serverDeadline(now + 16));
+                    ((net.minecraft.server.level.ServerLevel) mob.level()).sendParticles(
+                            ParticleTypes.SQUID_INK, mob.getX(), mob.getY() + 1.0, mob.getZ(),
+                            10, difficulty.shadeAuraRadius() * 0.4, 0.4, difficulty.shadeAuraRadius() * 0.4, 0.02);
+                }
+            }
+            if (now % 10 == 0) {
+                int cloakExpiry = cloakedUntil.getOrDefault(mob.getUUID(), 0);
+                if (cloakExpiry > 0 && cloakExpiry <= now) cloakedUntil.remove(mob.getUUID());
+                boolean cloakActive = "shade".equals(type) || "迷雾".equals(eventName) || cloakExpiry > now;
+                boolean shouldHide = cloakActive && alive.stream()
+                        .noneMatch(p -> p.level() == mob.level() && p.distanceToSqr(mob) < 36);
+                if (mob.isInvisible() != shouldHide) mob.setInvisible(shouldHide);
+            }
             if ("healer".equals(type) && now % 60 == 0) {
                 boolean healed = false;
                 for (var other : enemies.values()) {
@@ -1527,10 +1722,21 @@ final class ChallengeMode {
                 ((net.minecraft.server.level.ServerLevel) mob.level()).sendParticles(
                         ParticleTypes.HEART, mob.getX(), mob.getY()+2, mob.getZ(), 2, 0.2, 0.2, 0.2, 0);
             }
-            if ("screamer".equals(type) && mob.tickCount == 80 && calls++ < 2) {
-                int before = extra;
-                addMinions(2);
-                if (extra > before) {
+            if ("screamer".equals(type) && !relayCompleted && mob.tickCount == 80
+                    && calls++ < (difficulty == ChallengeDifficulty.HELL ? 3 : 2)) {
+                int count = difficulty == ChallengeDifficulty.HELL ? 3 : 2;
+                boolean spawnedReinforcement = false;
+                if (evacuation != 0 || relaySpawning || relayCompleted) {
+                    int cap = rules.limit(teamSize, wave, difficulty);
+                    for (int i = 0; i < count && enemies.size() < cap; i++) {
+                        spawnedReinforcement |= spawnMob(now, pickEnemySpawn(alive), "normal", true);
+                    }
+                } else {
+                    int before = extra;
+                    addMinions(count);
+                    spawnedReinforcement = extra > before;
+                }
+                if (spawnedReinforcement) {
                     hints.putInt("Cs2CoopPulseUntil", reconnect.serverDeadline(now + 16));
                     announce(mob.getServer(), "§c尖啸者呼叫了增援");
                 }
@@ -1538,8 +1744,14 @@ final class ChallengeMode {
         }
     }
 
+    private void tickSporeZones(int now, List<ServerPlayer> alive) {
+        if (sporeZones.isEmpty()) return;
+        sporeZones.removeIf(zone -> zone.expired(now));
+        for (var zone : sporeZones) zone.tick(now, alive);
+    }
+
     private void addMinions(int count) {
-        int allowed = Math.min(count, rules.reinforcementRoom(wave, teamSize, extra, bossPhase == 0));
+        int allowed = Math.min(count, rules.reinforcementRoom(wave, teamSize, extra, bossPhase == 0, difficulty));
         extra += allowed;
         enemyCount += allowed;
         pending += allowed;
@@ -1587,20 +1799,25 @@ final class ChallengeMode {
     private boolean spawnEnemy(int now, List<ServerPlayer> alive) {
         var point = pickEnemySpawn(alive);
         boolean reinforcement = pending > 0;
-        String kind = reinforcement ? "normal" : rules.at(wave).kind(spawned - extra);
+        String kind = reinforcement ? "normal" : rules.enemyKindFor(wave, spawned - extra, difficulty);
         if (reinforcement) pending--;
+        return spawnMob(now, point, kind, reinforcement);
+    }
+
+    private boolean spawnMob(int now, Spawn point, String kind, boolean reinforcement) {
         var stats = rules.enemies().get(kind);
+        if (stats == null) stats = rules.enemies().get("normal");
         boolean champion = kind.equals("elite") || kind.equals("boss");
         boolean heavy = kind.equals("heavy");
         Zombie spawn = champion || heavy ? EntityType.HUSK.create(point.level()) : EntityType.ZOMBIE.create(point.level());
         if (spawn == null) return false;
-        double hp = rules.hp(kind, wave, teamSize, weeklyModifier == 2, mode == Mode.ENDLESS);
+        double hp = rules.hp(kind, wave, teamSize, weeklyModifier == 2, mode == Mode.ENDLESS, difficulty);
         spawn.moveTo(point.position().x, point.position().y, point.position().z, point.yaw(), point.pitch());
         spawn.getAttribute(Attributes.MAX_HEALTH).setBaseValue(hp);
         spawn.getAttribute(Attributes.FOLLOW_RANGE).setBaseValue(160.0);
         boolean ranged = kind.equals("spore");
-        spawn.getAttribute(Attributes.ATTACK_DAMAGE).setBaseValue(ranged ? 0 : rules.attackAt(stats.damage(), wave));
-        spawn.getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(stats.speed());
+        spawn.getAttribute(Attributes.ATTACK_DAMAGE).setBaseValue(ranged ? 0 : rules.attackAt(stats.damage(), wave, difficulty));
+        spawn.getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(Math.min(0.6, stats.speed() * difficulty.speedScale()));
         spawn.setHealth((float) hp);
         spawn.setPersistenceRequired();
         spawn.setCanPickUpLoot(false);
@@ -1613,9 +1830,9 @@ final class ChallengeMode {
         spawn.setItemSlot(EquipmentSlot.HEAD, cosmeticArmor(heavy ? Items.IRON_HELMET : Items.CHAINMAIL_HELMET, EquipmentSlot.HEAD));
         if (heavy) spawn.setItemSlot(EquipmentSlot.CHEST, cosmeticArmor(Items.IRON_CHESTPLATE, EquipmentSlot.CHEST));
         spawn.getAttribute(Attributes.ARMOR).setBaseValue(stats.armor().at(wave));
-        int resistance = rules.resistance(kind, wave, teamSize);
+        int resistance = difficulty.effectiveResistance(kind, rules.resistance(kind, wave, teamSize), "皮肤硬化".equals(eventName));
         if (resistance > 0) spawn.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE,
-                MobEffectInstance.INFINITE_DURATION, Math.min(3, resistance) - 1, false, false));
+                MobEffectInstance.INFINITE_DURATION, Math.min(4, resistance) - 1, false, false));
         if (champion) {
             spawn.setCustomName(Component.literal(kind.equals("boss") ? "封锁区守卫" : "精英重装感染体"));
             spawn.setCustomNameVisible(true);
@@ -1630,7 +1847,7 @@ final class ChallengeMode {
         };
         if (!label.isEmpty()) spawn.setCustomName(Component.literal(label));
         if (!point.level().addFreshEntity(spawn)) return false;
-        waveReward.spawned(spawn.getUUID(), reinforcement);
+        if (waveReward != null) waveReward.spawned(spawn.getUUID(), reinforcement);
         if (ranged) spores.put(spawn.getUUID(), new ChallengeSpore(spawn, stats.damage()));
         variants.put(spawn.getUUID(), kind);
         enemies.put(spawn.getUUID(), spawn);
@@ -1642,7 +1859,7 @@ final class ChallengeMode {
             bar.setName(Component.literal("封锁区守卫"));
             bar.setProgress(1);
             online(point.level().getServer()).forEach(bar::addPlayer);
-            bossReadyTick = now + 80;
+            bossReadyTick = now + difficulty.scaledBossCooldown(80);
         }
         return true;
     }
@@ -1667,7 +1884,7 @@ final class ChallengeMode {
                 for (var player : online(level.getServer())) {
                     if (player.isAlive() && !player.isSpectator() && player.level() == level
                             && player.distanceToSqr(boss) < 4 && chargeHits.add(player.getUUID())) {
-                        player.hurt(level.damageSources().mobAttack(boss), (float) rules.attackAt(8, wave));
+                        player.hurt(level.damageSources().mobAttack(boss), (float) rules.attackAt(8, wave, difficulty));
                     }
                 }
             }
@@ -1709,7 +1926,7 @@ final class ChallengeMode {
         for (var player : online(level.getServer())) {
             if (player.isAlive() && !player.isSpectator() && player.level() == level
                     && player.position().distanceToSqr(bossStrike) < 16) {
-                player.hurt(level.damageSources().mobAttack(boss), (float) rules.attackAt(8, wave));
+                player.hurt(level.damageSources().mobAttack(boss), (float) rules.attackAt(8, wave, difficulty));
             }
         }
         finishBossAttack(now);
@@ -1720,7 +1937,7 @@ final class ChallengeMode {
         chargeDirection = null;
         chargeUntil = 0;
         chargeHits.clear();
-        bossReadyTick = now + (bossPhase == 3 ? 45 : bossPhase == 2 ? 75 : 110);
+        bossReadyTick = now + difficulty.scaledBossCooldown(bossPhase == 3 ? 45 : bossPhase == 2 ? 75 : 110);
         bossVulnerableUntil = now + 40;
     }
 
@@ -1777,11 +1994,22 @@ final class ChallengeMode {
         if (!data.getUUID(SESSION_TAG).equals(mode.session) || mode.enemies.get(id) != entity) return;
         String kind = mode.variants.remove(id);
         if (kind == null) return; // This death has already been processed.
-        if ("splitter".equals(kind)) mode.addMinions(2);
+        if ("splitter".equals(kind)) {
+            if (mode.evacuation != 0 || mode.relaySpawning || mode.relayCompleted) {
+                int cap = mode.rules.limit(mode.teamSize, mode.wave, mode.difficulty);
+                var alive = mode.online(server).stream().filter(mode::standing).toList();
+                int now = mode.ticks(server);
+                for (int i = 0; i < 2 && mode.enemies.size() < cap; i++) {
+                    mode.spawnMob(now, mode.pickEnemySpawn(alive), "normal", true);
+                }
+            } else {
+                mode.addMinions(2);
+            }
+        }
         if (!(event.getSource().getEntity() instanceof ServerPlayer killer)) return;
         var entry = mode.players.get(killer.getUUID());
         if (entry == null) return;
-        mode.waveReward.defeated(id);
+        if (mode.waveReward != null) mode.waveReward.defeated(id);
         mode.board.defeated(id);
         entry.kills++;
         mode.teamKills++;
@@ -2003,7 +2231,9 @@ final class ChallengeMode {
         if (!GateSnapshots.restoreAll(server)) announce(server, "§c门禁还原未完成，请联系管理员检查快照。");
         ready.clear();
         hud.reset(online(server));
-        announce(server, reason);
+        String diffBadge = !expedition && difficulty != ChallengeDifficulty.NORMAL && result != Result.ABORTED
+                ? difficulty.badge() + " " : "";
+        announce(server, diffBadge + reason);
         if (result != Result.ABORTED) recordResults(server);
         if (result.qualifies(ranked, mode == Mode.ENDLESS, completed))
             board.record(server, completed, ticks(server), enemyCount);
@@ -2020,6 +2250,13 @@ final class ChallengeMode {
         hordes.clear();
         campaign.reset();
         evacuation = 0;
+        relayCompleted = false;
+        relaySpawning = false;
+        relayNextSpawn = relaySpawnSeq = 0;
+        evacNextSpawn = evacSpawnSeq = 0;
+        sporeZones.clear();
+        cloakedUntil.clear();
+        difficulty = ChallengeDifficulty.NORMAL;
         relays.clear();
         exits = List.of();
         for (var mob : enemies.values()) mob.discard();

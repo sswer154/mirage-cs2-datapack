@@ -293,5 +293,82 @@
         "heavy"
       ]
     }
+  ],
+  "hellWaves": [
+    {
+      "count": 26,
+      "reward": 1220,
+      "leader": "",
+      "rotation": [
+        "normal",
+        "quick",
+        "heavy",
+        "splitter",
+        "spore",
+        "quick",
+        "shade",
+        "healer"
+      ]
+    },
+    {
+      "count": 28,
+      "reward": 1290,
+      "leader": "",
+      "rotation": [
+        "normal",
+        "quick",
+        "heavy",
+        "screamer",
+        "spore",
+        "shade",
+        "splitter",
+        "heavy"
+      ]
+    },
+    {
+      "count": 30,
+      "reward": 1360,
+      "leader": "elite",
+      "rotation": [
+        "normal",
+        "quick",
+        "heavy",
+        "healer",
+        "spore",
+        "shade",
+        "screamer",
+        "heavy"
+      ]
+    },
+    {
+      "count": 32,
+      "reward": 1430,
+      "leader": "",
+      "rotation": [
+        "heavy",
+        "quick",
+        "splitter",
+        "spore",
+        "shade",
+        "screamer",
+        "healer",
+        "heavy"
+      ]
+    },
+    {
+      "count": 34,
+      "reward": 1500,
+      "leader": "boss",
+      "rotation": [
+        "heavy",
+        "quick",
+        "splitter",
+        "spore",
+        "shade",
+        "screamer",
+        "healer",
+        "heavy"
+      ]
+    }
   ]
 }
