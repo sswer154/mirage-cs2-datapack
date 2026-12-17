@@ -453,9 +453,13 @@ final class ChallengePerks {
     }
 
     void startDown(int now) {
+        startDown(now, 600);
+    }
+
+    void startDown(int now, int durationTicks) {
         clearDownState();
         downs++;
-        until = now + 600;
+        until = now + Math.max(100, durationTicks);
     }
 
     // Crossing a phase boundary is a one-time recovery, including for absent players.

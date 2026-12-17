@@ -12,10 +12,13 @@ final class CampaignProgress<P, U> {
     static final int EXIT_TICKS = 100;
 
     record Progress<P>(P point, int ticks) {}
+    record PersistentRelay<P>(P point, int ticks, boolean active, boolean justStarted) {}
     private record Contact<P, U>(P point, U player) {}
 
     private final ToDoubleBiFunction<P, U> distanceSquared;
     private Map<Contact<P, U>, Integer> relays = Map.of();
+    private P lockedRelay;
+    private int lockedRelayTicks;
     private Map<P, Integer> exits = Map.of();
     private Set<U> team = Set.of();
     private int lastTick;
@@ -26,8 +29,39 @@ final class CampaignProgress<P, U> {
 
     void reset() {
         relays = Map.of();
+        lockedRelay = null;
+        lockedRelayTicks = 0;
         exits = Map.of();
         team = Set.of();
+    }
+
+    /**
+     * Once any living player enters a terminal's 2.5-block radius, lock onto that terminal and
+     * continue counting autonomously even if the team leaves to kite incoming reinforcements.
+     */
+    PersistentRelay<P> relayPersistent(int now, List<P> points, List<U> alive) {
+        lastTick = now;
+        if (lockedRelay != null) {
+            lockedRelayTicks++;
+            return new PersistentRelay<>(lockedRelay, lockedRelayTicks, true, false);
+        }
+        P nearestPoint = null;
+        double nearest = Double.POSITIVE_INFINITY;
+        for (P point : points) {
+            for (U player : alive) {
+                double distance = distanceSquared.applyAsDouble(point, player);
+                if (distance <= 2.5 * 2.5) {
+                    lockedRelay = point;
+                    lockedRelayTicks = 1;
+                    return new PersistentRelay<>(lockedRelay, lockedRelayTicks, true, true);
+                }
+                if (distance < nearest) {
+                    nearest = distance;
+                    nearestPoint = point;
+                }
+            }
+        }
+        return new PersistentRelay<>(nearestPoint, 0, false, false);
     }
 
     Progress<P> relay(int now, List<P> points, List<U> alive) {

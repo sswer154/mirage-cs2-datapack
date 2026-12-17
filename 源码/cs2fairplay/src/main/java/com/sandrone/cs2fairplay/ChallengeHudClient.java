@@ -48,8 +48,13 @@ final class ChallengeHudClient {
         try {
             pose.translate(layout.left(), layout.top(), 0);
             pose.scale(layout.scale(), layout.scale(), 1);
+            int headerAccent = switch (frame.difficulty()) {
+                case HELL -> RED;
+                case HARD -> AMBER;
+                case NORMAL -> MINT;
+            };
             g.fill(0, 0, width, Layout.HEADER - 1, 0xD5112733);
-            g.fill(0, 0, 2, Layout.HEADER - 1, MINT);
+            g.fill(0, 0, 2, Layout.HEADER - 1, headerAccent);
             var progress = frame.progress(VIEW.age());
             int right = width - 5 - font.width(progress);
             var title = frame.modeLabel() + " " + frame.wave() + "波";
