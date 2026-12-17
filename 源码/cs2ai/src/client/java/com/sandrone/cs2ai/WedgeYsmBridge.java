@@ -14,12 +14,16 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.WalkAnimationState;
 import net.minecraft.world.entity.monster.Vindicator;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.scores.PlayerTeam;
+import net.minecraft.world.scores.Scoreboard;
+import net.minecraft.world.scores.Team;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.attachment.AttachmentType;
 
@@ -57,8 +61,33 @@ final class WedgeYsmBridge {
     private static long lastLookupTick = Long.MIN_VALUE;
     private static final Map<String, String> resolvedIds = new HashMap<>();
 
+    // YSM 2.6.5 checks the player's team itself and reads BELOW_NAME from its scoreboard.
+    // Both objects belong only to the render proxy. Never register a team in the live level.
+    static PlayerTeam newProxyTeam() {
+        var team = new PlayerTeam(new Scoreboard(), "cs2ai_proxy");
+        team.setNameTagVisibility(Team.Visibility.NEVER);
+        return team;
+    }
+
+    static GameProfile proxyProfile(UUID botId) {
+        return new GameProfile(botId, "");
+    }
+
+    private static final class ModelPlayer extends RemotePlayer {
+        private static final PlayerTeam HIDDEN = newProxyTeam();
+
+        ModelPlayer(ClientLevel level, UUID botId) {
+            super(level, proxyProfile(botId));
+        }
+
+        @Override public PlayerTeam getTeam() { return HIDDEN; }
+        @Override public Scoreboard getScoreboard() { return HIDDEN.getScoreboard(); }
+        @Override public boolean shouldShowName() { return false; }
+        @Override public Component getDisplayName() { return Component.empty(); }
+    }
+
     private static final class ProxyEntry {
-        RemotePlayer player;
+        ModelPlayer player;
         ClientLevel level;
         String boundModelId = "";
     }
@@ -253,8 +282,7 @@ final class WedgeYsmBridge {
             throws ReflectiveOperationException {
         ProxyEntry entry = proxies.computeIfAbsent(bot.getUUID(), ignored -> new ProxyEntry());
         if (entry.player == null || entry.level != level) {
-            var profile = new GameProfile(bot.getUUID(), "Wedge");
-            entry.player = new RemotePlayer(level, profile);
+            entry.player = new ModelPlayer(level, bot.getUUID());
             entry.level = level;
             entry.boundModelId = "";
         }

@@ -122,13 +122,13 @@
       "quantity": 1,
       "random": false
     },
-    "blowtorch_engine": {
-      "name": "酒精喷灯 · 轮机检修台",
-      "stage": 2,
+    "blowtorch_kitchen": {
+      "name": "酒精喷灯 · 3F 餐厅后厨高炉",
+      "stage": 5,
       "block": [
-        -7,
-        61,
-        -26
+        0,
+        81,
+        73
       ],
       "guaranteed": true,
       "quantity": 1,
@@ -626,18 +626,18 @@
     },
     {
       "zoneId": "BotZoneKorr_t2",
-      "name": "西舷 U 形弯、横廊与东舷折返段",
+      "name": "停机坪下方 B1 U 形弯",
       "stage": 4,
       "aabb": {
         "min": [
-          -24,
-          71,
-          -71
+          -25,
+          68,
+          -134
         ],
         "max": [
-          21,
-          74,
-          -40
+          25,
+          71,
+          -87
         ]
       },
       "counts": [
@@ -653,43 +653,43 @@
           "role": "black_division",
           "feet": [
             -21,
-            72,
-            -62
+            68,
+            -97
           ],
           "pos": [
             -20.5,
-            72,
-            -61.5
+            68,
+            -96.5
           ],
-          "yaw": -146
+          "yaw": -42
         },
         {
           "id": "BotZoneKorr_t2_02",
           "role": "black_division",
           "feet": [
-            1,
-            72,
-            -64
+            -18,
+            68,
+            -112
           ],
           "pos": [
-            1.5,
-            72,
-            -63.5
+            -17.5,
+            68,
+            -111.5
           ],
-          "yaw": 90
+          "yaw": -8
         },
         {
           "id": "BotZoneKorr_t2_03",
           "role": "black_division",
           "feet": [
-            8,
-            72,
-            -64
+            0,
+            68,
+            -116
           ],
           "pos": [
-            8.5,
-            72,
-            -63.5
+            0.5,
+            68,
+            -115.5
           ],
           "yaw": 90
         },
@@ -697,59 +697,59 @@
           "id": "BotZoneKorr_t2_04",
           "role": "black_division",
           "feet": [
-            17,
-            72,
-            -64
+            18,
+            68,
+            -112
           ],
           "pos": [
-            17.5,
-            72,
-            -63.5
+            18.5,
+            68,
+            -111.5
           ],
-          "yaw": 90
+          "yaw": 8
         },
         {
           "id": "BotZoneKorr_t2_05",
           "role": "black_division",
           "feet": [
-            17,
-            72,
-            -58
+            21,
+            68,
+            -97
           ],
           "pos": [
-            17.5,
-            72,
-            -57.5
+            21.5,
+            68,
+            -96.5
           ],
-          "yaw": -145
+          "yaw": 42
         },
         {
           "id": "BotZoneKorr_t2_06",
           "role": "black_division",
           "feet": [
-            15,
-            72,
-            -47
+            -10,
+            68,
+            -116
           ],
           "pos": [
-            15.5,
-            72,
-            -46.5
+            -9.5,
+            68,
+            -115.5
           ],
-          "yaw": 180
+          "yaw": -90
         },
         {
           "id": "BotZoneKorr_t2_07",
           "role": "black_division",
           "feet": [
-            13,
-            72,
-            -64
+            10,
+            68,
+            -116
           ],
           "pos": [
-            13.5,
-            72,
-            -63.5
+            10.5,
+            68,
+            -115.5
           ],
           "yaw": 90
         },
@@ -757,16 +757,16 @@
           "id": "BotZoneKorr_t2_08",
           "role": "black_division",
           "feet": [
-            16,
-            72,
-            -53
+            -19,
+            68,
+            -105
           ],
           "pos": [
-            16.5,
-            72,
-            -52.5
+            -18.5,
+            68,
+            -104.5
           ],
-          "yaw": 180
+          "yaw": 0
         }
       ]
     },

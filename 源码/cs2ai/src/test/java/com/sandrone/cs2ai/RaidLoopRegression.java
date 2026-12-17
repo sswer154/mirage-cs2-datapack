@@ -53,7 +53,10 @@ public final class RaidLoopRegression {
         ret.add("interactBlocks", JsonParser.parseString("[[12,105,40]]"));
         map.add("doors", JsonParser.parseString("{\"normalOpenTicks\":19,\"normalCloseTicks\":8,\"interactReach\":3.75}"));
         var stations = map.getAsJsonObject("interactions");
-        var torch = stations.getAsJsonObject("blowtorch_engine");
+        var torch = stations.remove("blowtorch_kitchen").getAsJsonObject();
+        torch.addProperty("name", "酒精喷灯 · 轮机检修台");
+        torch.addProperty("stage", 2);
+        stations.add("blowtorch_engine", torch);
         torch.remove("block");
         torch.add("blocks", JsonParser.parseString("[[-13,57,-27],[-13,61,-27]]"));
         var armory = stations.getAsJsonObject("armory");
@@ -83,7 +86,8 @@ public final class RaidLoopRegression {
                 && !bridge.allowedSide(new BlockPos(7,106,35)), "approach box rejects outside X/Z/Y");
         var stock = rules.stations.get(new BlockPos(-13,57,-27));
         check(stock != null && stock == rules.stations.get(new BlockPos(-13,61,-27))
-                && stock.item().equals("blowtorch"), "multi-block station shares stock");
+                && stock.item().equals("blowtorch") && stock.stage() == 2
+                && RaidSupplies.label(stock).contains("轮机检修台"), "legacy multi-block station shares stock");
         check(rules.stations.values().stream().filter(s -> s.id().equals("armory")).count() == 1,
                 "single-block armory");
         var split = map.deepCopy();
@@ -290,8 +294,10 @@ public final class RaidLoopRegression {
                 && r.walk(new BlockPos(0,76,-101)) == 1, "engine zone only, no skipping stages");
         check(r.denied(r.gates.get("chain"),p,false,true,true,true) != null, "no skip");
         check(r.denied(r.gates.get("code_2"),p,true,true,true,true) != null, "crew");
-        check(r.stations.containsKey(new BlockPos(-7,61,-26)) && !r.stations.containsKey(new BlockPos(-8,61,-26)),
-                "no implicit station coordinates");
+        check(!r.stations.containsKey(new BlockPos(-7,61,-26))
+                && r.stations.values().stream().noneMatch(s -> s.id().equals("blowtorch_engine"))
+                && r.stations.values().stream().filter(s -> s.item().equals("blowtorch")).count() == 2,
+                "no engine torch or implicit station coordinates");
         check(r.stations.values().stream().filter(s -> s.id().equals("armory")).count()==5, "armory");
         r.stage = 2;
         check(r.walk(new BlockPos(0,76,-101))==3, "pad");
