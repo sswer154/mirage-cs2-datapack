@@ -1,6 +1,8 @@
 package com.sandrone.cs2fairplay;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 import java.util.Locale;
 
 /** Challenge difficulty presets. NORMAL preserves the 0.7.7 baseline identically. */
@@ -198,22 +200,142 @@ enum ChallengeDifficulty {
         return this == HELL && wave >= 10 ? 2 : 1;
     }
 
-    List<String> eventPool() {
-        return switch (this) {
-            case NORMAL -> List.of("感染爆发", "紧急补给", "迷雾", "双倍积分", "护盾充能");
-            case HARD -> List.of("皮肤硬化", "感染爆发", "迷雾", "双倍积分", "护盾充能", "紧急补给");
-            case HELL -> List.of("皮肤硬化", "迷雾", "感染爆发", "皮肤硬化", "双倍积分", "护盾充能", "迷雾");
-        };
-    }
+    static final String WORLD = "The World！";
+    static final List<String> POSITIVE_EVENTS = List.of(
+            "赏金令", "双倍积分", "护盾充能", "无限火力",
+            "战地医疗", "强心剂", "火力激励", "灵感迸发");
+    static final List<String> HIGH_NEGATIVE_EVENTS = List.of("感染爆发", "迷雾", "皮肤硬化");
+    static final List<String> NORMAL_NEGATIVE_EVENTS = List.of("急行潮", "血怒", "疲劳", "特感渗透");
 
-    boolean triggersEvent(int wave, int cycleLength) {
-        if (this == HELL) {
-            return wave >= 2 && wave % 2 == 0;
+    /** One wave's independent event draw: at most one positive and one negative event. */
+    record EventRoll(String positive, String negative) {
+        EventRoll {
+            positive = positive == null ? "" : positive;
+            negative = negative == null ? "" : negative;
         }
-        int slot = (wave - 1) % Math.max(1, cycleLength);
-        return slot % 3 == 1 && slot <= 7;
+
+        boolean hasPositive() { return !positive.isEmpty(); }
+
+        boolean hasNegative() { return !negative.isEmpty(); }
+
+        boolean worldActive() { return WORLD.equals(positive); }
+
+        boolean highNegative() { return HIGH_NEGATIVE_EVENTS.contains(negative); }
+
+        static EventRoll none() { return new EventRoll("", ""); }
     }
 
+    static boolean isPositiveEvent(String event) {
+        return POSITIVE_EVENTS.contains(event) || WORLD.equals(event);
+    }
+
+    private static double progress(int wave) {
+        return Math.max(0.0, Math.min(1.0, (wave - 2) / 10.0));
+    }
+
+    double positiveChance(int wave) {
+        double from = switch (this) {
+            case NORMAL -> 0.35;
+            case HARD -> 0.30;
+            case HELL -> 0.18;
+        };
+        double to = switch (this) {
+            case NORMAL -> 0.70;
+            case HARD -> 0.60;
+            case HELL -> 0.45;
+        };
+        return from + (to - from) * progress(wave);
+    }
+
+    double negativeChance(int wave) {
+        double from = switch (this) {
+            case NORMAL -> 0.12;
+            case HARD -> 0.22;
+            case HELL -> 0.40;
+        };
+        double to = switch (this) {
+            case NORMAL -> 0.40;
+            case HARD -> 0.55;
+            case HELL -> 0.75;
+        };
+        return from + (to - from) * progress(wave);
+    }
+
+    /** The World is rolled independently of the ordinary positive roll. */
+    double worldChance(int wave) {
+        return 0.02 + 0.04 * progress(wave);
+    }
+
+    private static String pick(Random rng, String first, List<String> weighted) {
+        double total = weighted.size() + 1.0;
+        double roll = rng.nextDouble() * total;
+        if (roll < 1.0) {
+            return first;
+        }
+        return weighted.get(Math.min(weighted.size() - 1, (int) (roll - 1.0)));
+    }
+
+    private static String pickNegative(Random rng, boolean mistAvailable, boolean forceHigh) {
+        // 迷雾 is deliberately less common than the other severe events.
+        List<String> high = new ArrayList<>(HIGH_NEGATIVE_EVENTS);
+        if (!mistAvailable) {
+            high.remove("迷雾");
+        }
+        if (forceHigh && !high.isEmpty()) {
+            return high.get(rng.nextInt(high.size()));
+        }
+        // Build the urn: each normal event weighs 1.0, 感染爆发/皮肤硬化 weigh 1.0,
+        // and 迷雾 weighs 0.35 (one extra branch below).
+        List<String> unit = new ArrayList<>(NORMAL_NEGATIVE_EVENTS);
+        unit.add("感染爆发");
+        unit.add("皮肤硬化");
+        if (mistAvailable) {
+            unit.add("迷雾");
+        }
+        // 迷雾 occupies one slot in the urn but contributes only 0.35 weight.
+        double total = unit.size() - (mistAvailable ? 0.65 : 0.0);
+        double roll = rng.nextDouble() * total;
+        for (String event : unit) {
+            if ("迷雾".equals(event)) {
+                roll -= 0.35;
+                if (roll < 0) {
+                    return event;
+                }
+            } else {
+                roll -= 1.0;
+                if (roll < 0) {
+                    return event;
+                }
+            }
+        }
+        return unit.get(unit.size() - 1);
+    }
+
+    /**
+     * Rolls this wave's events. Waves before 2 have none. If a severe negative event
+     * lands without a positive event, one bonus positive draw is granted (which can
+     * itself be The World, binding to the severe negative already drawn).
+     */
+    EventRoll rollEvents(Random rng, int wave, boolean mistAvailable) {
+        if (wave < 2) {
+            return EventRoll.none();
+        }
+        if (rng.nextDouble() < worldChance(wave)) {
+            return new EventRoll(WORLD, pickNegative(rng, mistAvailable, true));
+        }
+        String positive = rng.nextDouble() < positiveChance(wave)
+                ? POSITIVE_EVENTS.get(rng.nextInt(POSITIVE_EVENTS.size())) : "";
+        String negative = rng.nextDouble() < negativeChance(wave)
+                ? pickNegative(rng, mistAvailable, false) : "";
+        if (HIGH_NEGATIVE_EVENTS.contains(negative) && positive.isEmpty()) {
+            if (rng.nextDouble() < worldChance(wave)) {
+                positive = WORLD;
+            } else {
+                positive = POSITIVE_EVENTS.get(rng.nextInt(POSITIVE_EVENTS.size()));
+            }
+        }
+        return new EventRoll(positive, negative);
+    }
     String relayReinforcementKind(int index) {
         if (this == HELL) {
             return switch (Math.floorMod(index, 7)) {

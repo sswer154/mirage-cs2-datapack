@@ -38,7 +38,7 @@ final class ChallengeShop {
     private static final int AMMO_FULL = 1, GIFT_USED = 8, REROLL = 16, WEEKLY = 32,
             ROLL_LIMIT = 64, NO_ALTERNATIVE = 128, UNCLAIMED = 256, ACTIVE = 512,
             AMMO_ONCE = 1024, ROLLED_OFFER = 2048, ROLLED_ONCE = 4096, EXTRA = 8192,
-            EXTRA_USED = 16384, MAXED = 32768;
+            EXTRA_USED = 16384, MAXED = 32768, UPGRADED = 1 << 27;
 
     ChallengeShop(ServerPlayer owner) {
         this.owner = owner;
@@ -89,9 +89,9 @@ final class ChallengeShop {
             if (matches.size() == 1) products.add(matches.getFirst());
             else Cs2Shop.LOGGER.warn("挑战商品 {} 无法唯一匹配死斗分类页，暂停销售", offer.sku());
         }
-        products.add(new Product(23, "ammo", 100, 1, icon(Items.ARROW, "常规补给"), "按持有装备补充备弹 · 同口径最多存三份", null));
-        products.add(new Product(24, "armor", 280, 1, icon(Items.IRON_CHESTPLATE, "护甲补给"), "补齐或修复挑战头盔和胸甲", null));
+        products.add(new Product(24, "armor", 280, 1, icon(Items.IRON_CHESTPLATE, "护甲补给"), "补齐或修复挑战全套四件铁甲（头盔、胸甲、护腿、靴子）", null));
         products.add(new Product(25, "heal", 180, 1, icon(Items.GLISTERING_MELON_SLICE, "医疗补给"), "回满生命 · 下波临时护盾 +4（上限 24）", null));
+        products.add(new Product(27, "upgrade", 500, 1, icon(Items.NETHERITE_CHESTPLATE, "护甲升级"), "仅本人 · 本局一次 · 全套铁甲升级为下界合金", null));
         products.add(new Product(26, "reroll", 300, 3, icon(Items.AMETHYST_SHARD, "强化重抽"), "仅本人 · 每组候选可重抽一次 · 每周禁用", null));
         products.add(new Product(41, "extra", 1200, 3, icon(Items.ENCHANTED_BOOK, "额外强化抽选"), "仅本人 · 每次休整一次 · 购买后立即选择", null));
         stock = new Stock(List.copyOf(products));
@@ -141,8 +141,8 @@ final class ChallengeShop {
 
     static String quota(int slot, int payer, int receiver) {
         return switch (slot) {
-            case 23 -> "本次休整已领 " + ((receiver & AMMO_FULL) != 0 ? 2 : (receiver & AMMO_ONCE) != 0 ? 1 : 0) + "/2";
             case 24, 25 -> "本次休整已领 " + (((receiver & (1 << (slot - 23))) != 0) ? 1 : 0) + "/1";
+            case 27 -> (payer & UPGRADED) != 0 ? "本局已升级合金护甲" : "本局一次 · 铁甲升级为下界合金";
             case 26 -> "本十波已重抽 " + ((payer & ROLL_LIMIT) != 0 ? 2 : (payer & ROLLED_ONCE) != 0 ? 1 : 0) + "/2";
             case 41 -> "本十波已购买 " + extrasBought(payer) + "/3";
             default -> "随附两个满弹匣的备弹";
@@ -166,6 +166,10 @@ final class ChallengeShop {
             if (extrasBought(payer) >= 3) return "本周期额外抽选次数已用完";
             if ((payer & MAXED) != 0) return "可选强化均已满级";
             if ((payer & EXTRA) == 0) return "当前无法额外抽选";
+        }
+        if (slot == 27) {
+            if (gift) return "护甲升级仅限本人";
+            if ((payer & UPGRADED) != 0) return "本局已升级合金护甲";
         }
         if (service(slot)) {
             if ((receiver & ACTIVE) == 0) return "请重新选择在线队员";
@@ -242,7 +246,7 @@ final class ChallengeShop {
             String name = (id.equals(recipient) ? "✓ " : "") + (player == owner ? "本人 · " : "") + player.getScoreboardName();
             var face = icon(Items.PLAYER_HEAD, name,
                     Component.literal("生命 " + (int)Math.ceil(player.getHealth()) + "/" + (int)player.getMaxHealth()),
-                    Component.literal("常规补给 · " + quota(23, bits, bits)),
+                    Component.literal((bits & UPGRADED) != 0 ? "护甲 · 合金已升级" : "护甲 · 铁甲可升级"),
                     Component.literal("护甲 " + received(bits, 2) + "  医疗 " + received(bits, 4)));
             face.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, id.equals(recipient));
             grid.setItem(32 + i, face);

@@ -67,10 +67,6 @@ final class ChallengeAmmoRegression {
         both.order(B, 90);
         both.box(2, A, 51, 2, false, false);
         both.empty(9);
-        var ledger = new ChallengeServices();
-        check(ledger.supply(1, 100, Service.AMMO, ledger, () -> !both.plan(id -> 50).isEmpty()) != null,
-                "second calibre cannot fit, discard the first fill as well");
-        check(ledger.status(1, false, false, new ChallengePerks()) == 512, "failed plan spends no quota");
         both.empty(3);
         check(both.plan(id -> id.equals(A) ? 50 : 30).equals(Map.of(
                 2, new Fill(A, 111, 2), 3, new Fill(B, 90, 2))), "two guns and two boxes fit in hotbar");

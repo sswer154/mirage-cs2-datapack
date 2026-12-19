@@ -51,7 +51,8 @@ public final class ServerFootsteps {
     }
 
     public static boolean customSource(ServerPlayer player) {
-        return sourceAllowed(player.getTags(), onTeam(player) || Deathmatch.hasParticipant(player) || allowed(player),
+        return sourceAllowed(player.getTags(), onTeam(player) || Deathmatch.hasParticipant(player) || allowed(player)
+                        || ChallengeMode.challengeFootsteps(player),
                 player.isAlive(), player.isSpectator(), player.isSilent(), Cs2FairPlay.supportsFootsteps(player));
     }
 
@@ -151,6 +152,7 @@ public final class ServerFootsteps {
 
     private static boolean canHear(ServerPlayer player) {
         return raidListener(player.getTags()) || onTeam(player) || Deathmatch.hasParticipant(player) || allowed(player)
+                || ChallengeMode.challengeListener(player)
                 || (player.getTeam() != null && "cs2_cast".equals(player.getTeam().getName()));
     }
 

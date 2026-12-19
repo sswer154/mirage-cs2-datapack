@@ -17,12 +17,98 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.ToIntFunction;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
 
 final class ChallengeAmmo {
     private ChallengeAmmo() {}
+    private static final String UNLIMITED_TAG = "Cs2Unlimited";
+
+    /** True only for the temporary all-type creative boxes handed out by 无限火力. */
+    static boolean isUnlimited(ItemStack stack) {
+        if (!(stack.getItem() instanceof IAmmoBox box) || !box.isAllTypeCreative(stack)) return false;
+        CompoundTag tag = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        return tag.getBoolean(UNLIMITED_TAG);
+    }
+
+    /** Places one marked all-type creative box in an empty main inventory slot, or drops it at the owner's feet. */
+    static boolean grantUnlimited(Inventory bag) {
+        try {
+            for (int slot = 0; slot < 36; slot++) {
+                if (!bag.getItem(slot).isEmpty()) continue;
+                ItemStack stack = new ItemStack(ModItems.AMMO_BOX.get());
+                if (!(stack.getItem() instanceof IAmmoBox)) return false;
+                CompoundTag tag = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+                tag.putBoolean("Creative", true);
+                tag.putBoolean("AllTypeCreative", true);
+                tag.putBoolean(UNLIMITED_TAG, true);
+                stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+                bag.setItem(slot, stack);
+                bag.setChanged();
+                return true;
+            }
+            ItemStack stack = new ItemStack(ModItems.AMMO_BOX.get());
+            if (!(stack.getItem() instanceof IAmmoBox)) return false;
+            CompoundTag tag = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            tag.putBoolean("Creative", true);
+            tag.putBoolean("AllTypeCreative", true);
+            tag.putBoolean(UNLIMITED_TAG, true);
+            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+            if (bag.player == null) return false;
+            if (!bag.player.addItem(stack)) bag.player.drop(stack, false);
+            bag.setChanged();
+            return true;
+        } catch (RuntimeException | LinkageError ex) {
+            Cs2FairPlay.LOGGER.warn("Cannot grant challenge unlimited ammo box", ex);
+            return false;
+        }
+    }
+
+    /** Removes only boxes carrying our marker; player-owned creative boxes are left untouched. */
+    static void revokeUnlimited(Inventory bag) {
+        for (int slot = 0; slot < bag.getContainerSize(); slot++) {
+            ItemStack stack = bag.getItem(slot);
+            if (!isUnlimited(stack)) continue;
+            stack.shrink(1);
+            if (stack.isEmpty()) bag.setItem(slot, ItemStack.EMPTY);
+        }
+        bag.setChanged();
+    }
+
+    /** Station resupply: tops up every non-creative, single-type box to its own level capacity. */
+    static int refillAtPoint(Inventory bag) {
+        int changed = 0;
+        for (int slot = 0; slot < bag.getContainerSize(); slot++) {
+            ItemStack stack = bag.getItem(slot);
+            if (!(stack.getItem() instanceof IAmmoBox box) || stack.getCount() != 1) continue;
+            if (box.isCreative(stack) || box.isAllTypeCreative(stack)) continue;
+            ResourceLocation id = box.getAmmoId(stack);
+            if (id == null || DefaultAssets.EMPTY_AMMO_ID.equals(id)) continue;
+            int level = box.getAmmoLevel(stack);
+            if (level < 0 || level > AmmoBoxItem.DIAMOND_LEVEL) continue;
+            int base;
+            try {
+                base = Delivery.baseCapacity(id);
+            } catch (RuntimeException | LinkageError ex) {
+                Cs2FairPlay.LOGGER.warn("Cannot read ammo capacity for challenge resupply", ex);
+                continue;
+            }
+            if (base <= 0) continue;
+            long capacity = (long) base * (level + 1);
+            int cap = (int) Math.min(Integer.MAX_VALUE, capacity);
+            int count = box.getAmmoCount(stack);
+            if (count >= 0 && count < cap) {
+                box.setAmmoCount(stack, cap);
+                if (box.getAmmoCount(stack) == cap) changed++;
+            }
+        }
+        if (changed > 0) bag.setChanged();
+        return changed;
+    }
 
     static int portion(String type, int capacity) {
         if (capacity <= 0 || capacity > 10000) return 0;
