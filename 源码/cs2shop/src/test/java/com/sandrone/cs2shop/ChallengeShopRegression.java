@@ -61,7 +61,7 @@ public final class ChallengeShopRegression {
                 && ChallengeShop.readyButton(1 << 26).getHoverName().getString().contains("锁定"), "ready toggle");
         check(menu.entryAt(41).display().getHoverName().getString().equals("额外强化抽选"), "draw button");
         var names = List.of("M16A4（全息）", "ZK-383", "P90", "M249", "满改 SCAR-L", "FN FAL", "191式突击步枪",
-                "AUG突击步枪", "刘易斯轻机枪", "AA12", "95式班用机枪", "MG42", "P320", "CZ75");
+                "AUG突击步枪", "刘易斯轻机枪", "满改 M1014", "95式班用机枪", "MG42", "P320", "CZ75");
         var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
         for (var offer : offers) {
             var entry = menu.entryAt(offer.slot());
