@@ -639,6 +639,33 @@ final class ChallengeMode {
         return row != null && score(player.server, STATE, "cs2_state") == PHASE;
     }
 
+    /** Alive, audible enemies owned by the current wave; frozen casters and the time stop stay silent. */
+    private boolean enemyFootsteps(Zombie enemy) {
+        return enemy != null && enemies.get(enemy.getUUID()) == enemy
+                && enemy.isAlive() && !enemy.isRemoved() && !enemy.isSilent()
+                && !enemy.isSpectator() && !enemy.isNoAi()
+                && !expedition && nextWave < 0 && !worldFrozen
+                && score(enemy.getServer(), STATE, "cs2_state") == PHASE;
+    }
+
+    static boolean challengeEnemyFootsteps(Entity entity) {
+        if (!(entity instanceof Zombie enemy) || entity.getServer() == null) return false;
+        var current = GAMES.get(entity.getServer());
+        return current != null && current.session != null && current.enemyFootsteps(enemy);
+    }
+
+    /** Enemies the server may authorize as custom footstep sources for challenge listeners this tick. */
+    static List<Zombie> challengeFootstepEnemies(MinecraftServer server) {
+        var current = GAMES.get(server);
+        if (current == null || current.session == null || current.expedition || current.nextWave >= 0
+                || current.worldFrozen || score(server, STATE, "cs2_state") != PHASE) return List.of();
+        var result = new ArrayList<Zombie>();
+        for (var enemy : current.enemies.values()) {
+            if (current.enemyFootsteps(enemy)) result.add(enemy);
+        }
+        return result;
+    }
+
     static void pickFromMenu(ServerPlayer player, int index) {
         if (player == null || player.getServer() == null) return;
         game(player.getServer()).action(player, "pick", index);

@@ -12,6 +12,7 @@ import net.minecraft.sounds.SoundEvent;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.entity.monster.Vindicator;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.Block;
@@ -230,7 +231,7 @@ public final class ClientFootsteps {
         var players = level.players();
         STATES.keySet().removeIf(entity -> entity.isRemoved() || entity.level() != level
                 || entity instanceof Player player && !players.contains(player)
-                || entity instanceof Vindicator bot && !replacesFootsteps(bot));
+                || !(entity instanceof Player) && !replacesFootsteps(entity));
         int now = localPlayer.tickCount;
         var manager = mc.getSoundManager();
         playing.removeIf(voice -> now - voice.start() > 2 && !manager.isActive(voice.sound()));
@@ -247,6 +248,10 @@ public final class ClientFootsteps {
             for (var bot : level.getEntitiesOfClass(Vindicator.class, camera.getBoundingBox().inflate(range + 2),
                     ClientFootsteps::replacesFootsteps)) {
                 step(bot, level, now);
+            }
+            for (var enemy : level.getEntitiesOfClass(Zombie.class, camera.getBoundingBox().inflate(range + 2),
+                    ClientFootsteps::replacesFootsteps)) {
+                step(enemy, level, now);
             }
         }
         pending.sort(Comparator.comparingDouble(Voice::priority).reversed());
@@ -329,7 +334,7 @@ public final class ClientFootsteps {
         } else if (p.isSprinting()) {
             state = "sprint";
             interval = 6;
-        } else if (p instanceof Vindicator && moved < .14) {
+        } else if ((p instanceof Vindicator || p instanceof Zombie) && moved < .14) {
             state = "walk";
             interval = 11;
         } else {

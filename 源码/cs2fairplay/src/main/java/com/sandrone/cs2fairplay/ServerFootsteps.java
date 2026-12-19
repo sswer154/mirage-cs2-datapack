@@ -91,6 +91,9 @@ public final class ServerFootsteps {
         for (var bot : TRACKED_BOTS) {
             if (botSource(bot) && bot.getServer() == event.getServer()) collectWatchers(bot, sources);
         }
+        for (var enemy : ChallengeMode.challengeFootstepEnemies(event.getServer())) {
+            collectWatchers(enemy, sources);
+        }
         for (ServerPlayer listener : players.getPlayers()) {
             if (!Cs2FairPlay.supportsFootsteps(listener)) continue;
             var allowed = sources.get(listener);
@@ -132,6 +135,11 @@ public final class ServerFootsteps {
     public static boolean stepSource(Entity entity) {
         if (entity.isRemoved() || entity.isSilent() || entity.isSpectator()) return false;
         return entity instanceof ServerPlayer player ? customSource(player) : botSource(entity);
+    }
+
+    /** Challenge enemies use the compatible client's footsteps instead of vanilla zombie steps. */
+    public static boolean challengeEnemySource(Entity entity) {
+        return ChallengeMode.challengeEnemyFootsteps(entity);
     }
 
     private static boolean botSource(Entity entity) {
