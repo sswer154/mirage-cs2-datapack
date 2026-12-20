@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.gradle.userdev' version '7.1.39'
 }
 
-version = '0.1.2'
+version = '0.1.3'
 group = 'com.sandrone.cs2taczcompat'
 
 apply from: '../cs2-config-layout.gradle'
@@ -35,3 +35,10 @@ dependencies {
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
+
+def hitQueryRegression = tasks.register('hitQueryRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2taczcompat.HitQueryRegression'
+}
+tasks.named('check') { dependsOn hitQueryRegression }

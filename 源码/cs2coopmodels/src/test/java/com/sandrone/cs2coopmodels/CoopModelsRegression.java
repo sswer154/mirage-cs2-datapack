@@ -114,6 +114,55 @@ public final class CoopModelsRegression {
         checkNear(headEastScaled.maxY, 2.55, 1e-5, "scaled head maxY");
     }
 
+    private static void verifyMovingHitboxes() {
+        Vec3 feet = new Vec3(-128.375, 70, 233.5);
+        for (var p : CoopProfile.defaultProfiles().values()) {
+            float scale = p.scale();
+            AABB body = CoopHitboxResolver.buildBodyBox(feet, p.bodyWidth(), p.bodyHeight(), scale);
+            AABB head = CoopHitboxResolver.buildHeadBoxLocal(p.headMinX(), p.headMinY(), p.headMinZ(),
+                    p.headMaxX(), p.headMaxY(), p.headMaxZ(), scale, 0, false);
+            // The entity dimensions may differ from the configured profile.
+            AABB current = body.inflate(.01, .02, .01);
+            for (double dir : new double[]{1, -1}) {
+                // TaCZ 1.1.8 hotfix r6 at 0.20 blocks/tick, tested in both directions.
+                AABB fixed = current.expandTowards(.2 * dir, 0, 0).move(-dir, 0, 0);
+                var parts = CoopHitboxResolver.align(body, head, current, fixed);
+                AABB upper = parts.headLocal().move(feet);
+                double x = feet.x - .9 * dir;
+                checkNear(parts.body().getCenter().x, x, 1e-7, "corrected torso center");
+                checkNear(upper.getCenter().x, x, 1e-7, "corrected head center");
+                checkNear(parts.body().getXsize(), body.getXsize() + .2, 1e-7, "swept profile width");
+                checkNear(upper.getXsize(), head.getXsize() + .2, 1e-7, "swept head width");
+                for (boolean high : new boolean[]{true, false}) {
+                    Vec3 aim = new Vec3(x, feet.y + (high ? p.eyeHeight() : 1.0) * scale, feet.z);
+                    Vec3 from = aim.add(0, 0, -10);
+                    Vec3 hit = CoopHitboxResolver.clip(parts.body(), upper, from, aim).orElseThrow();
+                    check(CoopHitboxResolver.contactBounds(parts.headLocal()).contains(hit.subtract(feet)) == high,
+                            "TaCZ head classification " + p.id());
+                    check(CoopHitboxResolver.clip(parts.body(), upper, from, aim.add(0, 0, -2)).isEmpty(),
+                            "wall-clipped ray stays short");
+                    Vec3 oldAim = new Vec3(feet.x, aim.y, aim.z);
+                    check(CoopHitboxResolver.clip(parts.body(), upper, oldAim.add(0, 0, -10), oldAim).isEmpty(),
+                            "no second hit at uncorrected position");
+                }
+                var stopped = CoopHitboxResolver.align(body, head, current, current);
+                check(stopped.body().equals(body) && stopped.headLocal().equals(head), "stop clears all motion");
+            }
+            AABB rotated = CoopHitboxResolver.buildHeadBoxLocal(-.2f, 1.2f, .1f, .2f, 1.7f, .5f, scale, 90, true);
+            var step = CoopHitboxResolver.align(body, rotated, current,
+                    current.expandTowards(0, .12, -.14).move(0, -.6, .7));
+            checkNear(step.headLocal().getCenter().x, -.3 * scale, 1e-6, "yaw retained");
+            checkNear(step.headLocal().getCenter().z, .63, 1e-6, "Z shift applied after scaling");
+            checkNear(step.headLocal().minY, rotated.minY - .6, 1e-7, "vertical head shift");
+            checkNear(step.body().maxY, body.maxY - .48, 1e-7, "vertical torso sweep");
+            for (AABB invalid : new AABB[]{current.move(0, 0, 64), current.move(Double.NaN, 0, 0),
+                    current.move(0, Double.POSITIVE_INFINITY, 0), current.inflate(8)}) {
+                var safe = CoopHitboxResolver.align(body, head, current, invalid);
+                check(safe.body().equals(body) && safe.headLocal().equals(head), "invalid shifts reset both parts");
+            }
+        }
+    }
+
     private static void verifyNewDefaultsAndMigration() {
         Map<String, Float> sizes = Map.of(
                 "normal", 1f, "quick", .88f, "shade", .98f, "screamer", 1.02f, "healer", 1.02f,
@@ -222,6 +271,7 @@ public final class CoopModelsRegression {
         verifyVariantInference();
         verifyProfileRoundTrip();
         verifyHitboxGeometry();
+        verifyMovingHitboxes();
         verifyNewDefaultsAndMigration();
         verifyWire();
         verifyTextures();
