@@ -10,8 +10,6 @@ import net.minecraft.world.BossEvent;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.phys.Vec3;
 
-import static com.sandrone.scorchwing.PortMap.*;
-
 /** One uninterrupted four-act run. Geometry and spawn quotas use the same global wave number. */
 final class Campaign extends CampaignTeam {
     enum Step { LOADOUT, APPROACH, FIGHT, ALARM, VALVE, CRANE, BREATH, RELAYS, BEACON, BARRAGE, LIFT, STAGING, FINAL }
@@ -44,7 +42,7 @@ final class Campaign extends CampaignTeam {
         super(level,team,diff);began=now();
         this.balance=balance;
         stats=new CampaignStats(this,team);
-        director=new WaveDirector(players,diff,balance);scene=new CampaignScene(level);signals=new Signals(level);
+        director=new WaveDirector(players,diff,balance,map);scene=new CampaignScene(level,map);signals=new Signals(level);
     }
     int bossHealth(){return balance.boss(players,difficulty);}
     int bossPhase(){return onRoof()&&boss!=null?boss.encounter.phase:0;}
@@ -55,13 +53,13 @@ final class Campaign extends CampaignTeam {
     }
     boolean onRoof(){return state==Step.FINAL;}
     Vec3 terminal(){
-        if(state==Step.STAGING)return SHOP4;
-        if(state==Step.VALVE)return SHOP1;
+        if(state==Step.STAGING)return map.SHOP4;
+        if(state==Step.VALVE)return map.SHOP1;
         if(state!=Step.APPROACH)return null;
         return switch(wave){
-            case 2,5 -> SHOP1;
-            case 8,9 -> SHOP2;
-            case 11,13,14 -> SHOP3;
+            case 2,5 -> map.SHOP1;
+            case 8,9 -> map.SHOP2;
+            case 11,13,14 -> map.SHOP3;
             default -> null;
         };
     }
@@ -81,7 +79,7 @@ final class Campaign extends CampaignTeam {
         tell("请选择主副武器并确认。可用 /rainport loadout 重开，所有人确认后出发。");
         change(Step.LOADOUT);setCleared(0);
         for(var p:online()){
-            deploy(p,SPAWN);
+            deploy(p,map.SPAWN);
             exchange.open(p);
         }
     }
@@ -99,7 +97,7 @@ final class Campaign extends CampaignTeam {
             began=now();save(1);approach(1);return;
         }
         if(age++%20==0)for(var p:online()){
-            if(p.distanceToSqr(SPAWN)>25)move(p,SPAWN);
+            if(p.distanceToSqr(map.SPAWN)>25)move(p,map.SPAWN);
             hint(p,"§b配装确认 "+ready+"/"+online().size()+" · /rainport loadout");
         }
     }
@@ -123,13 +121,13 @@ final class Campaign extends CampaignTeam {
         return true;
     }
     private Vec3 regroup(){
-        if(state==Step.LOADOUT)return SPAWN;
-        if(onRoof())return ENTRY;
-        if(state==Step.STAGING)return PLATFORM;
-        if(state==Step.APPROACH)return wave==FIRST[checkpoint]?PortMap.checkpoint(checkpoint):PortMap.wave(wave-1);
-        if(state==Step.LIFT)return PLAZA;
-        if(state==Step.BREATH)return refuge(CRANE);
-        return PortMap.wave(wave);
+        if(state==Step.LOADOUT)return map.SPAWN;
+        if(onRoof())return map.ENTRY;
+        if(state==Step.STAGING)return map.PLATFORM;
+        if(state==Step.APPROACH)return wave==FIRST[checkpoint]?map.checkpoint(checkpoint):map.wave(wave-1);
+        if(state==Step.LIFT)return map.PLAZA;
+        if(state==Step.BREATH)return map.refuge(map.CRANE);
+        return map.wave(wave);
     }
     private void save(int index){
         exchange.sealAll();
@@ -146,13 +144,13 @@ final class Campaign extends CampaignTeam {
         }
     }
     private void setCleared(int n){
-        cleared=n;gates(level,n);
+        cleared=n;map.gates(level,n);
     }
     private void change(Step next){
         exchange.sealAll();
         state=next;age=0;holds.clear();route.clear();
         Vec3 at=terminal();
-        if(at!=null)tell("§a整备终端已开启 · X"+(int)at.x+" Z"+(int)at.z+" · 右键海晶灯或 /rainport shop");
+        if(at!=null)tell("§a整备终端已开启 · "+PortMap.xz(at)+" · 右键海晶灯或 /rainport shop");
     }
     private void approach(int n){
         wave=n;change(Step.APPROACH);
@@ -179,7 +177,7 @@ final class Campaign extends CampaignTeam {
         if(closed)return;
         closed=true;
         var team=online();
-        clean();gates(level,-1);bar.removeAllPlayers();
+        clean();map.gates(level,-1);bar.removeAllPlayers();
         tell(why+" · "+completed+" 名 · "+(now()-began)/20+" 秒 · 重试已用 "+(2-difficulty-retries)+" 次 · "+bonuses());
         Rainport.end(level);
         for(var p:team){
@@ -208,7 +206,7 @@ final class Campaign extends CampaignTeam {
             var s=seat(p);
             if(s.offline!=null){s.offline.apply(p);s.offline=null;}
             s.deferredRevive=s.deferredService=false;
-            deploy(p,PortMap.checkpoint(checkpoint));
+            deploy(p,map.checkpoint(checkpoint));
         }
         tell("重整于"+ACT[checkpoint]+" · 共享重试剩余 "+retries+" 次");
         if(checkpoint==5)change(Step.STAGING);else approach(wave);
@@ -227,12 +225,12 @@ final class Campaign extends CampaignTeam {
         setCleared(wave);
         if(wave==15){change(Step.LIFT);tell("全员前往货运电梯，任一人潜行 1 秒登顶。");return;}
         if(wave==2||wave==6||wave==11||wave==14){
-            change(Step.ALARM);signals.sound(PortMap.wave(wave),SoundEvents.BELL_BLOCK,1.1f);return;
+            change(Step.ALARM);signals.sound(map.wave(wave),SoundEvents.BELL_BLOCK,1.1f);return;
         }
         if(wave==3){change(Step.VALVE);tell("到阀门前持续潜行 1.5 秒，将触发防守波。");return;}
         if(wave==4||wave==8||wave==13){
             for(var p:online()){
-                if(!active(p))move(p,PortMap.wave(wave));
+                if(!active(p))move(p,map.wave(wave));
                 revive(p,p.getMaxHealth());PortKit.service(p,seat(p).armor);
             }
             for(var s:seats.values()){s.out=false;s.down=false;}
@@ -243,12 +241,12 @@ final class Campaign extends CampaignTeam {
     private void elevator(){
         setCleared(16);change(Step.STAGING);breadcrumbs.clear();
         for(var p:online()){
-            var s=seat(p);move(p,PLATFORM);
-            if(s.down)s.fallen=PLATFORM;
+            var s=seat(p);move(p,map.PLATFORM);
+            if(s.down)s.fallen=map.PLATFORM;
             else revive(p,p.getMaxHealth());
             PortKit.service(p,s.armor);
         }
-        for(var s:seats.values()){s.out=false;if(s.down)s.fallen=PLATFORM;}
+        for(var s:seats.values()){s.out=false;if(s.down)s.fallen=map.PLATFORM;}
         save(5);
         tell("天台整备 · "+bonuses()+" · 全员起身后从南闸进入停机坪。");
     }
@@ -272,9 +270,9 @@ final class Campaign extends CampaignTeam {
     private boolean snapshot;
     private void pin(){
         boss.encounter.attacks.cancel();
-        boss.place(Arena.CENTER,new Vec3(0,0,1));
+        boss.place(map.arena.CENTER,new Vec3(0,0,1));
         boss.encounter.enter("stun","stun",80,false);
-        signals.sound(Arena.CENTER,SoundEvents.ANVIL_LAND,.85f);
+        signals.sound(map.arena.CENTER,SoundEvents.ANVIL_LAND,.85f);
     }
     boolean support(ServerPlayer p){
         if(!onRoof()||!active(p)||used||(flags&HOIST)==0||boss==null
@@ -294,20 +292,20 @@ final class Campaign extends CampaignTeam {
     Vec3 goal(ServerPlayer p){
         return switch(state){
             case APPROACH -> {
-                List<Vec3> path=PortMap.approach(wave);
+                List<Vec3> path=map.approach(wave);
                 yield path.get(Math.min(route.getOrDefault(p.getUUID(),0),path.size()-1));
             }
-            case VALVE -> VALVE;
-            case CRANE -> CRANE;
-            case BREATH -> refuge(p.position());
-            case RELAYS -> relays==1?RELAY_B:relays==2?RELAY_A:
-                    p.distanceToSqr(RELAY_A)<p.distanceToSqr(RELAY_B)?RELAY_A:RELAY_B;
-            case BEACON -> BEACON;
-            case BARRAGE -> RELAY_A;
-            case LIFT -> LIFT;
-            case STAGING -> ENTRY;
-            case FINAL -> ROOF;
-            default -> wave==4&&!valve?VALVE:PortMap.wave(wave);
+            case VALVE -> map.VALVE;
+            case CRANE -> map.CRANE;
+            case BREATH -> map.refuge(p.position());
+            case RELAYS -> relays==1?map.RELAY_B:relays==2?map.RELAY_A:
+                    p.distanceToSqr(map.RELAY_A)<p.distanceToSqr(map.RELAY_B)?map.RELAY_A:map.RELAY_B;
+            case BEACON -> map.BEACON;
+            case BARRAGE -> map.RELAY_A;
+            case LIFT -> map.LIFT;
+            case STAGING -> map.ENTRY;
+            case FINAL -> map.ROOF;
+            default -> wave==4&&!valve?map.VALVE:map.wave(wave);
         };
     }
     private boolean hold(ServerPlayer p,Vec3 point,int ticks,String title,boolean interrupt){
@@ -328,21 +326,21 @@ final class Campaign extends CampaignTeam {
     }
     private void optional(ServerPlayer p){
         if((state==Step.CRANE||wave==7&&state==Step.FIGHT)&&(flags&HOIST)==0){
-            if(hold(p,AUX,40,"保全吊机",false)){flags|=HOIST;tell("保全成功，终战可手动牵制一次。");}
+            if(hold(p,map.AUX,40,"保全吊机",false)){flags|=HOIST;tell("保全成功，终战可手动牵制一次。");}
         }
         if((state==Step.RELAYS||state==Step.BEACON||wave==10&&state==Step.FIGHT)&&(flags&CACHE)==0){
-            if(hold(p,SUPPLY,40,"破坏导弹补给",false)){flags|=CACHE;tell("补给已摧毁，终战每两次齐射减少一次。");}
+            if(hold(p,map.SUPPLY,40,"破坏导弹补给",false)){flags|=CACHE;tell("补给已摧毁，终战每两次齐射减少一次。");}
         }
         if(wave>=14&&checkpoint==4){
-            if((flags&FLAK)==0&&hold(p,AA,30,loaded?"启动防空炮":"装填防空炮",false)){
+            if((flags&FLAK)==0&&hold(p,map.AA,30,loaded?"启动防空炮":"装填防空炮",false)){
                 if(loaded){flags|=FLAK;tell("防空炮就绪，登顶后自动击落灼翼一次。");}
                 else {loaded=true;tell("已装填，继续潜行启动防空炮。");}
             }
         }
-        Vec3 box=onRoof()?ROOF_AMMO:checkpoint==4?AMMO:null;
+        Vec3 box=onRoof()?map.ROOF_AMMO:checkpoint==4?map.AMMO:null;
         if(!onRoof()){
-            for(Vec3 candidate:List.of(AMMO1,AMMO2,AMMO3)){
-                if(p.distanceToSqr(candidate)<2.25 && PortMap.allowed(candidate,cleared)){box=candidate;break;}
+            for(Vec3 candidate:List.of(map.AMMO1,map.AMMO2,map.AMMO3)){
+                if(p.distanceToSqr(candidate)<2.25 && map.allowed(candidate,cleared)){box=candidate;break;}
             }
         }
         if(box!=null && now()>=ammoWait.getOrDefault(p.getUUID(),0L) && hold(p,box,40,"补充弹药",true)){
@@ -353,26 +351,26 @@ final class Campaign extends CampaignTeam {
         return !team.isEmpty()&&team.stream().allMatch(s->s.distanceToSqr(p)<=r*r);
     }
     private void approachTick(List<ServerPlayer> team){
-        var path=PortMap.approach(wave);
+        var path=map.approach(wave);
         for(var p:team){
             int i=route.getOrDefault(p.getUUID(),0);
             for(int j=path.size()-2;j>=i;j--){
                 if(p.distanceToSqr(path.get(j))<36){route.put(p.getUUID(),j+1);break;}
             }
         }
-        if(together(team,PortMap.wave(wave),6) && team.stream().noneMatch(exchange::browsing))begin();
+        if(together(team,map.wave(wave),6) && team.stream().noneMatch(exchange::browsing))begin();
     }
     private void valveTick(List<ServerPlayer> team){
         for(var p:team){
-            if(!p.isShiftKeyDown()||p.distanceToSqr(VALVE)>6.25||seat(p).helping!=null)continue;
+            if(!p.isShiftKeyDown()||p.distanceToSqr(map.VALVE)>6.25||seat(p).helping!=null)continue;
             if(state==Step.VALVE){wave=4;begin();}
-            if(hold(p,VALVE,30,"液压阀",false)){valve=true;tell("液压阀开启，消灭剩余敌人。");return;}
+            if(hold(p,map.VALVE,30,"液压阀",false)){valve=true;tell("液压阀开启，消灭剩余敌人。");return;}
         }
     }
     private void scripted(List<ServerPlayer> team){
         switch(state){
             case CRANE -> {
-                if(together(team,CRANE,28))for(var p:team)if(hold(p,CRANE,30,"移动集装箱",false)){
+                if(together(team,map.CRANE,28))for(var p:team)if(hold(p,map.CRANE,30,"移动集装箱",false)){
                     change(Step.BREATH);tell("§c灼翼来袭 · 7 秒后喷火，立即躲进青色避难龛。");return;
                 }
             }
@@ -384,10 +382,10 @@ final class Campaign extends CampaignTeam {
                 scene.hunt(age,team);
                 for(var p:team){
                     if(state==Step.RELAYS){
-                        if((relays&1)==0&&hold(p,RELAY_A,20,"北侧诱导器",false))relays|=1;
-                        if((relays&2)==0&&hold(p,RELAY_B,20,"南侧诱导器",false))relays|=2;
+                        if((relays&1)==0&&hold(p,map.RELAY_A,20,"北侧诱导器",false))relays|=1;
+                        if((relays&2)==0&&hold(p,map.RELAY_B,20,"南侧诱导器",false))relays|=2;
                         if(relays==3){state=Step.BEACON;tell("诱导就绪，前往西侧信标。");return;}
-                    }else if(hold(p,BEACON,16,"启动信标",false)){
+                    }else if(hold(p,map.BEACON,16,"启动信标",false)){
                         scene.clear();change(Step.BARRAGE);tell("§c破障弹锁定 · 4 秒内离开 9 格红圈！");return;
                     }
                 }
@@ -397,9 +395,9 @@ final class Campaign extends CampaignTeam {
                 if(age>=80){setCleared(10);approach(11);}
             }
             case LIFT -> {
-                if(together(team,LIFT,4))for(var p:team)if(hold(p,LIFT,20,"货运电梯",false)){elevator();return;}
+                if(together(team,map.LIFT,4))for(var p:team)if(hold(p,map.LIFT,20,"货运电梯",false)){elevator();return;}
             }
-            case STAGING -> {if(team.size()==online().size()&&together(team,ENTRY,5) && team.stream().noneMatch(exchange::browsing))launch();}
+            case STAGING -> {if(team.size()==online().size()&&together(team,map.ENTRY,5) && team.stream().noneMatch(exchange::browsing))launch();}
             default -> throw new IllegalStateException(state.name());
         }
     }
@@ -423,8 +421,8 @@ final class Campaign extends CampaignTeam {
     private void guide(List<ServerPlayer> team){
         if(onRoof())return;
         Vec3 end=switch(state){
-            case LIFT -> LIFT;case STAGING -> ENTRY;case CRANE -> CRANE;
-            default -> PortMap.wave(wave);
+            case LIFT -> map.LIFT;case STAGING -> map.ENTRY;case CRANE -> map.CRANE;
+            default -> map.wave(wave);
         };
         boolean gathering=state==Step.LIFT||state==Step.STAGING||state==Step.APPROACH||state==Step.CRANE;
         int arrived=(int)team.stream().filter(p->p.distanceToSqr(end)<=switch(state){
@@ -446,25 +444,25 @@ final class Campaign extends CampaignTeam {
             if(exchange.inStore(p)){
                 hint(p,"§b右键海晶灯 · /rainport shop  §6"+wallet(p));continue;
             }
-            if(state==Step.FIGHT&&wave>=14){hint(p,"§6西侧 208 152 防空炮 · 东侧 267 139 弹药");continue;}
-            if(state==Step.BREATH && PortMap.shelter(p.position())){hint(p,"§a已进入避难龛");continue;}
+            if(state==Step.FIGHT&&wave>=14){hint(p,"§6西侧 "+PortMap.xz(map.AA)+" 防空炮 · 东侧 "+PortMap.xz(map.AMMO)+" 弹药");continue;}
+            if(state==Step.BREATH && map.shelter(p.position())){hint(p,"§a已进入避难龛");continue;}
             double d=diff.horizontalDistance();
             Vec3 line=Arena.planar(diff);
             Vec3 from=p.position().add(0,.28,0);
             for(int n=1;n<=Math.min(9,d);n+=2)signals.point(from.add(line.scale(n)),Signals.CYAN);
             if(d<31)signals.ring(g.add(0,.18,0),1.4,Signals.CYAN,10,age*.03,false);
             String direction=(diff.z< -1?"北":diff.z>1?"南":"")+(diff.x< -1?"西":diff.x>1?"东":"");
-            hint(p,"§b"+direction+" "+(int)Math.ceil(d)+" 格  X"+(int)g.x+" Z"+(int)g.z+"  §f"+
+            hint(p,"§b"+direction+" "+(int)Math.ceil(d)+" 格  "+PortMap.xz(g)+"  §f"+
                     (atRest()?wallet(p):"靠近后潜行")+"  §6"+bonuses());
         }
     }
     private void enforce(ServerPlayer p){
         var id=p.getUUID();
-        boolean ok=onRoof()?Arena.inside(p.position()):PortMap.allowed(p.position(),cleared);
-        if(state==Step.BREATH && (p.getX()<170||p.getX()>=230))ok=false;
+        boolean ok=onRoof()?map.arena.inside(p.position()):map.allowed(p.position(),cleared);
+        if(state==Step.BREATH && (p.getX()<170+map.dx||p.getX()>=230+map.dx))ok=false;
         if(!ok){
             var safe=breadcrumbs.get(id);
-            if(safe==null||onRoof()&&!Arena.inside(safe)||state==Step.BREATH) safe=regroup();
+            if(safe==null||onRoof()&&!map.arena.inside(safe)||state==Step.BREATH) safe=regroup();
             move(p,safe);hint(p,"§e该区域尚未开放");
         }else if(p.onGround()&&now()%8==0)breadcrumbs.put(id,p.position());
     }

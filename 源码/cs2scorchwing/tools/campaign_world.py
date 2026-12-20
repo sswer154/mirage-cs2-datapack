@@ -3,7 +3,7 @@
     python tools/campaign_world.py <path/to/Rainport-v04> <new output parent>
     python tools/campaign_world.py --check <path/to/Rainport-Campaign-07>
 
-Reads the marked pads and gates directly from PortMap. Never opens an active save.
+Reads pads, gates and floor markers from PortMap and PortScenery. Never opens an active save.
 """
 import argparse
 import gzip
@@ -26,15 +26,10 @@ GATES = [tuple(map(int, g.split(','))) for g in re.findall(r'new Gate\(([^)]*)\)
 PADS = [tuple(map(int, g.split(','))) for g in re.findall(r'pads\((\d+,[0-9,]+)\)', SOURCE)]
 WORLD = 'Rainport-Campaign-07'
 TITLE = 'Mirage · 雨夜临港 0.9 · 四幕战役'
-SIGNS = {
-    'SHOP1': ('泊位终端', 'shop'), 'SHOP2': ('吊装终端', 'shop'),
-    'SHOP3': ('二号仓终端', 'shop'), 'SHOP4': ('天台终端', 'shop'),
-    'AMMO1': ('弹药', 'ammo'), 'AMMO2': ('弹药', 'ammo'), 'AMMO3': ('弹药', 'ammo'),
-    'VALVE': ('液压阀', 'main'), 'CRANE': ('吊机控制', 'main'), 'AUX': ('保全吊机设备', 'side'),
-    'RELAY_A': ('北侧诱导器', 'main'), 'RELAY_B': ('南侧诱导器', 'main'), 'BEACON': ('破障信标', 'main'),
-    'SUPPLY': ('摧毁导弹补给', 'side'), 'AA': ('启动防空炮', 'side'),
-    'AMMO': ('广场弹药补给', 'ammo'), 'LIFT': ('登顶电梯', 'main'), 'ROOF_AMMO': ('天台弹药补给', 'ammo'),
-}
+SCENERY = JAVA.with_name('PortScenery.java').read_text('utf8')
+SIGNS = {key: group.lower() for key, group in
+         re.findall(r'sign\(c,\s*m\.(\w+),\s*Kind\.(\w+),', SCENERY)}
+assert len(SIGNS) == 18 and SIGNS.keys() <= POINTS.keys()
 MARKS = {'main': ('ochre_froglight', 'gold', '◆ 主线'),
          'side': ('pearlescent_froglight', 'light_purple', '◇ 支援'),
          'shop': ('sea_lantern', 'aqua', '▣ 整备'),
@@ -136,24 +131,13 @@ def tell(*parts):
     return 'tellraw @s '+json.dumps(['', *parts], ensure_ascii=False, separators=(',', ':'))
 
 
-def pack(src, dest):
-    original = src/'datapacks/rainport'
+def pack(dest):
+    # Manual menu only. The campaign mod owns movement and scenery, scoped to
+    # the seated players of a run, even in a shared overworld.
     output = dest/'datapacks/rainport'
     write(output/'pack.mcmeta', {'pack': {'pack_format': 48, 'description': TITLE}})
-    # Keep all V0.4 containment zones, recoveries and ambient steam. No tour TPs.
-    for item in ('function/bounds', 'predicate/bounds'):
-        shutil.copytree(original/'data/rainport'/item, output/'data/rainport'/item)
     funcs = output/'data/rainport/function'
-    shutil.copyfile(original/'data/rainport/function/plumes.mcfunction', funcs/'plumes.mcfunction')
-    normalize(output)
-    tick = output/'data/minecraft/tags/function'
-    write(tick/'load.json', {'values': ['rainport:bounds/load','rainport:plumes','rainport:signs']})
-    write(tick/'tick.json', {'values': ['rainport:tick']})
-    write(funcs/'tick.mcfunction', '\n'.join([
-        'execute as @a[tag=!rp_intro] at @s if dimension minecraft:overworld run function rainport:help',
-        'execute as @a[gamemode=!spectator] at @s if dimension minecraft:overworld run function rainport:bounds/check']))
     write(funcs/'help.mcfunction', '\n'.join([
-        'tag @s add rp_intro',
         tell(dict(text='▰  雨夜临港  /  四幕战役    ', color='gold'), button('战役进度','rainport status')),
         tell('多人先入队，再由管理员开战。单人可直接开始。'),
         tell(button('加入','rainport join','green'),button('离队','rainport leave'),button('吊机支援','rainport support')),
@@ -169,31 +153,6 @@ def pack(src, dest):
         tell('整备期靠近终端并保持无遮挡，右键海晶灯或用 /rainport shop。'),
         tell('在其他发光地标上按住潜行交互。躲避龙息请从青色避难龛侧面进入。'),
         tell(dict(text='点击按钮填入命令，按回车确认。重开菜单  /function rainport:help', color='gray'))]))
-    signs = []
-    for key, (name, group) in SIGNS.items():
-        x,y,z = POINTS[key]
-        _, colour, badge = MARKS[group]
-        tag = 'rp_sign_'+key.lower()
-        # Adjacent ammo and shop labels remain legible looking down the lane.
-        height = 2.98 if group == 'shop' else 2.22
-        caption = badge+' · '+name+(' [右键海晶灯]' if group == 'shop' else '')
-        label = json.dumps(dict(text=caption, color=colour, bold=True), ensure_ascii=False)
-        # Fixed, localised labels. Keep vanilla depth testing, never reveal through walls.
-        signs.append(f'execute in minecraft:overworld positioned {x+.5} {y+height:.2f} {z+.5} '
-                     f'if loaded ~ ~ ~ if entity @a[distance=..36] '
-                     f'unless entity @e[type=minecraft:text_display,tag={tag},distance=..1] '
-                     'run summon minecraft:text_display ~ ~ ~ '
-                     f'{{Tags:["{tag}"],billboard:"center",alignment:"center",shadow:1b,view_range:0.28f,'
-                     f'see_through:0b,background:-955374320,text:\'{label}\'}}')
-    signs.append('schedule function rainport:signs 20t replace')
-    write(funcs/'signs.mcfunction','\n'.join(signs))
-
-
-def normalize(output):
-    # Archive and tracked datapack files must have identical bytes on all hosts.
-    for path in output.rglob('*'):
-        if path.suffix in ('.mcfunction', '.json', '.mcmeta'):
-            path.write_bytes(path.read_bytes().replace(b'\r\n', b'\n'))
 
 
 def build(src, parent):
@@ -214,7 +173,7 @@ def build(src, parent):
     for pos, state in SENTINELS.items():
         assert terrain.get(pos) in ('polished_deepslate','stone_bricks')
         terrain.set(pos, state)
-    for key, (_, group) in SIGNS.items():
+    for key, group in SIGNS.items():
         x,y,z = POINTS[key]
         assert terrain.get((x,y,z)) == 'air'
         terrain.set((x,y-1,z), MARKS[group][0])
@@ -233,7 +192,7 @@ def build(src, parent):
     for name in ('r.-1.0.mca','r.0.-1.mca','r.-1.-1.mca'):
         shutil.copyfile(src/'region'/name,out/'region'/name)
     terrain.write(out/'region/r.0.0.mca')
-    pack(src,out)
+    pack(out)
     return out
 
 
@@ -253,16 +212,15 @@ def check(world):
     assert len(GATES)==10 and len(PADS)==11
     assert not (world/'session.lock').exists() and not (world/'playerdata').exists()
     data = world/'datapacks/rainport/data'
-    assert all(not (data/f'rainport/function/{name}.mcfunction').exists()
-               for name in ('guide','lights','trail','roof','start','tanks','plaza','gantry'))
-    for file in data.rglob('*.json'):
-        json.loads(file.read_text('utf8'))
+    help_file = data/'rainport/function/help.mcfunction'
+    assert {file for file in data.rglob('*') if file.is_file()} == {help_file}
+    assert all(line.startswith('tellraw @s ') for line in help_file.read_text('utf8').splitlines())
     layer = Region(world/'region/r.0.0.mca')
     assert all(layer.get(pt)==state for pt,state in SENTINELS.items())
     assert layer.get((238,106,52))=='white_concrete'
     for x,z,h in [(221,39,10),(254,38,9),(211,56,8),(264,57,10),(251,72,8)]:
         assert layer.get((x,106+h,z))=='red_stained_glass'
-    for key, (_, group) in SIGNS.items():
+    for key, group in SIGNS.items():
         x,y,z = POINTS[key]
         assert layer.get((x,y-1,z)) == MARKS[group][0]
         if group == 'shop':
@@ -284,21 +242,20 @@ def check(world):
                 current = layer.get((x,h,z))
                 assert current not in {'red_stained_glass','orange_stained_glass','tinted_glass'}
                 cells += current=='air'
-    # Scan the exact legal floor areas defined by the bounds datapack. Keep a
-    # three-block vertical margin. Only the two eastbound ramps change levels.
+    # Keep the independent V0.4 reference footprint offline. No absolute
+    # predicates are installed on the server. Only the two eastbound ramps rise.
     legal = set()
+    boxes = json.loads(Path(__file__).with_name('campaign_floor.json').read_text('utf8'))
     for area in range(1,16):
-        pred = json.loads((data/f'rainport/predicate/bounds/zone_{area}.json').read_text('utf8'))
-        for term in pred['terms']:
-            box = term['predicate']['position']
-            for x in range(box['x']['min'],int(box['x']['max'])+1):
-                for z in range(box['z']['min'],int(box['z']['max'])+1):
+        for x1,z1,x2,z2,y1,y2 in boxes[str(area)]:
+            for x in range(x1,x2+1):
+                for z in range(z1,z2+1):
                     y = (65 if area<=4 else 67 if area<=9 else 71 if area<=13 else 107)
                     if area==5 and z>=241:
                         y=65+(x>=284)+(x>=290)
                     if area==10:
                         y=67+sum(x>=t for t in [198,208,218,228])
-                    if box['y']['min']<=y<=box['y']['max']:
+                    if y1<=y<=y2:
                         legal.add((x,y,z))
     surfaces = set()
     for pos in legal:

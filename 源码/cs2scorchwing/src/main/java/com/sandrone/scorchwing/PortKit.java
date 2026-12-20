@@ -1,7 +1,12 @@
 package com.sandrone.scorchwing;
 
 import java.util.List;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.*;
 import net.minecraft.network.chat.Component;
@@ -79,8 +84,27 @@ final class PortKit {
     }
     static void enter(ServerPlayer p,Bag bag){
         var data=new CompoundTag();data.put("items",bag.items());data.putInt("selected",bag.selected());
+        // Keep the original position in the same durable record as the inventory.
+        data.putDouble("x",p.getX());data.putDouble("y",p.getY());data.putDouble("z",p.getZ());
         p.getPersistentData().put(ENTRY,data);
         new Bag(new ListTag(),0).apply(p);
+    }
+    static Vec3 entryPoint(ServerPlayer p){
+        var data=p.getPersistentData().getCompound(ENTRY);
+        if(!data.contains("x",Tag.TAG_DOUBLE)||!data.contains("y",Tag.TAG_DOUBLE)||!data.contains("z",Tag.TAG_DOUBLE))
+            return null;
+        var point=new Vec3(data.getDouble("x"),data.getDouble("y"),data.getDouble("z"));
+        if(!Double.isFinite(point.x)||!Double.isFinite(point.y)||!Double.isFinite(point.z))return null;
+        var pos=BlockPos.containing(point);
+        var level=p.serverLevel();
+        if(level.dimension()!=Level.OVERWORLD || !level.isInWorldBounds(pos) ||
+                !level.getWorldBorder().isWithinBounds(pos))return null;
+        // The entry chunk may have unloaded or been edited during the run.
+        var floor=level.getBlockState(pos.below());
+        if(!floor.isFaceSturdy(level,pos.below(),Direction.UP) || !level.getFluidState(pos).isEmpty()
+                || !level.getFluidState(pos.above()).isEmpty())return null;
+        var body=new AABB(point.x-.3,point.y,point.z-.3,point.x+.3,point.y+1.8,point.z+.3);
+        return level.noCollision(p,body)?point:null;
     }
     static boolean leave(ServerPlayer p){
         if(!isolated(p))return true;

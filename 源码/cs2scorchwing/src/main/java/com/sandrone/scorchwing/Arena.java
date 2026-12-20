@@ -11,43 +11,60 @@ import java.util.List;
 
 /** Only the Rainport roof in the overworld. No world generation or block changes. */
 final class Arena {
-    static final int X = 238, Y = 107, Z = 52;
     static final int RADIUS = 38;
-    static final Vec3 CENTER = new Vec3(X, Y, Z);
-    static final AABB SEARCH = new AABB(X-44,Y-10,Z-44,X+44,Y+40,Z+44);
-    record Pillar(double x, double z, double radius, int height) {
-        Vec3 feet() {return new Vec3(x,Y,z);}
+    final int X, Y, Z;
+    final Vec3 CENTER;
+    final AABB SEARCH;
+    final List<Pillar> PILLARS;
+
+    record Pillar(Vec3 feet, double radius, int height) {
         boolean intersects(Vec3 p, double margin) {
-            return Math.hypot(p.x-x,p.z-z) <= radius+margin && p.y < Y + height;
+            return Math.hypot(p.x-feet.x,p.z-feet.z) <= radius+margin && p.y < feet.y + height;
         }
     }
-    static final List<Pillar> PILLARS = List.of(
-        new Pillar(221,39,3,10), new Pillar(254,38,2.8,9), new Pillar(211,56,2.5,8),
-        new Pillar(264,57,3,10), new Pillar(251,72,2.6,8));
-    static boolean ready(ServerLevel level) {
-        if (level.dimension()!=Level.OVERWORLD ||
+
+    Arena(PortMap map) {
+        var anchor=BlockPos.containing(map.ROOF);
+        X=anchor.getX(); Y=anchor.getY(); Z=anchor.getZ();
+        CENTER=Vec3.atLowerCornerOf(anchor);
+        SEARCH=new AABB(X-44,Y-10,Z-44,X+44,Y+40,Z+44);
+        PILLARS=List.of(new Pillar(map.at(221,107,39),3,10), new Pillar(map.at(254,107,38),2.8,9),
+            new Pillar(map.at(211,107,56),2.5,8), new Pillar(map.at(264,107,57),3,10),
+            new Pillar(map.at(251,107,72),2.6,8));
+    }
+
+    // The client only renders the synchronised entity position and poses.
+    private static final class Template {
+        static final Arena ROOF = new PortMap(34,65,283).arena;
+    }
+    static Arena of(Level level) {
+        return level instanceof ServerLevel l ? PortLocation.get(l).arena : Template.ROOF;
+    }
+    boolean ready(ServerLevel level) {
+        if (level.dimension()!=Level.OVERWORLD || !PortLocation.valid(level) ||
                 !level.getBlockState(new BlockPos(X,Y-1,Z)).is(Blocks.WHITE_CONCRETE)) return false;
         for (Pillar pillar:PILLARS) {
-            if (!level.getBlockState(BlockPos.containing(pillar.x,Y+pillar.height-1,pillar.z))
+            if (!level.getBlockState(BlockPos.containing(pillar.feet).above(pillar.height-1))
                     .is(Blocks.RED_STAINED_GLASS)) return false;
         }
         return true;
     }
-    static double distance(Vec3 p) {return Math.hypot(p.x-X,p.z-Z);}
-    static boolean inside(Vec3 p) {
+    double distance(Vec3 p) {return Math.hypot(p.x-X,p.z-Z);}
+    boolean inside(Vec3 p) {
         return p.y >= Y-0.65 && p.y <= Y+17 && distance(p) <= RADIUS;
     }
+    // A standalone roof demo is an operator tool. A live campaign always takes precedence.
     static boolean participant(ServerPlayer p) {
-        return p.isAlive() && !p.isSpectator() && inside(p.position()) && !p.isRemoved()
-            && Rainport.eligible(p);
+        return p.isAlive() && !p.isSpectator() && !p.isRemoved() && p.level().dimension()==Level.OVERWORLD
+            && Rainport.eligible(p) && of(p.serverLevel()).inside(p.position())
+            && (Rainport.current(p.serverLevel())!=null || p.hasPermissions(2));
     }
     static List<ServerPlayer> players(ServerLevel l) {return l.players().stream().filter(Arena::participant).toList();}
     static Vec3 planar(Vec3 v) {
         return v.horizontalDistanceSqr()<1e-8 ? new Vec3(0,0,1) : new Vec3(v.x,0,v.z).normalize();
     }
-    static Vec3 limit(Vec3 p,double r) {
+    Vec3 limit(Vec3 p,double r) {
         Vec3 d = p.subtract(CENTER);
         return distance(p)<=r ? p : CENTER.add(planar(d).scale(r)).with(net.minecraft.core.Direction.Axis.Y,p.y);
     }
-    private Arena(){}
 }

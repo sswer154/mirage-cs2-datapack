@@ -31,8 +31,12 @@ final class PortCombat {
     PortCombat(PortMob mob){this.mob=mob;kind=mob.kind;}
     String report(){return state+" t="+age+" cd="+Math.max(0,ready-mob.tickCount);}
     void release(){
-        if(latched && target!=null)
-            target.getPersistentData().putLong(IMMUNE,mob.level().getGameTime()+100);
+        if(latched && target!=null && target.level()==mob.level()){
+            var c=Rainport.current(target.serverLevel());
+            // Quitting clears temporary combat state, including this cooldown.
+            if(c==null || c.member(target))
+                target.getPersistentData().putLong(IMMUNE,mob.level().getGameTime()+100);
+        }
         latched=false;
         if(kind==HUNTER)mob.setNoGravity(false);
     }

@@ -46,10 +46,6 @@ final class PortHazards {
         return PortField.inside(level,p) && PortField.ready(level);
     }
 
-    private static Vec3 floor(Vec3 p) {
-        return PortField.floor(p);
-    }
-
     private static boolean exposed(ServerLevel level, Vec3 from, Vec3 to) {
         return level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER,
             ClipContext.Fluid.NONE, CollisionContext.empty())).getType() == HitResult.Type.MISS;
@@ -69,7 +65,7 @@ final class PortHazards {
 
     static void blast(ServerLevel level, Vec3 at) {
         if (!valid(level, at)) return;
-        Vec3 center = floor(at);
+        Vec3 center = PortField.floor(level,at);
         Signals fx = new Signals(level);
         fx.ring(center.add(0,.14,0), BLAST, Signals.FIRE, 32, 0, false);
         fx.burst(center);
@@ -94,14 +90,14 @@ final class PortHazards {
         long now = level.getGameTime();
         // Replace the oldest patch when a third canister ruptures.
         if (deck.fires.size() == 2) deck.fires.removeFirst();
-        Vec3 center = floor(at);
+        Vec3 center = PortField.floor(level,at);
         deck.fires.add(new Zone(center, now + BURN_TICKS));
         new Signals(level).sound(center, SoundEvents.FIRECHARGE_USE, .75F);
     }
 
     static void missile(ServerLevel level, Vec3 at) {
         if (!valid(level, at)) return;
-        Vec3 mark = floor(at);
+        Vec3 mark = PortField.floor(level,at);
         Deck deck = LIVE.computeIfAbsent(level, ignored -> new Deck());
         deck.missiles.add(new Zone(mark, level.getGameTime() + FLIGHT_TICKS));
         new Signals(level).sound(mark, SoundEvents.FIREWORK_ROCKET_LAUNCH, 1.25F);
@@ -123,24 +119,25 @@ final class PortHazards {
 
     private static boolean burning(ServerLevel level, Zone fire, Vec3 p) {
         // Keep a continuous route around the rim even if both fires flank a pillar.
-        if (Math.abs(p.y-fire.at.y)>1.3 || !fireLane(p)) return false;
+        if (Math.abs(p.y-fire.at.y)>1.3 || !fireLane(level,p)) return false;
         return p.subtract(fire.at).horizontalDistanceSqr() <= FIRE*FIRE
-            && exposed(level, fire.at.add(0,.2,0), floor(p).add(0,.2,0));
+            && exposed(level, fire.at.add(0,.2,0), PortField.floor(level,p).add(0,.2,0));
     }
 
-    private static boolean fireLane(Vec3 at){
-        return at.y<96 || Arena.distance(at)<=ESCAPE_LANE;
+    private static boolean fireLane(ServerLevel level, Vec3 at){
+        var arena=Arena.of(level);
+        return at.y<arena.Y-11 || arena.distance(at)<=ESCAPE_LANE;
     }
 
     private static void drawFire(ServerLevel level, Signals fx, Zone fire, long now) {
         for (int i = 0; i < 20; i++) {
             double angle = i * Math.PI / 10 + now * .025;
             Vec3 at = fire.at.add(FIRE * Math.cos(angle), .15, FIRE * Math.sin(angle));
-            if (!fireLane(at) || !exposed(level, fire.at.add(0,.2,0), at)) continue;
+            if (!fireLane(level,at) || !exposed(level, fire.at.add(0,.2,0), at)) continue;
             fx.point(at, Signals.FIRE);
             if (i % 4 == 0) {
                 Vec3 ember = fire.at.lerp(at, .2 + level.random.nextDouble() * .75);
-                if (fireLane(ember))
+                if (fireLane(level,ember))
                     level.sendParticles(ParticleTypes.FLAME, ember.x, ember.y+.12, ember.z, 3,.12,.06,.12,.02);
             }
         }
@@ -169,7 +166,8 @@ final class PortHazards {
     static void tick(ServerLevel level) {
         Deck deck = LIVE.get(level);
         if (deck == null) return;
-        if ((Rainport.current(level)==null && level.getChunkSource().getChunkNow(Arena.X>>4,Arena.Z>>4)==null)
+        var arena=Arena.of(level);
+        if ((Rainport.current(level)==null && level.getChunkSource().getChunkNow(arena.X>>4,arena.Z>>4)==null)
                 || !PortField.ready(level)) {
             clear(level);
             return;

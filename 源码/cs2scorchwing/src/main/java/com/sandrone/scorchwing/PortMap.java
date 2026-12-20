@@ -9,27 +9,44 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
-/** V0.9 world contract. Coordinates are block centres at standing height. */
-final class PortMap {
-    private PortMap() {}
-    private static Vec3 p(int x,int y,int z){return new Vec3(x+.5,y,z+.5);}
+/** Set the offset before PortMap initializes the marker and pad fields. */
+abstract class PortOffset {
+    final int dx,dy,dz;
+    PortOffset(int x,int y,int z){dx=x-34;dy=y-65;dz=z-283;}
+    final Vec3 at(double x,double y,double z){return new Vec3(x+dx,y+dy,z+dz);}
+    final Vec3 local(Vec3 p){return p.subtract(dx,dy,dz);}
+    final BlockPos block(int x,int y,int z){return new BlockPos(x+dx,y+dy,z+dz);}
+}
 
-    static final Vec3 SPAWN=p(34,65,283), PIER=p(34,65,245), YARD=p(67,65,245),
+/** One immutable placement per campaign. Marker coordinates denote standing positions. */
+final class PortMap extends PortOffset {
+    final Arena arena;
+    PortMap(int x,int y,int z){
+        super(x,y,z);
+        arena=new Arena(this);
+    }
+    private Vec3 p(int x,int y,int z){return at(x+.5,y,z+.5);}
+    static String xz(Vec3 at){
+        var pos=BlockPos.containing(at);
+        return "X"+pos.getX()+" Z"+pos.getZ();
+    }
+
+    final Vec3 SPAWN=p(34,65,283), PIER=p(34,65,245), YARD=p(67,65,245),
             VALVE=p(94,65,247), DOCK=p(120,65,245);
-    static final Vec3 OUTPOST=p(146,65,245), GANTRY=p(194,65,245), CRANE=p(215,65,248),
+    final Vec3 OUTPOST=p(146,65,245), GANTRY=p(194,65,245), CRANE=p(215,65,248),
             AUX=p(213,65,259), LOADING=p(246,65,245), BEND=p(326,67,195);
-    static final Vec3 DEPOT=p(308,67,195), TANKS=p(242,67,199), RELAY_A=p(232,67,194),
+    final Vec3 DEPOT=p(308,67,195), TANKS=p(242,67,199), RELAY_A=p(232,67,194),
             RELAY_B=p(232,67,204), BEACON=p(208,67,199), SUPPLY=p(232,67,213),
             SORTING=p(182,67,199), TRAILER=p(172,67,160);
-    static final Vec3 RAMP=p(238,71,159), PLAZA=p(238,71,139), AA=p(208,71,152),
+    final Vec3 RAMP=p(238,71,159), PLAZA=p(238,71,139), AA=p(208,71,152),
             AMMO=p(267,71,139), LIFT=p(231,71,100), PLATFORM=p(234,107,100),
             ENTRY=p(238,107,78), ROOF=p(238,107,52), ROOF_AMMO=p(219,107,67);
     // Recessed sea lanterns are clicked at BlockPos.containing(SHOPn).below().
     // Leave the lane clear and the rally trigger outside the shopping area.
-    static final Vec3 SHOP1=p(58,65,243), SHOP2=p(235,65,246), SHOP3=p(194,67,197), SHOP4=p(236,107,98);
-    static final Vec3 AMMO1=p(60,65,243), AMMO2=p(232,65,246), AMMO3=p(191,67,197);
+    final Vec3 SHOP1=p(58,65,243), SHOP2=p(235,65,246), SHOP3=p(194,67,197), SHOP4=p(236,107,98);
+    final Vec3 AMMO1=p(60,65,243), AMMO2=p(232,65,246), AMMO3=p(191,67,197);
 
-    static Vec3 checkpoint(int act) {
+    Vec3 checkpoint(int act) {
         return switch(act) {
             case 1 -> SPAWN;
             case 2 -> DOCK;
@@ -40,7 +57,7 @@ final class PortMap {
         };
     }
 
-    static Vec3 wave(int n) {
+    Vec3 wave(int n) {
         return switch(n) {
             case 1 -> PIER;
             case 2,3 -> YARD;
@@ -59,7 +76,7 @@ final class PortMap {
     }
 
     /** Turns on the actual walkable route. Include the destination so a straight approach also works. */
-    static List<Vec3> approach(int n) {
+    List<Vec3> approach(int n) {
         return switch(n) {
             case 5 -> List.of(p(94,65,245),DOCK,OUTPOST);
             case 6 -> List.of(p(146,65,237),p(158,65,237),p(158,65,245),GANTRY);
@@ -75,12 +92,12 @@ final class PortMap {
 
     // Each row is a list of (x,z) pairs. campaign_world.py checks 3x3 clear pads,
     // walking connectivity and separation from the default rally point.
-    private static List<Vec3> pads(int y,int... xz) {
+    private List<Vec3> pads(int y,int... xz) {
         var out=new java.util.ArrayList<Vec3>();
         for(int i=0;i<xz.length;i+=2)out.add(p(xz[i],y,xz[i+1]));
         return List.copyOf(out);
     }
-    private static final List<List<Vec3>> PADS=List.of(
+    private final List<List<Vec3>> PADS=List.of(
         pads(65,51,253,21,240,46,238,25,253,43,248,34,254,29,238,51,245,21,247,39,238,26,248,44,243),
         pads(65,96,233,86,258,78,231,58,258,57,234,84,244,72,258,57,247,76,249,65,254,77,239,88,237),
         pads(65,168,231,168,258,161,244,140,258,145,231,156,256,154,236,168,249,168,240,161,233,156,249,141,252),
@@ -93,7 +110,7 @@ final class PortMap {
         pads(71,204,113,272,113,204,159,272,158,231,113,213,136,262,135,249,160,226,158,251,118,217,121,260,150),
         pads(107,203,45,231,17,273,45,219,82,257,82,257,23,218,60,258,60,213,27,256,41,241,31,219,43)
     );
-    static List<Vec3> spawns(int n) {
+    List<Vec3> spawns(int n) {
         return PADS.get(switch(n) {
             case 1 -> 0;
             case 2,3,4 -> 1;
@@ -111,18 +128,18 @@ final class PortMap {
     }
 
     // Eight recesses. Only the 3x2 marked floor behind each armour plate is protected.
-    private static final List<Vec3> SAFE=List.of(
+    private final List<Vec3> SAFE=List.of(
         p(183,65,236),p(193,65,236),p(207,65,236),p(215,65,236),
         p(183,65,252),p(193,65,252),p(207,65,252),p(215,65,252));
-    static boolean shelter(Vec3 p) {
-        if(p.y<64.5||p.y>66.3)return false;
+    boolean shelter(Vec3 p) {
+        if(p.y<64.5+dy||p.y>66.3+dy)return false;
         for(Vec3 seat:SAFE) {
-            double centreZ=seat.z+(seat.z<245?-.5:.5);
+            double centreZ=seat.z+(seat.z<245+dz?-.5:.5);
             if(Math.abs(p.x-seat.x)<=1.5 && Math.abs(p.z-centreZ)<=1)return true;
         }
         return false;
     }
-    static Vec3 refuge(Vec3 p) {
+    Vec3 refuge(Vec3 p) {
         return SAFE.stream().min(Comparator.comparingDouble(p::distanceToSqr)).orElseThrow();
     }
 
@@ -130,7 +147,7 @@ final class PortMap {
     private static boolean box(int x,int z,int loX,int loZ,int hiX,int hiZ) {
         return x>=loX&&x<=hiX&&z>=loZ&&z<=hiZ;
     }
-    private static int zone(Vec3 p) {
+    private static int templateZone(Vec3 p) {
         int x=(int)Math.floor(p.x),z=(int)Math.floor(p.z);
         double y=p.y;
         if(y>=106.3&&y<=143){
@@ -164,9 +181,10 @@ final class PortMap {
         }
         return 0;
     }
-    static boolean inside(Vec3 p){return zone(p)!=0;}
-    static int deck(Vec3 p) {
-        return switch(zone(p)){
+    boolean inside(Vec3 p){return templateZone(local(p))!=0;}
+    int deck(Vec3 world) {
+        Vec3 p=local(world);
+        return dy+switch(templateZone(p)){
             case 1,2,3,4 -> 65;
             case 5 -> p.z>=241 && p.x<290 ? (p.x<284 ? 65 : 66) : 67;
             case 6,7,8,9 -> 67;
@@ -176,8 +194,9 @@ final class PortMap {
             default -> p.y>96?107:p.y>=70?71:p.y>=66.5?67:65;
         };
     }
-    static boolean allowed(Vec3 p,int cleared) {
-        int zone=zone(p);
+    boolean allowed(Vec3 world,int cleared) {
+        Vec3 p=local(world);
+        int zone=templateZone(p);
         if(zone==0)return false;
         if(cleared<0)return true;
         int needed=switch(zone){
@@ -199,24 +218,24 @@ final class PortMap {
         return cleared>=needed;
     }
 
-    /** Only change the supplied campaign world, not the previous arena or an ordinary overworld. */
-    static boolean ready(ServerLevel level) {
-        return level.dimension()==Level.OVERWORLD
-            && level.getBlockState(new BlockPos(34,63,283)).is(Blocks.LODESTONE)
-            && level.getBlockState(new BlockPos(35,63,283)).is(Blocks.CHISELED_TUFF)
-            && level.getBlockState(new BlockPos(208,65,199)).is(Blocks.LODESTONE)
-            && Arena.ready(level);
+    /** Verify both ends and an intermediate marker before changing any gate blocks. */
+    boolean ready(ServerLevel level) {
+        return level.dimension()==Level.OVERWORLD && PortLocation.valid(level)
+            && level.getBlockState(block(34,63,283)).is(Blocks.LODESTONE)
+            && level.getBlockState(block(35,63,283)).is(Blocks.CHISELED_TUFF)
+            && level.getBlockState(block(208,65,199)).is(Blocks.LODESTONE)
+            && arena.ready(level);
     }
 
     // Positive axis is fixed X, negative axis is fixed Z. The only writable cells
     // are verified air in the supplied map; closed glass never replaces terrain.
     private record Gate(int opens,int axis,int y,int first,int last) {
-        void update(ServerLevel level,int cleared) {
+        void update(ServerLevel level,PortMap map,int cleared) {
             boolean closed=cleared>=0 && cleared<opens;
             for(int i=first;i<=last;i++){
                 int x=axis>0?axis:i,z=axis>0?i:-axis;
                 for(int dy=0;dy<3;dy++){
-                    var pos=new BlockPos(x,y+dy,z);
+                    var pos=map.block(x,y+dy,z);
                     var current=level.getBlockState(pos);
                     if(closed && current.isAir()) {
                         Block panel=dy!=1?Blocks.RED_STAINED_GLASS:
@@ -235,7 +254,7 @@ final class PortMap {
         new Gate(5,170,65,229,260), new Gate(7,230,65,225,265), new Gate(8,263,65,242,247),
         new Gate(9,278,67,180,216), new Gate(10,198,67,178,220), new Gate(12,-178,67,156,190),
         new Gate(13,191,67,167,175), new Gate(15,-109,71,199,276));
-    static void gates(ServerLevel level,int cleared) {
-        if(ready(level))for(Gate gate:GATES)gate.update(level,cleared);
+    void gates(ServerLevel level,int cleared) {
+        if(ready(level))for(Gate gate:GATES)gate.update(level,this,cleared);
     }
 }

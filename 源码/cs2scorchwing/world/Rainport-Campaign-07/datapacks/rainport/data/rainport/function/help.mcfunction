@@ -1,4 +1,3 @@
-tag @s add rp_intro
 tellraw @s ["",{"text":"▰  雨夜临港  /  四幕战役    ","color":"gold"},{"text":"[ 战役进度 ]  ","color":"aqua","clickEvent":{"action":"suggest_command","value":"/rainport status"},"hoverEvent":{"action":"show_text","contents":{"text":"/rainport status"}}}]
 tellraw @s ["","多人先入队，再由管理员开战。单人可直接开始。"]
 tellraw @s ["",{"text":"[ 加入 ]  ","color":"green","clickEvent":{"action":"suggest_command","value":"/rainport join"},"hoverEvent":{"action":"show_text","contents":{"text":"/rainport join"}}},{"text":"[ 离队 ]  ","color":"aqua","clickEvent":{"action":"suggest_command","value":"/rainport leave"},"hoverEvent":{"action":"show_text","contents":{"text":"/rainport leave"}}},{"text":"[ 吊机支援 ]  ","color":"aqua","clickEvent":{"action":"suggest_command","value":"/rainport support"},"hoverEvent":{"action":"show_text","contents":{"text":"/rainport support"}}}]

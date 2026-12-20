@@ -29,12 +29,14 @@ final class WaveDirector {
         Member(Mob mob,Unit unit){this.mob=mob;this.unit=unit;this.previous=mob.position();}
     }
 
+    private final PortMap map;
     private final WavePlan plan;
     private final WaveQueue queue;
     private final List<Member> active=new ArrayList<>();
     private final Map<UUID,Integer> points=new HashMap<>();
     private int killed,clock,cursor,retrySpawn;
-    WaveDirector(int players,int difficulty,PortBalance balance){
+    WaveDirector(int players,int difficulty,PortBalance balance,PortMap map){
+        this.map=map;
         plan=new WavePlan(players,difficulty,balance);
         queue=new WaveQueue(plan);
     }
@@ -84,8 +86,8 @@ final class WaveDirector {
         queue.updateBoss(phase,hpRatio,allowed && alive()<queue.cap());
         if(queue.signal()){
             var fx=new Signals(level);
-            for(Vec3 p:PortMap.spawns(16))fx.line(p,p.add(0,2,0),Signals.FIRE,.45);
-            if(queue.alarm())fx.sound(Arena.CENTER,SoundEvents.IRON_DOOR_OPEN,.65f);
+            for(Vec3 p:map.spawns(16))fx.line(p,p.add(0,2,0),Signals.FIRE,.45);
+            if(queue.alarm())fx.sound(map.arena.CENTER,SoundEvents.IRON_DOOR_OPEN,.65f);
         }
         advance(level,team);
     }
@@ -182,7 +184,7 @@ final class WaveDirector {
 
     /** Rotate between validated pads. A loaded chunk need not be ticking entities. */
     private Vec3 pad(ServerLevel level,Mob mob,List<ServerPlayer> team,boolean rescue){
-        List<Vec3> pads=PortMap.spawns(wave());
+        List<Vec3> pads=map.spawns(wave());
         Vec3 pick=null;
         int chosen=0;
         double best=Double.POSITIVE_INFINITY;
@@ -218,7 +220,7 @@ final class WaveDirector {
 
     private double score(ServerLevel level,Mob mob,List<ServerPlayer> team,boolean rescue,Vec3 p){
         if(!level.isPositionEntityTicking(BlockPos.containing(p)) || !PortField.inside(level,p)
-                || PortHazards.danger(level,p) || queue.boss() && p.distanceToSqr(PortMap.ROOF_AMMO)<36
+                || PortHazards.danger(level,p) || queue.boss() && p.distanceToSqr(map.ROOF_AMMO)<36
                 || rescue && p.distanceToSqr(mob.position())<4)return Double.POSITIVE_INFINITY;
         double nearest=Double.MAX_VALUE;
         boolean behind=false;
@@ -240,7 +242,7 @@ final class WaveDirector {
 
     private void checkPosition(ServerLevel l,List<ServerPlayer> team,ServerPlayer target,Member member){
         var mob=member.mob;
-        boolean outside=!PortField.inside(l,mob.position()) || mob.getY()<PortMap.wave(wave()).y-2.5;
+        boolean outside=!PortField.inside(l,mob.position()) || mob.getY()<map.wave(wave()).y-2.5;
         if(clock<member.recheck || !outside && (clock+mob.getId())%20!=0)return;
         // Stationary shooters with line of sight are normally valid. Check actual
         // entity tick progress first or those same shooters can stall the whole wave.

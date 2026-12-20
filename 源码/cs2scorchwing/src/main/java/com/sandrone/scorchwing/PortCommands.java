@@ -42,7 +42,7 @@ final class PortCommands {
             if(active(l))return fail(src,"请先执行 /portmob clear");
             int i=0;
             for(var k:PortKind.values()){
-                Vec3 p=new Vec3(229.5+3*i++,107,65.5);
+                Vec3 p=PortLocation.get(l).at(229.5+3*i++,107,65.5);
                 if(add(src,k.id,p,1,"idle")==0)return 0;
             }
             return say(src,"七种敌人正在演示待机动作。");
@@ -54,7 +54,7 @@ final class PortCommands {
         }));
         event.getDispatcher().register(root);
     }
-    private static List<PortMob> roster(ServerLevel l){return l.getEntitiesOfClass(PortMob.class,Arena.SEARCH);}
+    private static List<PortMob> roster(ServerLevel l){return l.getEntitiesOfClass(PortMob.class,Arena.of(l).SEARCH);}
     static boolean active(ServerLevel l){return !roster(l).isEmpty()||PortHazards.count(l)>0;}
     private static int spawn(CommandContext<CommandSourceStack> c,int act,String clip) throws CommandSyntaxException {
         return add(c.getSource(),StringArgumentType.getString(c,"id"),Vec3Argument.getVec3(c,"pos"),act,clip);
@@ -62,7 +62,9 @@ final class PortCommands {
     private static int add(CommandSourceStack src,String id,Vec3 at,int act,String clip){
         var l=src.getLevel();
         if(!PortTypes.TYPES.containsKey(id)||clip!=null&&!PortMob.CLIPS.contains(clip))return fail(src,"未知敌人或动作。");
-        if(!Arena.ready(l)||!Arena.inside(at)||Math.abs(at.y-Arena.Y)>.01)return fail(src,"请选择雨港天台内 Y=107 的落脚点。");
+        var arena=Arena.of(l);
+        if(!arena.ready(l))return fail(src,"未检测到雨夜临港天台，请核对主世界部署坐标。");
+        if(!arena.inside(at)||Math.abs(at.y-arena.Y)>.01)return fail(src,"请选择雨港天台内 Y="+arena.Y+" 的落脚点。");
         if(ArenaCommands.current(l)!=null)return fail(src,"请先用 /scorchwing remove 结束灼翼测试。");
         var all=roster(l);
         if(id.equals("winch")&&all.stream().anyMatch(m->m.kind==PortKind.WINCH))return fail(src,"同场只允许一名牵引者。");

@@ -16,18 +16,24 @@ final class Encounter {
         {"salvo","charge","flash","breath","charge","salvo"}
     };
     final ScorchwingEntity boss;
+    final Arena arena;
     final Attacks attacks;
     int phase=1,age;
     boolean debug,safe,automatic;
     long protectedUntil;
     private String action="standby";
     private int duration,sequence,majors;
-    private Vec3 origin=Arena.CENTER;
+    private Vec3 origin;
     private Vec3 heading=FORWARD;
     private boolean rageAnnounced,impactStun;
     private int emptyTicks;
     private double orbitAngle;
-    Encounter(ScorchwingEntity boss){this.boss=boss;attacks=new Attacks(boss,this);}
+    Encounter(ScorchwingEntity boss){
+        this.boss=boss;
+        arena=Arena.of(boss.level());
+        origin=arena.CENTER;
+        attacks=new Attacks(boss,this);
+    }
 
     void reset(ServerLevel l){
         attacks.reset();
@@ -37,13 +43,13 @@ final class Encounter {
         var players=Arena.players(l);
         int fighters=(int)players.stream().filter(p->!p.isCreative()).count();
         boss.setPool(fighters==0?players.size():fighters,1);
-        boss.place(Arena.CENTER.add(0,4,0),FORWARD);
+        boss.place(arena.CENTER.add(0,4,0),FORWARD);
         standby();
     }
     void start(ServerLevel l) {
         boolean show=debug, demo=safe;
         reset(l); debug=show;safe=demo;automatic=true;
-        boss.place(Arena.CENTER,FORWARD);
+        boss.place(arena.CENTER,FORWARD);
         enter("takeoff","takeoff",42,false);
     }
     void forcePhase(int n) {
@@ -68,7 +74,7 @@ final class Encounter {
         automatic=false;attacks.cancel();
         int i=ScorchwingEntity.CLIPS.indexOf(clip);
         boolean grounded=clip.equals("takeoff")||clip.equals("stun")||clip.equals("execute");
-        boss.place(Arena.CENTER.add(0,grounded?0:5,0),FORWARD);
+        boss.place(arena.CENTER.add(0,grounded?0:5,0),FORWARD);
         enter("preview",clip,ScorchwingEntity.DURATIONS[i],false);
     }
     String label(){return action;}
@@ -100,7 +106,7 @@ final class Encounter {
         if(manual){
             if(action.equals("death")||action.equals("crash")||action.equals("execute"))return false;
             automatic=false;attacks.cancel();
-            boss.place(Arena.CENTER.add(0,4,0),FORWARD);
+            boss.place(arena.CENTER.add(0,4,0),FORWARD);
         }
         if(command.equals("execute")){crash();return true;}
         String next=command.equals("flash")?"blackflash":command;
@@ -112,7 +118,7 @@ final class Encounter {
             fx.announce("炉芯过热 · 瞄准胸口下半部");fx.sound(boss.position(),SoundEvents.BEACON_ACTIVATE,.65f);
         }
         if(next.equals("dive")){
-            heading=Arena.planar(attacks.diveAim(level).subtract(Arena.CENTER));
+            heading=Arena.planar(attacks.diveAim(level).subtract(arena.CENTER));
         }
         return true;
     }
@@ -147,10 +153,10 @@ final class Encounter {
         double a=f*Math.PI*2;
         switch(boss.clip()){
             case "cruise","bank_l","bank_r" ->
-                boss.place(Arena.CENTER.add(8*Math.sin(a),9,8*Math.cos(a)),new Vec3(Math.cos(a),0,-Math.sin(a)));
-            case "takeoff" -> boss.place(Arena.CENTER.add(0,6*f*f,0),FORWARD);
-            case "crash" -> move(f*2,Arena.CENTER,FORWARD);
-            case "rush" -> boss.place(Arena.CENTER.add(0,1.6,20*f-10),FORWARD);
+                boss.place(arena.CENTER.add(8*Math.sin(a),9,8*Math.cos(a)),new Vec3(Math.cos(a),0,-Math.sin(a)));
+            case "takeoff" -> boss.place(arena.CENTER.add(0,6*f*f,0),FORWARD);
+            case "crash" -> move(f*2,arena.CENTER,FORWARD);
+            case "rush" -> boss.place(arena.CENTER.add(0,1.6,20*f-10),FORWARD);
             default -> {}
         }
         if(age>=duration){enter("return","hover",32,false);}
@@ -158,7 +164,7 @@ final class Encounter {
     private void circle(){
         double u=(double)age/duration;
         orbitAngle+=.025;
-        Vec3 at=Arena.CENTER.add(8*Math.sin(orbitAngle),rageAnnounced?5.5:9.0,8*Math.cos(orbitAngle));
+        Vec3 at=arena.CENTER.add(8*Math.sin(orbitAngle),rageAnnounced?5.5:9.0,8*Math.cos(orbitAngle));
         move(u,at,new Vec3(Math.cos(orbitAngle),0,-Math.sin(orbitAngle)));
     }
     void tick(ServerLevel level){
@@ -172,13 +178,13 @@ final class Encounter {
             case "standby" -> {}
             case "preview" -> showClip();
             case "landing" -> {
-                move(age/42d,Arena.CENTER,heading);
-                if(age==32)fx.sound(Arena.CENTER,SoundEvents.IRON_GOLEM_DAMAGE,.65f);
+                move(age/42d,arena.CENTER,heading);
+                if(age==32)fx.sound(arena.CENTER,SoundEvents.IRON_GOLEM_DAMAGE,.65f);
                 if(age>=42)enter("landed","stun",0,false);
             }
             case "landed" -> {}
             case "takeoff" -> {
-                move(age/42d,Arena.CENTER.add(0,9,0),heading);
+                move(age/42d,arena.CENTER.add(0,9,0),heading);
                 if(age==12)fx.sound(boss.position(),SoundEvents.ENDER_DRAGON_FLAP,1);
                 if(age>=duration) {
                     if(automatic)enter("orbit","cruise",48,false);
@@ -187,12 +193,12 @@ final class Encounter {
             }
             case "orbit" -> {circle();if(age>=duration)nextCast();}
             case "recover","return" -> {
-                Vec3 dest=Arena.CENTER.add(0,automatic?(rageAnnounced?4.5:6):4,0);
+                Vec3 dest=arena.CENTER.add(0,automatic?(rageAnnounced?4.5:6):4,0);
                 move(age/(double)duration,dest,heading);
                 if(age>=duration)nextCast();
             }
             case "phase" -> {
-                move(age/55d,Arena.CENTER.add(0,2.5,0),FORWARD);
+                move(age/55d,arena.CENTER.add(0,2.5,0),FORWARD);
                 if(age==1)fx.sound(boss.position(),SoundEvents.ENDER_DRAGON_GROWL,.65f);
                 if(age>=duration)nextCast();
             }
@@ -202,7 +208,7 @@ final class Encounter {
                 if(action.equals("rush") && age>=duration)afterAttack();
             }
             case "impact","wall" -> {
-                move(age/12d,new Vec3(origin.x,Arena.Y,origin.z),heading);
+                move(age/12d,new Vec3(origin.x,arena.Y,origin.z),heading);
                 if(age>=duration) {
                     if(action.equals("impact")){
                         fx.announce("撞柱失衡 · 4 秒弱点窗口");
@@ -230,7 +236,7 @@ final class Encounter {
                 if(age>=duration)afterAttack();
             }
             case "overheat" -> {
-                move(age/18d,Arena.limit(new Vec3(origin.x,Arena.Y+.65,origin.z),25),heading);
+                move(age/18d,arena.limit(new Vec3(origin.x,arena.Y+.65,origin.z),25),heading);
                 if(age%3==0){
                     Vec3 core=boss.part("core");
                     fx.ring(core,.85,Signals.CYAN,12,age*.12,false);
@@ -240,7 +246,7 @@ final class Encounter {
             }
             case "dive" -> {
                 double u=age/60d;
-                Vec3 dest=Arena.CENTER.add(heading.scale(-9*Math.cos(Math.PI*u)))
+                Vec3 dest=arena.CENTER.add(heading.scale(-9*Math.cos(Math.PI*u)))
                     .add(0,9-7*Math.sin(Math.PI*u),0);
                 move(u*4,dest,heading);
                 attacks.dive(level,fx,age);
@@ -252,8 +258,8 @@ final class Encounter {
                 if(age>=duration)nextCast();
             }
             case "crash" -> {
-                move(age/21d,Arena.CENTER,heading);
-                if(age==21)fx.burst(Arena.CENTER);
+                move(age/21d,arena.CENTER,heading);
+                if(age==21)fx.burst(arena.CENTER);
                 if(age>=duration){
                     enter("execute","execute",0,false);fx.announce("灼翼已坠地 · 由玩家完成最后一击");
                 }

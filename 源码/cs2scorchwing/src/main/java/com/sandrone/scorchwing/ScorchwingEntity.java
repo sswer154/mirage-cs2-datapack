@@ -96,7 +96,7 @@ public final class ScorchwingEntity extends PathfinderMob {
             if(isRemoved()) return;
             if(tickCount%5==1) {
                 for(ServerPlayer p:l.players()) {
-                    if(p.distanceToSqr(Arena.CENTER)<55*55 && Rainport.eligible(p))bar.addPlayer(p);else bar.removePlayer(p);
+                    if(Arena.participant(p))bar.addPlayer(p);else bar.removePlayer(p);
                 }
                 bar.setProgress(Math.clamp(remaining/capacity,0f,1f));
                 bar.setName(Component.literal("灼翼  ·  P"+encounter.phase+"  "+encounter.label()+"  |  "+(int)Math.ceil(remaining)+" / "+capacity));

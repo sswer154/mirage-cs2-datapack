@@ -8,7 +8,6 @@ import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
@@ -22,7 +21,6 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
 final class Rainport {
     private static final Map<ServerLevel,Campaign> ACTIVE=new IdentityHashMap<>();
     private static final Map<ServerLevel,Set<UUID>> LOBBY=new IdentityHashMap<>();
-    private static final Set<ServerLevel> CHECKED=Collections.newSetFromMap(new IdentityHashMap<>());
     private static final List<String> DIFFICULTIES=List.of("normal","hard","hell");
     static void register(){
         var bus=NeoForge.EVENT_BUS;
@@ -35,11 +33,21 @@ final class Rainport {
         bus.addListener(Rainport::unload);
         bus.addListener(Rainport::login);
         bus.addListener(Rainport::logout);
+        bus.addListener(PortAdmission::command);
+        bus.addListener((PlayerEvent.PlayerChangedDimensionEvent e)->unqueue(e.getEntity().getUUID()));
+        bus.addListener((net.neoforged.neoforge.event.server.ServerStartedEvent e)->PortLocation.get(e.getServer().overworld()));
+        bus.addListener((net.neoforged.neoforge.event.server.ServerStoppingEvent e)->{
+            var c=current(e.getServer().overworld());
+            if(c!=null)c.close("停服，已中止战役");
+        });
     }
     static Campaign current(ServerLevel l){return ACTIVE.get(l);}
     static boolean eligible(ServerPlayer p){
         Campaign c=current(p.serverLevel());
         return c==null || c.active(p);
+    }
+    private static void unqueue(UUID id){
+        LOBBY.values().forEach(queue->queue.remove(id));
     }
     private static int say(CommandSourceStack s,String msg){
         s.sendSuccess(()->Component.literal("§b[雨港] §f"+msg),false);return 1;
@@ -50,9 +58,19 @@ final class Rainport {
     private static void commands(RegisterCommandsEvent e){
         var root=Commands.literal("rainport");
         root.executes(c->say(c.getSource(),"join 入队 · leave 离队 · start [normal|hard|hell] 开战 · status 进度 · support 吊机 · vote 投票 · result 战报 · balance 平衡 · stop 清场"));
+        root.then(Commands.literal("anchor").requires(src->src.hasPermission(2)).executes(ctx->{
+            var s=ctx.getSource();var l=s.getLevel();
+            var error=PortLocation.problem(l);
+            if(error!=null)return fail(s,error);
+            var description=PortLocation.describe(l);
+            if(!PortLocation.get(l).ready(l))return fail(s,description+" · 未找到全部港区标记，请核对平移包和粘贴点。");
+            return say(s,description+" · 泊位、信标与天台标记通过。");
+        }));
         root.then(Commands.literal("join").executes(ctx->{
             var s=ctx.getSource();var p=s.getPlayerOrException();var l=s.getLevel();
-            if(!valid(l)||p.isSpectator()||!p.isAlive())return fail(s,"请在 独立港区地图内以非观战状态加入。");
+            if(p.serverLevel()!=l||p.isSpectator()||!p.isAlive())return fail(s,"请在主世界以非观战状态加入。");
+            if(PortAdmission.busy(p))return fail(s,"请先退出其他对局，再加入雨港战役。");
+            if(!valid(l))return fail(s,"港区尚未就绪。请管理员用 /rainport anchor 检查平移包与地图。");
             if(current(l)!=null)return fail(s,"队伍已锁定，请等待本局结束。");
             var queue=LOBBY.computeIfAbsent(l,k->new LinkedHashSet<>());
             if(!queue.contains(p.getUUID())&&queue.size()>=4)return fail(s,"队伍已满。");
@@ -61,9 +79,12 @@ final class Rainport {
         }));
         root.then(Commands.literal("leave").executes(ctx->{
             var s=ctx.getSource();var p=s.getPlayerOrException();var l=s.getLevel();
-            var queue=LOBBY.get(l);if(queue!=null)queue.remove(p.getUUID());
+            unqueue(p.getUUID());
             var c=current(l);
-            if(c!=null && c.leave(p))say(s,"已退出本局，队伍人数档位保持不变。");
+            if(c!=null && c.leave(p)){
+                PortScenery.hide(c,p);
+                say(s,"已退出本局，队伍人数档位保持不变。");
+            }
             else say(s,"已退出准备队伍。");
             return 1;
         }));
@@ -98,16 +119,16 @@ final class Rainport {
         root.then(Commands.literal("stop").requires(s->s.hasPermission(2)).executes(ctx->{
             var s=ctx.getSource();var l=s.getLevel();var c=current(l);
             if(c!=null)c.close("已中止战役");
-            else if(valid(l))PortMap.gates(l,-1);
+            else if(valid(l))PortLocation.get(l).gates(l,-1);
             LOBBY.remove(l);
             return say(s,"战役与准备队伍已清空。");
         }));
         e.getDispatcher().register(root);
     }
-    private static boolean valid(ServerLevel l){return l.dimension()==Level.OVERWORLD && PortMap.ready(l);}
+    private static boolean valid(ServerLevel l){return PortLocation.get(l).ready(l);}
     private static int start(CommandSourceStack s,String mode){
         var l=s.getLevel();
-        if(!valid(l))return fail(s,"找不到 港区地图标记。请使用独立战役存档。");
+        if(!valid(l))return fail(s,"港区尚未就绪。用 /rainport anchor 检查平移包和粘贴位置。");
         if(current(l)!=null || ArenaCommands.current(l)!=null || PortCommands.active(l))
             return fail(s,"已有战役或天台演示，请先结束当前测试。");
         int diff=DIFFICULTIES.indexOf(mode);
@@ -116,6 +137,7 @@ final class Rainport {
         var team=l.players().stream().filter(p->p.isAlive()&&!p.isSpectator()&&
             (queue.isEmpty()?p==s.getEntity():queue.contains(p.getUUID()))).toList();
         if(team.isEmpty()||team.size()>4)return fail(s,"请先让 1 至 4 名玩家使用 /rainport join。");
+        if(team.stream().anyMatch(PortAdmission::busy))return fail(s,"有队员正在其他对局中，请先退出再开战。");
         PortBalance balance;
         try{balance=PortBalance.read(l);}
         catch(IllegalArgumentException error){return fail(s,error.getMessage());}
@@ -124,24 +146,32 @@ final class Rainport {
         try{
             for(var p:team)entries.put(p,PortKit.prepare(p));
             for(var e:entries.entrySet())PortKit.enter(e.getKey(),e.getValue());
+            for(var p:team)PortAdmission.releaseQueues(p);
             ACTIVE.put(l,c);c.start();LOBBY.remove(l);
         }catch(RuntimeException failure){
-            ACTIVE.remove(l);
-            for(var p:entries.keySet())if(PortKit.isolated(p))CampaignTeam.restoreMode(p);
-            PortMap.gates(l,-1);
+            end(l);
+            for(var p:entries.keySet())if(PortKit.isolated(p)){
+                CampaignTeam.returnToPort(p);
+                CampaignTeam.restoreMode(p);
+            }
+            c.map.gates(l,-1);
             com.mojang.logging.LogUtils.getLogger().warn("Campaign entry aborted",failure);
             return fail(s,"未能初始化配装。请检查背包、合成栏和枪包，关闭容器后再试。");
         }
         return say(s,c.report());
     }
-    static void end(ServerLevel l){ACTIVE.remove(l);}
+    static void end(ServerLevel l){
+        var c=ACTIVE.remove(l);
+        if(c!=null)PortScenery.clear(c);
+    }
     private static void tick(LevelTickEvent.Post event){
         if(event.getLevel() instanceof ServerLevel l){
-            var c=current(l);if(c!=null)c.tick();
+            var c=current(l);
+            if(c!=null){c.tick();PortScenery.tick(c);}
         }
     }
     private static void unload(LevelEvent.Unload event){
-        if(event.getLevel() instanceof ServerLevel l){LOBBY.remove(l);ACTIVE.remove(l);CHECKED.remove(l);}
+        if(event.getLevel() instanceof ServerLevel l){LOBBY.remove(l);end(l);PortLocation.unload(l);}
     }
     private static void damage(LivingIncomingDamageEvent event){
         if(!(event.getEntity().level() instanceof ServerLevel l))return;
@@ -152,7 +182,8 @@ final class Rainport {
             if(c.member(p)){
                 if(c.state==Campaign.Step.LOADOUT||!c.active(p)||c.protectedNow(p)||source instanceof ServerPlayer)
                     event.setCanceled(true);
-            }else if(source instanceof PortMob||source instanceof WaveSoldier||source instanceof ScorchwingEntity)
+            }else if(source instanceof PortMob||source instanceof WaveSoldier||source instanceof ScorchwingEntity
+                    ||source instanceof ServerPlayer shooter && c.member(shooter))
                 event.setCanceled(true);
         }else if(event.getEntity().getTags().contains("rainport_unit") && source instanceof ServerPlayer p&&!c.active(p))
             event.setCanceled(true);
@@ -173,24 +204,20 @@ final class Rainport {
     }
     private static void logout(PlayerEvent.PlayerLoggedOutEvent event){
         if(event.getEntity() instanceof ServerPlayer p){
-            var l=p.serverLevel();var queue=LOBBY.get(l);
-            if(queue!=null)queue.remove(p.getUUID());
+            var l=p.serverLevel();
+            unqueue(p.getUUID());
             var c=current(l);
-            if(c!=null)c.disconnected(p);
+            if(c!=null){PortScenery.hide(c,p);c.disconnected(p);}
         }
     }
     private static void login(PlayerEvent.PlayerLoggedInEvent event){
         if(event.getEntity() instanceof ServerPlayer p){
             var level=p.serverLevel();
             var c=current(level);
-            // Reset transient gates once after a save/reopen. An ordinary world
-            // must not load distant port chunks just because this mod is installed.
-            if(c==null && CHECKED.add(level) && level.dimension()==Level.OVERWORLD &&
-                    level.getSharedSpawnPos().distSqr(net.minecraft.core.BlockPos.containing(PortMap.SPAWN))<16 && valid(level))
-                PortMap.gates(level,-1);
+            // Joining a shared server neither inspects port chunks nor touches a visitor.
             if(c!=null&&c.member(p))c.rejoin(p);
-            else{
-                if(PortKit.isolated(p)&&valid(level))CampaignTeam.returnToPort(p);
+            else if(PortKit.isolated(p)){
+                CampaignTeam.returnToPort(p);
                 CampaignTeam.restoreMode(p);
             }
         }
