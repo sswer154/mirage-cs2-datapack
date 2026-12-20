@@ -9,7 +9,7 @@
     {"sku": "A07", "slot": 28, "cost": 2150, "unlock": 5, "source": "qbz191"},
     {"sku": "A08", "slot": 29, "cost": 2250, "unlock": 5, "source": "aug"},
     {"sku": "A09", "slot": 30, "cost": 2350, "unlock": 5, "source": "lewis"},
-    {"sku": "A10", "slot": 37, "cost": 3300, "unlock": 8, "source": "aa12"},
+    {"sku": "A10", "slot": 37, "cost": 3300, "unlock": 8, "source": "xm1014_full"},
     {"sku": "A11", "slot": 38, "cost": 3500, "unlock": 8, "source": "qbz95"},
     {"sku": "A12", "slot": 39, "cost": 3900, "unlock": 8, "source": "mg42"},
     {"sku": "B01", "slot": 14, "cost": 300, "unlock": 1, "source": "p320"},

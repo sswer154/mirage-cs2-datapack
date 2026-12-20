@@ -61,7 +61,7 @@ public final class ChallengeShopRegression {
                 && ChallengeShop.readyButton(1 << 26).getHoverName().getString().contains("锁定"), "ready toggle");
         check(menu.entryAt(41).display().getHoverName().getString().equals("额外强化抽选"), "draw button");
         var names = List.of("M16A4（全息）", "ZK-383", "P90", "M249", "满改 SCAR-L", "FN FAL", "191式突击步枪",
-                "AUG突击步枪", "刘易斯轻机枪", "AA12", "95式班用机枪", "MG42", "P320", "CZ75");
+                "AUG突击步枪", "刘易斯轻机枪", "满改 M1014", "95式班用机枪", "MG42", "P320", "CZ75");
         var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
         for (var offer : offers) {
             var entry = menu.entryAt(offer.slot());
@@ -75,6 +75,15 @@ public final class ChallengeShopRegression {
             check(lore.get(1).getString().equals(offer.cost() + " 积分"), "price");
             check(lore.get(2).getString().contains("解锁") == (offer.unlock() > 1), "lock label");
             var stack = ChallengeShop.delivery(registries, standIn(offer.item()), entry.display());
+            if (offer.sku().equals("A10")) {
+                var data = stack.get(DataComponents.CUSTOM_DATA).copyTag();
+                check(offer.slot() == 37 && offer.source().equals("xm1014_full")
+                        && data.getString("GunId").equals("tacz:m1014")
+                        && data.getInt("GunCurrentAmmoCount") == 12, "A10 source and delivery");
+                for (var part : List.of("EXTENDED_MAG", "MUZZLE", "SCOPE")) {
+                    check(!data.getCompound("Attachment" + part).isEmpty(), "A10 missing " + part);
+                }
+            }
             if (offer.sku().equals("A05")) {
                 var data = stack.get(DataComponents.CUSTOM_DATA).copyTag();
                 check(offer.slot() == 20 && offer.source().equals("scar_full")

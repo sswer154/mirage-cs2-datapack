@@ -254,7 +254,7 @@ def report(sources, old, new, rows):
           f"{r['peak']:.1f} / {r['sustain']:.1f}"] for r in rows]))
     sections.append('''- 即时输出取 20 格身体命中的整次伤害 × 等效 RPM ÷ 60。持续输出取一整份容量的总伤害除以消耗这份容量的理想时间与空仓冷却之和。起始额外弹、热量、散布和输入间隔未计入，因此 A10、A12 尤其需要联机核对。
 - 常规间隔使用 TaCZ 整数毫秒。手动模式额外受 `bolt_action_time` 限制，这批 14 件均无此项。只对发货模式为 BURST 的 A01 应用 `burst_data`。每组 3 次，组内 64 ms，组首之间至少 400 ms，理想连续触发为 450 RPM。其他商品即使有备用连发配置，也按实际发货模式计算。
-- A06 计入 AUTO 修正。A07 等脚本商品按扩容等级读取 `xmag_reload_logic` 参数。TaCZ 距离判断为严格小于，B01 在正好 20 格时进入下一档。A10 的一次总伤害拆为 10 份分别过护甲，表内按全数命中估算。''')
+- A06 计入 AUTO 修正。A07 等脚本商品按扩容等级读取 `xmag_reload_logic` 参数。TaCZ 距离判断为严格小于，B01 在正好 20 格时进入下一档。A10 的一次总伤害拆为 8 份分别过护甲，表内按全数命中估算。''')
 
     sections.append('''## 四项强化与补给
 
@@ -408,13 +408,13 @@ def verify(old, new, rows):
     assert len(rows) == 14
     assert all(r['mag'] == r['start'] and r['mid'] > 0 and r['sustain'] < r['peak'] for r in rows)
     assert [r['sku'] for r in rows if r['custom']] == ['A01', 'A07', 'A08', 'B02']
-    assert [r['source'] for r in rows] == 'm16 zk383 p90 m249 scar fnfal qbz191 aug lewis aa12 qbz95 mg42 p320 cz75'.split()
+    assert [r['source'] for r in rows] == 'm16 zk383 p90 m249 scar_full fnfal qbz191 aug lewis xm1014_full qbz95 mg42 p320 cz75'.split()
     assert [r['supply'] for r in rows] == [90,150,150,150,90,90,90,90,150,32,150,150,60,60]
     assert not any(r['bolt'] for r in rows)
     assert rows[0]['timing'] == (400, 3, 64) and rows[0]['effective'] == 450
     assert rows[2]['effective'] > 800 and rows[2]['mode'] == 'auto'
     assert rows[5]['rpm'] == 650 and rows[5]['mid'] == 11
-    assert rows[6]['reload'] == 2.53 and rows[9]['pellets'] == 10
+    assert rows[6]['reload'] == 2.53 and rows[9]['pellets'] == 8
     assert timing(dict(mode='semi', rpm=200, bolt=.9), 3)[0] == 900
     assert timing(dict(mode='auto', rpm=1500, bolt=0), 3)[0] == 38
     medians = [median(r['sustain'] for r in rows[i:i+3]) for i in (0, 3, 6, 9)]
