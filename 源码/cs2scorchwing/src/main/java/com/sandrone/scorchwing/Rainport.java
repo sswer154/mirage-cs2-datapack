@@ -2,6 +2,7 @@ package com.sandrone.scorchwing;
 
 import java.util.*;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
@@ -66,6 +67,21 @@ final class Rainport {
             if(!PortLocation.get(l).ready(l))return fail(s,description+" · 未找到全部港区标记，请核对平移包和粘贴点。");
             return say(s,description+" · 泊位、信标与天台标记通过。");
         }));
+        root.then(Commands.literal("check_join").requires(s->s.hasPermission(2)).executes(ctx->{
+            var problem=PortAdmission.lobbyProblem(ctx.getSource().getPlayerOrException());
+            if(problem!=null)throw PortAdmission.denied(problem);
+            return 1;
+        }));
+        root.then(Commands.literal("lobby_ready").requires(s->s.hasPermission(2)).executes(ctx->{
+            requireReady(ctx.getSource().getServer().overworld());
+            return 1;
+        }));
+        root.then(Commands.literal("lobby_active").requires(s->s.hasPermission(2))
+            .executes(ctx->current(ctx.getSource().getServer().overworld())==null?0:1));
+        root.then(Commands.literal("lobby_start").requires(s->s.hasPermission(2))
+            .then(Commands.argument("difficulty",StringArgumentType.word())
+                .suggests((ctx,b)->SharedSuggestionProvider.suggest(DIFFICULTIES,b))
+                .executes(ctx->start(ctx.getSource(),StringArgumentType.getString(ctx,"difficulty"),true))));
         root.then(Commands.literal("join").executes(ctx->{
             var s=ctx.getSource();var p=s.getPlayerOrException();var l=s.getLevel();
             if(p.serverLevel()!=l||p.isSpectator()||!p.isAlive())return fail(s,"请在主世界以非观战状态加入。");
@@ -89,10 +105,10 @@ final class Rainport {
             return 1;
         }));
         root.then(Commands.literal("start").requires(s->s.hasPermission(2))
-            .executes(ctx->start(ctx.getSource(),"normal"))
+            .executes(ctx->start(ctx.getSource(),"normal",false))
             .then(Commands.argument("difficulty",StringArgumentType.word())
                 .suggests((ctx,b)->SharedSuggestionProvider.suggest(DIFFICULTIES,b))
-                .executes(ctx->start(ctx.getSource(),StringArgumentType.getString(ctx,"difficulty")))));
+                .executes(ctx->start(ctx.getSource(),StringArgumentType.getString(ctx,"difficulty"),false))));
         root.then(Commands.literal("status").executes(ctx->{
             var s=ctx.getSource();var l=s.getLevel();var c=current(l);
             return say(s,c==null?"待命 · 准备人数 "+LOBBY.getOrDefault(l,Set.of()).size()+"/4":c.report());
@@ -118,46 +134,81 @@ final class Rainport {
         }));
         root.then(Commands.literal("stop").requires(s->s.hasPermission(2)).executes(ctx->{
             var s=ctx.getSource();var l=s.getLevel();var c=current(l);
-            if(c!=null)c.close("已中止战役");
-            else if(valid(l))PortLocation.get(l).gates(l,-1);
+            if(c!=null){
+                c.close("已中止战役");
+                int waiting=LOBBY.getOrDefault(l,Set.of()).size();
+                return say(s,waiting==0?"战役已中止。":"战役已中止，保留独立候场队员 "+waiting+"/4。");
+            }
+            if(valid(l))PortLocation.get(l).gates(l,-1);
             LOBBY.remove(l);
-            return say(s,"战役与准备队伍已清空。");
+            return say(s,"独立准备队伍已清空。");
         }));
         e.getDispatcher().register(root);
     }
     private static boolean valid(ServerLevel l){return PortLocation.get(l).ready(l);}
-    private static int start(CommandSourceStack s,String mode){
-        var l=s.getLevel();
-        if(!valid(l))return fail(s,"港区尚未就绪。用 /rainport anchor 检查平移包和粘贴位置。");
-        if(current(l)!=null || ArenaCommands.current(l)!=null || PortCommands.active(l))
-            return fail(s,"已有战役或天台演示，请先结束当前测试。");
+    private static PortBalance requireReady(ServerLevel l) throws CommandSyntaxException {
+        if(current(l)!=null)throw PortAdmission.denied("雨港战役进行中，请等待本局结束。");
+        String problem=PortLocation.problem(l);
+        if(problem!=null)throw PortAdmission.denied(problem);
+        if(!valid(l))throw PortAdmission.denied("港区尚未就绪。用 /rainport anchor 检查平移包和粘贴位置。");
+        if(ArenaCommands.current(l)!=null||PortCommands.active(l))
+            throw PortAdmission.denied("天台演示进行中，请先结束演示。");
+        try{return PortBalance.read(l);}
+        catch(IllegalArgumentException error){throw PortAdmission.denied(error.getMessage());}
+    }
+    private static int start(CommandSourceStack s,String mode,boolean fromLobby){
         int diff=DIFFICULTIES.indexOf(mode);
         if(diff<0)return fail(s,"难度可选 normal、hard、hell。");
-        var queue=LOBBY.getOrDefault(l,Set.of());
-        var team=l.players().stream().filter(p->p.isAlive()&&!p.isSpectator()&&
-            (queue.isEmpty()?p==s.getEntity():queue.contains(p.getUUID()))).toList();
-        if(team.isEmpty()||team.size()>4)return fail(s,"请先让 1 至 4 名玩家使用 /rainport join。");
-        if(team.stream().anyMatch(PortAdmission::busy))return fail(s,"有队员正在其他对局中，请先退出再开战。");
+        var l=fromLobby?s.getServer().overworld():s.getLevel();
+        List<ServerPlayer> team;
         PortBalance balance;
-        try{balance=PortBalance.read(l);}
-        catch(IllegalArgumentException error){return fail(s,error.getMessage());}
+        try{
+            if(fromLobby){
+                // Never fall back to the operator or merge the standalone queue into the lobby.
+                team=PortAdmission.lobbyTeam(l,DIFFICULTIES.get(diff));
+            }else{
+                var queue=LOBBY.getOrDefault(l,Set.of());
+                team=l.players().stream().filter(p->p.isAlive()&&!p.isSpectator()&&
+                    (queue.isEmpty()?p==s.getEntity():queue.contains(p.getUUID()))).toList();
+                if(team.isEmpty()||team.size()>4)return fail(s,"请先让 1 至 4 名玩家使用 /rainport join。");
+                if(team.stream().anyMatch(PortAdmission::busy))return fail(s,"有队员正在其他对局中，请先退出再开战。");
+            }
+            balance=requireReady(l);
+        }catch(CommandSyntaxException error){
+            return fail(s,error.getRawMessage().getString());
+        }
         var c=new Campaign(l,team,diff,balance);
         var entries=new LinkedHashMap<ServerPlayer,PortKit.Bag>();
         try{
             for(var p:team)entries.put(p,PortKit.prepare(p));
             for(var e:entries.entrySet())PortKit.enter(e.getKey(),e.getValue());
-            for(var p:team)PortAdmission.releaseQueues(p);
-            ACTIVE.put(l,c);c.start();LOBBY.remove(l);
+            ACTIVE.put(l,c);c.start();
+            if(fromLobby && team.stream().anyMatch(p->!c.active(p)||!c.exchange.browsing(p)
+                    ||p.distanceToSqr(c.map.SPAWN)>.25))
+                throw new IllegalStateException("雨港队员未能全部到达泊位并打开配装。");
         }catch(RuntimeException failure){
-            end(l);
-            for(var p:entries.keySet())if(PortKit.isolated(p)){
-                CampaignTeam.returnToPort(p);
-                CampaignTeam.restoreMode(p);
+            boolean deployed=current(l)==c;
+            if(deployed){
+                end(l);
+                try{c.exchange.sealAll();}
+                catch(RuntimeException error){failure.addSuppressed(error);}
             }
-            c.map.gates(l,-1);
+            for(var p:entries.keySet())if(PortKit.isolated(p)){
+                try{if(deployed)CampaignTeam.returnToPort(p);}
+                catch(RuntimeException error){failure.addSuppressed(error);}
+                try{CampaignTeam.restoreMode(p);}
+                catch(RuntimeException error){failure.addSuppressed(error);}
+            }
+            if(deployed)try{c.map.gates(l,-1);}
+            catch(RuntimeException error){failure.addSuppressed(error);}
             com.mojang.logging.LogUtils.getLogger().warn("Campaign entry aborted",failure);
-            return fail(s,"未能初始化配装。请检查背包、合成栏和枪包，关闭容器后再试。");
+            return fail(s,"未能完成雨港入场。请检查传送、背包、合成栏和枪包，关闭容器后再试。");
         }
+        for(var p:team){
+            PortAdmission.releaseQueues(p);
+            unqueue(p.getUUID());
+        }
+        if(!fromLobby)LOBBY.remove(l);
         return say(s,c.report());
     }
     static void end(ServerLevel l){

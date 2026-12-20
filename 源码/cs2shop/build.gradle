@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.gradle.userdev' version '7.1.39'
 }
 
-version = '0.4.15'
+version = '0.4.16'
 group = 'com.sandrone.cs2shop'
 
 apply from: '../cs2-config-layout.gradle'
@@ -36,6 +36,11 @@ repositories {
         name = 'Aliyun'
         url = 'https://maven.aliyun.com/repository/public'
     }
+    maven {
+        name = 'NeoForgeReleases'
+        url = 'https://maven.neoforged.net/releases'
+        content { includeGroupByRegex('net[.]neoforged([.].*)?') }
+    }
 }
 
 dependencies {
@@ -44,6 +49,11 @@ dependencies {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+}
+
+tasks.withType(Jar).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
 }
 
 def lobbyMapsRegression = tasks.register('lobbyMapsRegression', JavaExec) {

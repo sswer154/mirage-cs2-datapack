@@ -22,6 +22,7 @@ final class LobbyAdmissionRegression {
     static void verify() throws CommandSyntaxException {
         roster();
         commands();
+        RainportLobbyRegression.verify();
         offlineWaiting();
         System.out.println("Lobby admission regression passed (roster, reasons, single start and offline waiting)");
     }

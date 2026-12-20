@@ -1,4 +1,4 @@
-"""Rainport V0.9.2 • python relocate.py X Y Z [--maps maps_relocated_tidal_icebreaker.zip [--icebreaker sea|hull]]
+"""Rainport V0.9.3 • python relocate.py X Y Z [--maps maps_relocated_tidal_icebreaker.zip [--icebreaker sea|hull]]
 Python 3.9+, standard library. Operates on files only. Never edits a world or an input pack.
 """
 import argparse
@@ -73,7 +73,7 @@ def generate(x, y, z, out, maps=None, icebreaker='sea'):
     content = menu()
     dx, dy, dz = (a-b for a,b in zip((x,y,z), ORIGIN))
     lines = [
-        f'雨夜临港 V0.9.2　创世神粘贴锚点 {x} {y} {z}　偏移 {dx:+d} {dy:+d} {dz:+d}',
+        f'雨夜临港 V0.9.3　创世神粘贴锚点 {x} {y} {z}　偏移 {dx:+d} {dy:+d} {dz:+d}',
         f'选区 {xmin} {ymin} {zmin} 至 {xmax} {ymax} {zmax}，含空气与水。',
         f'边缘水面方块 Y={y-4}，天台 Y={y+42}，上方至少净空至 Y={y+78}。',
         *notes,
@@ -99,7 +99,7 @@ def generate(x, y, z, out, maps=None, icebreaker='sea'):
     # Never merge into the CS2 pack. Only two rainport namespaced resources are needed.
     with ZipFile(target,'x',ZIP_DEFLATED) as dest:
         dest.writestr('pack.mcmeta', json.dumps({'pack':{'pack_format':48,
-                       'description':f'Rainport 0.9.2 · ({x}, {y}, {z})'}},ensure_ascii=False))
+                       'description':f'Rainport 0.9.3 · ({x}, {y}, {z})'}},ensure_ascii=False))
         dest.writestr('data/rainport/placement.json',json.dumps(dict(version=1,x=x,y=y,z=z)))
         dest.writestr(HELP,content)
     with instructions.open('x', encoding='utf-8-sig') as stream:

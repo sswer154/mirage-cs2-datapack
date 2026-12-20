@@ -1,13 +1,60 @@
 package com.sandrone.scorchwing;
 
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
+import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.event.CommandEvent;
 
 /** Optional integration with the existing mode queues. No dependency on another mod's classes. */
 final class PortAdmission {
+    static CommandSyntaxException denied(String reason){
+        return new SimpleCommandExceptionType(Component.literal(reason)).create();
+    }
+
+    // Read-only. The lobby still has its own menu open while the player readies.
+    static String lobbyProblem(ServerPlayer p){
+        if(p.isFakePlayer()||p.hasDisconnected()||p.isRemoved()||p.server.getPlayerList().getPlayer(p.getUUID())!=p)
+            return "玩家不在线，请重新核对队伍。";
+        if(p.serverLevel()!=p.server.overworld())return "请先返回主世界，再准备雨港战役。";
+        if(!p.isAlive())return "请先复活，再准备雨港战役。";
+        if(p.isSpectator())return "请先退出观战模式，再准备雨港战役。";
+        if(Rainport.current(p.serverLevel())!=null)return "雨港战役进行中，请等待本局结束。";
+        if(PortKit.isolated(p))return "上次雨港背包尚未返还，请先重新登录。";
+        if(busy(p))return "请先退出其他对局并完成物品返还，再准备雨港战役。";
+        return null;
+    }
+
+    // Both callbacks are mandatory and only valid inside cs2shop's synchronous
+    // launch window. Check every online UUID before accepting the exact roster.
+    static List<ServerPlayer> lobbyTeam(ServerLevel level,String difficulty) throws CommandSyntaxException {
+        var server=level.getServer();
+        var dispatcher=server.getCommands().getDispatcher();
+        if(dispatcher.findNode(List.of("cs2lobby","rainport_size"))==null
+                ||dispatcher.findNode(List.of("cs2lobby","rainport_member"))==null)
+            throw denied("大厅缺少雨港名单接口，请同步更新 cs2shop。");
+        var console=server.createCommandSourceStack().withPermission(2).withSuppressedOutput();
+        int expected=dispatcher.execute("cs2lobby rainport_size "+difficulty,console);
+        if(expected<1||expected>4)throw denied("请在大厅选择雨夜临港，确认难度并由 1 至 4 人准备后开赛。");
+        var team=new ArrayList<ServerPlayer>(expected);
+        for(var p:server.getPlayerList().getPlayers()){
+            var source=p.createCommandSourceStack().withPermission(2).withSuppressedOutput();
+            int member=dispatcher.execute("cs2lobby rainport_member",source);
+            if(member==0)continue;
+            if(member!=1)throw denied("大厅未能确认雨港队员，请重新准备。");
+            String problem=lobbyProblem(p);
+            if(problem!=null)throw denied(p.getScoreboardName()+" · "+problem);
+            if(!PortKit.clearHands(p))
+                throw denied(p.getScoreboardName()+" · 请先关闭容器、清空合成栏和鼠标物品并停止使用物品。");
+            team.add(p);
+        }
+        if(team.size()!=expected)throw denied("雨港名单已变化，请核对在线队员并重新准备。");
+        return List.copyOf(team);
+    }
+
     static boolean busy(ServerPlayer p){
         var tags=p.getTags();
         if(tags.contains("cs2_raid_member")||tags.contains("cs2_icebreaker"))return true;
@@ -24,9 +71,12 @@ final class PortAdmission {
     }
 
     static void releaseQueues(ServerPlayer p){
-        if(!optional(p,"cs2lobby","clear_seat") || !optional(p,"cs2challenge","release_queue")
-                || !optional(p,"cs2dm","release_queue"))
-            throw new IllegalStateException("无法释放其他玩法的准备席位");
+        // Entry is already committed. A stale third-party queue must not roll back
+        // the active squad or prevent other queues from being cleared.
+        boolean released=optional(p,"cs2lobby","clear_seat");
+        released&=optional(p,"cs2challenge","release_queue");
+        released&=optional(p,"cs2dm","release_queue");
+        if(!released)com.mojang.logging.LogUtils.getLogger().warn("Rainport could not release every prior queue for {}",p.getUUID());
     }
     private static boolean optional(ServerPlayer p,String root,String action){
         var dispatcher=p.server.getCommands().getDispatcher();
@@ -34,7 +84,7 @@ final class PortAdmission {
         try{
             var source=p.createCommandSourceStack().withPermission(2).withSuppressedOutput();
             return dispatcher.execute(root+" "+action,source)==1;
-        }catch(CommandSyntaxException error){
+        }catch(CommandSyntaxException|RuntimeException error){
             com.mojang.logging.LogUtils.getLogger().warn("Rainport queue check failed for {}",root,error);
             return false;
         }
