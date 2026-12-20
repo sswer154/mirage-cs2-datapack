@@ -75,6 +75,15 @@ public final class ChallengeShopRegression {
             check(lore.get(1).getString().equals(offer.cost() + " 积分"), "price");
             check(lore.get(2).getString().contains("解锁") == (offer.unlock() > 1), "lock label");
             var stack = ChallengeShop.delivery(registries, standIn(offer.item()), entry.display());
+            if (offer.sku().equals("A10")) {
+                var data = stack.get(DataComponents.CUSTOM_DATA).copyTag();
+                check(offer.slot() == 37 && offer.source().equals("xm1014_full")
+                        && data.getString("GunId").equals("tacz:m1014")
+                        && data.getInt("GunCurrentAmmoCount") == 12, "A10 source and delivery");
+                for (var part : List.of("EXTENDED_MAG", "MUZZLE", "SCOPE")) {
+                    check(!data.getCompound("Attachment" + part).isEmpty(), "A10 missing " + part);
+                }
+            }
             if (offer.sku().equals("A05")) {
                 var data = stack.get(DataComponents.CUSTOM_DATA).copyTag();
                 check(offer.slot() == 20 && offer.source().equals("scar_full")
