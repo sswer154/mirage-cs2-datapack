@@ -119,7 +119,7 @@ final class RaidMovement {
         if (!local || !clear(bot, feet.add(step))) {
             // The bot may have dropped down a level or a door closed since the point was chosen.
             // Never report arrival from the floor below. Keep an active navigation leg intact.
-            if (bot.raidMatch != null && !RaidInvestigation.arrived(feet, end) && bot.brain.inArea(end)
+            if (bot.mode == TrainingBot.Mode.EXPEDITION && !RaidInvestigation.arrived(feet, end) && bot.brain.inArea(end)
                     && !bot.brain.wasRejected(end, now)) {
                 bot.brain.moveRaid(end, now);
                 return Move.MOVING;

@@ -77,6 +77,6 @@ final class RaidInvestigation {
     }
 
     static boolean arrived(Vec3 feet, Vec3 goal) {
-        return Math.abs(feet.y - goal.y) < 1.25 && feet.subtract(goal).horizontalDistanceSqr() <= 2.25;
+        return BotNavigation.arrived(feet, goal, 2.25);
     }
 }

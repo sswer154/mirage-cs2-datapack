@@ -93,6 +93,40 @@ public final class BotNavigationRegression {
         check(BotOpenDoorGoal.findDoor(upper, clear, feet, path, Vec3.ZERO, null) == null, "past path node");
     }
 
+    private static void elevation() {
+        var feet = new Vec3(.5, 64, .5);
+        for (double dy : new double[]{-2, -1, 1, 2}) {
+            check(!BotNavigation.arrived(feet, feet.add(.8, dy, 0), 1.35),
+                    "wrong level near a ledge " + dy);
+            for (boolean last : List.of(false, true)) {
+                check(!BotNavigation.canAdvance(.1, Math.abs(dy), .1, last, true),
+                        "do not skip an untraversed rise/drop " + dy);
+            }
+        }
+        check(BotNavigation.arrived(feet, feet.add(.8, .5, 0), 1.35)
+                && !BotNavigation.arrived(feet, feet.add(1.2, 0, 0), 1.35), "slab and range");
+        check(BotNavigation.canAdvance(.14, .5, .14, false, false)
+                && !BotNavigation.canAdvance(.6, .5, .14, false, false)
+                && BotNavigation.canAdvance(.6, .5, .14, false, true)
+                && !BotNavigation.canAdvance(.6, 0, 0, true, true), "corner sweep and endpoint radius");
+        var base = BlockPos.containing(feet);
+        var slab = RaidDoorRegression.grid(Map.of(base, Blocks.OAK_SLAB.defaultBlockState()));
+        var stair = RaidDoorRegression.grid(Map.of(base, Blocks.OAK_STAIRS.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.StairBlock.FACING, net.minecraft.core.Direction.NORTH)));
+        check(BotNavigation.hasFooting(slab, feet.add(0, .5, 0))
+                && !BotNavigation.hasFooting(slab, feet.add(0, 1, 0)), "lower slab has no floating upper surface");
+        check(BotNavigation.hasFooting(stair, feet.add(0, .5, .35))
+                && BotNavigation.hasFooting(stair, feet.add(0, 1, -.35))
+                && !BotNavigation.hasFooting(stair, feet.add(0, 1, .35)), "stair tread footprint");
+        check(!BotNavigation.hasFooting(RaidDoorRegression.grid(Map.of()), feet), "no support in open air");
+        for (double dy : new double[]{0, .5, -.5, 1, -1, -1.5, -2}) {
+            var landing = feet.add(0, dy, 0);
+            check(landing.equals(BotNavigation.detourLanding(feet, landing::equals)), "side detour " + dy);
+        }
+        check(BotNavigation.detourLanding(feet, p -> Math.abs(p.y - feet.y) > 2) == null,
+                "no unsafe step or deep fall");
+    }
+
     private static void proximity() {
         var feet = new Vec3(-5.5, 76, -56.5);
         for (var role : BotRole.values()) {
@@ -117,6 +151,7 @@ public final class BotNavigationRegression {
         RaidDoorRegression.bootstrap();
         proximity();
         doorNavigation();
+        elevation();
         trajectory("straight", t -> new Vec3(t * .2, 0, 0), 160, null);
         trajectory("long wall", t -> new Vec3(0, 0, t * .2), 160, null);
         trajectory("backtrack", t -> new Vec3(-t * .16, 0, 0), 160, null);

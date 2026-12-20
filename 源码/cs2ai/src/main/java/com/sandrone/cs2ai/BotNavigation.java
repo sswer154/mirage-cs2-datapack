@@ -9,9 +9,12 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.PathNavigationRegion;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.level.pathfinder.PathFinder;
@@ -47,6 +50,18 @@ final class BotNavigation {
         return doorType(level, pos, level.getBlockState(pos), true) == PathType.BLOCKED;
     }
 
+    static boolean arrived(Vec3 feet, Vec3 goal, double horizontalSqr) {
+        double dx = feet.x - goal.x;
+        double dz = feet.z - goal.z;
+        return dx * dx + dz * dz <= horizontalSqr && Math.abs(feet.y - goal.y) <= .55;
+    }
+
+    static boolean canAdvance(double dx, double dy, double dz, boolean last, boolean clearAhead) {
+        if (dy > .55) return false;
+        double radius = last ? .55 : clearAhead ? .68 : .16;
+        return dx <= radius && dz <= radius;
+    }
+
     static final class Ground extends GroundPathNavigation {
         private boolean lowClearance;
 
@@ -67,10 +82,15 @@ final class BotNavigation {
                 }
 
                 @Override
-                public PathType getPathType(PathfindingContext context, int x, int y, int z) {
-                    // A valid endpoint must not allow an intermediate node in a different raid zone.
-                    if (Ground.this.mob instanceof TrainingBot unit && unit.raid != null
+                public PathType getPathTypeOfMob(PathfindingContext context, int x, int y, int z, Mob mob) {
+                    // Zone bounds describe feet, not the headroom sampled by getPathTypeWithinMobBB.
+                    if (mob instanceof TrainingBot unit && unit.mode == TrainingBot.Mode.EXPEDITION
                             && !unit.brain.insideRaidNode(x, y, z)) return PathType.BLOCKED;
+                    return super.getPathTypeOfMob(context, x, y, z, mob);
+                }
+
+                @Override
+                public PathType getPathType(PathfindingContext context, int x, int y, int z) {
                     probe.set(x, y, z);
                     PathType door = doorType(Ground.this.level, probe, context.getBlockState(probe),
                             canOpenDoors() && canPassDoors());
@@ -88,10 +108,24 @@ final class BotNavigation {
             BlockPos next = path.getNextNodePos();
             double half = ((int) (mob.getBbWidth() + 1)) / 2.0;
             double dx = Math.abs(mob.getX() - (next.getX() + half));
-            double dy = Math.abs(mob.getY() - next.getY());
+            boolean expedition = mob instanceof TrainingBot bot && bot.mode == TrainingBot.Mode.EXPEDITION;
+            // Use the same landing height as PathNavigation.tick / MoveControl, including lower slabs.
+            double height = expedition ? getGroundY(Vec3.atBottomCenterOf(next)) : next.getY();
+            double dy = Math.abs(mob.getY() - height);
             double dz = Math.abs(mob.getZ() - (next.getZ() + half));
             boolean hasFollowing = path.getNextNodeIndex() + 1 < path.getNodeCount();
-            if (!hasFollowing) {
+            if (expedition) {
+                // Do not skip the ascent/descent node while still on the previous deck. The vanilla
+                // move controller must retain the node long enough to jump or walk over the edge.
+                boolean skip = false;
+                if (hasFollowing && dx <= .68 && dz <= .68 && dy <= .55) {
+                    var after = Vec3.atBottomCenterOf(path.getNodePos(path.getNextNodeIndex() + 1));
+                    double afterY = getGroundY(after);
+                    skip = Math.abs(afterY - height) <= .55
+                            && segmentClear(mob.position(), new Vec3(after.x, afterY, after.z));
+                }
+                if (canAdvance(dx, dy, dz, !hasFollowing, skip)) path.advance();
+            } else if (!hasFollowing) {
                 if (dx <= 0.55 && dz <= 0.55 && dy < 1.25) {
                     path.advance();
                 }
@@ -199,11 +233,36 @@ final class BotNavigation {
 
     private static boolean supported(ServerLevel level, Vec3 point) {
         var feet = BlockPos.containing(point);
-        var ground = feet.below();
         return level.hasChunkAt(feet) && level.getWorldBorder().isWithinBounds(feet)
                 && doorType(level, feet, level.getBlockState(feet), true) != PathType.BLOCKED
-                && level.getBlockState(ground).isFaceSturdy(level, ground, Direction.UP)
-                && level.getFluidState(feet).isEmpty();
+                && level.getFluidState(feet).isEmpty() && hasFooting(level, point);
+    }
+
+    static boolean hasFooting(BlockGetter level, Vec3 point) {
+        // The lower half of a stair/slab can share the bot's feet block. Test the exact shape
+        // under its 0.6-wide footprint rather than assuming the block below has a solid top.
+        var floor = BlockPos.containing(point.x, point.y - 1.0e-4, point.z);
+        var state = level.getBlockState(floor);
+        if (!(state.getBlock() instanceof StairBlock || state.getBlock() instanceof SlabBlock)) {
+            // Explicit spawns and authored points can carry a small offset above a solid deck.
+            var below = BlockPos.containing(point).below();
+            return level.getBlockState(below).isFaceSturdy(level, below, Direction.UP);
+        }
+        double x = point.x - floor.getX(), y = point.y - floor.getY(), z = point.z - floor.getZ();
+        for (var box : state.getCollisionShape(level, floor).toAabbs()) {
+            if (Math.abs(box.maxY - y) < .001 && box.maxX > x - .3 && box.minX < x + .3
+                    && box.maxZ > z - .3 && box.minZ < z + .3) return true;
+        }
+        return false;
+    }
+
+    /** Probe a bounded side-step column. The caller still requires a complete, fire-safe path. */
+    static Vec3 detourLanding(Vec3 desired, Predicate<Vec3> acceptable) {
+        for (double dy : new double[]{0, .5, -.5, 1, -1, -1.5, -2}) {
+            Vec3 point = desired.add(0, dy, 0);
+            if (acceptable.test(point)) return point;
+        }
+        return null;
     }
 
     static boolean hasSpawnGround(TrainingBot bot, Vec3 requested) {

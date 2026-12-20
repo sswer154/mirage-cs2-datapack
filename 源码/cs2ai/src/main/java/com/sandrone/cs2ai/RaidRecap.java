@@ -11,12 +11,16 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.common.util.TriState;
+import net.neoforged.neoforge.event.entity.player.ItemEntityPickupEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerContainerEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 
 /** Exactly one live run per ship. Nothing is awarded during staging or crash recovery. */
 final class RaidRecap {
     private static RaidRecap current;
-    private final UUID match = UUID.randomUUID();
+    private final UUID match;
+    private final Set<UUID> credited = new HashSet<>();
     private final java.util.Map<UUID, RaidLoop.Member> players = new java.util.HashMap<>();
     private final Set<BlockPos> searched = new HashSet<>();
     private final ServerLevel level;
@@ -26,6 +30,7 @@ final class RaidRecap {
 
     private RaidRecap(RaidRules rules, ServerLevel level, Collection<RaidLoop.Member> members) {
         this.level = level;
+        this.match = RaidWorld.get(level).lootRun();
         this.rules = rules;
         this.party = members.size();
         members.forEach(m -> players.put(m.id, m));
@@ -33,6 +38,18 @@ final class RaidRecap {
 
     static void register(IEventBus bus) {
         bus.addListener((net.neoforged.neoforge.event.server.ServerStoppedEvent event) -> current = null);
+        bus.addListener((PlayerInteractEvent.RightClickBlock event) -> {
+            var run = current;
+            if (run != null && event.getLevel() == run.level && run.rules.caches.contains(event.getPos())
+                    && !run.players.containsKey(event.getEntity().getUUID())) event.setCanceled(true);
+        });
+        bus.addListener((ItemEntityPickupEvent.Pre event) -> {
+            var run = current;
+            if (!RaidCollectibles.marked(event.getItemEntity().getItem())) return;
+            var member = run == null ? null : run.players.get(event.getPlayer().getUUID());
+            if (member == null || event.getPlayer() != member.player || !member.up())
+                event.setCanPickup(TriState.FALSE);
+        });
         bus.addListener((PlayerContainerEvent.Open event) -> {
             var run = current;
             if (run == null || !(event.getEntity() instanceof ServerPlayer player) || player.level() != run.level
@@ -77,13 +94,16 @@ final class RaidRecap {
     private void record(RaidLoop.Member m, String reason, boolean success, boolean arrived, boolean everyone, int rescues) {
         try {
             int ticks = Math.clamp(RaidRules.LIMIT - rules.left, 0, RaidRules.LIMIT);
+            var cargo = arrived ? RaidCollectibles.carried(m.player.getInventory(), RaidKit.available(m.player),
+                    match, credited) : RaidCollectibles.Tally.EMPTY;
             var result = new RaidRecords.Result(match, rules.mapVersion, party, rules.stage, ticks,
-                    reason, success, arrived, everyone, rescues, m.rescues, m.downs, searched.size(), rules.caches.size());
+                    reason, success, arrived, everyone, rescues, m.rescues, m.downs, searched.size(), rules.caches.size(), cargo);
             var row = RaidRecords.get(level.getServer()).record(m.id, result);
             if (row == null || m.player == null || m.player.hasDisconnected()) return;
             m.tell("§b破冰船 · " + reason + " §f" + RaidRecords.duration(ticks) + "  阶段 " + rules.stage + "/7");
             m.tell("§7小队救援 " + rescues + " 次（你 " + m.rescues + " 次） · 个人倒地 " + m.downs
                     + " 次 · 已搜物资点 " + searched.size() + "/" + rules.caches.size());
+            if (arrived) m.tell("§e带出收藏品 " + cargo.count() + " 件 · 个人撤离得分 +" + cargo.points());
             if (success) m.tell(arrived ? "§6" + result.awards() + " · " + row.getString("Comparison")
                     : "§7小队撤离成功 · 你未在 H 区站立撤离，不计个人最佳");
         } catch (RuntimeException failure) {

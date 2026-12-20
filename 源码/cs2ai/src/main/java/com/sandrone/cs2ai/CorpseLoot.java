@@ -105,6 +105,12 @@ final class CorpseLoot {
         }
     }
 
+    // Roll each existing drop separately. A reserve stack is one drop, not a roll per round.
+    static void rollDrops(ArrayDeque<ItemStack> stock, BotRole role, boolean icebreaker,
+                          java.util.function.BooleanSupplier keep) {
+        if (icebreaker && role == BotRole.BLACK_DIV) stock.removeIf(item -> !keep.getAsBoolean());
+    }
+
     /** Called inside TrainingBot.dropAllDeathLoot, after NeoForge's cancellable death event. */
     static void onDeath(TrainingBot bot, BotRole role, String zoneId, List<ItemStack> utilities,
                         ResourceLocation ammoId, int reserve) {
@@ -128,6 +134,7 @@ final class CorpseLoot {
             var ammo = AmmoItemBuilder.create().setId(ammoId).build();
             if (!ammo.isEmpty()) stock.add(ammo.copyWithCount(rounds));
         }
+        rollDrops(stock, role, bot.raidMatch != null, bot.getRandom()::nextBoolean);
         if (stock.isEmpty()) return;
         var marker = new Marker(level, bot, zoneId, stock);
         if (level.addFreshEntity(marker)) marker.show(level);

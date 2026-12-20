@@ -15,6 +15,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Single server thread. Only the gate transition may advance into a locked area. */
 final class RaidRules {
+    static final int MAX_DOWNS = 1;
     static final int LIMIT = 60000, BLEED = 2400, RESCUE = 400, REPAIR_TICKS = 200;
     static final Map<String, Integer> GATE_TICKS = Map.of("engine", 16, "locker", 60, "chain", 160,
             "code_1", 80, "code_2", 80, "frozen", 100, "captain", 60, "return", 80);

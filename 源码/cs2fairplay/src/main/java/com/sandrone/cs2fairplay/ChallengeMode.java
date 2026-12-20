@@ -657,6 +657,26 @@ final class ChallengeMode {
         return run != null && run.alive && score(player.server, STATE, "cs2_state") == PHASE;
     }
 
+    static SpectatorRules.Seat spectatorSeat(ServerPlayer player) {
+        var current = GAMES.get(player.server);
+        if (current == null || current.session == null || current.reconnect.offline(player.getUUID()))
+            return SpectatorRules.Seat.NONE;
+        var row = current.players.get(player.getUUID());
+        if (row == null) return SpectatorRules.Seat.NONE;
+        var arena = current.expedition ? SpectatorRules.Arena.EXPEDITION : SpectatorRules.Arena.CHALLENGE;
+        return new SpectatorRules.Seat(arena, !row.alive, row.coop.down(), player.isSpectator());
+    }
+
+    static boolean expeditionListener(ServerPlayer player) {
+        return spectatorSeat(player).arena() == SpectatorRules.Arena.EXPEDITION;
+    }
+
+    static boolean expeditionFootsteps(ServerPlayer player) {
+        var current = GAMES.get(player.server);
+        return current != null && current.expedition && current.session != null && !current.reconnect.paused()
+                && !current.reconnect.offline(player.getUUID()) && current.standing(player);
+    }
+
     static boolean isDowned(ServerPlayer player) {
         if (player == null || player.getServer() == null) return false;
         var run = GAMES.get(player.getServer());
@@ -2321,6 +2341,10 @@ final class ChallengeMode {
         player.clearFire();
         player.resetFallDistance();
         if (entry.markDead()) {
+            if (run.expedition) {
+                var message = KillFeedHandler.pveDeath(player, event.getSource());
+                if (message != null) for (var member : run.online(player.server)) member.sendSystemMessage(message);
+            }
             stripCombatEvents(player);
             run.supplyTicks.remove(player.getUUID());
             ChallengePerks.clearDowned(player);

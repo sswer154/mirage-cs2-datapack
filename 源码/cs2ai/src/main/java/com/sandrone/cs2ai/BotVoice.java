@@ -18,6 +18,12 @@ final class BotVoice {
     static final int RANGE = 24;
 
     enum Cue {
+        ROGUE_SPOT("rogue.spot"),
+        ROGUE_GRENADE_THROW("rogue.grenade_throw"),
+        ROGUE_GRENADE_EVADE("rogue.grenade_evade", true),
+        ROGUE_RELOAD("rogue.reload"),
+        ROGUE_HEAL("rogue.heal"),
+        ROGUE_DEATH("rogue.death", true),
         SPOT("blackdiv.spot"),
         FLANK("blackdiv.flank"),
         GRENADE_THROW("blackdiv.grenade_throw"),
@@ -42,16 +48,16 @@ final class BotVoice {
         final String path;
         final boolean urgent;
 
-        boolean death() { return this == DEATH || this == KNIGHT_DEATH || this == WEDGE_DEATH; }
+        boolean death() { return this == DEATH || this == ROGUE_DEATH || this == KNIGHT_DEATH || this == WEDGE_DEATH; }
 
         int priority() {
             if (death()) return 100;
             if (urgent) return 80;
             return switch (this) {
-                case GRENADE_THROW, WEDGE_GRENADE_THROW, GAS -> 60;
-                case SPOT, WEDGE_SPOT, AGGRO -> 50;
+                case GRENADE_THROW, ROGUE_GRENADE_THROW, WEDGE_GRENADE_THROW, GAS -> 60;
+                case SPOT, ROGUE_SPOT, WEDGE_SPOT, AGGRO -> 50;
                 case FLANK, PEEK -> 40;
-                case HEAL, WEDGE_HEAL, KNIGHT_HEAL -> 30;
+                case HEAL, ROGUE_HEAL, WEDGE_HEAL, KNIGHT_HEAL -> 30;
                 default -> 20;
             };
         }
@@ -106,7 +112,7 @@ final class BotVoice {
             case WEDGE -> Cue.WEDGE_SPOT;
             case KNIGHT -> Cue.AGGRO;
             case BLACK_DIV, BLACK_DIV_ELITE -> Cue.SPOT;
-            case ROGUE -> null;
+            case ROGUE -> Cue.ROGUE_SPOT;
         };
     }
 
@@ -114,7 +120,8 @@ final class BotVoice {
         return switch (role) {
             case WEDGE -> teargas ? Cue.GAS : Cue.WEDGE_GRENADE_THROW;
             case BLACK_DIV, BLACK_DIV_ELITE -> Cue.GRENADE_THROW;
-            case KNIGHT, ROGUE -> null;
+            case KNIGHT -> null;
+            case ROGUE -> Cue.ROGUE_GRENADE_THROW;
         };
     }
 
@@ -123,7 +130,7 @@ final class BotVoice {
             case WEDGE -> Cue.WEDGE_GRENADE_EVADE;
             case KNIGHT -> Cue.KNIGHT_GRENADE_EVADE;
             case BLACK_DIV, BLACK_DIV_ELITE -> Cue.GRENADE_EVADE;
-            case ROGUE -> null;
+            case ROGUE -> Cue.ROGUE_GRENADE_EVADE;
         };
     }
 
@@ -132,7 +139,7 @@ final class BotVoice {
             case WEDGE -> Cue.WEDGE_RELOAD;
             case KNIGHT -> Cue.KNIGHT_RELOAD;
             case BLACK_DIV, BLACK_DIV_ELITE -> Cue.RELOAD;
-            case ROGUE -> null;
+            case ROGUE -> Cue.ROGUE_RELOAD;
         };
     }
 
@@ -141,7 +148,7 @@ final class BotVoice {
             case WEDGE -> Cue.WEDGE_HEAL;
             case KNIGHT -> Cue.KNIGHT_HEAL;
             case BLACK_DIV, BLACK_DIV_ELITE -> Cue.HEAL;
-            case ROGUE -> null;
+            case ROGUE -> Cue.ROGUE_HEAL;
         };
     }
 
@@ -150,12 +157,36 @@ final class BotVoice {
             case WEDGE -> Cue.WEDGE_DEATH;
             case KNIGHT -> Cue.KNIGHT_DEATH;
             case BLACK_DIV, BLACK_DIV_ELITE -> Cue.DEATH;
-            case ROGUE -> null;
+            case ROGUE -> Cue.ROGUE_DEATH;
         };
     }
 
+    // A pack can give a key several files or reference a second event. Reject a resolved file
+    // under a different known voice directory, but preserve packs with their own layout.
+    static boolean matchesFile(Cue cue, String path) {
+        if (!path.startsWith("voice/")) return true;
+        int end = path.indexOf('/', 6);
+        if (end < 0) return true;
+        String folder = path.substring(6, end);
+        return switch (folder) {
+            case "blackdiv", "rogue", "knight", "wedge" -> cue.path.startsWith("voice." + folder + ".");
+            default -> true;
+        };
+    }
+
+    // Also guard direct tactical calls (flank, peek) that do not pass a role-specific selector.
+    static boolean accepts(BotRole role, Cue cue) {
+        if (cue == null || role == null) return false;
+        return cue.path.startsWith(switch (role) {
+            case BLACK_DIV, BLACK_DIV_ELITE -> "voice.blackdiv.";
+            case KNIGHT -> "voice.knight.";
+            case WEDGE -> "voice.wedge.";
+            case ROGUE -> "voice.rogue.";
+        });
+    }
+
     static boolean emit(TrainingBot bot, String zoneId, Cue cue) {
-        if (cue == null || bot.raid == null || !bot.raid.zoneId.equals(zoneId)
+        if (bot.raid == null || !accepts(bot.raid.role, cue) || !bot.raid.zoneId.equals(zoneId)
                 || !(bot.level() instanceof ServerLevel level) || bot.isSilent()) return false;
         if (!cue.death() && !bot.isAlive()) return false;
         var id = bot.getUUID();

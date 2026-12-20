@@ -10,6 +10,7 @@ import java.util.EnumMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Pose;
@@ -185,6 +186,14 @@ public final class RaidLoopRegression {
     }
 
     private static void rescue() {
+        var hit = RaidDamage.attacker(Component.literal("巴维尔"), Component.literal("M4A1"), true);
+        check(RaidLoop.casualty("队员", hit, false).getString().contains("被 巴维尔 [M4A1] [爆头] 击倒"),
+                "down message preserves source and gun");
+        var he = RaidDamage.attacker(Component.literal("敌人"), Component.literal("高爆手雷"), false);
+        String death = RaidLoop.casualty("队员", he, true).getString();
+        check(death.contains("[高爆手雷] 击杀") && !death.contains("爆头") && !death.contains("20 秒"),
+                "second lethal hit has no rescue prompt or previous gun");
+        check(!RaidLoop.casualty("队员", null, false).getString().contains("被 "), "no invented attacker");
         var victim = new RaidLoop.Member(null);
         var first = new RaidLoop.Member(null);
         var second = new RaidLoop.Member(null);
@@ -214,8 +223,21 @@ public final class RaidLoopRegression {
         check(victim.downs == 1 && first.rescues == 1 && second.rescues == 0, "credit a successful rescue once");
         check(!victim.stepBleed(team, pose::set) && victim.up() && pose.get() == null, "no bleed after revive");
 
+        victim.stay = 15;
+        victim.target = first;
+        victim.progress = 11;
+        victim.startBleed(Vec3.ZERO, pose::set);
+        check(victim.dead && victim.downs == 1 && victim.bleed == 0 && victim.stay == 0
+                && victim.target == null && victim.progress == 0 && pose.get() == null,
+                "second lethal hit after rescue bypasses bleed and cancels interaction");
+        victim.startBleed(Vec3.ZERO, pose::set);
+        check(victim.dead && victim.downs == 1 && !victim.up(), "dead player cannot re-enter rescue");
+        victim = new RaidLoop.Member(null);
+        team = List.of(victim, first, second);
         victim.startBleed(Vec3.ZERO, pose::set);
         victim.bleed = 2;
+        victim.startBleed(Vec3.ZERO, pose::set);
+        check(!victim.dead && victim.downs == 1 && victim.bleed == 2, "duplicate hit during bleed ignored");
         first.target = second.target = victim;
         first.cancel();
         check(!victim.stepBleed(team, pose::set) && victim.bleed == 2, "any remaining helper keeps lock");

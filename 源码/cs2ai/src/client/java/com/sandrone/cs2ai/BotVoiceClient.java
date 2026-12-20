@@ -43,6 +43,8 @@ public final class BotVoiceClient {
                 var file = ResourceLocation.fromNamespaceAndPath("cs2ai", cue.path.replace('.', '/'));
                 if (client.getResourceManager().getResource(Sound.SOUND_LISTER.idToFile(file)).isEmpty()) return;
                 sound = new VoiceSound(sound, file);
+            } else {
+                sound = new MappedVoice(sound, cue);
             }
             manager.play(sound);
             CHANNELS.put(request.speaker(), new Channel(cue, sound, tick));
@@ -67,14 +69,17 @@ public final class BotVoiceClient {
     @SubscribeEvent
     public static void play(PlaySoundEvent event) {
         var original = event.getSound();
-        if (original == null || original instanceof VoiceSound) return;
+        if (original == null || original instanceof VoiceSound || original instanceof MappedVoice) return;
         var id = original.getLocation();
         if (!id.getNamespace().equals("cs2ai") || !id.getPath().startsWith("voice.")) return;
         for (var cue : BotVoice.Cue.values()) {
             if (!cue.path.equals(id.getPath())) continue;
             var client = Minecraft.getInstance();
             var mapped = client.getSoundManager().getSoundEvent(id);
-            if (mapped != null && mapped.getWeight() > 0) return;
+            if (mapped != null && mapped.getWeight() > 0) {
+                event.setSound(new MappedVoice(original, cue));
+                return;
+            }
             var file = ResourceLocation.fromNamespaceAndPath("cs2ai", cue.path.replace('.', '/'));
             if (client.getResourceManager().getResource(Sound.SOUND_LISTER.idToFile(file)).isEmpty()) {
                 // Suppress the vanilla "unknown soundEvent" warning when no audio pack is installed.
@@ -83,6 +88,29 @@ public final class BotVoiceClient {
                 event.setSound(new VoiceSound(original, file));
             }
             return;
+        }
+    }
+
+    private static final class MappedVoice extends AbstractSoundInstance {
+        private final BotVoice.Cue cue;
+
+        MappedVoice(SoundInstance original, BotVoice.Cue cue) {
+            super(original.getLocation(), original.getSource(), SoundInstance.createUnseededRandom());
+            this.cue = cue;
+            x = original.getX();
+            y = original.getY();
+            z = original.getZ();
+        }
+
+        @Override public WeighedSoundEvents resolve(SoundManager manager) {
+            var event = super.resolve(manager);
+            if (event == null) return null;
+            for (int attempt = 0; attempt < 4; attempt++) {
+                if (BotVoice.matchesFile(cue, sound.getLocation().getPath())) return event;
+                if (attempt < 3) sound = event.getSound(random);
+            }
+            sound = SoundManager.INTENTIONALLY_EMPTY_SOUND;
+            return SoundManager.INTENTIONALLY_EMPTY_SOUND_EVENT;
         }
     }
 

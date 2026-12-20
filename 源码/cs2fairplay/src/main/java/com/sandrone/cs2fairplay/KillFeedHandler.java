@@ -18,6 +18,7 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -179,6 +180,20 @@ public final class KillFeedHandler {
                 .append(teamTag(victim.getScoreboard(), victimTeam))
                 .append(victim.getDisplayName());
         return result;
+    }
+
+    static Component pveDeath(ServerPlayer victim, DamageSource source) {
+        Entity actor = sourceAttacker(source);
+        if (actor instanceof Projectile projectile && projectile.getOwner() != null) actor = projectile.getOwner();
+        if (actor == null || !actor.getTags().contains("cs2_expedition_bot")) return null;
+        var gun = lethalGunId(source, null);
+        Component label;
+        if (isGrenadeDamage(source) || gun != null) label = weaponLabel(source, null, gun);
+        else if (source.is(net.minecraft.tags.DamageTypeTags.IS_EXPLOSION)) label = Component.literal("爆炸");
+        else if (source.getDirectEntity() instanceof Projectile) label = Component.literal("投掷物");
+        else label = Component.literal("近战");
+        return victim.getDisplayName().copy().append(" 被 ").append(actor.getName())
+                .append(" [").append(label).append("] 击杀");
     }
 
     static Entity sourceAttacker(DamageSource source) {

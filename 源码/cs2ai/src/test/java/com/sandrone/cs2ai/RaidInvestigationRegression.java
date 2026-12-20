@@ -20,6 +20,15 @@ final class RaidInvestigationRegression {
     static void verify() {
         check(!RaidMovement.sameFloor(KNIGHT_FEET, KNIGHT_FEET.add(0, 4, 0)), "same XZ on another floor");
         check(RaidMovement.sameFloor(KNIGHT_FEET, KNIGHT_FEET.add(0, .5, 0)), "half-block steps");
+        for (double height : new double[]{-1, 1}) {
+            var ledge = KNIGHT_FEET.add(.8, height, 0);
+            check(!RaidInvestigation.arrived(KNIGHT_FEET, ledge), "nearby ledge still needs a path");
+            var clue = new RaidInvestigation();
+            clue.offer(LOSS, ledge, 1);
+            check(ledge.equals(clue.next(KNIGHT_FEET, 1, 2, p -> true, OPEN)), "keep clue above/below");
+            check(ledge.equals(clue.next(KNIGHT_FEET, 1, 3, p -> true, OPEN)), "pending step kept");
+            check(!ledge.equals(clue.next(ledge, 1, 4, p -> true, OPEN)), "search after landing");
+        }
         Object run = new Object();
         for (var sender : new BotRole[] {ROGUE, KNIGHT}) for (var receiver : new BotRole[] {KNIGHT, ROGUE}) {
             check(RaidInvestigation.sameGroup(sender, receiver, run, run, "deck", "deck", "", ""), "V3 peers");
