@@ -3230,7 +3230,7 @@ final class BotBrain {
         return Math.abs(yawChange) <= speed && Math.abs(pitchChange) <= speed;
     }
 
-    private boolean turnToward(Vec3 target) {
+    boolean turnToward(Vec3 target) {
         Vec3 delta = target.subtract(bot.getEyePosition());
         float yaw = (float) (Mth.atan2(delta.z, delta.x) * Mth.RAD_TO_DEG) - 90;
         float pitch = (float) (-Mth.atan2(delta.y, delta.horizontalDistance()) * Mth.RAD_TO_DEG);

@@ -824,6 +824,7 @@ final class RaidLoop {
     private static void stage(int n) {
         for (int s : stagesToSpawn(n)) zones.spawn(s);
         run.stage = n;
+        zones.activateStage(n);
         announce("阶段 " + n + " · " + run.objective());
     }
 
@@ -1038,6 +1039,7 @@ final class RaidLoop {
             run.award(true);
             if (run.reward) announce("Wedge 已击败，全队 +2000 积分");
         }
+        int stageAtStart = run.stage;
         for (var m : squad.values()) {
             var p = m.player;
             if (p == null) continue;
@@ -1046,9 +1048,12 @@ final class RaidLoop {
             if (!m.up()) {
                 m.stay = 0;
             } else {
-                int next = run.walk(p.blockPosition());
-                if (next == 2 && run.stage == 1) open("engine");
-                else if (next != run.stage) stage(next);
+                // A second player already farther ahead cannot skip the new objective in this tick.
+                if (run.stage == stageAtStart && RaidZones.standing(p)) {
+                    int next = run.walk(p.blockPosition());
+                    if (next == 2 && run.stage == 1) open("engine");
+                    else if (next != run.stage) stage(next);
+                }
                 zones.update(p);
                 channel(m);
                 if (run.left % 8 == 0) markDoor(p);
@@ -1065,7 +1070,7 @@ final class RaidLoop {
             }
             if (m.bleed > 0) bleed(m);
             if (m.noticeTicks > 0) m.noticeTicks--;
-            if (m.door != null || m.repair != null || m.target != null || m.bleed > 0
+            if (run.stage != stageAtStart || m.door != null || m.repair != null || m.target != null || m.bleed > 0
                     || run.left % 5 == 0 && (m.noticeTicks == 0 || !m.up() || run.blast > 0))
                 m.player.displayClientMessage(Component.literal(status(m)), true);
         }

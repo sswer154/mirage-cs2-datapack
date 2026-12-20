@@ -36,6 +36,8 @@ final class RaidCombat {
     private boolean pendingReport;
     private final RaidExitPrediction prediction = new RaidExitPrediction();
     private final RaidRoam roam = new RaidRoam();
+    private final RaidPatrol patrol = new RaidPatrol();
+    private boolean awake;
     private boolean crossingShot;
     private int delay;
     private int side;
@@ -95,8 +97,12 @@ final class RaidCombat {
         if (first != null) first.raid.broadcast(units, player.server.getTickCount(), RaidInvestigation.Event.ENTER);
     }
 
+    void wake() {
+        if (bot.raidMatch != null) awake = true;
+    }
+
     void reportLoss(List<TrainingBot> peers, int now) {
-        if (!role.blackFox()) broadcast(peers, now, RaidInvestigation.Event.LOSS);
+        if (bot.raidMatch != null || !role.blackFox()) broadcast(peers, now, RaidInvestigation.Event.LOSS);
     }
 
     private void broadcast(List<TrainingBot> peers, int now, RaidInvestigation.Event event) {
@@ -104,10 +110,11 @@ final class RaidCombat {
         for (var peer : peers) {
             if (!peer.isAlive() || peer.level() != level || peer.raid == null
                     || peer == bot && event != RaidInvestigation.Event.ENTER
-                    || !RaidInvestigation.sameGroup(role, peer.raid.role, bot.raidMatch, peer.raidMatch,
-                    zoneId, peer.raid.zoneId, bot.expeditionGroup, peer.expeditionGroup)
-                    || !peer.brain.inArea(origin)) continue;
-            if (peer.raid.investigation.offer(event, origin, now))
+                    || !RaidInvestigation.sameGroup(event, role, peer.raid.role, bot.raidMatch, peer.raidMatch,
+                    zoneId, peer.raid.zoneId, bot.expeditionGroup, peer.expeditionGroup)) continue;
+            // Even a death just outside the bounds wakes the squad. Only investigate legal points.
+            if (event == RaidInvestigation.Event.LOSS) peer.raid.wake();
+            if (peer.brain.inArea(origin) && peer.raid.investigation.offer(event, origin, now))
                 peer.brain.trace(now, "raid_investigate", event.name(), origin);
         }
     }
@@ -127,6 +134,7 @@ final class RaidCombat {
         // A previously sighted opponent may be behind cover again. Refresh the
         // last known position without granting visual aim credit to the recipient.
         if (sighted && lastContactAt == now) return;
+        if (role.blackFox()) wake();
         target = (ServerPlayer) actor;
         lastSeen = origin;
         lastContactAt = now;
@@ -143,6 +151,7 @@ final class RaidCombat {
     }
 
     void interrupt() {
+        patrol.clearAim();
         prediction.clear();
         aim.reset();
         sighted = false;
@@ -151,6 +160,7 @@ final class RaidCombat {
 
     void suspend() {
         interrupt();
+        patrol.reset();
         stopRoaming();
         pendingReport = false;
         target = null;
@@ -160,6 +170,7 @@ final class RaidCombat {
 
     void forget(LivingEntity actor) {
         if (target != actor) return;
+        patrol.reset();
         prediction.clear();
         boolean down = !actor.isAlive() || actor.getTags().contains("cs2_raid_down");
         boolean close = actor.level() == level && bot.distanceToSqr(actor) <= rangeSquared;
@@ -284,24 +295,34 @@ final class RaidCombat {
         if ((now & 63) == 0) spent.keySet().removeIf(key -> now - key.tick > 200);
         boolean blind = blinded();
         var duty = duty();
-        boolean roaming = bot.raidMatch != null && role == BotRole.ROGUE;
+        boolean fox = bot.raidMatch != null && role.blackFox();
+        boolean roaming = bot.raidMatch != null && (role == BotRole.ROGUE || awake);
         boolean advanced = bot.raidMatch != null && RaidExitPrediction.enabled(role);
         if (target != null && ((duty == RaidPairs.Duty.NONE ? !inRange(target) : !accepts(target))
                 || (roaming || advanced || duty != RaidPairs.Duty.NONE) && now - lastContactAt >= 300)) forget(target);
         boolean searching = !blind && !tactics.evading();
         var nearby = searching ? senseNearby(peers) : null;
-        if (nearby != null && (nearby != target || !sighted)) acquire(nearby);
-        boolean contact = searching && (nearby != null || scan());
+        // An elite's short-range sense behind cover must not mask a visible player.
+        boolean observed = searching && (fox || nearby == null) && scan();
+        if (!observed && nearby != null && (nearby != target || !sighted)) acquire(nearby);
+        boolean contact = observed || nearby != null;
+        boolean visible = observed || nearby != null && bot.raidMatch == null;
         if (contact) {
+            if (fox) wake();
             investigation.clear();
             lastSeen = target.position();
             lastContactAt = now;
-            // Only actual sightings go to the regular squad on its normal cadence.
-            if (nearby == null || now >= reportAt && sees(target)) share(peers, now);
+            if (observed || bot.raidMatch == null && now >= reportAt && sees(target)) share(peers, now);
         } else if (pendingReport && searching && target != null) share(peers, now);
         pendingReport = false;
-        boolean visible = contact && (bot.raidMatch == null || nearby == null || sees(target));
+        if (fox && searching && patrol.lost(target != null, visible) && !bot.committedTreatment()) {
+            forget(target);
+            contact = false;
+        }
         if (searching) aim.tick(target, now, visible, role.fastAim(), delay, bot.raidMatch != null);
+        boolean patrolShot = fox && patrol.engage(now, bot.position(), bot.holdingAim(now) ? bot.getMainHandItem() : null,
+                visible ? target : null);
+        if (patrolShot) aim.preAimed(now);
         Vec3 exit = null, early = null;
         if (advanced && searching && target != null) {
             // Only personal sight or the existing close-range sense supplies movement samples.
@@ -316,24 +337,37 @@ final class RaidCombat {
             }
         }
         boolean wasMoving = investigation.moving();
-        Vec3 clue = !contact && searching && !role.blackFox()
+        Vec3 clue = !contact && searching && (!role.blackFox() || fox && target == null)
                 ? investigation.next(bot.position(), bot.getId(), now, bot.brain::inArea,
                         point -> bot.brain.wasRejected(point, now)) : null;
-        if (wasMoving && clue == null) bot.brain.stop();
+        if (wasMoving && clue == null) {
+            investigation.clear();
+            bot.brain.stop();
+        }
         boolean idle = roaming && searching && clue == null && target == null;
         if (!idle && roam.goal() != null) stopRoaming();
         boolean permit = tactics.tick(bot, role, zoneId, blind || clue != null ? null : target,
-                lastSeen, visible, now, duty, exit, early != null);
-        if (clue != null) bot.brain.moveRaid(clue, now);
-        if (idle) {
-            boolean walking = roam.goal() != null;
-            var waypoint = roam.next(bot, now);
-            if (waypoint != null) bot.brain.moveRaid(waypoint, now);
-            else if (walking) bot.brain.stop();
-        }
-        if (blind || tactics.evading()) interrupt();
-        if (blind || tactics.evading() || clue != null || target == null) {
+                lastSeen, visible, now, duty, exit, early != null, patrolShot);
+        if (blind || tactics.evading()) {
+            interrupt();
+            // Grenade evasion owns the new path. Do not stop it or replace it with a patrol leg.
+            roam.reset();
             bot.aimWeapon(false, now);
+            return;
+        }
+        if (clue != null || target == null) {
+            boolean walking = false;
+            if (tactics.canPatrol(now) && (idle || clue != null)) {
+                boolean hadGoal = roam.goal() != null;
+                var waypoint = clue != null ? clue : roam.next(bot, now);
+                if (waypoint != null) {
+                    bot.brain.moveRaid(waypoint, now);
+                    walking = true;
+                } else if (hadGoal) bot.brain.stop();
+            }
+            if (fox && walking) bot.reloadIfNeeded(now, true);
+            bot.aimWeapon(fox && walking && !bot.isReloading() && !bot.emptyMagazine(), now);
+            if (fox && walking && bot.holdingAim(now)) patrol.walking(now, bot.position(), bot.getMainHandItem());
             return;
         }
         crossingShot = early != null;
@@ -342,6 +376,7 @@ final class RaidCombat {
         Vec3 toward = point.subtract(bot.getEyePosition());
         float yaw = (float) Math.toDegrees(Math.atan2(-toward.x, toward.z));
         float pitch = (float) -Math.toDegrees(Math.atan2(toward.y, toward.horizontalDistance()));
+        if (patrolShot && !bot.brain.turnToward(point)) return;
         float turn = crossingShot ? 1 : aim.turnFraction(now);
         if (turn < 1) {
             yaw = bot.getYRot() + turn * Mth.wrapDegrees(yaw - bot.getYRot());
@@ -351,17 +386,25 @@ final class RaidCombat {
         bot.setYHeadRot(yaw);
         bot.setXRot(pitch);
         bot.aimWeapon((visible || crossingShot) && !bot.isReloading() && !bot.isSprinting(), now);
-        if (!permit || now < nextShot || !crossingShot && (!visible || !aim.ready(now) || !clear(point))) return;
+        if (!permit || now < nextShot || !crossingShot && (!visible || !aim.ready(now))) return;
+        if (!crossingShot && !clear(point)) {
+            patrol.clearAim();
+            return;
+        }
         aimPoint = point;
         authorizedAt = now;
-        if (bot.shootAt(pitch, yaw, now) && bot.lastServerShotTick == now) {
-            if (crossingShot) prediction.fired();
-            tactics.fired(now);
-            side = -side;
-            nextShot = now + 2;
-            bot.brain.trace(now, "raid_shot", aim.stage().name(), point);
+        try {
+            if (bot.shootAt(pitch, yaw, now) && bot.lastServerShotTick == now) {
+                if (crossingShot) prediction.fired();
+                patrol.clearAim();
+                tactics.fired(now);
+                side = -side;
+                nextShot = now + 2;
+                bot.brain.trace(now, "raid_shot", aim.stage().name(), point);
+            }
+        } finally {
+            authorizedAt = -1;
         }
-        authorizedAt = -1;
     }
 
     boolean canFire(int now) {
@@ -387,7 +430,8 @@ final class RaidCombat {
 
     String status() {
         String phase = investigation.moving() ? investigation.label() : tactics.phase();
-        if (roam.goal() != null) phase = "巡游";
+        if (roam.goal() != null) phase = bot.isAggressive() ? "持瞄巡游" : "巡游";
+        else if (awake && phase.equals("IDLE")) phase = "警戒";
         if (duty() != RaidPairs.Duty.NONE) phase = duty() + " · " + phase;
         return role + " · " + zoneId + " · " + phase + " · " + aim.stage()
                 + " · " + (investigation.moving() ? "事件点" : target == null ? "idle" : target.getScoreboardName());

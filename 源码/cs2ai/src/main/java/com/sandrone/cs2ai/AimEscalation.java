@@ -44,6 +44,14 @@ final class AimEscalation {
                 && (!icebreaker || contact && now == lastTick);
     }
 
+    // A patrol can have the gun up before seeing anyone. Credit only the initial
+    // reaction, never accumulate chest/head accuracy from walking without a target.
+    void preAimed(int now) {
+        if (!icebreaker || tracking == null || !contact || lastTick != now || stage != Stage.AIR) return;
+        progress = 9 * 40;
+        stage = Stage.LIMB;
+    }
+
     /** Share the remaining turn over the switch buffer instead of snapping to the new heading. */
     float turnFraction(int now) {
         return tracking != null && stage != Stage.ACQUIRING && reactionPending(now)

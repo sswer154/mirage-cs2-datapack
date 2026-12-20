@@ -117,6 +117,7 @@ final class RaidRules {
     final Set<String> opened = new HashSet<>(), taken = new HashSet<>();
     final Set<BlockPos> caches = new HashSet<>();
     final Box pad, engineRoom, stern, bend, guards, slope;
+    private final List<Box> engineExits;
     final int fee, extractTicks, normalDoorOpenTicks, normalDoorCloseTicks;
     final double interactReach;
     int stage = 1, left = LIMIT, points, blast;
@@ -176,6 +177,28 @@ final class RaidRules {
             throw new IllegalArgumentException("Missing stage progression zone");
         BlockPos p = pos(data.getAsJsonObject("checkpoints").getAsJsonObject("slope").getAsJsonArray("feet"));
         slope = new Box(p.offset(-4, -4, -6), p.offset(4, 2, 6));
+        engineExits = engineExits(data, ship, p);
+    }
+
+    private List<Box> engineExits(JsonObject data, RaidShipDoors ship, BlockPos slopeFeet) {
+        BlockPos offset;
+        if (ship != null) {
+            offset = ship.offset();
+        } else {
+            // Legacy V3 packs may lack the six engine door faces. Check both decks relative
+            // to S10 before applying ship-specific landing coordinates to a custom manifest.
+            String id = data.has("mapId") ? data.get("mapId").getAsString() : "";
+            if (!id.equals("Icebreaker-Raid-V3-Doors") && !id.equals("Icebreaker-Raid-V3")) return List.of();
+            offset = slopeFeet.offset(12, -72, 69);
+            if (!new Box(offset.offset(-18, 56, -39), offset.offset(18, 75, 6)).equals(engineRoom)
+                    || !new Box(offset.offset(-23, 76, -125), offset.offset(23, 79, -64)).equals(stern))
+                return List.of();
+        }
+        // Feet at the upper tread or the first landing, including a jump on the last step.
+        // Do not expand the helipad combat zone into the hangar or the decks below it.
+        return List.of(new Box(offset.offset(-1, 76, -36), offset.offset(1, 77, -34)),
+                new Box(offset.offset(-15, 76, -38), offset.offset(-14, 77, -37)),
+                new Box(offset.offset(14, 76, -38), offset.offset(15, 77, -37)));
     }
 
     boolean nearRepairBench(Vec3 position) {
@@ -194,7 +217,10 @@ final class RaidRules {
 
     int walk(BlockPos p) {
         if (stage == 1 && engineRoom != null && engineRoom.has(p)) return 2;
-        if (stage == 2 && stern.has(p)) return 3;
+        if (stage == 2) {
+            if (stern.has(p)) return 3;
+            for (var exit : engineExits) if (exit.has(p)) return 3;
+        }
         if (stage == 3 && (slope.has(p) || bend.has(p) || guards.has(p))) return 4;
         return stage;
     }
@@ -205,7 +231,8 @@ final class RaidRules {
         return switch (gate.id) {
             case "engine" -> gates.containsKey("locker") || key ? null : "需要轮机舱钥匙卡";
             case "locker" -> key ? null : "需要更衣室门卡 · 医务室领取";
-            case "chain" -> stage < 4 ? "先经过停机坪和外舷" : blast > 0 ? "倒计时中，请后退" : c4 ? null : "需要 C4";
+            case "chain" -> stage < 3 ? objective() : stage < 4 ? "先前往外舷或 B1 U 形弯"
+                    : blast > 0 ? "倒计时中，请后退" : c4 ? null : "需要 C4";
             case "code_1" -> reward ? null : "先击败 Wedge";
             case "code_2" -> opened.contains("code_1") && clear ? null : "先清空船员舱";
             case "frozen" -> !opened.contains("code_2") ? "先开启二道密码门" : torch ? null : "需要酒精喷灯";
@@ -233,8 +260,8 @@ final class RaidRules {
         return switch (stage) {
             case 1 -> gates.containsKey("locker") ? "绞车室取绿棒 · 医务室取更衣室门卡 · 轮机舱自由通行"
                     : "取绿棒，医务室取卡，开启轮机舱";
-            case 2 -> "穿过轮机舱，前往停机坪";
-            case 3 -> "H 区撤离或沿外舷前往锁链门";
+            case 2 -> engineExits.isEmpty() ? "穿过轮机舱，前往停机坪" : "从轮机舱楼梯上到 2F";
+            case 3 -> "H 区撤离 · 探索 B1 U 形弯 · 沿外舷前往锁链门";
             case 4 -> "开启锁链门或返回 H 区";
             case 5 -> reward ? "开启第一道密码门" : "击败 Wedge";
             case 6 -> !opened.contains("code_2") ? "清空船员舱，开启二道密码门"

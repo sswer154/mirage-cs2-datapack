@@ -23,17 +23,24 @@ final class RaidRoam {
 
     Vec3 next(TrainingBot bot, int now) {
         return next(bot.brain.expeditionBounds(), bot.position(), bot.getId(), now, bot.getRandom(),
-                point -> bot.brain.wasRejected(point, now), point -> RaidMovement.clear(bot, point));
+                point -> bot.brain.wasRejected(point, now), point -> RaidMovement.clear(bot, point),
+                bot.raid.role.blackFox() ? p -> bot.brain.blocksClear(bot.getEyePosition(), p.add(0, 1.1, 0)) : null);
     }
 
     Vec3 next(AABB area, Vec3 feet, int id, int now, RandomSource random,
               Predicate<Vec3> rejected, Predicate<Vec3> clear) {
+        return next(area, feet, id, now, random, rejected, clear, null);
+    }
+
+    Vec3 next(AABB area, Vec3 feet, int id, int now, RandomSource random,
+              Predicate<Vec3> rejected, Predicate<Vec3> clear, Predicate<Vec3> localSight) {
         if (area == null) {
             reset();
             return null;
         }
         // Spread both floor probes and destination rechecks over server ticks.
-        boolean due = now != lastSample && Math.floorMod(now + id, INTERVAL) == 0;
+        boolean due = localSight != null && lastSample == Integer.MIN_VALUE
+                || now != lastSample && Math.floorMod(now + id, INTERVAL) == 0;
         if (due) lastSample = now;
         int remaining = PROBES;
         if (goal != null) {
@@ -49,6 +56,24 @@ final class RaidRoam {
             progress.clear();
         }
         if (!due) return null;
+
+        // Prefer short, visible legs on this deck for foxes. Spend the remaining probes on
+        // the wider zone if the room is cramped. Navigation still checks the actual path.
+        if (localSight != null) {
+            double angle = random.nextDouble() * (2 * Math.PI);
+            for (int i = 0; i < 8; i++) {
+                remaining--;
+                double radius = 4 + random.nextInt(9);
+                angle += Math.PI * .75;
+                var point = new Vec3(Math.floor(feet.x + radius * Math.cos(angle)) + .5, Math.floor(feet.y),
+                        Math.floor(feet.z + radius * Math.sin(angle)) + .5);
+                if (!area.contains(point) || rejected.test(point)
+                        || blocked != null && now < blockedUntil && blocked.distanceToSqr(point) < 9
+                        || !clear.test(point) || !localSight.test(point)) continue;
+                progress.advance(point, feet, now);
+                return goal = point;
+            }
+        }
 
         // Pick columns across the entire zone. A random starting height also visits lower decks
         // beneath solid roofs. Never use a direct path test here: long rooms exceed follow range.

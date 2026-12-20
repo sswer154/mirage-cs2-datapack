@@ -486,6 +486,11 @@ final class TrainingBot extends Vindicator {
         if (isAggressive() != aiming) setAggressive(aiming);
     }
 
+    boolean holdingAim(int now) {
+        return isAggressive() && !isReloading() && !isSprinting() && !blocksHands(now) && !committedTreatment()
+                && IGunOperator.fromLivingEntity(this).getDataHolder().isAiming;
+    }
+
     void updateMagazine(int now) {
         if (reloadReady == 0 || now < reloadReady) return;
         ItemStack gun = getMainHandItem();
