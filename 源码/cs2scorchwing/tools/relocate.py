@@ -1,4 +1,4 @@
-"""Rainport V0.9.2 • python relocate.py X Y Z [--maps maps_relocated_tidal_icebreaker.zip]
+"""Rainport V0.9.2 • python relocate.py X Y Z [--maps maps_relocated_tidal_icebreaker.zip [--icebreaker sea|hull]]
 Python 3.9+, standard library. Operates on files only. Never edits a world or an input pack.
 """
 import argparse
@@ -12,7 +12,15 @@ ORIGIN = (34, 65, 283)
 HELP = 'data/rainport/function/help.mcfunction'
 
 
-def check_maps(path, rect):
+# Both V3 schematics use the same gameplay coordinates. The pack cannot tell
+# whether the ocean was pasted, so include it unless the operator opts out.
+ICE_TEMPLATES = {
+    'sea': ('破冰船 V3（含海域）', 160, 208),
+    'hull': ('破冰船 V3（仅船体）', 32, 144),
+}
+
+
+def check_maps(path, rect, icebreaker='sea'):
     """Known V3-Doors and Tidal Station II template footprints including schematic margins."""
     with ZipFile(path) as z:
         ice = json.loads(z.read('data/cs2/icebreaker/raid_v3.json'))
@@ -21,7 +29,9 @@ def check_maps(path, rect):
         raise ValueError('不认识此破冰船版本，请核对地图。')
     x, _, z = ice['spawn']['feet']
     # Spawn (0,72,119) is 119 blocks south of the V3-Doors paste anchor.
-    hull = (x-32, z-119-144, x+31, z-119+143)
+    label, half_x, half_z = ICE_TEMPLATES[icebreaker]
+    z -= 119
+    ice_rect = (x-half_x, z-half_z, x+half_x-1, z+half_z-1)
     point = next((p for p in tidal['points'] if p['role'] == 'player' and not p.get('scopes')), None)
     if point is None or point.get('dimension') != 'minecraft:overworld':
         raise ValueError('没有潮汐研究站 II 的主世界玩家点。')
@@ -29,7 +39,7 @@ def check_maps(path, rect):
     x, z = math.floor(point['x'])-39, math.floor(point['z'])-131
     station = (x-16, z-16, x+255, z+175)
     messages = []
-    for name, (left, north, right, south) in [('破冰船 V3', hull), ('潮汐实验室 II', station)]:
+    for name, (left, north, right, south) in [(label, ice_rect), ('潮汐实验室 II', station)]:
         dx = max(left-rect[2]-1, rect[0]-right-1, 0)
         dz = max(north-rect[3]-1, rect[1]-south-1, 0)
         if not (rect[2]<left or rect[0]>right or rect[3]<north or rect[1]>south):
@@ -49,14 +59,14 @@ def menu():
     return 'tellraw @s {"text":"雨夜临港 · /rainport join 入队 · /rainport leave 离队 · /rainport status 进度"}\n'
 
 
-def generate(x, y, z, out, maps=None):
+def generate(x, y, z, out, maps=None, icebreaker='sea'):
     xmin, ymin, zmin = x-66, y-17, z-315
     xmax, ymax, zmax = x+365, y+51, z+52
     if ymin < -64 or y+78 > 319:
         raise ValueError('含天台飞行净空，原版主世界锚点 Y 必须为 -47 至 241。')
     if min(xmin,zmin)<-29999984 or max(xmax,zmax)>=29999984:
         raise ValueError('港区超出原版世界边界。')
-    notes = check_maps(maps, (xmin,zmin,xmax,zmax)) if maps else [
+    notes = check_maps(maps, (xmin,zmin,xmax,zmax), icebreaker) if maps else [
         '未提供 --maps，未估算旧地图范围。请先确认选区和上空没有其他建筑。']
     base = f'rainport_points_{x}_{y}_{z}'
     target, instructions = out/(base+'.zip'), out/(base+'.txt')
@@ -74,6 +84,7 @@ def generate(x, y, z, out, maps=None):
         '//schem load rainport-091', '//paste -n', '//size',
         '确认范围后保持位置，粘贴一次。', '//paste',
         '粘贴完成后在主世界核对。', '/rainport anchor',
+        '执行 /save-all flush，确认保存完成后正常停服。备份后重开同档，再次核对 /rainport anchor。',
         f'泊位磁石 {x} {y-2} {z}，雕纹凝灰岩 {x+1} {y-2} {z}，信标磁石 {x+174} {y} {z-84}。',
         f'天台中心下的白色混凝土 {x+204} {y+41} {z-231}。',
         '', '可选分片方案（与整图二选一）',
@@ -102,9 +113,13 @@ if __name__=='__main__':
     for axis in ('X','Y','Z'):
         parser.add_argument(axis,type=int)
     parser.add_argument('--maps',type=Path,help='只读估算原版潮汐 II 与破冰船 V3 合包的占地')
+    parser.add_argument('--icebreaker',choices=ICE_TEMPLATES,
+                        help='配合 --maps，默认 sea 含海域，确认仅粘贴船体才选 hull')
     parser.add_argument('--out',type=Path,default=ROOT,help='输出目录，默认为脚本所在目录')
     args=parser.parse_args()
+    if args.icebreaker and not args.maps:
+        parser.error('--icebreaker 需要配合 --maps 两图合包使用')
     try:
-        generate(args.X,args.Y,args.Z,args.out,args.maps)
+        generate(args.X,args.Y,args.Z,args.out,args.maps,args.icebreaker or 'sea')
     except (ValueError,KeyError,TypeError,BadZipFile,OSError) as error:
         parser.error(str(error))
