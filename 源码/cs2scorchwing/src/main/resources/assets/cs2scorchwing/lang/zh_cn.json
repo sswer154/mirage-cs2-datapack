@@ -1,0 +1,11 @@
+{
+  "entity.cs2scorchwing.volatile": "殉爆者",
+  "entity.cs2scorchwing.bulwark": "盾卫",
+  "entity.cs2scorchwing.hunter": "捕猎者",
+  "entity.cs2scorchwing.cinder": "引火者",
+  "entity.cs2scorchwing.spotter": "标记者",
+  "entity.cs2scorchwing.winch": "牵引者",
+  "entity.cs2scorchwing.breaker": "装甲破坏者",
+  "entity.cs2scorchwing.scorchwing": "灼翼",
+  "death.attack.cs2scorchwing": "%1$s 被 %2$s 击倒了"
+}

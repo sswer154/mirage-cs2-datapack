@@ -1,0 +1,75 @@
+"""H-03 | low, mechanically reinforced pouncer. All pivots in sixteenths."""
+def gear(m,kind):
+ b=m.box
+ # The rear legs are folded like a runner in starting blocks.
+ for side,s in [('r',1),('l',-1)]:
+    m.pivot('thigh_'+side,3*s,10,4)
+    m.pivot('shin_'+side,4*s,5.8,1.4)
+    m.pivot('arm_'+side,5*s,13,-2)
+    m.pivot('fore_'+side,6.2*s,8.8,.5)
+    m.joint('sickle_'+side,'fore_'+side,6.8*s,3,-5.8)
+ m.pivot('pelvis',0,10,4)
+ m.pivot('torso',0,11,3)
+ m.pivot('head',0,13,-4.5)
+ m.joint('jaw','head',0,11.8,-7)
+ m.joint('tail','pelvis',0,10.8,6.3)
+ m.joint('tip','tail',0,13.8,12)
+ b('pelvis','drive',0,10.4,4,6.8,5.2,6,'cloth',(10,0,0))
+ b('pelvis','seat',0,11.1,5.4,7.8,4.5,3.2,'dark',(16,0,0))
+ b('torso','split cuirass',0,12.8,-.6,8.1,6.5,8,'dark',(16,0,0))
+ b('torso','thorax',0,12.2,-3.5,7,5.8,4.3,'shell',(25,0,0))
+ b('torso','rib shield',0,10.2,-3.1,4.2,1,4,'panel',(18,0,0))
+ for j in range(6):
+    z=-3+j*1.58
+    y=16.6-j*.47
+    b('torso','scapular shingle',0,y,z,3.8-j*.19,1.45,1.8,'shell' if j%3 else 'panel',(-12,0,0))
+    b('torso','pulse line',0,y+.72,z+.13,.58,.22,1.37,'light',(-12,0,0))
+ for j in range(3):
+    b('tail','counterweight',0,11.13+j*.94,7.6+j*1.9,2.7-j*.39,2.54-j*.34,2.4,'dark' if j!=1 else 'panel',(-26,0,0))
+ b('tip','rudder',0,14.23,14.45,1.8,1.4,6,'shell',(-9,0,0))
+ b('tip','signal edge',0,15.05,15,.5,.34,4.25,'light',(-9,0,0))
+ b('head','skull',0,13.7,-7,6.9,5.9,6,'rubber',(8,0,0))
+ b('head','crown',0,16.1,-7.55,7.2,1.85,6.3,'panel',(-7,0,0))
+ b('head','brow vent',0,16.6,-9.65,2.1,.73,2,'vent',(-9,0,0))
+ b('head','hunting glass',0,14.35,-10.45,6.55,1.95,.95,'visor')
+ b('head','scan line',0,14.4,-11,5.9,.46,.24,'light')
+ b('head','snout',0,12.92,-10,4.6,1.56,3.43,'iron')
+ b('head','nose',0,13.02,-11.64,2.15,1.2,1,'dark')
+ b('jaw','mandible',0,10.9,-9.4,4.06,1.12,4.8,'shell',(-4,0,0))
+ b('jaw','underjaw',0,10.11,-8.18,3.2,.93,3.1,'dark',(-5,0,0))
+ for side,s in [('r',1),('l',-1)]:
+    up,lo,claw,hip,calf=[a+'_'+side for a in ('arm','fore','sickle','thigh','shin')]
+    b('head','optic',s*1.93,14.4,-11.16,.81,.84,.35,'white')
+    b('head','sensor fin',s*3.14,17.48,-5.62,1.04,4.6,1.58,'shell',(37,0,-s*12))
+    b('head','fin stripe',s*3.42,18.51,-5,1.12,.44,1.68,'light',(37,0,-s*12))
+    b('head','cheek',s*3.23,12.67,-8.45,1.5,2.56,3.4,'shell',(6,s*13,0))
+    for i in range(3):
+        b('head','upper fang',s*1.64,12-i*.04,-11.13+i*1.16,.52,1.06,.63,'edge',(14,0,0))
+        b('jaw','lower fang',s*1.48,11.55,-10.7+i*1.16,.43,.98,.57,'white',(-13,0,0))
+    for j in range(3):
+        b('torso','accelerator vane',s*(3.8-j*.09),16.6-j*.42,-1.25+j*1.87,1.32,3.9-j*.4,2.12,'shell',(37,0,-s*17))
+        b('torso','vane tracer',s*(4.33-j*.1),17.75-j*.53,-.45+j*1.87,.48,1.39,.56,'light',(37,0,-s*17))
+    b(up,'ball joint',s*5.02,13.64,-2.1,3.7,4.1,4.6,'iron',(6,0,-s*14))
+    b(up,'bone',s*5.63,11.3,-.67,3,5.85,3.18,'cloth',(-29,0,s*13))
+    b(up,'pauldron',s*6.1,14.1,-2.65,3.8,3.9,5.4,'panel',(-10,s*8,s*9))
+    b(up,'unit mark',s*7.96,14.36,-2.65,.34,1.39,2.35,'dark',(-10,s*8,s*9))
+    b(up,'pulse',s*8.05,14.29,-2.64,.38,.52,1.9,'light',(-10,s*8,s*9))
+    b(lo,'pivot',s*6.12,8.51,.19,3.77,3.21,3.27,'dark')
+    b(lo,'axle',s*7.91,8.55,.11,.6,1.68,1.75,'brass')
+    b(lo,'piston',s*6.4,6.02,-2.8,2.95,3.68,8.9,'iron',(-41,0,0))
+    b(lo,'gauntlet',s*6.62,5.69,-3.52,3.51,4.07,6.08,'shell',(-41,0,0))
+    b(lo,'spring',s*8.35,5.51,-3.25,.74,1.72,6.49,'dark',(-41,0,0))
+    b(lo,'hydraulic',s*8.68,5.39,-3.25,.34,.65,4.93,'light',(-41,0,0))
+    b(claw,'hand',s*6.65,2.11,-6.6,3.69,2.72,3.4,'rubber')
+    for j in range(-1,2):
+        x=s*(6.76+j*1.23)
+        b(claw,'talon',x,1.11,-8.76,.92,1.52,3.4,'edge',(-11,0,0))
+        b(claw,'sickle',x,.46,-10.61-j*.27,.59,.89,1.54+j*.47,'panel')
+    b(hip,'flank',s*3.76,8.45,3.26,4.18,6.46,5.16,'shell',(27,0,s*10))
+    b(hip,'tendon',s*5.83,8.67,3.41,.7,5.21,3.23,'vent',(27,0,s*10))
+    b(hip,'latch',s*5.94,9.72,4,.84,.71,2.45,'light',(27,0,s*10))
+    b(calf,'knee',s*4.23,5.69,1.62,3.43,2.92,3.49,'dark')
+    b(calf,'spring',s*4.43,4.6,4.2,2.5,2.6,6.73,'iron',(23,0,0))
+    b(calf,'ankle',s*4.53,2.49,6.68,2.7,3.58,2.59,'shell')
+    b(calf,'foot',s*4.52,.85,5.49,3.38,1.7,4.83,'rubber')
+    for j in (-1,0,1):b(calf,'foot claw',s*(4.54+j*1.1),.55,2.84,.77,1.1,1.53,'edge')

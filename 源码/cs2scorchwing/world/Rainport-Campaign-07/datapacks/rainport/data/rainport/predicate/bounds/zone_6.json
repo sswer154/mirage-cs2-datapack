@@ -1,0 +1,1 @@
+{"condition":"minecraft:any_of","terms":[{"condition":"minecraft:location_check","predicate":{"position":{"x":{"min":278,"max":318.99999},"y":{"min":66.3,"max":90},"z":{"min":180,"max":216.99999}}}}]}
