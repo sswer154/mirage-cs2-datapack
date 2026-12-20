@@ -10,6 +10,7 @@ import java.util.EnumMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Pose;
@@ -110,6 +111,72 @@ public final class RaidLoopRegression {
         reject(map, "station without any blocks");
     }
 
+    private static void shiftRoute(com.google.gson.JsonElement node, BlockPos delta) {
+        if (node.isJsonObject()) {
+            node.getAsJsonObject().entrySet().forEach(e -> shiftRoute(e.getValue(), delta));
+        } else if (node.isJsonArray()) {
+            var row = node.getAsJsonArray();
+            if (row.size() == 3 && row.get(0).isJsonPrimitive()) {
+                int[] add = {delta.getX(), delta.getY(), delta.getZ()};
+                for (int i = 0; i < 3; ++i)
+                    row.set(i, new com.google.gson.JsonPrimitive(row.get(i).getAsDouble() + add[i]));
+            } else row.forEach(e -> shiftRoute(e, delta));
+        }
+    }
+
+    private static void engineExits(JsonObject base) {
+        for (var offset : List.of(BlockPos.ZERO, new BlockPos(1028, -19, -2912))) {
+            var map = base.deepCopy();
+            for (var key : List.of("gates", "interactions", "checkpoints", "botZones", "extraction"))
+                shiftRoute(map.get(key), offset);
+            var rules = new RaidRules(map, 1500);
+            for (int size = 1; size <= 4; size++) {
+                int activated = 0;
+                for (var zone : RaidZones.read(map, size)) {
+                    if (!RaidZones.activatedAt(3, zone.id())) continue;
+                    check(RaidLoop.stagesToSpawn(3).contains(zone.stage()), "active zone missing from spawn plan");
+                    activated += zone.placements().size();
+                    for (var bot : zone.placements()) {
+                        int deck = zone.id().equals("BotZoneStern") ? 76 : 68;
+                        check(bot.pos().y == offset.getY() + deck, "landing alarm moved a fox to another deck");
+                    }
+                }
+                check(activated == List.of(8, 10, 12, 13).get(size - 1), "landing population " + size);
+            }
+            var pad = offset.offset(0, 76, -101);
+            var lower = offset.offset(16, 68, -92);
+            for (int x : new int[]{-15, -14, -1, 0, 1, 14, 15}) {
+                int z = Math.abs(x) <= 1 ? -35 : -37;
+                var top = offset.offset(x, 76, z);
+                rules.stage = 1;
+                check(rules.walk(top) == 1, "cannot skip the engine stage");
+                rules.stage = 2;
+                check(rules.walk(top) == 3 && rules.walk(top.north()) == 3 && rules.walk(top.above()) == 3,
+                        "upper tread and landing " + top);
+                check(rules.walk(top.below()) == 2 && rules.walk(top.below(4)) == 2
+                        && rules.walk(top.above(4)) == 2, "only the upper landing triggers " + top);
+                check(!rules.stern.has(top) && !rules.pad.has(top), "landing is not a combat zone or extraction pad");
+                rules.stage = rules.walk(top);
+                check(rules.walk(top) == 3 && rules.walk(pad) == 3 && rules.walk(offset.offset(-16, 72, -87)) == 3,
+                        "do not advance again on deck or the 1F platform");
+                check(rules.walk(lower) == 4 && rules.walk(offset.offset(-16, 68, -92)) == 4,
+                        "direct descent to either B1 entrance");
+                check(rules.denied(rules.gates.get("chain"), top, true, true, true, true) != null,
+                        "stairs alone cannot open the chain gate");
+            }
+            rules.stage = 2;
+            check(rules.walk(pad) == 3 && rules.walk(lower) == 2 && rules.walk(offset.offset(6, 76, -35)) == 2,
+                    "helipad fallback, no B1 or unrelated hangar shortcut");
+            if (!offset.equals(BlockPos.ZERO))
+                check(rules.walk(new BlockPos(-1, 76, -35)) == 2, "original coordinates disabled after translation");
+            map.remove("doors");
+            RaidWorldRegression.gate(map, "engine").remove("faces");
+            var legacy = new RaidRules(map, 1500);
+            legacy.stage = 2;
+            check(legacy.walk(offset.offset(-1, 76, -35)) == 3, "legacy ship without service door array");
+        }
+    }
+
     private static void repairs(JsonObject map) {
         var rules = new RaidRules(map, 1200);
         var member = new RaidLoop.Member(null);
@@ -185,6 +252,14 @@ public final class RaidLoopRegression {
     }
 
     private static void rescue() {
+        var hit = RaidDamage.attacker(Component.literal("巴维尔"), Component.literal("M4A1"), true);
+        check(RaidLoop.casualty("队员", hit, false).getString().contains("被 巴维尔 [M4A1] [爆头] 击倒"),
+                "down message preserves source and gun");
+        var he = RaidDamage.attacker(Component.literal("敌人"), Component.literal("高爆手雷"), false);
+        String death = RaidLoop.casualty("队员", he, true).getString();
+        check(death.contains("[高爆手雷] 击杀") && !death.contains("爆头") && !death.contains("20 秒"),
+                "second lethal hit has no rescue prompt or previous gun");
+        check(!RaidLoop.casualty("队员", null, false).getString().contains("被 "), "no invented attacker");
         var victim = new RaidLoop.Member(null);
         var first = new RaidLoop.Member(null);
         var second = new RaidLoop.Member(null);
@@ -214,8 +289,21 @@ public final class RaidLoopRegression {
         check(victim.downs == 1 && first.rescues == 1 && second.rescues == 0, "credit a successful rescue once");
         check(!victim.stepBleed(team, pose::set) && victim.up() && pose.get() == null, "no bleed after revive");
 
+        victim.stay = 15;
+        victim.target = first;
+        victim.progress = 11;
+        victim.startBleed(Vec3.ZERO, pose::set);
+        check(victim.dead && victim.downs == 1 && victim.bleed == 0 && victim.stay == 0
+                && victim.target == null && victim.progress == 0 && pose.get() == null,
+                "second lethal hit after rescue bypasses bleed and cancels interaction");
+        victim.startBleed(Vec3.ZERO, pose::set);
+        check(victim.dead && victim.downs == 1 && !victim.up(), "dead player cannot re-enter rescue");
+        victim = new RaidLoop.Member(null);
+        team = List.of(victim, first, second);
         victim.startBleed(Vec3.ZERO, pose::set);
         victim.bleed = 2;
+        victim.startBleed(Vec3.ZERO, pose::set);
+        check(!victim.dead && victim.downs == 1 && victim.bleed == 2, "duplicate hit during bleed ignored");
         first.target = second.target = victim;
         first.cancel();
         check(!victim.stepBleed(team, pose::set) && victim.bleed == 2, "any remaining helper keeps lock");
@@ -322,6 +410,7 @@ public final class RaidLoopRegression {
         check(RaidRules.blastDamage(2)>=20 && RaidRules.blastDamage(3)>RaidRules.blastDamage(5)
                 && RaidRules.blastDamage(5)>0 && RaidRules.blastDamage(5.01)==0, "radius");
         check(r.left == 60000 && RaidRules.BLEED==2400 && RaidRules.RESCUE==400, "limits");
+        engineExits(map);
         flexibleRules(map);
         RaidDoorRegression.bootstrap();
         RaidUiRegression.run(map);

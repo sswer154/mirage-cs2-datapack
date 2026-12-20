@@ -13,7 +13,7 @@ final class RaidGuide {
         return List.of(
                 new Step(10, Items.GOLD_INGOT, "① 分配预算", "人数改变会重算每人预算。", "剩余分数汇入小队撤离资金。"),
                 new Step(12, Items.LIME_CONCRETE, "② 全员准备", "左键选择，右键撤回。", "检查容量，点击右下角准备。"),
-                new Step(14, Items.GOLDEN_APPLE, "③ 救起队友", "靠近倒地队友，右键救援 20 秒。", "保持在 3 格内，别切槽。救援时暂停流血。"),
+                new Step(14, Items.GOLDEN_APPLE, "③ 救起队友", "靠近倒地队友，右键救援 20 秒。", "3 格内保持同槽。每人每局仅能倒地一次。"),
                 new Step(16, Items.COMPASS, "④ 前往 H 区", "取绿色信号棒，经轮机舱抵达停机坪。", "第 3 阶段起可发信号并留在 H 区。"));
     }
 

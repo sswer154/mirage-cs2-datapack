@@ -5,13 +5,14 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.random.RandomGenerator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 
 /** Validate the raid's block edits and ticket range before touching chunks or players. */
 record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int maxRolls, ChunkTickets chunkTickets,
-                     RaidShipDoors ship) {
+                     RaidShipDoors ship, Odds ordinary, Odds captain) {
     private static final Set<String> SUPPLIES = Set.of("medkit", "bandage", "ammo", "he", "impact",
             "flash", "smoke", "teargas", "speed", "regeneration", "repair_kit");
 
@@ -37,7 +38,35 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
     record Face(String gate, BlockPos pos, String state, RaidRules.Box box, Use use) {
         boolean ordinary() { return use == Use.ORDINARY; }
     }
-    record Cache(BlockPos pos, List<String> pool) {}
+    record Cache(BlockPos pos, List<String> pool, boolean temporary) {}
+
+    record Odds(int low, int medium, int high) {
+        static final Odds NONE = new Odds(0, 0, 0);
+
+        Odds {
+            if (low < 0 || medium < 0 || high < 0 || (long) low + medium + high > 100)
+                throw new IllegalArgumentException("Invalid collectible percentages");
+        }
+
+        static Odds read(JsonObject config, String name) {
+            if (config == null) return NONE; // Older custom loot manifests retain their own pools.
+            if (!config.has(name) || !config.get(name).isJsonObject())
+                throw new IllegalArgumentException("Missing collectible percentages " + name);
+            var rates = config.getAsJsonObject(name);
+            return new Odds(RaidRules.integer(rates.get("low")), RaidRules.integer(rates.get("medium")),
+                    RaidRules.integer(rates.get("high")));
+        }
+
+        String draw(RandomGenerator random, List<String> pool) {
+            if (low + medium + high > 0) {
+                int pick = random.nextInt(100);
+                if (pick < low) return "collectible_low";
+                if (pick < low + medium) return "collectible_medium";
+                if (pick < low + medium + high) return "collectible_high";
+            }
+            return pool.get(random.nextInt(pool.size()));
+        }
+    }
 
     private static String text(JsonObject object, String key) {
         var value = object.get(key);
@@ -97,16 +126,55 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
             if (!occupied.add(point) || pool.isEmpty() || !SUPPLIES.containsAll(pool)) {
                 throw new IllegalArgumentException("Invalid loot cache " + point);
             }
-            caches.add(new Cache(point, List.copyOf(pool)));
+            caches.add(new Cache(point, List.copyOf(pool), false));
         }
         if (caches.isEmpty()) throw new IllegalArgumentException("Missing loot caches");
-        return new RaidWorldPlan(List.copyOf(faces), List.copyOf(caches), min, max, tickets, ship);
+        if (loot.has("collectibles") && !loot.get("collectibles").isJsonObject())
+            throw new IllegalArgumentException("Invalid collectible table");
+        var rates = loot.getAsJsonObject("collectibles");
+        return new RaidWorldPlan(List.copyOf(faces), List.copyOf(caches), min, max, tickets, ship,
+                Odds.read(rates, "ordinary"), Odds.read(rates, "captain"));
+    }
+
+    // The standard V3 captain's cabin has no barrel. Move one existing roll site for this
+    // match only, including translated V3 copies. Occupied or customized sites stay untouched.
+    RaidWorldPlan withCabin(JsonObject map, Predicate<BlockPos> vacant) {
+        if (ship == null || captain.equals(Odds.NONE)) return this;
+        var source = ship.offset().offset(-4, 104, 57);
+        var target = ship.offset().offset(-18, 104, 69);
+        if (caches.stream().anyMatch(c -> c.pos.equals(target))
+                || faces.stream().anyMatch(f -> f.pos.equals(target))
+                || faces.stream().noneMatch(f -> f.gate.equals("captain")
+                        && f.pos.equals(ship.offset().offset(-15, 104, 66)))) return this;
+        for (int i = 0; i < caches.size(); i++) {
+            var cache = caches.get(i);
+            if (!cache.pos.equals(source)) continue;
+            var row = map.getAsJsonArray("loot").get(i).getAsJsonObject();
+            if (!row.has("id") || !"cache_33".equals(row.get("id").getAsString()) || !vacant.test(target))
+                return this;
+            // RaidRules reads this fresh, per-match manifest after the world checkpoint.
+            row.add("block", coords(target));
+            row.add("feet", coords(target.north()));
+            var moved = new ArrayList<>(caches);
+            moved.set(i, new Cache(target, cache.pool, true));
+            return new RaidWorldPlan(faces, List.copyOf(moved), minRolls, maxRolls, chunkTickets, ship, ordinary, captain);
+        }
+        return this;
+    }
+
+    private static com.google.gson.JsonArray coords(BlockPos pos) {
+        var xyz = new com.google.gson.JsonArray();
+        xyz.add(pos.getX());
+        xyz.add(pos.getY());
+        xyz.add(pos.getZ());
+        return xyz;
     }
 
     List<String> roll(Cache cache, RandomGenerator random) {
         int n = random.nextInt(minRolls, maxRolls + 1);
         var result = new ArrayList<String>(n);
-        for (int i = 0; i < n; i++) result.add(cache.pool.get(random.nextInt(cache.pool.size())));
+        var odds = cache.temporary ? captain : ordinary;
+        for (int i = 0; i < n; i++) result.add(odds.draw(random, cache.pool));
         return result;
     }
 }

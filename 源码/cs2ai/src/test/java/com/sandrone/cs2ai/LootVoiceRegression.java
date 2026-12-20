@@ -49,6 +49,12 @@ public final class LootVoiceRegression {
         check(CorpseLoot.SIZE == 3 * 9, "standard chest size");
         check(BotVoice.RANGE == 24, "3D voice range");
         var expected = Set.of(
+                "voice.rogue.spot",
+                "voice.rogue.grenade_throw",
+                "voice.rogue.grenade_evade",
+                "voice.rogue.reload",
+                "voice.rogue.heal",
+                "voice.rogue.death",
                 "voice.blackdiv.spot", "voice.blackdiv.flank", "voice.blackdiv.grenade_throw",
                 "voice.blackdiv.grenade_evade", "voice.blackdiv.reload", "voice.blackdiv.heal",
                 "voice.blackdiv.death", "voice.knight.aggro", "voice.wedge.peek", "voice.wedge.gas",
@@ -63,7 +69,7 @@ public final class LootVoiceRegression {
                 && BotVoice.spotCue(BotRole.BLACK_DIV_ELITE) == BotVoice.Cue.SPOT
                 && BotVoice.spotCue(BotRole.WEDGE) == BotVoice.Cue.WEDGE_SPOT
                 && BotVoice.spotCue(BotRole.KNIGHT) == BotVoice.Cue.AGGRO
-                && BotVoice.spotCue(BotRole.ROGUE) == null, "spot role routing");
+                && BotVoice.spotCue(BotRole.ROGUE) == BotVoice.Cue.ROGUE_SPOT, "spot role routing");
         check(BotVoice.grenadeThrowCue(BotRole.WEDGE, true) == BotVoice.Cue.GAS
                 && BotVoice.grenadeThrowCue(BotRole.WEDGE, false) == BotVoice.Cue.WEDGE_GRENADE_THROW
                 && BotVoice.grenadeThrowCue(BotRole.BLACK_DIV, false) == BotVoice.Cue.GRENADE_THROW
@@ -71,19 +77,38 @@ public final class LootVoiceRegression {
         check(BotVoice.grenadeEvadeCue(BotRole.WEDGE) == BotVoice.Cue.WEDGE_GRENADE_EVADE
                 && BotVoice.grenadeEvadeCue(BotRole.KNIGHT) == BotVoice.Cue.KNIGHT_GRENADE_EVADE
                 && BotVoice.grenadeEvadeCue(BotRole.BLACK_DIV_ELITE) == BotVoice.Cue.GRENADE_EVADE
-                && BotVoice.grenadeEvadeCue(BotRole.ROGUE) == null, "grenade evade role routing");
+                && BotVoice.grenadeEvadeCue(BotRole.ROGUE) == BotVoice.Cue.ROGUE_GRENADE_EVADE, "grenade evade role routing");
         check(BotVoice.reloadCue(BotRole.WEDGE) == BotVoice.Cue.WEDGE_RELOAD
                 && BotVoice.reloadCue(BotRole.KNIGHT) == BotVoice.Cue.KNIGHT_RELOAD
                 && BotVoice.reloadCue(BotRole.BLACK_DIV) == BotVoice.Cue.RELOAD
-                && BotVoice.reloadCue(BotRole.ROGUE) == null, "reload role routing");
+                && BotVoice.reloadCue(BotRole.ROGUE) == BotVoice.Cue.ROGUE_RELOAD, "reload role routing");
         check(BotVoice.healCue(BotRole.WEDGE) == BotVoice.Cue.WEDGE_HEAL
                 && BotVoice.healCue(BotRole.KNIGHT) == BotVoice.Cue.KNIGHT_HEAL
                 && BotVoice.healCue(BotRole.BLACK_DIV) == BotVoice.Cue.HEAL
-                && BotVoice.healCue(BotRole.ROGUE) == null, "heal role routing");
+                && BotVoice.healCue(BotRole.ROGUE) == BotVoice.Cue.ROGUE_HEAL, "heal role routing");
         check(BotVoice.deathCue(BotRole.WEDGE) == BotVoice.Cue.WEDGE_DEATH
                 && BotVoice.deathCue(BotRole.KNIGHT) == BotVoice.Cue.KNIGHT_DEATH
                 && BotVoice.deathCue(BotRole.BLACK_DIV_ELITE) == BotVoice.Cue.DEATH
-                && BotVoice.deathCue(BotRole.ROGUE) == null, "death role routing");
+                && BotVoice.deathCue(BotRole.ROGUE) == BotVoice.Cue.ROGUE_DEATH, "death role routing");
+        check(BotVoice.grenadeThrowCue(BotRole.ROGUE, false) == BotVoice.Cue.ROGUE_GRENADE_THROW,
+                "rogue grenade is not a black fox cue");
+        for (var role : BotRole.values()) {
+            for (var cue : cues) {
+                String family = switch (role) {
+                    case BLACK_DIV, BLACK_DIV_ELITE -> "blackdiv";
+                    case KNIGHT -> "knight";
+                    case WEDGE -> "wedge";
+                    case ROGUE -> "rogue";
+                };
+                check(BotVoice.accepts(role, cue) == cue.path.startsWith("voice." + family + "."),
+                        role + " must never play a foreign cue " + cue);
+            }
+        }
+        check(BotVoice.matchesFile(BotVoice.Cue.SPOT, "voice/blackdiv/spot_1")
+                && !BotVoice.matchesFile(BotVoice.Cue.SPOT, "voice/rogue/spot")
+                && !BotVoice.matchesFile(BotVoice.Cue.ROGUE_DEATH, "voice/blackdiv/death")
+                && BotVoice.matchesFile(BotVoice.Cue.ROGUE_DEATH, "custom/voices/line_18"),
+                "reject cross-role sound files without breaking custom pack layouts");
         var gate = new BotVoice.Cooldowns();
         var first = new UUID(1, 1);
         var second = new UUID(1, 2);

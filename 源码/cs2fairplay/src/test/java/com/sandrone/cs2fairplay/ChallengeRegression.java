@@ -140,14 +140,21 @@ public final class ChallengeRegression {
                 && ServerFootsteps.playerSource(false, false, true)
                 && !ServerFootsteps.playerSource(false, true, false),
                 "challenge wave eligibility overrides team, admin opt-in and stale states");
-        check(ServerFootsteps.listenerAllowed(true, true, false, false)
-                && !ServerFootsteps.listenerAllowed(true, false, true, false)
-                && !ServerFootsteps.listenerAllowed(true, false, false, false)
-                && !ServerFootsteps.listenerAllowed(false, true, true, false)
-                && ServerFootsteps.listenerAllowed(false, false, true, false)
-                && ServerFootsteps.listenerAllowed(true, false, false, true)
-                && ServerFootsteps.listenerAllowed(false, false, false, true),
-                "only challenge members, casters and manual listeners hear challenge sources");
+        for (var source : ServerFootsteps.Scope.values()) {
+            check(!ServerFootsteps.listenerAllowed(source, null, false)
+                    && ServerFootsteps.listenerAllowed(source, null, true), "lobby vs caster or manual listener");
+            for (var listener : ServerFootsteps.Scope.values()) {
+                check(ServerFootsteps.listenerAllowed(source, listener, false) == (source == listener)
+                        && ServerFootsteps.listenerAllowed(source, listener, true), "footstep audience " + source + listener);
+            }
+        }
+        check(ServerFootsteps.botScope(java.util.Set.of("cs2_training_bot")) == ServerFootsteps.Scope.REGULAR
+                && ServerFootsteps.botScope(java.util.Set.of("cs2_expedition_bot")) == ServerFootsteps.Scope.EXPEDITION
+                && ServerFootsteps.botScope(java.util.Set.of("cs2_expedition_bot", "cs2_icebreaker"))
+                        == ServerFootsteps.Scope.EXPEDITION
+                && ServerFootsteps.botScope(java.util.Set.of("cs2_raid_bot", "cs2_expedition_bot"))
+                        == ServerFootsteps.Scope.RAID, "raid runtime owns V3 bot tags, authored roles stay in expedition");
+        SpectatorRegression.run();
         GateRegression.verify(Path.of(args[0]));
         CampaignProgressRegression.verify();
         ChallengeReconnectRegression.verify();

@@ -12,6 +12,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.List;
 
 final class SpectatorFov {
     static final int UPDATE_INTERVAL = 1;
@@ -29,6 +30,10 @@ final class SpectatorFov {
     private static final Map<ServerPlayer, Sample> SAMPLES = new IdentityHashMap<>();
     private static final Map<ServerPlayer, Delivery> SENT = new IdentityHashMap<>();
 
+    private static final Map<ServerPlayer, TimedMotion> MOTIONS = new IdentityHashMap<>();
+    private static final Map<ServerPlayer, ObservedMotion> DELIVERED = new IdentityHashMap<>();
+    private static final Map<ServerPlayer, Outlines> OUTLINES = new IdentityHashMap<>();
+
     private SpectatorFov() {}
 
     static void register(PayloadRegistrar protocol) {
@@ -40,9 +45,33 @@ final class SpectatorFov {
         });
         protocol.playToClient(Observed.TYPE, Observed.CODEC, (sample, context) -> FairPlayClient.acceptFov(sample));
         protocol.playToClient(Action.TYPE, Action.CODEC, (action, context) -> FairPlayClient.acceptAction(action));
+        // Visual metadata only. Clients cannot specify an observer, entity ID, sound or arbitrary resource.
+        protocol.playToServer(Motion.TYPE, Motion.CODEC, (motion, context) -> {
+            if (context.player() instanceof ServerPlayer player && motion.valid() && Cs2FairPlay.ready(player)
+                    && MatchFairPlay.publishesSpectatorFov(player))
+                MOTIONS.put(player, new TimedMotion(motion, player.server.getTickCount()));
+        });
+        protocol.playToClient(ObservedMotion.TYPE, ObservedMotion.CODEC, (sample, context) ->
+                FairPlayClient.acceptMotion(sample));
+        protocol.playToClient(Outlines.TYPE, Outlines.CODEC, (sample, context) -> FairPlayClient.outlines(sample));
+    }
+
+    static void outlines(ServerPlayer viewer, boolean allowed) {
+        if (!allowed && !OUTLINES.containsKey(viewer)) return;
+        if (!Cs2FairPlay.hasChannel(viewer, Outlines.TYPE.id())) return;
+        var message = new Outlines(allowed, allowed ? Deathmatch.outlineIds(viewer) : List.of());
+        var last = allowed ? OUTLINES.put(viewer, message) : OUTLINES.remove(viewer);
+        if (!message.equals(last)) PacketDistributor.sendToPlayer(viewer, message);
     }
 
     static void update(ServerPlayer viewer, ServerPlayer target) {
+        var motion = MOTIONS.get(target);
+        if (motion != null && viewer.server.getTickCount() - motion.tick() <= 6
+                && MatchFairPlay.isWatchingPlayer(viewer, target)
+                && Cs2FairPlay.hasChannel(viewer, ObservedMotion.TYPE.id())) {
+            var sample = new ObservedMotion(target.getId(), motion.value());
+            if (!sample.equals(DELIVERED.put(viewer, sample))) PacketDistributor.sendToPlayer(viewer, sample);
+        }
         var sample = SAMPLES.get(target);
         if (sample == null) {
             SENT.remove(viewer);
@@ -67,22 +96,69 @@ final class SpectatorFov {
     static void forget(ServerPlayer player) {
         clearSample(player);
         clearViewer(player);
+        OUTLINES.remove(player);
     }
 
     static void clearSample(ServerPlayer player) {
         SAMPLES.remove(player);
+        MOTIONS.remove(player);
     }
 
     static void clearViewer(ServerPlayer player) {
         SENT.remove(player);
+        DELIVERED.remove(player);
     }
 
     static void stop() {
         SAMPLES.clear();
         SENT.clear();
+        MOTIONS.clear();
+        DELIVERED.clear();
+        OUTLINES.clear();
     }
 
     private record Delivery(Observed observed, int tick) {}
+    private record TimedMotion(Motion value, int tick) {}
+
+    record Outlines(boolean active, List<Integer> entities) implements CustomPacketPayload {
+        static final Type<Outlines> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(
+                Cs2FairPlay.MOD_ID, "cast_roster_v1"));
+        static final StreamCodec<ByteBuf, Outlines> CODEC = StreamCodec.composite(
+                ByteBufCodecs.BOOL, Outlines::active, ByteBufCodecs.VAR_INT.apply(ByteBufCodecs.list()),
+                Outlines::entities, Outlines::new);
+
+        @Override public Type<Outlines> type() { return TYPE; }
+    }
+
+    record Motion(int gun, String clip, int millis, int sequence) implements CustomPacketPayload {
+        static final Type<Motion> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(
+                Cs2FairPlay.MOD_ID, "watch_clip_v1"));
+        static final StreamCodec<ByteBuf, Motion> CODEC = StreamCodec.composite(
+                ByteBufCodecs.INT, Motion::gun, ByteBufCodecs.stringUtf8(48), Motion::clip,
+                ByteBufCodecs.VAR_INT, Motion::millis, ByteBufCodecs.VAR_INT, Motion::sequence, Motion::new);
+        static final Motion IDLE = new Motion(0, "", 0, 0);
+        private static final java.util.regex.Pattern CLIP =
+                java.util.regex.Pattern.compile("(?:bolt|draw|reload)(?:_[a-z0-9_]+)?");
+
+        static boolean supported(String name) {
+            return name != null && name.length() <= 48 && CLIP.matcher(name).matches();
+        }
+
+        boolean valid() {
+            return equals(IDLE) || millis >= 0 && millis <= 60_000 && sequence >= 0 && supported(clip);
+        }
+
+        @Override public Type<Motion> type() { return TYPE; }
+    }
+
+    record ObservedMotion(int target, Motion motion) implements CustomPacketPayload {
+        static final Type<ObservedMotion> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(
+                Cs2FairPlay.MOD_ID, "observed_clip_v1"));
+        static final StreamCodec<ByteBuf, ObservedMotion> CODEC = StreamCodec.composite(
+                ByteBufCodecs.VAR_INT, ObservedMotion::target, Motion.CODEC, ObservedMotion::motion, ObservedMotion::new);
+
+        @Override public Type<ObservedMotion> type() { return TYPE; }
+    }
 
     record Sample(float world, float hands, float aspect, float yRot, float xRot, float aim) implements CustomPacketPayload {
         static final Type<Sample> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "view_sample_v2"));

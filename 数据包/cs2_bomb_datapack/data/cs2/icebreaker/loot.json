@@ -1,6 +1,10 @@
 {
   "minRolls": 1,
   "maxRolls": 2,
+  "collectibles": {
+    "ordinary": {"low": 10, "medium": 4, "high": 1},
+    "captain": {"low": 12, "medium": 16, "high": 20}
+  },
   "pools": {
     "medical": ["medkit", "bandage", "bandage"],
     "supply": ["ammo", "ammo", "he", "impact", "flash", "smoke", "teargas", "repair_kit"],

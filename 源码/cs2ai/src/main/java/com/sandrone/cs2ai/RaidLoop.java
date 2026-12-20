@@ -113,9 +113,18 @@ final class RaidLoop {
             player.displayClientMessage(Component.literal(text), true);
         }
 
+        // The member survives disconnects. Consume the rescue opportunity only on entry to bleed.
         void startBleed(Vec3 position, Consumer<Pose> forcePose) {
-            ++downs;
+            if (!up()) return;
             cancel();
+            if (downs >= RaidRules.MAX_DOWNS) {
+                dead = true;
+                anchor = null;
+                stay = noticeTicks = 0;
+                forcePose.accept(null);
+                return;
+            }
+            ++downs;
             noticeTicks = 0;
             bleed = RaidRules.BLEED;
             anchor = position;
@@ -329,7 +338,7 @@ final class RaidLoop {
             Member m = member(e.getEntity());
             if (m == null) return;
             e.setCanceled(true);
-            down(m);
+            down(m, RaidDamage.cause(m.player, e.getSource()));
         });
         bus.addListener((net.neoforged.neoforge.event.entity.EntityJoinLevelEvent e) -> {
             if (e.loadedFromDisk() && e.getEntity().getTags().contains("cs2_raid_drop")) e.setCanceled(true);
@@ -815,6 +824,7 @@ final class RaidLoop {
     private static void stage(int n) {
         for (int s : stagesToSpawn(n)) zones.spawn(s);
         run.stage = n;
+        zones.activateStage(n);
         announce("阶段 " + n + " · " + run.objective());
     }
 
@@ -848,7 +858,7 @@ final class RaidLoop {
             float damage = RaidRules.blastDamage(p.getBoundingBox().getCenter().distanceTo(center));
             if (damage <= 0) continue;
             m.cancel();
-            if (damage >= p.getHealth()) down(m);
+            if (damage >= p.getHealth()) down(m, Component.literal("锁链门爆炸"));
             else p.setHealth(p.getHealth() - damage);
             m.tell("§c锁链门爆炸，受到 " + Math.round(damage) + " 点伤害");
         }
@@ -869,7 +879,7 @@ final class RaidLoop {
                 + Math.ceilDiv(run.extractTicks, 20) + " 秒，离开将重新计时。");
     }
 
-    private static void down(Member m) {
+    private static void down(Member m, Component cause) {
         var p = m.player;
         p.setHealth(1);
         if (!m.up()) return;
@@ -878,10 +888,24 @@ final class RaidLoop {
         p.stopUsingItem();
         p.closeContainer();
         p.stopRiding();
-        p.addTag(DOWN);
         zones.onDown(p);
+        if (m.dead) {
+            spectate(m);
+        } else {
+            p.addTag(DOWN);
+        }
         zones.update(p);
-        announce("§c" + p.getScoreboardName() + " 倒地！靠近右键持续救援 20 秒");
+        Component message = casualty(m.name, cause, m.dead);
+        for (var member : squad.values()) {
+            if (member.player != null) member.player.sendSystemMessage(message);
+        }
+    }
+
+    static Component casualty(String victim, Component cause, boolean dead) {
+        var line = Component.literal("§c" + victim);
+        if (cause != null) line.append(" 被 ").append(cause).append(dead ? " 击杀" : " 击倒");
+        else line.append(dead ? " 阵亡" : " 倒地");
+        return line.append(dead ? " · 本局救援机会已用完" : " · 靠近右键持续救援 20 秒，本局仅此一次");
     }
 
     private static boolean canRescue(Member m, Member t) {
@@ -937,7 +961,7 @@ final class RaidLoop {
             t.player.removeTag(DOWN);
             t.player.setHealth(Math.min(8, t.player.getMaxHealth()));
             t.player.invulnerableTime = 20;
-            announce(t.player.getScoreboardName() + " 已被救起");
+            announce(t.player.getScoreboardName() + " 已被救起，本局再次受到致命伤将直接阵亡。");
         }
     }
 
@@ -946,7 +970,11 @@ final class RaidLoop {
         p.setDeltaMovement(Vec3.ZERO);
         if (m.anchor.distanceToSqr(p.position()) > .01) p.teleportTo(m.anchor.x, m.anchor.y, m.anchor.z);
         p.setHealth(1);
-        if (!m.stepBleed(squad.values(), p::setForcedPose)) return;
+        if (m.stepBleed(squad.values(), p::setForcedPose)) spectate(m);
+    }
+
+    private static void spectate(Member m) {
+        var p = m.player;
         p.removeTag(DOWN);
         p.setGameMode(GameType.SPECTATOR);
         transfer(m);
@@ -1011,6 +1039,7 @@ final class RaidLoop {
             run.award(true);
             if (run.reward) announce("Wedge 已击败，全队 +2000 积分");
         }
+        int stageAtStart = run.stage;
         for (var m : squad.values()) {
             var p = m.player;
             if (p == null) continue;
@@ -1019,9 +1048,12 @@ final class RaidLoop {
             if (!m.up()) {
                 m.stay = 0;
             } else {
-                int next = run.walk(p.blockPosition());
-                if (next == 2 && run.stage == 1) open("engine");
-                else if (next != run.stage) stage(next);
+                // A second player already farther ahead cannot skip the new objective in this tick.
+                if (run.stage == stageAtStart && RaidZones.standing(p)) {
+                    int next = run.walk(p.blockPosition());
+                    if (next == 2 && run.stage == 1) open("engine");
+                    else if (next != run.stage) stage(next);
+                }
                 zones.update(p);
                 channel(m);
                 if (run.left % 8 == 0) markDoor(p);
@@ -1038,7 +1070,7 @@ final class RaidLoop {
             }
             if (m.bleed > 0) bleed(m);
             if (m.noticeTicks > 0) m.noticeTicks--;
-            if (m.door != null || m.repair != null || m.target != null || m.bleed > 0
+            if (run.stage != stageAtStart || m.door != null || m.repair != null || m.target != null || m.bleed > 0
                     || run.left % 5 == 0 && (m.noticeTicks == 0 || !m.up() || run.blast > 0))
                 m.player.displayClientMessage(Component.literal(status(m)), true);
         }
@@ -1254,10 +1286,8 @@ final class RaidLoop {
             InventorySnapshot.sync(p);
         }
         if (m.dead) {
-            p.removeTag(DOWN);
             p.setForcedPose(null);
-            p.setGameMode(GameType.SPECTATOR);
-            transfer(m);
+            spectate(m);
         } else if (m.bleed > 0) {
             p.addTag(DOWN);
             p.setForcedPose(Pose.SWIMMING);
@@ -1267,6 +1297,8 @@ final class RaidLoop {
         zones.update(p);
         RaidDoorWire.sync(p, true);
         announce(m.name + " 已重连，继续突袭。");
+        if (!m.dead && m.downs >= RaidRules.MAX_DOWNS && m.bleed == 0)
+            m.tell("§e本局救援机会已用完，再次受致命伤将直接阵亡。");
         m.tell(status(m));
     }
 

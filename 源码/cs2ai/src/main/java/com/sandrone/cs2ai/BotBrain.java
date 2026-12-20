@@ -333,7 +333,7 @@ final class BotBrain {
         List<Vec3> points = isCover ? cover : patrol;
         BlockPos floor = BlockPos.containing(point).below();
         if (points.size() >= 12 || points.contains(point) || !inArea(point) || !level.hasChunkAt(floor)
-                || !level.getBlockState(floor).isFaceSturdy(level, floor, Direction.UP)
+                || !BotNavigation.hasFooting(level, point)
                 || !level.noCollision(bot, bot.getBoundingBox().move(point.subtract(bot.position())))) return false;
         points.add(point);
         return true;
@@ -1362,7 +1362,7 @@ final class BotBrain {
             }
             return false;
         }
-        if (soundApproach == null || bot.distanceToSqr(soundApproach) < 2.5 || wasRejected(soundApproach, now)) {
+        if (soundApproach == null || nearOnFloor(soundApproach, 2.5) || wasRejected(soundApproach, now)) {
             soundApproach = null;
             if (now >= nextSoundApproach && work.canPath() && followsSound(now)) {
                 nextSoundApproach = now + 8;
@@ -1769,7 +1769,7 @@ final class BotBrain {
     private void search(int now) {
         if (now - contactAt <= 65 && tryGrenade(lastSeen, true, now)) return;
         if (!reachedLastSeen) {
-            if (bot.distanceToSqr(lastSeen) < 2.5) {
+            if (nearOnFloor(lastSeen, 2.5)) {
                 reachedLastSeen = true;
                 searchUntil = pursuitUntil;
                 nextSearchPoint = now;
@@ -1778,7 +1778,7 @@ final class BotBrain {
                 return;
             }
         }
-        if (now >= nextSearchPoint && (searchPoint == null || bot.distanceToSqr(searchPoint) < 1.8
+        if (now >= nextSearchPoint && (searchPoint == null || nearOnFloor(searchPoint, 1.8)
                 || wasRejected(searchPoint, now))) {
             if (searchPoint != null) visitedSearchPoints.add(searchPoint);
             searchPoint = nextSearchLocation(now);
@@ -1844,7 +1844,7 @@ final class BotBrain {
             }
         }
         if (now >= nextSearchPoint && work.canPath() && (pursuitStep == null
-                || bot.distanceToSqr(pursuitStep) < 2.5 || wasRejected(pursuitStep, now))) {
+                || nearOnFloor(pursuitStep, 2.5) || wasRejected(pursuitStep, now))) {
             pursuitStep = approachMemory(lastSeen, now);
             nextSearchPoint = now + (pursuitStep == null && !work.canPath() ? 1 : 12);
         }
@@ -1903,7 +1903,7 @@ final class BotBrain {
             var approach = approachContact(point, inquiry ? 2 : 5);
             if (approach != null && !wasRejected(approach, now) && (!inquiry || !reached(approach, 1.35))) return approach;
         }
-        if (bot.mode == TrainingBot.Mode.DEATHMATCH) {
+        if (bot.mode == TrainingBot.Mode.DEATHMATCH || bot.mode == TrainingBot.Mode.EXPEDITION) {
             Vec3 segment = pathSegment(point, now);
             if (segment != null) return segment;
         }
@@ -2528,7 +2528,7 @@ final class BotBrain {
                 return true;
             }
         }
-        if (bot.distanceToSqr(retreat) <= 2.5
+        if (nearOnFloor(retreat, 2.5)
                 && !blocksClear(lastSeen.add(0, 1.2, 0), bot.getEyePosition())) {
             boolean waitingForSafety = bot.emptyMagazine()
                     && (now - lastVisualTick < 4 || now < hitPenaltyUntil);
@@ -2538,7 +2538,7 @@ final class BotBrain {
             }
         }
         if (now < recoveryEnds) {
-            if (bot.distanceToSqr(retreat) > 1.35) moveAndWatch(retreat, now);
+            if (!nearOnFloor(retreat, 1.35)) moveAndWatch(retreat, now);
             else {
                 stop();
                 turnToward(lastSeen.add(0, 1.2, 0));
@@ -2552,7 +2552,7 @@ final class BotBrain {
             peek = heldCover != null && retreat.equals(heldCover.hide()) ? heldCover.peek() : coverExit(retreat, enemy);
             if (peek != null) trace(now, "peek", "cover_edge", peek);
         }
-        if (peek == null || bot.distanceToSqr(peek) < 1.35 || now >= peekRetry) {
+        if (peek == null || nearOnFloor(peek, 1.35) || now >= peekRetry) {
             peek = null;
             return false;
         }
@@ -2927,7 +2927,8 @@ final class BotBrain {
             return;
         }
         var runningPath = bot.getNavigation().getPath();
-        boolean changed = activePathRequest == null || activePathRequest.distanceToSqr(point) > 1;
+        boolean changed = activePathRequest == null || activePathRequest.distanceToSqr(point) > 1
+                || bot.mode == TrainingBot.Mode.EXPEDITION && !RaidMovement.sameFloor(activePathRequest, point);
         // Path indices restart on every repath. Only real horizontal displacement counts.
         // Keep short interruptions, but exclude deliberate holds and posture transitions.
         boolean resumed = now - lastMoveRequest > 5;
@@ -3019,7 +3020,9 @@ final class BotBrain {
         if (now < tasks.path || !level.hasChunkAt(BlockPos.containing(point))
                 || !changed && !bot.getNavigation().isDone() || !work.canPath()) return;
         if (!changed && destination != null && reached(destination, 1.35)) {
-            if (destination.distanceToSqr(point) > 1.35 && bot.getNavigation().isDone()) {
+            if ((destination.distanceToSqr(point) > 1.35
+                    || bot.mode == TrainingBot.Mode.EXPEDITION && !RaidMovement.sameFloor(destination, point))
+                    && bot.getNavigation().isDone()) {
                 rejectedGoal = point;
                 retryGoalAt = now + 20;
                 stop();
@@ -3041,7 +3044,8 @@ final class BotBrain {
             var nearbyPath = new net.minecraft.world.level.pathfinder.Path[1];
             actual = BotNavigation.nearby(point, adjacent -> {
                 if (!work.canPath() || attempts[0] >= 4 || failedBlock.equals(BlockPos.containing(adjacent))
-                        || !inArea(adjacent) || !BotNavigation.standable(bot, adjacent)) return false;
+                        || !inArea(adjacent) || bot.mode == TrainingBot.Mode.EXPEDITION && reached(adjacent, 1.35)
+                        || !BotNavigation.standable(bot, adjacent)) return false;
                 attempts[0]++;
                 nearbyPath[0] = completePath(adjacent);
                 return nearbyPath[0] != null;
@@ -3111,7 +3115,15 @@ final class BotBrain {
         return true;
     }
 
+    private boolean nearOnFloor(Vec3 point, double radiusSqr) {
+        return bot.distanceToSqr(point) < radiusSqr
+                && (bot.mode != TrainingBot.Mode.EXPEDITION || RaidMovement.sameFloor(bot.position(), point));
+    }
+
     private boolean reached(Vec3 point, double horizontalSqr) {
+        if (bot.mode == TrainingBot.Mode.EXPEDITION) {
+            return (bot.onGround() || bot.isInLiquid()) && BotNavigation.arrived(bot.position(), point, horizontalSqr);
+        }
         double dx = bot.getX() - point.x;
         double dz = bot.getZ() - point.z;
         return dx * dx + dz * dz <= horizontalSqr && Math.abs(bot.getY() - point.y) <= 1.5;
@@ -3132,9 +3144,12 @@ final class BotBrain {
         Vec3 side = new Vec3(-forward.z, 0, forward.x).scale(2 * bias);
         for (var offset : List.of(side, side.scale(-1), side.add(back.scale(.5)),
                 side.scale(-1).add(back.scale(.5)), back)) {
-            Vec3 step = bot.position().add(offset);
-            if (!inArea(step) || BotNavigation.fireDanger(level, step)
-                    || !BotNavigation.standable(bot, step)) continue;
+            if (!work.canPath()) return false;
+            Vec3 desired = bot.position().add(offset);
+            Vec3 step = bot.mode == TrainingBot.Mode.EXPEDITION
+                    ? BotNavigation.detourLanding(desired, this::safeDetour)
+                    : safeDetour(desired) ? desired : null;
+            if (step == null) continue;
             var detour = completePath(step);
             if (detour == null || !bot.getNavigation().moveTo(detour, setting(BotDifficulty.SPEED, .95))) continue;
             activePathRequest = destination = step;
@@ -3148,6 +3163,10 @@ final class BotBrain {
         return false;
     }
 
+    private boolean safeDetour(Vec3 step) {
+        return inArea(step) && !BotNavigation.fireDanger(level, step) && BotNavigation.standable(bot, step);
+    }
+
     private void tryJumpGap(Vec3 target) {
         if (!bot.onGround() || bot.isInWater() || bot.distanceToSqr(target) > 36
                 || Math.abs(target.y - bot.getY()) > .25) return;
@@ -3159,9 +3178,18 @@ final class BotBrain {
         var start = BlockPos.containing(origin);
         var gap = start.relative(ahead);
         var landing = start.relative(ahead, 2);
-        if (!level.hasChunkAt(landing) || !inArea(Vec3.atBottomCenterOf(landing))
+        if (!level.hasChunkAt(landing) || !level.hasChunkAt(gap) || !inArea(Vec3.atBottomCenterOf(landing))
                 || !level.getBlockState(gap.below()).isAir()
                 || !level.getBlockState(landing.below()).isFaceSturdy(level, landing.below(), Direction.UP)) return;
+        if (bot.mode == TrainingBot.Mode.EXPEDITION) {
+            // Gap impulses bypass the ordinary node evaluator. Never use one across a gate or a zone boundary.
+            for (var cell : List.of(gap, landing)) {
+                Vec3 feet = Vec3.atBottomCenterOf(cell);
+                if (!withinExpeditionBounds(feet) || BotNavigation.fireDanger(level, feet)
+                        || !BotNavigation.clears(bot, bot.getPose(), feet)
+                        || !BotNavigation.clears(bot, bot.getPose(), feet.add(0, 1, 0))) return;
+            }
+        }
         var box = bot.getBoundingBox();
         if (!level.noCollision(bot, box.move(step.add(0, 1, 0)))
                 || !level.noCollision(bot, box.move(step.scale(2)))) return;
@@ -3202,7 +3230,7 @@ final class BotBrain {
         return Math.abs(yawChange) <= speed && Math.abs(pitchChange) <= speed;
     }
 
-    private boolean turnToward(Vec3 target) {
+    boolean turnToward(Vec3 target) {
         Vec3 delta = target.subtract(bot.getEyePosition());
         float yaw = (float) (Mth.atan2(delta.z, delta.x) * Mth.RAD_TO_DEG) - 90;
         float pitch = (float) (-Mth.atan2(delta.y, delta.horizontalDistance()) * Mth.RAD_TO_DEG);

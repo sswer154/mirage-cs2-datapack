@@ -84,6 +84,10 @@ public final class RaidZonesRegression {
             for (int i = 0; i < names.size(); i++) {
                 var zone = plan.get(i);
                 check(zone.id().equals(names.get(i)) && zone.stage() == stages[i], "route " + zone);
+                for (int stage = 1; stage <= 7; stage++) {
+                    boolean expected = stage == 3 && (i == 2 || i == 3) || stage == 5 && i == 5;
+                    check(RaidZones.activatedAt(stage, zone.id()) == expected, "alarm " + stage + "/" + i);
+                }
                 check(zone.placements().size() == sizes[p - 1][i], "size " + p + "/" + i);
                 for (var unit : zone.placements()) {
                     var expected = switch (i) {

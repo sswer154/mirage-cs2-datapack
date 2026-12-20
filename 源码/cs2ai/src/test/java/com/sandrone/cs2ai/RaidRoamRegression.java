@@ -18,10 +18,73 @@ final class RaidRoamRegression {
     }
 
     static void verify() {
+        patrol();
         coverage();
         scheduling();
         progress();
         System.out.println("Raid roam regression passed (zone, decks, stagger, interruptions, blocked destinations)");
+    }
+
+    private static void patrol() {
+        var roam = new RaidRoam();
+        var random = RandomSource.create(1186);
+        var first = roam.next(DECK, START, 0, 1, random, OPEN, p -> true, p -> true);
+        check(first != null && first.y == START.y && DECK.contains(first) && first.distanceTo(START) < 13,
+                "immediate same-deck move on alarm outside the normal sample slot");
+        check(first.equals(roam.next(DECK, START, 0, 2, random, OPEN, p -> true, p -> true)), "hold leg");
+        var next = roam.next(DECK, first, 0, 5, random, OPEN, p -> true, p -> true);
+        check(next != null && !next.equals(first), "rotate on arrival");
+        var count = new AtomicInteger();
+        var blocked = new RaidRoam();
+        check(blocked.next(DECK, START, 0, 1, random, OPEN, p -> {
+            count.incrementAndGet();
+            return false;
+        }, p -> true) == null && count.get() <= 20, "alarm probes stay bounded");
+        var state = new RaidPatrol();
+        for (int i = 0; i < 99; i++) check(!state.lost(true, false), "wait for lost sight");
+        check(!state.lost(true, true), "real contact refreshes the timer");
+        for (int i = 0; i < 99; i++) check(!state.lost(true, false), "heard reports cannot refresh sight");
+        check(state.lost(true, false), "return to patrol after five seconds");
+        check(state.lost(true, false), "deferred return after committed treatment");
+        state.reset();
+        check(!state.lost(true, false) && !state.lost(false, false), "a new contact has its own timer");
+
+        var gun = new Object();
+        var target = new Object();
+        var step = START.add(.1, 0, 0);
+        state.walking(1, START, gun);
+        check(!state.engage(2, START, gun, target), "no stationary shortcut");
+        state.walking(3, START, gun);
+        check(!state.engage(5, step, gun, target), "pause");
+        state.walking(6, START, gun);
+        check(!state.engage(7, step, new Object(), target), "weapon switch");
+        state.walking(8, START, gun);
+        check(!state.engage(9, step, gun, null), "no sight");
+        state.walking(10, START, gun);
+        check(state.engage(11, step, gun, target) && state.engage(12, step, gun, target), "turn and retry");
+        check(!state.engage(13, step, gun, new Object()), "no transfer to another target");
+        state.walking(14, START, gun);
+        state.clearAim();
+        check(!state.engage(15, step, gun, target), "interrupt");
+        state.walking(16, START, gun);
+        for (int i = 17; i < 57; i++) check(state.engage(i, step, gun, target), "bounded weapon retry");
+        check(!state.engage(57, step, gun, target), "return to tactics on repeated failure");
+        for (boolean fast : new boolean[]{false, true}) {
+            var aim = new AimEscalation();
+            aim.tick(target, 1, false, fast, 8, true);
+            aim.preAimed(1);
+            check(!aim.ready(1), "team reports cannot fire");
+            aim.tick(target, 2, true, fast, 8, true);
+            check(!aim.ready(2), "ordinary reaction remains");
+            aim.preAimed(2);
+            check(aim.ready(2) && aim.stage() == AimEscalation.Stage.LIMB, "aimed patrol shot on sight");
+            aim.tick(target, 3, false, fast, 8, true);
+            aim.preAimed(3);
+            check(!aim.ready(3), "no continued authority without sight");
+            aim.tick(target, 4, true, fast, 8, false);
+            aim.preAimed(4);
+            check(!aim.ready(4), "legacy expedition unaffected");
+        }
     }
 
     private static void coverage() {

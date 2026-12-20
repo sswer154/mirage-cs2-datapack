@@ -36,6 +36,7 @@ final class RaidTactics {
     private int forcedHideUntil;
 
     boolean evading() { return state == Phase.EVADE; }
+    boolean canPatrol(int now) { return state == Phase.IDLE && now >= forcedHideUntil; }
     String phase() { return state.name(); }
 
     void release() {
@@ -95,7 +96,7 @@ final class RaidTactics {
     }
 
     boolean tick(TrainingBot bot, BotRole role, String zoneId, LivingEntity target, Vec3 lastSeen,
-                 boolean los, int now, RaidPairs.Duty assignment, Vec3 expectedExit, boolean crossing) {
+                 boolean los, int now, RaidPairs.Duty assignment, Vec3 expectedExit, boolean crossing, boolean patrolShot) {
         bot.updateMagazine(now);
         bot.updatePosture(now);
         if (role.blackFox() && dodge.tick(bot, zoneId, now)) {
@@ -142,7 +143,8 @@ final class RaidTactics {
         }
         if (!role.blackFox()) {
             state = Phase.PRESS;
-            if (bot.distanceToSqr(lastSeen) > 4 && bot.brain.inArea(lastSeen)) {
+            if ((!RaidMovement.sameFloor(bot.position(), lastSeen) || bot.distanceToSqr(lastSeen) > 4)
+                    && bot.brain.inArea(lastSeen)) {
                 bot.brain.moveRaid(lastSeen, now);
                 bot.getNavigation().setSpeedModifier(1.1 * bot.postureMovement(now));
             } else bot.brain.stop();
@@ -152,6 +154,13 @@ final class RaidTactics {
             return los && !bot.isReloading();
         }
         boolean boss = role == BotRole.WEDGE;
+        if (patrolShot && los && now >= forcedHideUntil && (state == Phase.IDLE || state == Phase.PRESS)
+                && !bot.isReloading() && !bot.emptyMagazine() && !bot.committedTreatment()) {
+            // Take the first shot before choosing a post. Still share the zone's fire queue.
+            state = Phase.PRESS;
+            gap = boss ? 3 : 3 + bot.getRandom().nextInt(5);
+            return squad.permit(member, now);
+        }
         if (expectedExit != null && state != Phase.HEAL && now >= forcedHideUntil) {
             if (boss && post == null) plan(bot, lastSeen, now, false);
             var look = viewpoint.next(bot, squad, expectedExit, now, duty == RaidPairs.Duty.HOLD);

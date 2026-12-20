@@ -12,9 +12,11 @@ final class RaidInvestigation {
     private int expiresAt, nextReport, index;
     private boolean moving;
 
-    static boolean sameGroup(BotRole source, BotRole member, Object match, Object otherMatch,
+    static boolean sameGroup(Event event, BotRole source, BotRole member, Object match, Object otherMatch,
                              String zone, String otherZone, String group, String otherGroup) {
-        if (source.blackFox() || member.blackFox() || match != otherMatch || !zone.equals(otherZone)) return false;
+        if (match != otherMatch || !zone.equals(otherZone)) return false;
+        if (event == Event.LOSS && match != null) return true;
+        if (source.blackFox() || member.blackFox()) return false;
         // V3 owns one group per instance and zone. Authored expeditions may reuse the same zone name.
         return match != null || !group.isEmpty() && group.equals(otherGroup);
     }
@@ -77,6 +79,6 @@ final class RaidInvestigation {
     }
 
     static boolean arrived(Vec3 feet, Vec3 goal) {
-        return Math.abs(feet.y - goal.y) < 1.25 && feet.subtract(goal).horizontalDistanceSqr() <= 2.25;
+        return BotNavigation.arrived(feet, goal, 2.25);
     }
 }

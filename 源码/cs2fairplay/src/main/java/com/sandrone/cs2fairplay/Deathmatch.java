@@ -1801,6 +1801,24 @@ final class Deathmatch {
                 && entry.shopOrigin == null && entry.respawnAt <= now;
     }
 
+    /** Stable roster for an authorized caster, independent of transient scoreboard team packets. */
+    static List<Integer> outlineIds(ServerPlayer viewer) {
+        var match = GAMES.get(viewer.getServer());
+        if (match == null || !match.running) return List.of();
+        var ids = new java.util.ArrayList<Integer>();
+        for (var player : viewer.serverLevel().players()) {
+            if (player != viewer && player.isAlive() && !player.isSpectator() && match.participant(player) != null)
+                ids.add(player.getId());
+        }
+        for (var slot : match.liveBots.values()) {
+            var entity = slot.entity;
+            if (entity != null && entity.isAlive() && !entity.isRemoved() && entity.level() == viewer.level())
+                ids.add(entity.getId());
+        }
+        ids.sort(Integer::compare);
+        return List.copyOf(ids);
+    }
+
     static boolean isMatchBot(LivingEntity target) {
         return target.level() instanceof ServerLevel level && game(level.getServer()).liveBots.containsKey(target.getUUID());
     }

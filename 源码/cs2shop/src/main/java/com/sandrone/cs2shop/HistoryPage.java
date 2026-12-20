@@ -148,6 +148,7 @@ final class HistoryPage {
             entries.add(card(2, Items.NETHER_STAR, "破冰船 · " + (page + 1) + "/" + pages,
                     "已出击 " + data.getInt("Runs") + " 次 · 小队通关 " + data.getInt("Clears") + " 次",
                     "本人撤离 " + data.getInt("Arrivals") + " 次 · 最近 20 场",
+                    "累计带出收藏品 " + data.getLong("CollectionCount") + " 件 · 个人得分 " + data.getLong("CollectionPoints"),
                     "最佳按地图版本、难度、人数及到达阶段分组",
                     "队伍撤离时本人须清醒且在 H 区"));
             if (keys.isEmpty()) entries.add(card(4, Items.CLOCK, "暂无个人最佳", "成功抵达 H 区并撤离后解锁"));
@@ -166,6 +167,8 @@ final class HistoryPage {
                 lines.add("本人倒地 " + row.getInt("Downs") + " 次 · 物资点 "
                         + row.getInt("Searched") + "/" + row.getInt("Available"));
                 if (row.getBoolean("Arrived")) {
+                    if (row.contains("CollectionPoints")) lines.add("带出收藏品 " + row.getInt("CollectionCount")
+                            + " 件 · 个人得分 +" + row.getInt("CollectionPoints"));
                     lines.add(row.getString("Awards"));
                     lines.add(row.getString("Comparison"));
                 } else if (row.getBoolean("Success")) lines.add("队伍通关 · 本人未抵达");

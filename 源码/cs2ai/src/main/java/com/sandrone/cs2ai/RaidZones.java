@@ -144,6 +144,21 @@ final class RaidZones {
         spawned.add(stage);
     }
 
+    // Stage 4 is pre-spawned at the landing. Its chain guards do not share the bend's alarm.
+    static boolean activatedAt(int stage, String id) {
+        return switch (stage) {
+            case 3 -> id.equals("BotZoneStern") || id.equals("BotZoneKorr_t2");
+            case 5 -> id.equals("BotZoneWedge");
+            default -> false;
+        };
+    }
+
+    void activateStage(int stage) {
+        for (var bot : units) {
+            if (bot.isAlive() && activatedAt(stage, bot.raid.zoneId)) bot.raid.wake();
+        }
+    }
+
     static boolean standing(ServerPlayer player) {
         return player.isAlive() && !player.isSpectator() && player.getTags().contains("cs2_icebreaker")
                 && !player.getTags().contains("cs2_raid_down");
@@ -175,7 +190,13 @@ final class RaidZones {
         }
         String wanted = current;
         player.getTags().removeIf(tag -> tag.startsWith(RaidCombat.PREFIX) && !tag.equals(wanted));
-        if (!wanted.isEmpty() && player.addTag(wanted)) RaidCombat.enterZone(units, player);
+        if (!wanted.isEmpty() && player.addTag(wanted)) {
+            for (var bot : units) {
+                if (bot.isAlive() && bot.raid.role.blackFox() && wanted.equals(RaidCombat.PREFIX + bot.raid.zoneId))
+                    bot.raid.wake();
+            }
+            RaidCombat.enterZone(units, player);
+        }
     }
 
     boolean wedgeDead() {

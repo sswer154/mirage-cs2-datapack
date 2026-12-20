@@ -20,15 +20,32 @@ final class RaidInvestigationRegression {
     static void verify() {
         check(!RaidMovement.sameFloor(KNIGHT_FEET, KNIGHT_FEET.add(0, 4, 0)), "same XZ on another floor");
         check(RaidMovement.sameFloor(KNIGHT_FEET, KNIGHT_FEET.add(0, .5, 0)), "half-block steps");
+        for (double height : new double[]{-1, 1}) {
+            var ledge = KNIGHT_FEET.add(.8, height, 0);
+            check(!RaidInvestigation.arrived(KNIGHT_FEET, ledge), "nearby ledge still needs a path");
+            var clue = new RaidInvestigation();
+            clue.offer(LOSS, ledge, 1);
+            check(ledge.equals(clue.next(KNIGHT_FEET, 1, 2, p -> true, OPEN)), "keep clue above/below");
+            check(ledge.equals(clue.next(KNIGHT_FEET, 1, 3, p -> true, OPEN)), "pending step kept");
+            check(!ledge.equals(clue.next(ledge, 1, 4, p -> true, OPEN)), "search after landing");
+        }
         Object run = new Object();
         for (var sender : new BotRole[] {ROGUE, KNIGHT}) for (var receiver : new BotRole[] {KNIGHT, ROGUE}) {
-            check(RaidInvestigation.sameGroup(sender, receiver, run, run, "deck", "deck", "", ""), "V3 peers");
-            check(!RaidInvestigation.sameGroup(sender, receiver, run, run, "deck", "hall", "", ""), "other zone");
-            check(!RaidInvestigation.sameGroup(sender, receiver, run, new Object(), "deck", "deck", "", ""), "other run");
-            check(!RaidInvestigation.sameGroup(sender, receiver, null, null, "deck", "deck", "a", "b"), "other encounter");
-            check(RaidInvestigation.sameGroup(sender, receiver, null, null, "deck", "deck", "a", "a"), "same encounter");
+            check(RaidInvestigation.sameGroup(REPORT, sender, receiver, run, run, "deck", "deck", "", ""), "V3 peers");
+            check(!RaidInvestigation.sameGroup(REPORT, sender, receiver, run, run, "deck", "hall", "", ""), "other zone");
+            check(!RaidInvestigation.sameGroup(REPORT, sender, receiver, run, new Object(), "deck", "deck", "", ""), "other run");
+            check(!RaidInvestigation.sameGroup(REPORT, sender, receiver, null, null, "deck", "deck", "a", "b"), "other encounter");
+            check(RaidInvestigation.sameGroup(REPORT, sender, receiver, null, null, "deck", "deck", "a", "a"), "same encounter");
         }
-        check(!RaidInvestigation.sameGroup(ROGUE, WEDGE, run, run, "deck", "deck", "", ""), "other role");
+        check(!RaidInvestigation.sameGroup(REPORT, ROGUE, WEDGE, run, run, "deck", "deck", "", ""), "other role");
+        for (var sender : BotRole.values()) for (var receiver : BotRole.values()) {
+            check(RaidInvestigation.sameGroup(LOSS, sender, receiver, run, run, "A", "A", "", ""), "whole team");
+            check(!RaidInvestigation.sameGroup(LOSS, sender, receiver, run, run, "A", "B", "", ""), "other zone");
+            check(!RaidInvestigation.sameGroup(LOSS, sender, receiver, run, new Object(), "A", "A", "", ""), "other raid");
+            check(!RaidInvestigation.sameGroup(LOSS, sender, receiver, run, null, "A", "A", "", ""), "legacy");
+        }
+        check(!RaidInvestigation.sameGroup(LOSS, WEDGE, BLACK_DIV, null, null, "A", "A", "a", "a"), "legacy foxes");
+        check(RaidInvestigation.sameGroup(LOSS, ROGUE, KNIGHT, null, null, "A", "A", "a", "a"), "legacy loss");
         var search = new RaidInvestigation();
         check(search.next(KNIGHT_FEET, 1, 0, INSIDE, OPEN) == null, "idle before entry");
         check(search.offer(ENTER, REPORTER, 10), "activate");

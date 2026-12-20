@@ -60,7 +60,11 @@ final class RaidRecords extends SavedData {
 
     record Result(UUID match, String version, int party, int stage, int ticks, String reason,
                   boolean success, boolean arrived, boolean everyone, int rescues, int personalRescues,
-                  int downs, int searched, int available) {
+                  int downs, int searched, int available, RaidCollectibles.Tally cargo) {
+        Result {
+            if (!success || !arrived) cargo = RaidCollectibles.Tally.EMPTY;
+        }
+
         String category() {
             // A stage-three early extraction should never displace a full route record.
             return version + " · 高难 · " + party + "人 · 阶段" + stage;
@@ -99,6 +103,8 @@ final class RaidRecords extends SavedData {
         row.putInt("Helped", result.personalRescues);
         row.putInt("Searched", result.searched);
         row.putInt("Available", result.available);
+        row.putInt("CollectionCount", result.cargo.count());
+        row.putInt("CollectionPoints", result.cargo.points());
         row.putString("Awards", result.awards());
         row.putString("Time", duration(result.ticks));
         var best = profile.getCompound("Best");
@@ -111,6 +117,10 @@ final class RaidRecords extends SavedData {
             if (previous <= 0 || diff < 0) best.putInt(result.category(), result.ticks);
             profile.put("Best", best);
             profile.putInt("Arrivals", profile.getInt("Arrivals") + 1);
+        }
+        if (result.cargo.points() > 0) {
+            profile.putLong("CollectionPoints", profile.getLong("CollectionPoints") + result.cargo.points());
+            profile.putLong("CollectionCount", profile.getLong("CollectionCount") + result.cargo.count());
         }
         profile.putInt("Runs", profile.getInt("Runs") + 1);
         if (result.success) profile.putInt("Clears", profile.getInt("Clears") + 1);

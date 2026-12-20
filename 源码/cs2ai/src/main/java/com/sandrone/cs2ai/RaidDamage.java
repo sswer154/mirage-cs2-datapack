@@ -1,6 +1,12 @@
 package com.sandrone.cs2ai;
 
 import com.sandrone.cs2ai.mixin.RaidBulletAccess;
+import com.sandrone.cs2grenade.GrenadeExplosionDamageSource;
+import com.tacz.guns.api.TimelessAPI;
+import com.tacz.guns.entity.EntityKineticBullet;
+import net.minecraft.network.chat.Component;
+import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.world.entity.projectile.Projectile;
 import com.tacz.guns.api.event.common.EntityHurtByGunEvent;
 import com.tacz.guns.api.event.common.EntityKillByGunEvent;
 import com.tacz.guns.api.event.common.GunDamageSourcePart;
@@ -72,6 +78,8 @@ record RaidDamage(double head, double penetration, double highPen, double outgoi
     static final class Impact {
         final RaidBulletAccess bullet;
         final LivingEntity victim;
+        final Entity shooter;
+        final ResourceLocation gun;
         final DamageSource normal, piercing;
         final float raw, base;
         final boolean head;
@@ -80,6 +88,8 @@ record RaidDamage(double head, double penetration, double highPen, double outgoi
 
         Impact(EntityHurtByGunEvent.Pre hit, RaidBulletAccess bullet, float bonus, ItemStack covering) {
             victim = (LivingEntity) hit.getHurtEntity();
+            shooter = hit.getAttacker();
+            gun = hit.getGunId();
             this.bullet = bullet;
             piercing = hit.getDamageSource(GunDamageSourcePart.ARMOR_PIERCING);
             // Vanilla aggregates all armor slots. Without a helmet the chestplate
@@ -127,6 +137,37 @@ record RaidDamage(double head, double penetration, double highPen, double outgoi
     static boolean resolving(LivingEntity victim, DamageSource source) {
         var impact = ACTIVE.get(source.getDirectEntity());
         return impact != null && impact.victim == victim && (source == impact.normal || source == impact.piercing);
+    }
+
+    // A bot may die or switch slots before its projectile lands. Only use the synchronous
+    // impact matching this exact DamageSource, or the projectile itself, never its current gun.
+    static Component cause(ServerPlayer victim, DamageSource source) {
+        var direct = source.getDirectEntity();
+        var hit = resolving(victim, source) ? ACTIVE.get(direct) : null;
+        Entity owner = hit != null ? hit.shooter : source.getEntity();
+        if (owner == null) owner = direct instanceof Projectile shot ? shot.getOwner() : direct;
+        if (!(owner instanceof TrainingBot bot) || bot.raidMatch == null) return null;
+        ResourceLocation gun = hit != null ? hit.gun
+                : direct instanceof EntityKineticBullet bullet ? bullet.getGunId() : null;
+        Component tool;
+        if (gun != null) {
+            String key = TimelessAPI.getCommonGunIndex(gun).map(idx -> idx.getPojo().getName()).orElse("");
+            tool = key.isBlank() ? Component.literal(gun.toString())
+                    : Component.translatableWithFallback(key, gun.toString());
+        } else if (source instanceof GrenadeExplosionDamageSource) tool = Component.literal("高爆手雷");
+        else if (source.is(DamageTypeTags.IS_EXPLOSION)) tool = Component.literal("爆炸");
+        else if (source.is(DamageTypeTags.IS_FIRE) || source.typeHolder().is(FIRE)) tool = Component.literal("燃烧弹");
+        else if (direct instanceof Projectile) tool = Component.literal("投掷物");
+        else tool = Component.literal("近战");
+        return attacker(bot.getName(), tool, hit != null && hit.head);
+    }
+
+    private static final net.minecraft.resources.ResourceKey<net.minecraft.world.damagesource.DamageType> FIRE =
+            net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.DAMAGE_TYPE,
+                    ResourceLocation.fromNamespaceAndPath("cs2", "fire"));
+
+    static Component attacker(Component name, Component tool, boolean headshot) {
+        return name.copy().append(" [").append(tool).append(headshot ? "] [爆头]" : "]");
     }
 
     private static void begin(EntityHurtByGunEvent.Pre hit, LivingEntity victim, float bonus) {

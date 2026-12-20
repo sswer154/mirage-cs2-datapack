@@ -15,6 +15,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -56,9 +57,31 @@ public final class ServerFootsteps {
         return inChallenge ? standingInWave : otherwiseEnabled;
     }
 
+    enum Scope { REGULAR, CHALLENGE, EXPEDITION, RAID }
+
+    static Scope botScope(Set<String> tags) {
+        // An authored expedition may use icebreaker combat roles too. Only V3 sets cs2_raid_bot.
+        if (tags.contains("cs2_raid_bot")) return Scope.RAID;
+        if (tags.contains("cs2_expedition_bot")) return Scope.EXPEDITION;
+        return Scope.REGULAR;
+    }
+
+    private static Scope playerScope(ServerPlayer player) {
+        if (ChallengeMode.challengeListener(player)) return Scope.CHALLENGE;
+        if (ChallengeMode.expeditionListener(player)) return Scope.EXPEDITION;
+        if (raidListener(player.getTags())) return Scope.RAID;
+        return Scope.REGULAR;
+    }
+
     public static boolean customSource(ServerPlayer player) {
-        boolean inChallenge = ChallengeMode.challengeListener(player);
-        boolean enabled = playerSource(inChallenge, inChallenge && ChallengeMode.challengeFootsteps(player),
+        Scope scope = playerScope(player);
+        boolean active = switch (scope) {
+            case CHALLENGE -> ChallengeMode.challengeFootsteps(player);
+            case EXPEDITION -> ChallengeMode.expeditionFootsteps(player);
+            case RAID -> !player.getTags().contains("cs2_raid_down");
+            case REGULAR -> false;
+        };
+        boolean enabled = playerSource(scope != Scope.REGULAR, active,
                 onTeam(player) || Deathmatch.hasParticipant(player) || allowed(player));
         return sourceAllowed(player.getTags(), enabled,
                 player.isAlive(), player.isSpectator(), player.isSilent(), Cs2FairPlay.supportsFootsteps(player));
@@ -68,11 +91,17 @@ public final class ServerFootsteps {
     public static void startTracking(PlayerEvent.StartTracking event) {
         if (!(event.getEntity() instanceof ServerPlayer listener)) return;
         var source = event.getTarget();
-        if (botSource(source)) TRACKED_BOTS.add(source);
-        else if (!(source instanceof ServerPlayer player) || !customSource(player)) return;
-        boolean challenge = source instanceof ServerPlayer player && ChallengeMode.challengeListener(player);
-        if (listener.level() != source.level() || !canHear(listener, challenge)
-                || !Cs2FairPlay.supportsFootsteps(listener)) return;
+        Scope group;
+        if (managedBot(source)) {
+            // A bot may be silent while its initial tracking packets are sent.
+            TRACKED_BOTS.add(source);
+            if (!botSource(source)) return;
+            group = botScope(source.getTags());
+        } else if (source instanceof ServerPlayer player && customSource(player)) {
+            group = playerScope(player);
+        } else return;
+        if (listener.level() != source.level() || !Cs2FairPlay.supportsFootsteps(listener)
+                || !canHear(listener, group)) return;
         var dimension = listener.level().dimension().location();
         var previous = SENT.get(listener);
         var sources = new ArrayList<Integer>();
@@ -90,24 +119,29 @@ public final class ServerFootsteps {
         SENT.keySet().removeIf(player -> players.getPlayer(player.getUUID()) != player);
         ALLOWED.removeIf(id -> players.getPlayer(id) == null);
         Map<ServerPlayer, List<Integer>> sources = new IdentityHashMap<>();
-        Map<ServerPlayer, List<Integer>> regular = new IdentityHashMap<>();
-        Map<ServerPlayer, List<Integer>> challenge = new IdentityHashMap<>();
+        var listeners = new EnumMap<Scope, Map<ServerPlayer, List<Integer>>>(Scope.class);
+        for (var scope : Scope.values()) listeners.put(scope, new IdentityHashMap<>());
         for (ServerPlayer player : players.getPlayers()) {
             if (!Cs2FairPlay.supportsFootsteps(player)) continue;
             var ids = new ArrayList<Integer>();
             sources.put(player, ids);
-            if (canHear(player, false)) regular.put(player, ids);
-            if (canHear(player, true)) challenge.put(player, ids);
+            Scope audience = audience(player);
+            boolean all = hearsAll(player);
+            for (var entry : listeners.entrySet()) {
+                if (listenerAllowed(entry.getKey(), audience, all)) entry.getValue().put(player, ids);
+            }
         }
         for (ServerPlayer source : players.getPlayers()) {
             if (!customSource(source)) continue;
             sources.get(source).add(source.getId());
-            collectWatchers(source, ChallengeMode.challengeListener(source) ? challenge : regular);
+            collectWatchers(source, listeners.get(playerScope(source)));
         }
         TRACKED_BOTS.removeIf(bot -> bot.isRemoved() || !bot.isAlive());
         for (var bot : TRACKED_BOTS) {
-            if (botSource(bot) && bot.getServer() == event.getServer()) collectWatchers(bot, regular);
+            if (botSource(bot) && bot.getServer() == event.getServer())
+                collectWatchers(bot, listeners.get(botScope(bot.getTags())));
         }
+        var challenge = listeners.get(Scope.CHALLENGE);
         if (!challenge.isEmpty()) {
             for (var enemy : ChallengeMode.challengeFootstepEnemies(event.getServer())) {
                 collectWatchers(enemy, challenge);
@@ -132,10 +166,14 @@ public final class ServerFootsteps {
         var dimension = level.dimension().location();
         double range = sound.getRange(volume);
         var listeners = level.players().stream().filter(player -> player.distanceToSqr(source) < range * range).toList();
-        if (listeners.stream().noneMatch(player -> permitsBot(player, dimension, source.getId()))) return false;
+        Scope group = botScope(source.getTags());
+        if (group == Scope.REGULAR && listeners.stream().noneMatch(player -> permitsBot(player, dimension, source.getId())))
+            return false;
         var packet = new ClientboundSoundPacket(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(sound), source.getSoundSource(),
                 source.getX(), source.getY(), source.getZ(), volume, pitch, level.getRandom().nextLong());
         for (var player : listeners) {
+            // Keep vanilla fallback for an eligible listener without the optional audio channel.
+            if (group != Scope.REGULAR && !canHear(player, group)) continue;
             if (!permitsBot(player, dimension, source.getId())) player.connection.send(packet);
         }
         return true;
@@ -157,9 +195,13 @@ public final class ServerFootsteps {
         return ChallengeMode.challengeEnemy(entity);
     }
 
+    private static boolean managedBot(Entity entity) {
+        return entity instanceof Vindicator && entity.getTags().contains("cs2_training_bot")
+                && !entity.getTags().contains("cs2_editor_bot");
+    }
+
     private static boolean botSource(Entity entity) {
-        return entity instanceof Vindicator && entity.isAlive() && !entity.isSilent()
-                && entity.getTags().contains("cs2_training_bot") && !entity.getTags().contains("cs2_editor_bot");
+        return managedBot(entity) && entity.isAlive() && !entity.isSilent();
     }
 
     private static void sendPolicy(ServerPlayer listener, FootstepWire.Policy policy) {
@@ -173,15 +215,25 @@ public final class ServerFootsteps {
         TRACKED_BOTS.clear();
     }
 
-    static boolean listenerAllowed(boolean challengeSource, boolean challengeMember,
-                                   boolean regularMember, boolean privileged) {
-        return privileged || (challengeSource ? challengeMember : regularMember && !challengeMember);
+    static boolean listenerAllowed(Scope source, Scope listener, boolean privileged) {
+        return privileged || source == listener;
     }
 
-    private static boolean canHear(ServerPlayer player, boolean challengeSource) {
-        return listenerAllowed(challengeSource, ChallengeMode.challengeListener(player),
-                raidListener(player.getTags()) || onTeam(player) || Deathmatch.hasParticipant(player),
-                allowed(player) || player.getTeam() != null && "cs2_cast".equals(player.getTeam().getName()));
+    private static Scope audience(ServerPlayer player) {
+        // Follow only a camera target already authorized by the PvE spectator controller.
+        var target = MatchFairPlay.pveWatchTarget(player);
+        if (target != null) return playerScope(target);
+        Scope scope = playerScope(player);
+        if (scope != Scope.REGULAR || onTeam(player) || Deathmatch.hasParticipant(player)) return scope;
+        return null;
+    }
+
+    private static boolean hearsAll(ServerPlayer player) {
+        return allowed(player) || player.getTeam() != null && "cs2_cast".equals(player.getTeam().getName());
+    }
+
+    private static boolean canHear(ServerPlayer player, Scope source) {
+        return listenerAllowed(source, audience(player), hearsAll(player));
     }
 
     private static boolean onTeam(ServerPlayer player) {

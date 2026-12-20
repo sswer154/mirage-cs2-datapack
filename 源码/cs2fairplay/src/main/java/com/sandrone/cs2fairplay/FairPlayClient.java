@@ -43,7 +43,10 @@ public final class FairPlayClient {
     private static boolean watchingTeam;
     private static boolean watchingCast;
     private static boolean watchingBomb;
-    private static boolean matchActive;
+    private static boolean pveView;
+    private static boolean dmCaster;
+    private static java.util.Set<Integer> dmOutlines = java.util.Set.of();
+    private static SpectatorFov.Motion lastMotion = SpectatorFov.Motion.IDLE;
     private static boolean castHighlight;
     private static float bombYaw;
     private static float bombPitch = 50f;
@@ -127,16 +130,18 @@ public final class FairPlayClient {
     }
 
     static void applyPolicy(boolean lock, boolean watchTeam, boolean watchCast, boolean preparation, boolean publishView,
-                            boolean watchBomb, boolean activeMatch) {
+                            boolean watchBomb, boolean activeMatch, boolean isPve) {
         var options = Minecraft.getInstance().options;
         boolean endingView = (followingPlayer() || watchingBomb) && !watchTeam && !watchCast && !watchBomb;
         boolean bombViewChanged = watchingBomb != watchBomb;
         watchingTeam = watchTeam;
         watchingCast = watchCast;
         watchingBomb = watchBomb;
-        matchActive = activeMatch;
-        if (!activeMatch) {
+        pveView = isPve;
+        if (!activeMatch || isPve || watchingTeam) {
             castHighlight = false;
+            dmCaster = false;
+            dmOutlines = java.util.Set.of();
         }
         if (bombViewChanged) {
             bombYaw = 0;
@@ -187,11 +192,18 @@ public final class FairPlayClient {
         return watchingTeam || watchingCast;
     }
 
+    static void outlines(SpectatorFov.Outlines message) {
+        dmCaster = message.active();
+        dmOutlines = dmCaster ? java.util.Set.copyOf(message.entities()) : java.util.Set.of();
+        if (!dmCaster) castHighlight = false;
+    }
+
     public static boolean shouldHighlightMatchPlayer(Entity entity) {
         if (!castHighlight || watchingTeam) return false;
         var mc = Minecraft.getInstance();
         if (mc.player == null || !isCasterClient(mc.player)) return false;
         if (entity == mc.player || !entity.isAlive() || entity.isSpectator()) return false;
+        if (dmCaster) return dmOutlines.contains(entity.getId());
         var team = entity.getTeam();
         if (team == null) return false;
         String name = team.getName();
@@ -202,7 +214,8 @@ public final class FairPlayClient {
     }
 
     private static boolean isCasterClient(Player player) {
-        if (player == null || !player.isSpectator()) return false;
+        if (player == null || !player.isSpectator() || pveView) return false;
+        if (dmCaster) return true;
         var team = player.getTeam();
         return team != null && "cs2_cast".equals(team.getName());
     }
@@ -279,6 +292,13 @@ public final class FairPlayClient {
         var connection = mc.getConnection();
         if (sampleView && mc.player != null && !mc.player.isSpectator() && connection != null
                 && NetworkRegistry.hasChannel(connection, SpectatorFov.Sample.TYPE.id())) {
+            if (NetworkRegistry.hasChannel(connection, SpectatorFov.Motion.TYPE.id())) {
+                var motion = SpectatorGunRenderer.localMotion(mc.player);
+                if (!motion.equals(lastMotion)) {
+                    PacketDistributor.sendToServer(motion);
+                    lastMotion = motion;
+                }
+            }
             float effectiveWorld = worldFov >= 1f ? worldFov : mc.options.fov().get().floatValue();
             float effectiveHands = handsFov >= 1f ? handsFov : 70f;
             float aim = SpectatorGunRenderer.localAimProgress(mc.player, 1.0f);
@@ -292,7 +312,12 @@ public final class FairPlayClient {
             }
         } else {
             sentFov = null;
+            lastMotion = SpectatorFov.Motion.IDLE;
         }
+    }
+
+    static void acceptMotion(SpectatorFov.ObservedMotion sample) {
+        if (sample.motion().valid()) SpectatorGunRenderer.observeMotion(sample);
     }
 
     static void acceptFov(SpectatorFov.Observed sample) {
@@ -584,17 +609,18 @@ public final class FairPlayClient {
             return;
         }
         var target = watchedPlayer(mc);
-        var title = watchingCast ? Component.literal("解说跟随") : Component.translatable("hud.cs2fairplay.dead_spectator");
+        var title = pveView ? Component.literal(watchingCast ? "PvE 观战" : "阵亡观战 · 队友")
+                : watchingCast ? Component.literal("解说跟随") : Component.translatable("hud.cs2fairplay.dead_spectator");
         var detail = bombCamera(mc.getCameraEntity()) ? Component.translatable("hud.cs2fairplay.bomb_camera")
                 : target == null ? Component.translatable("hud.cs2fairplay.waiting") : target.getDisplayName();
-        if (watchingCast && target != null) {
+        if (watchingCast && !pveView && target != null) {
             detail = detail.copy().append(" · " + sideOf(target));
         }
         var watchKeys = Component.translatable("hud.cs2fairplay.watch_keys", WATCH_PREVIOUS.getTranslatedKeyMessage(),
                 WATCH_NEXT.getTranslatedKeyMessage());
         var controls = watchingCast ? watchKeys.append("   ·   ").append(Component.translatable(
                 "hud.cs2fairplay.watch_exit", WATCH_EXIT.getTranslatedKeyMessage())) : watchKeys;
-        if (watchingCast) {
+        if (watchingCast && !pveView) {
             controls = controls.copy().append("   ·   ").append(Component.translatable(
                     castHighlight ? "hud.cs2fairplay.cast_highlight_on" : "hud.cs2fairplay.cast_highlight_off",
                     CAST_HIGHLIGHT.getTranslatedKeyMessage()));
@@ -627,7 +653,7 @@ public final class FairPlayClient {
     static Player watchedPlayer(Minecraft mc) {
         return followingPlayer() && mc.player != null && mc.player.isSpectator()
                 && mc.getCameraEntity() instanceof Player player && player != mc.player
-                && player.isAlive() && !player.isSpectator() && (watchingCast || player.isAlliedTo(mc.player))
+                && player.isAlive() && !player.isSpectator() && (watchingCast || pveView || player.isAlliedTo(mc.player))
                 ? player : null;
     }
 
@@ -789,7 +815,8 @@ public final class FairPlayClient {
         respawnGraceUntil = 0;
         recoveryLogUntil = 0;
         recoveryPlayer = null;
-        applyPolicy(false, false, false, false, false, false, false);
+        lastMotion = SpectatorFov.Motion.IDLE;
+        applyPolicy(false, false, false, false, false, false, false, false);
         FootstepWire.resetLocal();
     }
 }

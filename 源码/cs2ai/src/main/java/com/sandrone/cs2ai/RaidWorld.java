@@ -62,7 +62,11 @@ final class RaidWorld extends SavedData {
     private ListTag doors;
     private Time originalTime;
     private RaidWorldPlan.ChunkTickets chunkTickets;
+    private static final String TEMP_BARREL = "cs2ai_cabin_barrel";
+    private UUID lootRun;
     JsonObject map;
+
+    UUID lootRun() { return lootRun; }
 
     record Time(long dayTime, boolean daylight) {
         static final Time MIDNIGHT = new Time(18000L, false);
@@ -206,7 +210,7 @@ final class RaidWorld extends SavedData {
         return data;
     }
 
-    private static ListTag snapshot(ServerLevel level, RaidWorldPlan plan, Map<BlockPos, BlockState> leaves,
+    private ListTag snapshot(ServerLevel level, RaidWorldPlan plan, Map<BlockPos, BlockState> leaves,
                                     List<BlockPos> oldStairs) {
         var result = new ListTag();
         for (var face : plan.faces()) {
@@ -221,6 +225,13 @@ final class RaidWorld extends SavedData {
         for (var pos : oldStairs) result.add(cell(level, pos));
         for (var cache : plan.caches()) {
             var pos = cache.pos();
+            if (cache.temporary()) {
+                if (!vacant(level, pos)) throw new IllegalStateException("Captain cache occupied " + pos);
+                var temporary = cell(level, pos);
+                temporary.putUUID(TEMP_BARREL, lootRun);
+                result.add(temporary);
+                continue;
+            }
             var barrel = barrel(level, pos);
             if (barrel.getLootTable() != null || !barrel.isEmpty()) {
                 throw new IllegalStateException("Raid barrel already occupied " + pos);
@@ -232,7 +243,14 @@ final class RaidWorld extends SavedData {
         return result;
     }
 
-    private static ItemStack supply(String id) {
+    private static boolean vacant(ServerLevel level, BlockPos pos) {
+        return level.getBlockState(pos).isAir() && level.getBlockEntity(pos) == null
+                && level.getBlockState(pos.below()).is(Blocks.SPRUCE_PLANKS);
+    }
+
+    private static ItemStack supply(String id, RaidCollectibles.Stock collectibles) {
+        var tier = RaidCollectibles.tier(id);
+        if (tier != null) return collectibles.next(tier);
         if (!id.equals("speed") && !id.equals("regeneration")) return RaidKit.supply(id);
         var potion = new ItemStack(Items.POTION);
         potion.set(DataComponents.POTION_CONTENTS,
@@ -240,12 +258,18 @@ final class RaidWorld extends SavedData {
         return potion;
     }
 
-    private static void stock(ServerLevel level, RaidWorldPlan plan) {
+    private void stock(ServerLevel level, RaidWorldPlan plan) {
         var random = new Random(level.getRandom().nextLong());
+        var collectibles = new RaidCollectibles.Stock(lootRun);
         for (var cache : plan.caches()) {
+            if (cache.temporary()) {
+                if (!vacant(level, cache.pos())) throw new IllegalStateException("Captain cache occupied " + cache.pos());
+                write(level, cache.pos(), Blocks.BARREL.defaultBlockState());
+                barrel(level, cache.pos()).getPersistentData().putUUID(TEMP_BARREL, lootRun);
+            }
             var barrel = barrel(level, cache.pos());
             for (var id : plan.roll(cache, random)) {
-                var item = supply(id);
+                var item = supply(id, collectibles);
                 if (item.isEmpty()) throw new IllegalStateException("Missing raid supply " + id);
                 int slot = random.nextInt(barrel.getContainerSize());
                 while (!barrel.getItem(slot).isEmpty()) slot = (slot + 1) % barrel.getContainerSize();
@@ -271,7 +295,8 @@ final class RaidWorld extends SavedData {
         if (level.dimension() != Level.OVERWORLD || active()) throw new IllegalStateException("Raid unavailable");
         var resources = level.getServer().getResourceManager();
         map = manifest(resources);
-        var plan = RaidWorldPlan.parse(map, read(resources, key("loot")));
+        var plan = RaidWorldPlan.parse(map, read(resources, key("loot"))).withCabin(map, pos -> vacant(level, pos));
+        lootRun = UUID.randomUUID();
         var leaves = RaidGateLayout.doors(plan.faces(), level::getBlockState, p -> level.getBlockEntity(p) != null);
         var oldStairs = RaidGateLayout.oldStairs(plan, level::getBlockState, p -> level.getBlockEntity(p) != null);
         var snapshots = snapshot(level, plan, leaves, oldStairs);
@@ -414,6 +439,11 @@ final class RaidWorld extends SavedData {
         }
     }
 
+    static boolean ownsCabin(CompoundTag saved, CompoundTag live) {
+        return saved.hasUUID(TEMP_BARREL) && live.hasUUID(TEMP_BARREL)
+                && saved.getUUID(TEMP_BARREL).equals(live.getUUID(TEMP_BARREL));
+    }
+
     void reset(ServerLevel level) {
         if (!active()) return;
         try {
@@ -422,6 +452,13 @@ final class RaidWorld extends SavedData {
                 var cell = blocks.getCompound(i);
                 var pos = BlockPos.of(cell.getLong("pos"));
                 var state = NbtUtils.readBlockState(BuiltInRegistries.BLOCK.asLookup(), cell.getCompound("state"));
+                if (cell.hasUUID(TEMP_BARREL)) {
+                    // A replay after interruption may find the original air or a builder's
+                    // replacement. Only clear and remove the barrel created by this run.
+                    if (!(level.getBlockEntity(pos) instanceof BarrelBlockEntity temporary)
+                            || !ownsCabin(cell, temporary.getPersistentData())) continue;
+                    temporary.clearContent();
+                }
                 write(level, pos, state);
                 if (cell.contains("barrel")) {
                     var barrel = barrel(level, pos);
@@ -457,6 +494,7 @@ final class RaidWorld extends SavedData {
             checkpoint.run();
             gateBlocks.clear();
             map = null;
+            lootRun = null;
         } catch (RuntimeException failure) {
             blocks = oldBlocks;
             doors = oldDoors;

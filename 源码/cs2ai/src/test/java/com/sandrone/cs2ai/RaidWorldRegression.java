@@ -241,7 +241,8 @@ public final class RaidWorldRegression {
         for (var cache : plan.caches()) {
             for (int i = 0; i < 64; i++) {
                 var items = plan.roll(cache, random);
-                check(!items.isEmpty() && items.size() <= 2 && cache.pool().containsAll(items), "invalid cache");
+                check(!items.isEmpty() && items.size() <= 2 && items.stream().allMatch(
+                        id -> cache.pool().contains(id) || RaidCollectibles.tier(id) != null), "invalid cache");
                 seen.addAll(items);
             }
         }
@@ -260,7 +261,14 @@ public final class RaidWorldRegression {
         invalid = loot.deepCopy();
         invalid.getAsJsonObject("pools").getAsJsonArray("medical").add("blowtorch");
         reject(map, invalid, "quest item in loot");
+        invalid = loot.deepCopy();
+        invalid.getAsJsonObject("collectibles").getAsJsonObject("ordinary").addProperty("low", -1);
+        reject(map, invalid, "negative rate");
+        invalid = loot.deepCopy();
+        invalid.getAsJsonObject("collectibles").getAsJsonObject("captain").addProperty("high", 90);
+        reject(map, invalid, "collectible rates exceed 100 percent");
         RaidDoorRegression.bootstrap();
+        RaidCollectiblesRegression.verify(map, loot);
         RaidShipDoorsRegression.verify(map, plan);
         RaidEntryRegression.verify(map, plan);
         RaidInventoryRegression.verify();
