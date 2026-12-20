@@ -121,7 +121,7 @@ public final class PortResultScreen extends Screen {
         label(g,"雨夜临港",28,8,40,INK);
         label(g,"/",72,8,7,DIM);
         label(g,report.result(),82,8,Math.min(112,w-214),report.result().contains("胜利")?MINT:WARN);
-        if(w>=412)label(g,"ROUTE LOG  /  V0.9",198,8,w-330,DIM);
+        if(w>=412)label(g,"ROUTE LOG  /  V0.9.1",198,8,w-330,DIM);
         right(g,report.difficulty()+" · "+report.party()+" 人",w-51,8,76,GOLD);
         box(g,7,211,w-14,1,LINE);
         String note=switch(page){
@@ -142,7 +142,7 @@ public final class PortResultScreen extends Screen {
         pose.pushPose();pose.translate(7+badge/2f,57,0);pose.scale(2.25f,2.25f,1);
         g.drawString(font,report.grade(),-font.width(report.grade())/2,0,accent,false);
         pose.popPose();
-        center(g,report.score()+" 分",10,83,badge-6,INK);
+        center(g,report.grade().equals("—")?"不计分":report.score()+" 分",10,83,badge-6,INK);
         int start=badge+11,span=w-7-start;
         box(g,start,50,span,47,DARK);
         int cleared=Math.clamp(report.cleared(),0,15);

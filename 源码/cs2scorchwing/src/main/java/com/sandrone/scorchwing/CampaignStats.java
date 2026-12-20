@@ -75,9 +75,10 @@ final class CampaignStats {
     }
     void purchase(ServerPlayer p,String item,int price){timeline.purchase(p,item,price);}
     void refill(ServerPlayer p){members.get(p.getUUID()).refills++;}
-    void tick(List<ServerPlayer> online,int phase,int remaining){
+    void observeWave(int remaining,int live){timeline.observeWave(remaining,live);}
+    void tick(List<ServerPlayer> online,int phase){
         if(!started||finished)return;
-        timeline.tick(phase,remaining);
+        timeline.tick(phase);
         for(var p:online){
             var m=members.get(p.getUUID());
             if(c.exchange.browsing(p))m.shopTicks++;
@@ -131,6 +132,9 @@ final class CampaignStats {
     private static int points(double n){return (int)Math.round(n);}
     static int rank(String grade){return List.of("C","B","A","S","S+").indexOf(grade);}
     static String grade(int score){return score>=95?"S+":score>=85?"S":score>=75?"A":score>=60?"B":"C";}
+    static boolean rankedWin(boolean win,boolean standard,boolean training,boolean simulated,boolean complete){
+        return win&&standard&&!training&&!simulated&&complete;
+    }
     static int score(boolean win,int waves,int flags,int retries,int downs,int party){
         if(!win)return Math.clamp(waves,0,15)*3;
         // Trial thresholds. Speed is deliberately excluded so shopping and rescues are safe.
@@ -155,33 +159,37 @@ final class CampaignStats {
         finished=true;
         boolean win=outcome.equals("win"),aborted=outcome.equals("abort");
         boolean training=members.values().stream().anyMatch(m->m.seat.primary.equals("bow"));
-        boolean ranked=c.balance.standard()&&!training;
+        boolean complete=win&&timeline.completeRun();
+        boolean diagnostic=simulated||win&&!complete;
+        boolean ranked=rankedWin(win,c.balance.standard(),training,simulated,complete);
         var rows=new ArrayList<PortResult.Member>();
         var samples=new ArrayList<Sample>();
         for(var m:members.values()){
             var s=m.seat;
             m.offline=!s.quit&&online.stream().noneMatch(p->p.getUUID().equals(m.id));
-            var row=row(m,win,flags);rows.add(row);
+            var row=row(m,win&&!diagnostic,flags);rows.add(row);
             samples.add(new Sample(rows.size(),s.quit,m.offline,row.damage(),row.kills(),row.bossDamage(),
                 row.downs(),s.rescues,s.ticketsUsed,m.refills,s.spent,row.income(),m.t.weapon(),row.weakHits(),
                 row.elites(),row.special(),row.lures(),row.disarms(),row.taken(),m.shopTicks/20d,
                 m.downTicks/20d,m.emptyEvents,m.emptySeconds,m.firstEmpty,m.t.gunHits));
         }
         int retries=2-c.difficulty-c.retries;
-        int score=score(win,timeline.clears(),flags,retries,rows.stream().mapToInt(PortResult.Member::downs).sum(),c.players);
+        int score=diagnostic?0:score(win,timeline.clears(),flags,retries,rows.stream().mapToInt(PortResult.Member::downs).sum(),c.players);
         String title=win?"战役胜利":aborted?"战役中止":"战役失败";
-        if(!ranked)title+=training?" · 训练":" · 试调";
-        var result=timeline.summary(title,grade(score),score,retries,flags,rows);
+        if(diagnostic)title+=simulated?" · 模拟":" · 流程不完整";
+        else if(training||!c.balance.standard())title+=training?" · 训练":" · 试调";
+        var result=timeline.summary(title,diagnostic?"—":grade(score),score,retries,flags,rows);
         if(!PortArchive.export(c.level,run,timeline.metrics(run,result,outcome,training,simulated,samples)))
             c.tell("§e未能保存本局联调数据，请检查服务端日志。");
         if(aborted)return;
         var slots=List.copyOf(members.keySet());
-        c.tell("§6"+result.grade()+" · "+score+" 分 · /rainport result 查看战报"+(ranked?"":" · 本局不更新最佳纪录"));
+        String rating=diagnostic?"诊断场次 · 不计分":result.grade()+" · "+score+" 分";
+        c.tell("§6"+rating+" · /rainport result 查看战报"+(ranked?"":" · 本局不更新最佳纪录"));
         for(var p:online){
             try{
                 var s=c.seat(p);
                 PortArchive.store(p,run,result,slots.indexOf(p.getUUID()),c.difficulty,
-                        win&&ranked&&s.ready,s.downs==0,s.ticketsUsed==0);
+                        ranked&&s.ready,s.downs==0,s.ticketsUsed==0);
             }catch(RuntimeException error){
                 com.mojang.logging.LogUtils.getLogger().warn("Could not send Rainport recap",error);
                 p.sendSystemMessage(Component.literal("§e战报未正常打开，可尝试 /rainport result"));

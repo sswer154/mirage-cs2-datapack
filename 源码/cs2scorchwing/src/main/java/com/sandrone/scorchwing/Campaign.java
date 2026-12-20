@@ -48,7 +48,6 @@ final class Campaign extends CampaignTeam {
     }
     int bossHealth(){return balance.boss(players,difficulty);}
     int bossPhase(){return onRoof()&&boss!=null?boss.encounter.phase:0;}
-    int liveEnemies(){return director.alive();}
     boolean busy(ServerPlayer p){
         var s=seat(p);
         return holds.containsKey(p.getUUID())||s.helping!=null||s.healAt!=0
@@ -119,7 +118,7 @@ final class Campaign extends CampaignTeam {
     boolean leave(ServerPlayer p){
         if(!member(p))return false;
         votes.changed();exchange.seal(p);seat(p).quit=true;bar.removePlayer(p);
-        move(p,SPAWN);restoreMode(p);
+        returnToPort(p);restoreMode(p);
         if(seats.values().stream().allMatch(s->s.quit))close("队员已全部退出");
         return true;
     }
@@ -187,7 +186,7 @@ final class Campaign extends CampaignTeam {
             var s=seat(p);
             p.sendSystemMessage(Component.literal("个人收入 "+(s.spent+s.balance())+" · 消费 "+s.spent+" · 结余 "+s.balance()
                     +" · 救援 "+s.rescues+" · 倒地 "+s.downs));
-            move(p,SPAWN);restoreMode(p);
+            returnToPort(p);restoreMode(p);
         }
         try{stats.finish(outcome,flags,team);}
         catch(RuntimeException error){
@@ -472,7 +471,7 @@ final class Campaign extends CampaignTeam {
     void tick(){
         if(closed)return;
         var online=online();
-        stats.tick(online,bossPhase(),director.remaining());
+        stats.tick(online,bossPhase());
         if(finalBlow){finale(fighters());return;}
         if(online.isEmpty()){if(++quiet>=1200)close("无人在线，结束战役");return;}
         quiet=0;
@@ -510,6 +509,7 @@ final class Campaign extends CampaignTeam {
                 if(wave==1)scene.skim(age);
                 if(wave==4&&!valve)valveTick(team);
                 director.tick(level,team);
+                stats.observeWave(director.remaining(),director.alive());
                 if(director.done()&&(wave!=4||valve)){scene.clear();afterWave();}
             }
             case FINAL -> finale(team);

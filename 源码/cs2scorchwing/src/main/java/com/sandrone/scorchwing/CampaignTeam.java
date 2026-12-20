@@ -70,6 +70,17 @@ abstract class CampaignTeam {
     static void move(ServerPlayer p,Vec3 at){
         p.stopRiding();p.setDeltaMovement(Vec3.ZERO);p.teleportTo(at.x,at.y,at.z);p.fallDistance=0;
     }
+    // A cancelled teleport (or an inert simulated connection) may return normally.
+    // Only report a move when the server actually sees the requested landing.
+    static boolean moveConfirmed(ServerPlayer p,Vec3 at){
+        var world=p.serverLevel();
+        move(p,at);
+        return !p.isRemoved()&&p.serverLevel()==world&&p.distanceToSqr(at)<=.25;
+    }
+    static void returnToPort(ServerPlayer p){
+        if(!moveConfirmed(p,PortMap.SPAWN))
+            p.sendSystemMessage(Component.literal("§e尚未确认返回泊位，请检查当前位置。"));
+    }
     static void restoreMode(ServerPlayer p){
         var n=p.getPersistentData();
         if(!PortKit.leave(p)||!n.contains(ORIGINAL))return;

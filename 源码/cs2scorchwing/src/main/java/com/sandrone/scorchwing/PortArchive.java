@@ -49,7 +49,8 @@ final class PortArchive {
             if(i==difficulty&&rankedWin){
                 var bestGrade=best.wins()==0||CampaignStats.rank(team.grade())>CampaignStats.rank(best.grade())
                         ?team.grade():best.grade();
-                int fastest=best.wins()==0?team.totalSeconds():Math.min(team.totalSeconds(),best.seconds());
+                // A pre-0.9.1 diagnostic finish could leave an unbeatable zero time.
+                int fastest=best.seconds()<=0?team.totalSeconds():Math.min(team.totalSeconds(),best.seconds());
                 best=new PortResult.Best(best.difficulty(),best.wins()+1,fastest,bestGrade,
                         best.noDown()||noDown,best.noTicket()||noTicket,best.noRetry()||team.retries()==0);
             }

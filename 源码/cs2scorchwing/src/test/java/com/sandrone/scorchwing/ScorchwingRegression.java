@@ -48,6 +48,28 @@ public final class ScorchwingRegression {
         eq(CampaignStats.rank(CampaignStats.grade(95)),4);
         eq(CampaignStats.rank(CampaignStats.grade(94)),3);
         eq(CampaignStats.rank(CampaignStats.grade(59)),0);
+        if(!CampaignStats.rankedWin(true,true,false,false,true)
+                ||CampaignStats.rankedWin(true,true,false,true,true)
+                ||CampaignStats.rankedWin(true,true,false,false,false)
+                ||CampaignStats.rankedWin(true,true,true,false,true)
+                ||CampaignStats.rankedWin(true,false,false,false,true)
+                ||CampaignStats.rankedWin(false,true,false,false,true))throw new AssertionError("diagnostic credit");
+        var replay=new java.util.ArrayList<PortTimeline.Wave>();
+        for(int w=1;w<=15;w++){
+            if(w==9){
+                var trial=new PortTimeline.Wave(w,1,0);
+                trial.rolledBack=true;trial.end(9,false);replay.add(trial);
+            }
+            var wave=new PortTimeline.Wave(w,w==9?2:1,0);
+            wave.observe(12,2,1);wave.observe(120,1,1);wave.observe(126,0,0);
+            wave.end(144,true);
+            eq(wave.tailSeconds,6.6);eq(wave.tailSpawnSeconds,5.4);
+            eq(wave.tailCombatSeconds,.3);eq(wave.tailCleanupSeconds,.9);
+            replay.add(wave);
+        }
+        if(!PortTimeline.orderedClears(replay))throw new AssertionError("valid retry rejected");
+        replay.removeFirst();
+        if(PortTimeline.orderedClears(replay))throw new AssertionError("skipped wave accepted");
         for(int players=1;players<=4;players++)for(int difficulty=0;difficulty<3;difficulty++){
             var baseline=new WavePlan(players,difficulty);
             var tuning=new PortBalance("batchInterval",3,90);

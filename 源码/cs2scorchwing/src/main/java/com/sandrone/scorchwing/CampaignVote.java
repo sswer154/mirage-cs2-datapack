@@ -237,9 +237,11 @@ final class CampaignVote {
             var spot=landing(p,b.route);
             if(spot==null){error(p,"集合点暂无安全落脚处，请自行前往。");continue;}
             c.exchange.seal(p);
-            CampaignTeam.move(p,spot);moved++;
+            if(CampaignTeam.moveConfirmed(p,spot))moved++;
+            else error(p,"未能确认到达集合点，请自行前往。");
         }
-        c.tell("集合结束 · 已转移 "+moved+" 人。");
+        int missed=b.waiting.size()-moved;
+        c.tell("集合结束 · 已转移 "+moved+" 人"+(missed==0?"。":"，未到达 "+missed+" 人。"));
     }
     void tick(){
         if(abandon!=null)valid(abandon,c.online());

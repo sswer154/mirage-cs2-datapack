@@ -190,7 +190,7 @@ final class Rainport {
                 PortMap.gates(level,-1);
             if(c!=null&&c.member(p))c.rejoin(p);
             else{
-                if(PortKit.isolated(p)&&valid(level))CampaignTeam.move(p,PortMap.SPAWN);
+                if(PortKit.isolated(p)&&valid(level))CampaignTeam.returnToPort(p);
                 CampaignTeam.restoreMode(p);
             }
         }
