@@ -1,0 +1,23 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "All rights reserved"
+
+[[mods]]
+modId = "cs2scorchwing"
+version = "0.5.0"
+displayName = "Mirage · 灼翼"
+description = "Standalone Rainport rooftop encounter and test controls."
+
+[[dependencies.cs2scorchwing]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1.250,21.2)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.cs2scorchwing]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1]"
+ordering = "NONE"
+side = "BOTH"

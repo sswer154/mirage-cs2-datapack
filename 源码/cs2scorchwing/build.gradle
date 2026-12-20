@@ -1,0 +1,26 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.gradle.userdev' version '7.1.39'
+}
+
+group = 'com.sandrone'
+version = '0.5.0'
+base { archivesName = 'cs2scorchwing' }
+java { toolchain.languageVersion = JavaLanguageVersion.of(21) }
+repositories {
+    maven { name = 'CleanroomMC'; url = 'https://maven.cleanroommc.com' }
+    mavenCentral()
+    maven { name = 'Aliyun'; url = 'https://maven.aliyun.com/repository/public' }
+}
+dependencies { implementation 'net.neoforged:neoforge:21.1.250' }
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+tasks.withType(Jar).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+tasks.register('scorchwingRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.scorchwing.ScorchwingRegression'
+}
+tasks.named('check') { dependsOn 'scorchwingRegression' }
