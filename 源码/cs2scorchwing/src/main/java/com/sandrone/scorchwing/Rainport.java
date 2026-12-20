@@ -26,6 +26,7 @@ final class Rainport {
     static void register(){
         var bus=NeoForge.EVENT_BUS;
         bus.addListener(Rainport::commands);
+        PortActions.register();
         bus.addListener(Rainport::tick);
         bus.addListener(Rainport::damage);
         bus.addListener(Rainport::death);
@@ -73,16 +74,7 @@ final class Rainport {
             var s=ctx.getSource();var l=s.getLevel();var c=current(l);
             return say(s,c==null?"待命 · 准备人数 "+LOBBY.getOrDefault(l,Set.of()).size()+"/4":c.report());
         }));
-        for(String action:List.of("kit","ticket","heal","revive")){
-            root.then(Commands.literal(action).executes(ctx->{
-                var s=ctx.getSource();var p=s.getPlayerOrException();var c=current(s.getLevel());
-                if(c==null||!c.member(p))return fail(s,"需要已加入战役。");
-                if(action.equals("revive"))return c.reviveSelf(p)?1:fail(s,"需要在倒地时持有个人券。");
-                if(!c.medical(p,action,c.atRest()))
-                    return fail(s,"请在整备窗口购买，检查余额、携带上限和急救冷却。");
-                return say(s,c.wallet(p));
-            }));
-        }
+        PortActions.commands(root);
         root.then(Commands.literal("support").executes(ctx->{
             var s=ctx.getSource();var c=current(s.getLevel());
             if(c==null||!c.support(s.getPlayerOrException()))return fail(s,"需要已保全吊机，且灼翼处于可牵制阶段。每次终战可用一次。");
@@ -110,7 +102,18 @@ final class Rainport {
             (queue.isEmpty()?p==s.getEntity():queue.contains(p.getUUID()))).toList();
         if(team.isEmpty()||team.size()>4)return fail(s,"请先让 1 至 4 名玩家使用 /rainport join。");
         var c=new Campaign(l,team,diff);
-        LOBBY.remove(l);ACTIVE.put(l,c);c.start();
+        var entries=new LinkedHashMap<ServerPlayer,PortKit.Bag>();
+        try{
+            for(var p:team)entries.put(p,PortKit.prepare(p));
+            for(var e:entries.entrySet())PortKit.enter(e.getKey(),e.getValue());
+            ACTIVE.put(l,c);c.start();LOBBY.remove(l);
+        }catch(RuntimeException failure){
+            ACTIVE.remove(l);
+            for(var p:entries.keySet())if(PortKit.isolated(p))CampaignTeam.restoreMode(p);
+            PortMap.gates(l,-1);
+            com.mojang.logging.LogUtils.getLogger().warn("Campaign entry aborted",failure);
+            return fail(s,"未能初始化配装。请检查背包、合成栏和枪包，关闭容器后再试。");
+        }
         return say(s,c.report());
     }
     static void end(ServerLevel l){ACTIVE.remove(l);}
@@ -129,7 +132,8 @@ final class Rainport {
         var source=event.getSource().getEntity();
         if(event.getEntity() instanceof ServerPlayer p){
             if(c.member(p)){
-                if(!c.active(p)||c.protectedNow(p)||source instanceof ServerPlayer)event.setCanceled(true);
+                if(c.state==Campaign.Step.LOADOUT||!c.active(p)||c.protectedNow(p)||source instanceof ServerPlayer)
+                    event.setCanceled(true);
             }else if(source instanceof PortMob||source instanceof WaveSoldier||source instanceof ScorchwingEntity)
                 event.setCanceled(true);
         }else if(event.getEntity().getTags().contains("rainport_unit") && source instanceof ServerPlayer p&&!c.active(p))
@@ -147,6 +151,8 @@ final class Rainport {
         if(event.getEntity() instanceof ServerPlayer p){
             var l=p.serverLevel();var queue=LOBBY.get(l);
             if(queue!=null)queue.remove(p.getUUID());
+            var c=current(l);
+            if(c!=null)c.disconnected(p);
         }
     }
     private static void login(PlayerEvent.PlayerLoggedInEvent event){

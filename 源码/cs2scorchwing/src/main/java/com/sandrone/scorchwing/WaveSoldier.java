@@ -65,7 +65,7 @@ final class WaveSoldier extends Husk {
     @Override public boolean shouldDropExperience(){return false;}
     @Override public boolean hurt(DamageSource src,float amount){
         if(src.getEntity() instanceof ServerPlayer p && (p.level()!=level()||!PortField.player(p)))return false;
-        return super.hurt(src,amount);
+        return super.hurt(src,PortActions.damage((ServerLevel)level(),src,amount));
     }
 
     void hazardHit(float amount,boolean blast){

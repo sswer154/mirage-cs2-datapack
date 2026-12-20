@@ -123,12 +123,12 @@ public final class ScorchwingEntity extends PathfinderMob {
         if(flyby || !(level() instanceof ServerLevel) || !isAlive() || !(amount>0) || !Float.isFinite(amount)
                 || !(src.getEntity() instanceof ServerPlayer player) || !Arena.participant(player)
                 || player.level()!=level() || !encounter.canReceiveDamage()) return false;
-        return acceptDamage(part,amount,src.is(DamageTypeTags.IS_EXPLOSION),player);
+        return acceptDamage(part,PortActions.damage((ServerLevel)level(),src,amount),src.is(DamageTypeTags.IS_EXPLOSION),player);
     }
     boolean acceptDamage(String part,float amount,boolean blast,ServerPlayer player){
         if(!encounter.canReceiveDamage()|| !Float.isFinite(amount) || amount<=0)return false;
         if(encounter.executing()){
-            if(player==null)return false;
+            if(player==null||blast)return false;
             encounter.finish();return true;
         }
         float scale=BossRules.multiplier(part,encounter.label(),remaining<=capacity*.15f,blast);

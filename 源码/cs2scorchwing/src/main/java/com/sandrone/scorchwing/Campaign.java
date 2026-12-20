@@ -14,7 +14,9 @@ import static com.sandrone.scorchwing.PortMap.*;
 
 /** One uninterrupted four-act run. Geometry and spawn quotas use the same global wave number. */
 final class Campaign extends CampaignTeam {
-    enum Step { APPROACH, FIGHT, ALARM, VALVE, CRANE, BREATH, RELAYS, BEACON, BARRAGE, LIFT, STAGING, FINAL }
+    enum Step { LOADOUT, APPROACH, FIGHT, ALARM, VALVE, CRANE, BREATH, RELAYS, BEACON, BARRAGE, LIFT, STAGING, FINAL }
+    final CampaignExchange exchange=new CampaignExchange(this);
+    final PortFrag fragments=new PortFrag();
     private static final String[] ACT={"","雨夜泊位","箱城龙息","罐林火雨","天台终局","天台决战"};
     private static final int[] FIRST={0,1,5,9,14,15};
     static final int HOIST=1, CACHE=2, FLAK=4;
@@ -41,10 +43,21 @@ final class Campaign extends CampaignTeam {
     }
     int bossHealth(){return players*new int[]{3000,3240,3450}[difficulty];}
     boolean onRoof(){return state==Step.FINAL;}
-    boolean atRest(){return state==Step.APPROACH||state==Step.STAGING||state==Step.VALVE||state==Step.LIFT;}
+    Vec3 terminal(){
+        if(state==Step.STAGING)return SHOP4;
+        if(state==Step.VALVE)return SHOP1;
+        if(state!=Step.APPROACH)return null;
+        return switch(wave){
+            case 2,5 -> SHOP1;
+            case 8,9 -> SHOP2;
+            case 11,13,14 -> SHOP3;
+            default -> null;
+        };
+    }
+    boolean atRest(){return terminal()!=null;}
     String wallet(ServerPlayer p){
         var s=seat(p);
-        return s.balance()+" 分 · 急救针 "+s.packs+" · 个人券 "+(s.ticket?1:0);
+        return s.balance()+" 分 · 针 "+s.packs+" · 雷 "+s.grenades+" · 券 "+(s.ticket?1:0);
     }
     String report(){
         return "act="+WavePlan.act(wave)+" step="+state+" wave="+wave+" cleared="+cleared+
@@ -53,12 +66,34 @@ final class Campaign extends CampaignTeam {
     }
     void start(){
         tell("四幕战役 · "+players+" 人 · "+new String[]{"普通","困难","地狱"}[difficulty]+" · 共享重试 "+retries+" 次");
-        tell("跟随青色引导点。靠近机关持续潜行。整备时 /rainport kit 买针、ticket 买券，战斗时用 /rainport heal。");
-        for(var p:online())deploy(p,SPAWN);
-        save(1);setCleared(0);approach(1);
+        tell("请选择主副武器并确认。可用 /rainport loadout 重开，所有人确认后出发。");
+        change(Step.LOADOUT);setCleared(0);
+        for(var p:online()){
+            deploy(p,SPAWN);
+            exchange.open(p);
+        }
+    }
+    void disconnected(ServerPlayer p){
+        if(!member(p))return;
+        var s=seat(p);
+        exchange.seal(p);
+        s.offline=PortKit.Bag.read(p);
+        bar.removePlayer(p);
+        if(!s.ready)s.quit=true;
+    }
+    private void waiting(){
+        long ready=online().stream().filter(p->seat(p).ready).count();
+        if(ready==online().size()){
+            save(1);approach(1);return;
+        }
+        if(age++%20==0)for(var p:online()){
+            if(p.distanceToSqr(SPAWN)>25)move(p,SPAWN);
+            hint(p,"§b配装确认 "+ready+"/"+online().size()+" · /rainport loadout");
+        }
     }
     void rejoin(ServerPlayer p){
         var s=seat(p);
+        if(s.offline!=null){s.offline.apply(p);s.offline=null;}
         if(s.out)p.setGameMode(GameType.SPECTATOR);
         else p.setGameMode(GameType.ADVENTURE);
         move(p,s.down?s.fallen:regroup());
@@ -66,7 +101,7 @@ final class Campaign extends CampaignTeam {
     }
     boolean leave(ServerPlayer p){
         if(!member(p))return false;
-        seat(p).quit=true;bar.removePlayer(p);restoreMode(p);
+        exchange.seal(p);seat(p).quit=true;bar.removePlayer(p);restoreMode(p);
         if(seats.values().stream().allMatch(s->s.quit))close("队员已全部退出");
         return true;
     }
@@ -79,14 +114,22 @@ final class Campaign extends CampaignTeam {
         return PortMap.wave(wave);
     }
     private void save(int index){
+        exchange.sealAll();
         checkpoint=index;savedFlags=flags;savedCount=completed;
-        seats.values().forEach(Seat::save);
+        for(var p:online()){
+            var s=seat(p);
+            s.checkpoint=s.capture(PortKit.Bag.read(p));
+        }
+        for(var s:seats.values())if(!s.quit && s.offline!=null)s.checkpoint=s.capture(s.offline);
     }
     private void setCleared(int n){
         cleared=n;gates(level,n);
     }
     private void change(Step next){
+        exchange.sealAll();
         state=next;age=0;holds.clear();route.clear();
+        Vec3 at=terminal();
+        if(at!=null)tell("§a整备终端已开启 · X"+(int)at.x+" Z"+(int)at.z+" · 右键海晶灯或 /rainport shop");
     }
     private void approach(int n){
         wave=n;change(Step.APPROACH);
@@ -104,7 +147,7 @@ final class Campaign extends CampaignTeam {
         });
     }
     private void clean(){
-        director.clear();scene.clear();PortHazards.clear(level);
+        exchange.sealAll();fragments.clear();director.clear();scene.clear();PortHazards.clear(level);
         if(boss!=null){boss.discard();boss=null;}
         holds.clear();breadcrumbs.clear();route.clear();ammoWait.clear();
     }
@@ -114,7 +157,8 @@ final class Campaign extends CampaignTeam {
         tell(why+" · "+completed+" 名 · "+(now()-began)/20+" 秒 · 重试已用 "+(2-difficulty-retries)+" 次 · "+bonuses());
         for(var p:online()){
             var s=seat(p);
-            p.sendSystemMessage(Component.literal(wallet(p)+" · 救援 "+s.rescues+" · 倒地 "+s.downs));
+            p.sendSystemMessage(Component.literal("个人收入 "+(s.spent+s.balance())+" · 消费 "+s.spent+" · 结余 "+s.balance()
+                    +" · 救援 "+s.rescues+" · 倒地 "+s.downs));
             restoreMode(p);
         }
         Rainport.end(level);
@@ -122,16 +166,25 @@ final class Campaign extends CampaignTeam {
     private void retry(){
         if(retries<=0){close("团灭，重试额度用尽");return;}
         retries--;clean();flags=savedFlags;completed=savedCount;used=loaded=valve=finalBlow=false;relays=volleys=0;
-        seats.values().forEach(s->{s.restore();s.out=s.down=false;s.hold=0;s.helping=null;});
+        for(var s:seats.values()){
+            if(s.quit||s.checkpoint==null)continue;
+            s.restore(s.checkpoint);s.offline=s.checkpoint.bag();s.out=s.down=false;
+            s.hold=0;s.helping=null;s.healAt=s.medReady=s.throwReady=0;
+        }
         wave=FIRST[checkpoint];setCleared(checkpoint==5?16:wave-1);
-        for(var p:online())deploy(p,PortMap.checkpoint(checkpoint));
+        for(var p:online()){
+            var s=seat(p);
+            if(s.offline!=null){s.offline.apply(p);s.offline=null;}
+            deploy(p,PortMap.checkpoint(checkpoint));
+        }
         tell("重整于"+ACT[checkpoint]+" · 共享重试剩余 "+retries+" 次");
         if(checkpoint==5)change(Step.STAGING);else approach(wave);
     }
     private void afterWave(){
         reward(wave,director.credits());completed+=director.total();
-        PortHazards.clear(level);
+        fragments.clear();PortHazards.clear(level);
         tell("第 "+wave+" 波清空 · 已消灭 "+completed+" 名");
+        for(var p:online())p.sendSystemMessage(Component.literal("§6"+wallet(p)+" · 本局已消费 "+seat(p).spent+" 分"));
         if(wave==7){
             change(Step.CRANE);tell("集合启动龙门吊 · 可先去南侧保全吊机辅助设备");return;
         }
@@ -145,12 +198,12 @@ final class Campaign extends CampaignTeam {
         }
         if(wave==3){change(Step.VALVE);tell("到阀门前持续潜行 1.5 秒，将触发防守波。");return;}
         if(wave==4||wave==8||wave==13){
-            save(WavePlan.act(wave)+1);
             for(var p:online()){
                 if(!active(p))move(p,PortMap.wave(wave));
-                revive(p,p.getMaxHealth());CampaignSupplies.refill(p,true);
+                revive(p,p.getMaxHealth());PortKit.service(p,seat(p).armor);
             }
             for(var s:seats.values()){s.out=false;s.down=false;}
+            save(WavePlan.act(wave)+1);
         }
         approach(wave+1);
     }
@@ -160,19 +213,19 @@ final class Campaign extends CampaignTeam {
             var s=seat(p);move(p,PLATFORM);
             if(s.down)s.fallen=PLATFORM;
             else revive(p,p.getMaxHealth());
-            CampaignSupplies.refill(p,true);
+            PortKit.service(p,s.armor);
         }
         for(var s:seats.values()){s.out=false;if(s.down)s.fallen=PLATFORM;}
         save(5);
         tell("天台整备 · "+bonuses()+" · 全员起身后从南闸进入停机坪。");
     }
-    private String bonuses(){
+    String bonuses(){
         return "吊机"+((flags&HOIST)!=0?"✓":"—")+" 断供"+((flags&CACHE)!=0?"✓":"—")+" 防空炮"+((flags&FLAK)!=0?"✓":"—");
     }
     private void launch(){
         if(!snapshot){save(5);snapshot=true;}
         change(Step.FINAL);director.beginBoss();scene.clear();bar.removeAllPlayers();
-        for(var p:fighters()){revive(p,p.getMaxHealth());CampaignSupplies.refill(p,true);}
+        for(var p:fighters()){revive(p,p.getMaxHealth());PortKit.service(p,seat(p).armor);}
         boss=ScorchwingMod.TYPE.get().create(level);
         if(boss==null){close("无法创建灼翼");return;}
         boss.encounter.start(level);
@@ -251,8 +304,13 @@ final class Campaign extends CampaignTeam {
             }
         }
         Vec3 box=onRoof()?ROOF_AMMO:checkpoint==4?AMMO:null;
+        if(!onRoof()){
+            for(Vec3 candidate:List.of(AMMO1,AMMO2,AMMO3)){
+                if(p.distanceToSqr(candidate)<2.25 && PortMap.allowed(candidate,cleared)){box=candidate;break;}
+            }
+        }
         if(box!=null && now()>=ammoWait.getOrDefault(p.getUUID(),0L) && hold(p,box,40,"补充弹药",true)){
-            ammoWait.put(p.getUUID(),now()+20);CampaignSupplies.refill(p,false);hint(p,"§a已补充弹药");
+            ammoWait.put(p.getUUID(),now()+20);CampaignSupplies.refill(p);hint(p,"§a已补充弹药");
         }
     }
     private boolean together(List<ServerPlayer> team,Vec3 p,double r){
@@ -266,7 +324,7 @@ final class Campaign extends CampaignTeam {
                 if(p.distanceToSqr(path.get(j))<36){route.put(p.getUUID(),j+1);break;}
             }
         }
-        if(together(team,PortMap.wave(wave),6))begin();
+        if(together(team,PortMap.wave(wave),6) && team.stream().noneMatch(exchange::browsing))begin();
     }
     private void valveTick(List<ServerPlayer> team){
         for(var p:team){
@@ -305,7 +363,7 @@ final class Campaign extends CampaignTeam {
             case LIFT -> {
                 if(together(team,LIFT,4))for(var p:team)if(hold(p,LIFT,20,"货运电梯",false)){elevator();return;}
             }
-            case STAGING -> {if(team.size()==online().size()&&together(team,ENTRY,5))launch();}
+            case STAGING -> {if(team.size()==online().size()&&together(team,ENTRY,5) && team.stream().noneMatch(exchange::browsing))launch();}
             default -> throw new IllegalStateException(state.name());
         }
     }
@@ -314,6 +372,7 @@ final class Campaign extends CampaignTeam {
             case APPROACH -> "前往"+new String[]{"","泊位入口","主堆场","","阀门","箱巷前哨","龙门吊","","吊装区","一号仓","油罐区","二号仓","","槽车区","调度广场",""}[wave];
             case FIGHT -> wave==4&&!valve?"潜行开启液压阀":"清剿 "+director.kills()+"/"+director.total()+" · 已入场 "+director.spawned();
             case ALARM -> "下一波 "+Math.max(0,(99-age)/20)+" 秒";
+            case LOADOUT -> "等待全员确认主副武器";
             case VALVE -> "液压阀 · 潜行 1.5 秒";
             case CRANE -> "集合操作吊机 · 潜行 1.5 秒";
             case BREATH -> age<140?"龙息倒计时 "+(159-age)/20+" 秒 · 前往青色避难龛":"龙息扫场 · 留在避难龛";
@@ -347,7 +406,10 @@ final class Campaign extends CampaignTeam {
         for(var p:team){
             Vec3 g=goal(p);
             Vec3 diff=g.subtract(p.position());
-            if(holds.containsKey(p.getUUID())||seat(p).helping!=null)continue;
+            if(holds.containsKey(p.getUUID())||seat(p).helping!=null||exchange.browsing(p))continue;
+            if(exchange.inStore(p)){
+                hint(p,"§b右键海晶灯 · /rainport shop  §6"+wallet(p));continue;
+            }
             if(state==Step.FIGHT&&wave>=14){hint(p,"§6西侧 208 152 防空炮 · 东侧 267 139 弹药");continue;}
             if(state==Step.BREATH && PortMap.shelter(p.position())){hint(p,"§a已进入避难龛");continue;}
             double d=diff.horizontalDistance();
@@ -375,6 +437,8 @@ final class Campaign extends CampaignTeam {
         var online=online();
         if(online.isEmpty()){if(++quiet>=1200)close("无人在线，结束战役");return;}
         quiet=0;
+        if(state==Step.LOADOUT){waiting();return;}
+        exchange.tick();fragments.tick(this);
         // A safe platform cannot strand an incapacitated player in spectator
         // mode while the gate waits for all seats. No ticket is charged here.
         if(state==Step.STAGING){
@@ -389,7 +453,7 @@ final class Campaign extends CampaignTeam {
         if(team.isEmpty())return;
         age++;
         holds.entrySet().removeIf(e->e.getValue().last<now()-1);
-        for(var p:team){enforce(p);optional(p);}
+        for(var p:team){enforce(p);if(!exchange.browsing(p))optional(p);}
         switch(state){
             case APPROACH -> approachTick(team);
             case VALVE -> valveTick(team);

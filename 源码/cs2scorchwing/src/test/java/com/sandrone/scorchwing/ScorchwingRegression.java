@@ -55,5 +55,6 @@ public final class ScorchwingRegression {
         System.out.println("Scorchwing regression OK, "+checks+" checks plus 500 falloff intervals");
         PortRegression.run();
         WaveRegression.run();
+        EconomyRegression.run();
     }
 }

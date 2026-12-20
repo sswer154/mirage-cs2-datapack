@@ -1,4 +1,4 @@
-"""Build Rainport-Campaign-07 from a clean V0.4 map. Python 3.10+, nbtlib.
+"""Build the V0.8 map from a clean V0.4 map, keeping the server directory name. Python 3.10+, nbtlib.
 
     python tools/campaign_world.py <path/to/Rainport-v04> <new output parent>
     python tools/campaign_world.py --check <path/to/Rainport-Campaign-07>
@@ -25,8 +25,11 @@ POINTS = {k: tuple(map(int, xyz)) for k, *xyz in
 GATES = [tuple(map(int, g.split(','))) for g in re.findall(r'new Gate\(([^)]*)\)', SOURCE)]
 PADS = [tuple(map(int, g.split(','))) for g in re.findall(r'pads\((\d+,[0-9,]+)\)', SOURCE)]
 WORLD = 'Rainport-Campaign-07'
-TITLE = 'Mirage · 雨夜临港 0.7 · 四幕战役'
+TITLE = 'Mirage · 雨夜临港 0.8 · 四幕战役'
 SIGNS = {
+    'SHOP1': ('泊位终端', 'shop'), 'SHOP2': ('吊装终端', 'shop'),
+    'SHOP3': ('二号仓终端', 'shop'), 'SHOP4': ('天台终端', 'shop'),
+    'AMMO1': ('弹药', 'ammo'), 'AMMO2': ('弹药', 'ammo'), 'AMMO3': ('弹药', 'ammo'),
     'VALVE': ('液压阀', 'main'), 'CRANE': ('吊机控制', 'main'), 'AUX': ('保全吊机设备', 'side'),
     'RELAY_A': ('北侧诱导器', 'main'), 'RELAY_B': ('南侧诱导器', 'main'), 'BEACON': ('破障信标', 'main'),
     'SUPPLY': ('摧毁导弹补给', 'side'), 'AA': ('启动防空炮', 'side'),
@@ -34,6 +37,7 @@ SIGNS = {
 }
 MARKS = {'main': ('ochre_froglight', 'gold', '◆ 主线'),
          'side': ('pearlescent_froglight', 'light_purple', '◇ 支援'),
+         'shop': ('sea_lantern', 'aqua', '▣ 整备'),
          'ammo': ('verdant_froglight', 'green', '＋ 补给')}
 SENTINELS = {(34, 63, 283): 'lodestone', (35, 63, 283): 'chiseled_tuff', (208, 65, 199): 'lodestone'}
 
@@ -153,21 +157,26 @@ def pack(src, dest):
         tell(dict(text='▰  雨夜临港  /  四幕战役    ', color='gold'), button('战役进度','rainport status')),
         tell('多人先入队，再由管理员开战。单人可直接开始。'),
         tell(button('加入','rainport join','green'),button('离队','rainport leave'),button('吊机支援','rainport support')),
-        tell(button('购针 80','rainport kit'),button('用针','rainport heal','green'),
-             button('购券 800','rainport ticket'),button('持券自救','rainport revive','green')),
         tell('开战  ',button('普通','rainport start normal'),button('困难','rainport start hard','yellow'),
              button('地狱','rainport start hell','red'),button('中止','rainport stop','gray')),
+        tell('开局后  ',button('重开选枪','rainport loadout'),button('到店购物','rainport shop')),
+        tell('战斗中  ',button('用针','rainport heal','green'),button('投雷','rainport frag','yellow'),
+             button('持券自救','rainport revive','green')),
         tell(*[dict(text=label+'    ', color=colour) for _, colour, label in MARKS.values()]),
-        tell('在发光地标上按住潜行交互。绕到青色避难龛侧面进入躲避龙息。'),
+        tell('整备期右键终端脚下的海晶灯，或靠近后用 /rainport shop。'),
+        tell('在其他发光地标上按住潜行交互。躲避龙息请从青色避难龛侧面进入。'),
         tell(dict(text='点击按钮填入命令，按回车确认。重开菜单  /function rainport:help', color='gray'))]))
     signs = []
     for key, (name, group) in SIGNS.items():
         x,y,z = POINTS[key]
         _, colour, badge = MARKS[group]
         tag = 'rp_sign_'+key.lower()
-        label = json.dumps(dict(text=badge+' · '+name, color=colour, bold=True), ensure_ascii=False)
+        # Adjacent ammo and shop labels remain legible looking down the lane.
+        height = 2.98 if group == 'shop' else 2.22
+        caption = badge+' · '+name+(' [右键海晶灯]' if group == 'shop' else '')
+        label = json.dumps(dict(text=caption, color=colour, bold=True), ensure_ascii=False)
         # Fixed, localised labels. Keep vanilla depth testing, never reveal through walls.
-        signs.append(f'execute in minecraft:overworld positioned {x+.5} {y+2.22:.2f} {z+.5} '
+        signs.append(f'execute in minecraft:overworld positioned {x+.5} {y+height:.2f} {z+.5} '
                      f'if loaded ~ ~ ~ if entity @a[distance=..36] '
                      f'unless entity @e[type=minecraft:text_display,tag={tag},distance=..1] '
                      'run summon minecraft:text_display ~ ~ ~ '
@@ -206,6 +215,13 @@ def build(src, parent):
         x,y,z = POINTS[key]
         assert terrain.get((x,y,z)) == 'air'
         terrain.set((x,y-1,z), MARKS[group][0])
+        if group == 'shop':
+            # Recess the click target and its dark bezel into the pavement.
+            # Preserve the yellow lane stripes, the gate line and all headroom.
+            for dx in (-1, 1):
+                edge = x+dx,y-1,z
+                assert terrain.get(edge) in ('polished_andesite', 'smooth_stone')
+                terrain.set(edge, 'dark_prismarine')
     out.mkdir(parents=True)
     buf = io.BytesIO()
     level.write(buf)
@@ -246,6 +262,15 @@ def check(world):
     for key, (_, group) in SIGNS.items():
         x,y,z = POINTS[key]
         assert layer.get((x,y-1,z)) == MARKS[group][0]
+        if group == 'shop':
+            assert all(layer.get((x+dx,y-1,z))=='dark_prismarine' for dx in (-1,1))
+            assert all(layer.get((x,y+dy,z))=='air' for dy in range(4))
+    def distance_sq(a,b):
+        return sum((u-v)**2 for u,v in zip(POINTS[a],POINTS[b]))
+    for i,rally in enumerate(('YARD','LOADING','SORTING','ENTRY'),1):
+        assert distance_sq(f'SHOP{i}',rally)>49
+        if i<4:
+            assert 0<distance_sq(f'SHOP{i}',f'AMMO{i}')<=9
     gates = {}
     cells = 0
     for opened,axis,y,lo,hi in GATES:
@@ -309,11 +334,11 @@ def check(world):
         return distances
 
     targets = {
-        0: ('SPAWN','PIER'), 1: ('YARD','VALVE'), 4: ('DOCK','OUTPOST'),
-        5: ('GANTRY','CRANE','AUX'), 7: ('LOADING',), 8: ('BEND','DEPOT'),
+        0: ('SPAWN','PIER'), 1: ('YARD','VALVE','SHOP1','AMMO1'), 4: ('DOCK','OUTPOST'),
+        5: ('GANTRY','CRANE','AUX'), 7: ('LOADING','SHOP2','AMMO2'), 8: ('BEND','DEPOT'),
         9: ('TANKS','RELAY_A','RELAY_B','BEACON','SUPPLY'),
-        10: ('SORTING',), 12: ('TRAILER',), 13: ('RAMP','PLAZA','AMMO','AA'),
-        15: ('LIFT',), 16: ('PLATFORM','ENTRY','ROOF','ROOF_AMMO')}
+        10: ('SORTING','SHOP3','AMMO3'), 12: ('TRAILER',), 13: ('RAMP','PLAZA','AMMO','AA'),
+        15: ('LIFT',), 16: ('PLATFORM','ENTRY','ROOF','ROOF_AMMO','SHOP4')}
     assert set(POINTS)==set(sum(targets.values(),()))
     waves = ('PIER','YARD','OUTPOST','GANTRY','LOADING','DEPOT','TANKS',
              'SORTING','TRAILER','PLAZA','ROOF')
@@ -375,6 +400,6 @@ if __name__=='__main__':
     elif args.destination:
         built=build(args.source.resolve(),args.destination.resolve())
         archive(built)
-        verify(built)
+        print(f'Created {built} and zip. Run --check on the world directory to verify both.')
     else:
         parser.error('pass a clean V0.4 map and an output directory, or use --check')

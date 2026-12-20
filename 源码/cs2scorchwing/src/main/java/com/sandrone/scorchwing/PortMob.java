@@ -133,6 +133,7 @@ public final class PortMob extends PathfinderMob {
     @Override public boolean hurt(DamageSource src,float amount){
         if(!(level() instanceof ServerLevel)||showcase||!(amount>0)||!Float.isFinite(amount)||!isAlive())return false;
         if(src.getEntity() instanceof ServerPlayer p && (!PortField.player(p)||p.level()!=level()))return false;
+        amount=PortActions.damage((ServerLevel)level(),src,amount);
         Shot hit=shot(src);
         boolean blast=src.is(DamageTypeTags.IS_EXPLOSION);
         if(shield>0 && hit.front>.48 && (blast || hit.height>=.27 && hit.height<.925)){

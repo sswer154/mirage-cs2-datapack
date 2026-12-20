@@ -27,6 +27,7 @@ public final class ScorchwingMod {
         PortTypes.register(ENTITIES);
         ENTITIES.register(bus);
         bus.addListener(this::attributes);
+        bus.addListener(ShopWire::register);
         NeoForge.EVENT_BUS.addListener(ArenaCommands::register);
         NeoForge.EVENT_BUS.addListener(PortCommands::register);
         Rainport.register();

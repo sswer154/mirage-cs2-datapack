@@ -9,7 +9,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
-/** V0.7 world contract. Coordinates are block centres at standing height, never the model of a console. */
+/** V0.8 world contract. Coordinates are block centres at standing height. */
 final class PortMap {
     private PortMap() {}
     private static Vec3 p(int x,int y,int z){return new Vec3(x+.5,y,z+.5);}
@@ -24,6 +24,10 @@ final class PortMap {
     static final Vec3 RAMP=p(238,71,159), PLAZA=p(238,71,139), AA=p(208,71,152),
             AMMO=p(267,71,139), LIFT=p(231,71,100), PLATFORM=p(234,107,100),
             ENTRY=p(238,107,78), ROOF=p(238,107,52), ROOF_AMMO=p(219,107,67);
+    // Recessed sea lanterns are clicked at BlockPos.containing(SHOPn).below().
+    // Leave the lane clear and the rally trigger outside the shopping area.
+    static final Vec3 SHOP1=p(58,65,243), SHOP2=p(235,65,246), SHOP3=p(194,67,197), SHOP4=p(236,107,98);
+    static final Vec3 AMMO1=p(60,65,243), AMMO2=p(232,65,246), AMMO3=p(191,67,197);
 
     static Vec3 checkpoint(int act) {
         return switch(act) {

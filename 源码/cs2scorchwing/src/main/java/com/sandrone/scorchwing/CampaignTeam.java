@@ -12,16 +12,35 @@ import net.minecraft.world.phys.Vec3;
 abstract class CampaignTeam {
     private static final String ORIGINAL="cs2scorchwing:campaign_mode";
     static final class Seat {
-        boolean quit,down,out,ticket,savedTicket;
-        long immune,bleed,medReady,healAt,downSince;
-        int rescues,downs,packs,savedPacks;
-        double credit,savedCredit;
+        boolean quit,down,out,ticket,ready,freeUsed;
+        String primary="",secondary="";
+        int spent,attack,armor,ammo,grenades;
+        long immune,bleed,medReady,healAt,downSince,throwReady;
+        int rescues,downs,packs;
+        double credit;
+        PortKit.Bag offline;
+        Receipt checkpoint;
         Vec3 fallen;
         UUID helping;
         int hold;
         int balance(){return (int)Math.floor(credit+1e-7);}
-        void save(){savedTicket=ticket;savedCredit=credit;savedPacks=packs;}
-        void restore(){ticket=savedTicket;credit=savedCredit;packs=savedPacks;healAt=0;}
+        Receipt capture(PortKit.Bag bag){
+            return new Receipt(credit,spent,primary,secondary,attack,armor,ammo,packs,grenades,ticket,freeUsed,bag);
+        }
+        void restore(Receipt r){
+            credit=r.credit;spent=r.spent;primary=r.primary;secondary=r.secondary;
+            attack=r.attack;armor=r.armor;ammo=r.ammo;packs=r.packs;grenades=r.grenades;
+            ticket=r.ticket;freeUsed=r.freeUsed;
+        }
+    }
+    record Receipt(double credit,int spent,String primary,String secondary,int attack,int armor,int ammo,
+            int packs,int grenades,boolean ticket,boolean freeUsed,PortKit.Bag bag) {
+        boolean matches(Receipt other){
+            return other!=null && bag!=null && other.bag!=null && bag.items().equals(other.bag.items())
+                && credit==other.credit && spent==other.spent && packs==other.packs && grenades==other.grenades
+                && ticket==other.ticket && attack==other.attack && ammo==other.ammo && armor==other.armor
+                && freeUsed==other.freeUsed && primary.equals(other.primary) && secondary.equals(other.secondary);
+        }
     }
     final ServerLevel level;
     final int difficulty,players;
@@ -48,14 +67,14 @@ abstract class CampaignTeam {
     }
     static void restoreMode(ServerPlayer p){
         var n=p.getPersistentData();
-        if(!n.contains(ORIGINAL))return;
+        if(!PortKit.leave(p)||!n.contains(ORIGINAL))return;
         p.setGameMode(GameType.byId(n.getInt(ORIGINAL)));n.remove(ORIGINAL);
         p.setHealth(p.getMaxHealth());p.clearFire();
     }
     void deploy(ServerPlayer p,Vec3 at){
         var tag=p.getPersistentData();
         if(!tag.contains(ORIGINAL))tag.putInt(ORIGINAL,p.gameMode.getGameModeForPlayer().getId());
-        move(p,at);revive(p,p.getMaxHealth());CampaignSupplies.refill(p,true);
+        move(p,at);revive(p,p.getMaxHealth());
     }
     void revive(ServerPlayer p,float hp){
         var s=seat(p);s.down=s.out=false;s.immune=now()+60;s.healAt=0;
@@ -74,20 +93,14 @@ abstract class CampaignTeam {
     boolean reviveSelf(ServerPlayer p){
         if(!member(p))return false;
         var s=seat(p);if(!s.down||!s.ticket)return false;
-        s.ticket=false;revive(p,p.getMaxHealth()*.5f);tell(p.getScoreboardName()+" 已使用个人复活券");return true;
+        s.ticket=false;PortKit.consumables(p,s);
+        revive(p,p.getMaxHealth()*.5f);tell(p.getScoreboardName()+" 已使用个人复活券");return true;
     }
-    boolean medical(ServerPlayer p,String item,boolean atRest){
+    boolean heal(ServerPlayer p){
         if(!active(p))return false;
         var s=seat(p);
-        switch(item){
-            case "ticket" -> {if(!atRest||s.ticket||s.balance()<800)return false;s.credit-=800;s.ticket=true;}
-            case "kit" -> {if(!atRest||s.packs>=2||s.balance()<80)return false;s.credit-=80;s.packs++;}
-            case "heal" -> {
-                if(s.packs==0||s.medReady>now()||p.getHealth()>=p.getMaxHealth())return false;
-                s.packs--;s.healAt=now()+12;s.medReady=now()+160;
-            }
-            default -> {return false;}
-        }
+        if(s.packs==0||s.medReady>now()||p.getHealth()>=p.getMaxHealth())return false;
+        s.packs--;s.healAt=now()+12;s.medReady=now()+160;PortKit.consumables(p,s);
         return true;
     }
     // If nobody can stand, a usable personal ticket has precedence over a team retry.
@@ -124,25 +137,7 @@ abstract class CampaignTeam {
         return canRecover||!fighters().isEmpty();
     }
     void reward(int wave,Map<UUID,Integer> earned){
-        int act=WavePlan.act(wave);
-        int[][] extra={{300,100,300,100},{100,100,150,50},{50,50,75,25},{0,0,0,0}};
-        int count=act==3?5:act==4?2:4;
-        int index=wave-new int[]{0,0,4,8,13}[act];
-        int budget=extra[players-1][act-1];
-        int base=WavePlan.floor(wave)*(10+difficulty)/10+budget*index/count-budget*(index-1)/count;
-        int pool=0;
-        var paid=new LinkedHashMap<UUID,Integer>();
-        for(UUID id:seats.keySet()){
-            int k=earned.getOrDefault(id,0),own=Math.min(k,120)/2;
-            paid.put(id,own);pool+=k-own;
-        }
-        List<UUID> order=new ArrayList<>(paid.keySet());order.sort(Comparator.comparingInt(paid::get));
-        int value=new WavePlan(players,difficulty).roster(wave).stream().mapToInt(WavePlan.Unit::value).sum();
-        int four=new WavePlan(4,difficulty).roster(wave).stream().mapToInt(WavePlan.Unit::value).sum();
-        double scale=players*four/(4d*value);
-        for(int i=0;i<players;i++){
-            var id=order.get(i);
-            seats.get(id).credit+=base+scale*(paid.get(id)+pool/players+(i<pool%players?1:0));
-        }
+        var payouts=PortLedger.split(List.copyOf(seats.keySet()),difficulty,wave,earned);
+        payouts.forEach((id,amount)->seats.get(id).credit+=amount);
     }
 }
