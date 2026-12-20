@@ -48,11 +48,13 @@ abstract class CampaignTeam {
         }
     }
     final ServerLevel level;
+    final PortMap map;
+    final PortScenery scenery=new PortScenery();
     final int difficulty,players;
     final Map<UUID,Seat> seats=new LinkedHashMap<>();
     int retries;
     CampaignTeam(ServerLevel level,List<ServerPlayer> team,int difficulty){
-        this.level=level;this.difficulty=difficulty;this.players=team.size();retries=2-difficulty;
+        this.level=level;this.map=PortLocation.get(level);this.difficulty=difficulty;this.players=team.size();retries=2-difficulty;
         team.forEach(p->seats.put(p.getUUID(),new Seat()));
     }
     long now(){return level.getGameTime();}
@@ -78,8 +80,17 @@ abstract class CampaignTeam {
         return !p.isRemoved()&&p.serverLevel()==world&&p.distanceToSqr(at)<=.25;
     }
     static void returnToPort(ServerPlayer p){
-        if(!moveConfirmed(p,PortMap.SPAWN))
-            p.sendSystemMessage(Component.literal("§e尚未确认返回泊位，请检查当前位置。"));
+        if(!PortKit.isolated(p))return;
+        var at=PortKit.entryPoint(p);
+        if(at==null){
+            // Missing legacy entry point, airborne start or a blocked return location.
+            var level=p.serverLevel();
+            if(!PortLocation.valid(level)||!PortLocation.get(level).ready(level))return;
+            at=PortLocation.get(level).SPAWN;
+            p.sendSystemMessage(Component.literal("§e原入场点不可用，改为返回港区泊位。"));
+        }
+        if(!moveConfirmed(p,at))
+            p.sendSystemMessage(Component.literal("§e尚未确认返回入场地点，请检查当前位置。"));
     }
     static void restoreMode(ServerPlayer p){
         var n=p.getPersistentData();

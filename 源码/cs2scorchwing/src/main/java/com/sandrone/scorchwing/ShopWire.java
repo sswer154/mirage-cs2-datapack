@@ -7,7 +7,7 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
-import net.neoforged.neoforge.common.util.FakePlayer;
+import net.neoforged.neoforge.common.extensions.ICommonPacketListener;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
@@ -32,15 +32,23 @@ public final class ShopWire {
         public Type<Result> type(){return TYPE;}
     }
     static void register(RegisterPayloadHandlersEvent e){
-        var registrar=e.registrar("9");
+        var registrar=e.registrar("9").optional();
         registrar.playToClient(Result.TYPE,Result.CODEC,(v,ctx)->ctx.enqueueWork(()->Client.results(v.json)));
         registrar.playToServer(Request.TYPE,Request.CODEC,(r,ctx)->ctx.enqueueWork(()->{
-            if(ctx.player() instanceof ServerPlayer p){
+            if(ctx.player() instanceof ServerPlayer p && supported(p)){
                 var c=Rainport.current(p.serverLevel());
                 if(c!=null)c.exchange.request(p,r.token,r.action,r.a,r.b);
             }
         }));
         registrar.playToClient(View.TYPE,View.CODEC,(v,ctx)->ctx.enqueueWork(()->Client.open(v.json)));
+    }
+    private static boolean channels(ICommonPacketListener listener){
+        return listener!=null && listener.isAcceptingMessages() && listener.hasChannel(View.TYPE)
+                && listener.hasChannel(Request.TYPE) && listener.hasChannel(Result.TYPE);
+    }
+    // A previous client may know the shop protocol but lack the optional combat visuals.
+    static boolean supported(ServerPlayer p){
+        return !p.isFakePlayer() && channels(p.connection) && !p.hasDisconnected() && PortVisuals.connected(p);
     }
     // Keep client symbols out of the class loaded on dedicated servers.
     private static class Client {
@@ -50,15 +58,21 @@ public final class ShopWire {
         static void open(String json){
             com.sandrone.scorchwing.client.PortShopScreen.receive(JSON.fromJson(json,ShopView.class));
         }
+        static void send(Request request){
+            if(channels(net.minecraft.client.Minecraft.getInstance().getConnection()))
+                PacketDistributor.sendToServer(request);
+        }
     }
-    static void results(ServerPlayer p,PortResult result){
-        if(!(p instanceof FakePlayer))PacketDistributor.sendToPlayer(p,new Result(JSON.toJson(result)));
+    static boolean results(ServerPlayer p,PortResult result){
+        if(!supported(p))return false;
+        PacketDistributor.sendToPlayer(p,new Result(JSON.toJson(result)));
+        return true;
     }
     static void show(ServerPlayer player,ShopView view){
-        if(!(player instanceof FakePlayer))PacketDistributor.sendToPlayer(player,new View(JSON.toJson(view)));
+        if(supported(player))PacketDistributor.sendToPlayer(player,new View(JSON.toJson(view)));
     }
     public static void send(long token,String action,String a,String b){
-        PacketDistributor.sendToServer(new Request(token,action,a,b));
+        Client.send(new Request(token,action,a,b));
     }
     private ShopWire(){}
 }

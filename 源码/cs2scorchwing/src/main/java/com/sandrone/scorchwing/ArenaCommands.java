@@ -7,6 +7,7 @@ import java.util.function.Consumer;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
@@ -20,11 +21,15 @@ final class ArenaCommands {
         root.then(Commands.literal("enter").executes(ctx->{
             var src=ctx.getSource();
             var player=src.getPlayerOrException();
-            if(!Arena.ready(src.getLevel()))return fail(src,"未检测到雨夜临港 V0.4 原型天台");
-            if(!src.getLevel().getBlockState(new net.minecraft.core.BlockPos(238,107,78)).isAir()
-                ||!src.getLevel().getBlockState(new net.minecraft.core.BlockPos(238,108,78)).isAir())
-                return fail(src,"天台入口被阻挡");
-            player.teleportTo(src.getLevel(),238.5,107,78.5,180,0);
+            String problem=PortAdmission.clientProblem(player);
+            if(problem!=null)return fail(src,problem);
+            var l=src.getLevel();
+            var map=PortLocation.get(l);
+            if(!map.arena.ready(l))return fail(src,"未检测到雨夜临港天台，请核对部署坐标。");
+            var at=map.ENTRY;
+            var feet=BlockPos.containing(at);
+            if(!l.isEmptyBlock(feet) || !l.isEmptyBlock(feet.above()))return fail(src,"天台入口被阻挡");
+            player.teleportTo(l,at.x,at.y,at.z,180,0);
             return ok(src,"已进入天台。使用 spawn 召唤，再用 start 开始。");
         }));
         root.then(Commands.literal("cast").then(Commands.argument("skill",StringArgumentType.word())
@@ -59,15 +64,14 @@ final class ArenaCommands {
         event.getDispatcher().register(root);
     }
     static ScorchwingEntity current(ServerLevel level){
-        return level.getEntitiesOfClass(ScorchwingEntity.class,Arena.SEARCH,b->!b.isRemoved()).stream().findFirst().orElse(null);
+        return level.getEntitiesOfClass(ScorchwingEntity.class,Arena.of(level).SEARCH,b->!b.isRemoved()).stream().findFirst().orElse(null);
     }
     static int spawn(CommandSourceStack src){
         ServerLevel l=src.getLevel();
-        if(!Arena.ready(l))return fail(src,"需要 V0.4 天台。请先进入主世界的独立测试地图。");
+        if(!Arena.of(l).ready(l))return fail(src,"未检测到雨夜临港天台，请核对主世界部署坐标。");
         if(current(l)!=null)return fail(src,"天台已有灼翼，使用 /scorchwing status 查看。");
         if(PortCommands.active(l))return fail(src,"先用 /portmob clear 清场，再召唤灼翼。");
-        var boss=ScorchwingMod.TYPE.get().create(l);
-        if(boss==null)return fail(src,"无法创建实体");
+        var boss=new ScorchwingEntity(l);
         boss.encounter.reset(l);
         if(!l.addFreshEntity(boss))return fail(src,"实体加入世界失败");
         return ok(src,boss.report());

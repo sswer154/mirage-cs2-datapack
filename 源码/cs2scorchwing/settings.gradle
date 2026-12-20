@@ -5,6 +5,11 @@ pluginManagement {
             url = 'https://maven.cleanroommc.com'
         }
         gradlePluginPortal()
+        maven {
+            name = 'NeoForgeReleases'
+            url = 'https://maven.neoforged.net/releases'
+            content { includeGroupByRegex('net[.]neoforged([.].*)?') }
+        }
     }
 }
 

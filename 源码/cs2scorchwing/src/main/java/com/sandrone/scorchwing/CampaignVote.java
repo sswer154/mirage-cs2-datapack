@@ -12,8 +12,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
 
-import static com.sandrone.scorchwing.PortMap.*;
-
 /** One campaign owns both ballots. Old chat buttons can never cast a vote in a later round. */
 final class CampaignVote {
     private static final int POLL=30*20, COUNTDOWN=15*20;
@@ -112,21 +110,21 @@ final class CampaignVote {
     private Route route(){
         return switch(c.state){
             case APPROACH -> c.cleared!=c.wave-1?null:switch(c.wave){
-                case 1 -> new Route(PIER,6,SPAWN);
-                case 2 -> new Route(YARD,6,PIER,SHOP1);
-                case 5 -> new Route(OUTPOST,6,VALVE,DOCK,SHOP1);
-                case 6 -> new Route(GANTRY,6,OUTPOST);
-                case 8 -> new Route(LOADING,6,CRANE,SHOP2);
-                case 9 -> new Route(DEPOT,6,LOADING,BEND,SHOP2);
-                case 10 -> new Route(TANKS,6,DEPOT);
-                case 11 -> new Route(SORTING,6,BEACON,SHOP3);
-                case 13 -> new Route(TRAILER,6,SORTING,SHOP3);
-                case 14 -> new Route(PLAZA,6,TRAILER,RAMP,SHOP3);
+                case 1 -> new Route(c.map.PIER,6,c.map.SPAWN);
+                case 2 -> new Route(c.map.YARD,6,c.map.PIER,c.map.SHOP1);
+                case 5 -> new Route(c.map.OUTPOST,6,c.map.VALVE,c.map.DOCK,c.map.SHOP1);
+                case 6 -> new Route(c.map.GANTRY,6,c.map.OUTPOST);
+                case 8 -> new Route(c.map.LOADING,6,c.map.CRANE,c.map.SHOP2);
+                case 9 -> new Route(c.map.DEPOT,6,c.map.LOADING,c.map.BEND,c.map.SHOP2);
+                case 10 -> new Route(c.map.TANKS,6,c.map.DEPOT);
+                case 11 -> new Route(c.map.SORTING,6,c.map.BEACON,c.map.SHOP3);
+                case 13 -> new Route(c.map.TRAILER,6,c.map.SORTING,c.map.SHOP3);
+                case 14 -> new Route(c.map.PLAZA,6,c.map.TRAILER,c.map.RAMP,c.map.SHOP3);
                 default -> null;
             };
-            case CRANE -> c.cleared==6?new Route(CRANE,28,GANTRY):null;
-            case LIFT -> c.cleared==15?new Route(LIFT,4,PLAZA,AMMO):null;
-            case STAGING -> c.cleared==16?new Route(ENTRY,5,PLATFORM):null;
+            case CRANE -> c.cleared==6?new Route(c.map.CRANE,28,c.map.GANTRY):null;
+            case LIFT -> c.cleared==15?new Route(c.map.LIFT,4,c.map.PLAZA,c.map.AMMO):null;
+            case STAGING -> c.cleared==16?new Route(c.map.ENTRY,5,c.map.PLATFORM):null;
             default -> null;
         };
     }
@@ -195,23 +193,23 @@ final class CampaignVote {
     }
     private boolean eligible(ServerPlayer p,Route r){
         boolean previous=r.previous.stream().anyMatch(pos->p.distanceToSqr(pos)<=64)
-            || r.destination.equals(LOADING)&&PortMap.shelter(p.position());
+            || r.destination.equals(c.map.LOADING)&&c.map.shelter(p.position());
         return previous && !r.arrived(p)
             && p.onGround() && !p.isPassenger() && !p.isShiftKeyDown() && !p.isOnFire() && !p.swinging
-            && PortMap.allowed(p.position(),c.cleared) && !PortHazards.danger(c.level,p.position())
+            && c.map.allowed(p.position(),c.cleared) && !PortHazards.danger(c.level,p.position())
             && PortKit.clearHands(p) && !c.exchange.browsing(p) && !c.busy(p);
     }
     private Vec3 landing(ServerPlayer p,Route r){
         // Keep the party outside the boss trigger. The lift still requires a manual button hold.
-        Vec3 center=r.destination.equals(ENTRY)?ENTRY.add(0,0,10):r.destination;
+        Vec3 center=r.destination.equals(c.map.ENTRY)?c.map.ENTRY.add(0,0,10):r.destination;
         for(int radius=0;radius<=3;radius++)for(int x=-radius;x<=radius;x++)for(int z=-radius;z<=radius;z++){
             if(Math.max(Math.abs(x),Math.abs(z))!=radius)continue;
             Vec3 at=center.add(x,0,z);
             double d=at.distanceToSqr(r.destination);
-            if(r.destination.equals(LIFT) && (d<=6.25||d>16) || r.destination.equals(ENTRY) && d<=25)continue;
+            if(r.destination.equals(c.map.LIFT) && (d<=6.25||d>16) || r.destination.equals(c.map.ENTRY) && d<=25)continue;
             var pos=BlockPos.containing(at);
             var level=c.level;
-            if(!PortMap.allowed(at,c.cleared)||!level.isPositionEntityTicking(pos)
+            if(!c.map.allowed(at,c.cleared)||!level.isPositionEntityTicking(pos)
                 ||!level.getBlockState(pos.below()).isFaceSturdy(level,pos.below(),Direction.UP)
                 || !level.getBlockState(pos).isAir() || !level.getBlockState(pos.above()).isAir()
                 || PortHazards.danger(level,at) || level.players().stream().anyMatch(q->q.distanceToSqr(at)<1))continue;

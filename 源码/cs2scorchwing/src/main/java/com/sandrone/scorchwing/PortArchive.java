@@ -36,7 +36,14 @@ final class PortArchive {
         if(entry==null){
             p.sendSystemMessage(Component.literal("§e还没有战报。完成一场战役后再查看。"));return 0;
         }
-        ShopWire.results(p,entry.result);return 1;
+        // A former participant can still read the saved recap after uninstalling the client.
+        var result=entry.result();
+        if(!ShopWire.results(p,result)){
+            String rating="—".equals(result.grade())?"不计分":result.grade()+" · "+result.score()+" 分";
+            p.sendSystemMessage(Component.literal("§b[雨港] §f"+result.difficulty()+" · "+result.result()
+                    +" · "+rating+" · 完成 "+result.cleared()+"/15 波 · "+result.totalSeconds()+" 秒"));
+        }
+        return 1;
     }
     static void store(ServerPlayer p,String run,PortResult team,int self,int difficulty,
                       boolean rankedWin,boolean noDown,boolean noTicket){

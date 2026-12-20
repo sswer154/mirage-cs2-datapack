@@ -30,8 +30,9 @@ final class Signals {
         level.playSound(null,p.x,p.y,p.z,sound,SoundSource.HOSTILE,2.4F,pitch);
     }
     void point(Vec3 p,DustParticleOptions color) {
+        var campaign=Rainport.current(level);
         for (ServerPlayer viewer:level.players()){
-            if(viewer.distanceToSqr(p)<64*64)
+            if(viewer.distanceToSqr(p)<64*64 && (campaign==null || campaign.member(viewer)))
                 level.sendParticles(viewer,color,true,p.x,p.y,p.z,1,0,0,0,0);
         }
     }
@@ -71,9 +72,10 @@ final class Signals {
             }
         }
         if(boss.tickCount%20==0){
-            for(var pillar:Arena.PILLARS)ring(pillar.feet().add(0,.12,0),pillar.radius()+.25,CYAN,20,0,false);
-            ring(Arena.CENTER.add(0,10,0),8,WHITE,36,0,true);
-            ring(Arena.CENTER.add(0,.1,0),38,WHITE,80,0,true);
+            var arena=boss.encounter.arena;
+            for(var pillar:arena.PILLARS)ring(pillar.feet().add(0,.12,0),pillar.radius()+.25,CYAN,20,0,false);
+            ring(arena.CENTER.add(0,10,0),8,WHITE,36,0,true);
+            ring(arena.CENTER.add(0,.1,0),Arena.RADIUS,WHITE,80,0,true);
         }
     }
 }

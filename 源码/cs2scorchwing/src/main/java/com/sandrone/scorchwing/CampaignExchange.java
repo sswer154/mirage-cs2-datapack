@@ -24,9 +24,9 @@ final class CampaignExchange {
     boolean inStore(ServerPlayer p){
         var point=c.terminal();
         return point!=null && c.active(p) && p.distanceToSqr(point)<=36 && c.seat(p).ready
-                && (point!=PortMap.SHOP1||p.getX()>=56)
-                && (point!=PortMap.SHOP2||p.getX()>=231)
-                && (point!=PortMap.SHOP3||p.getX()<198)
+                && (point!=c.map.SHOP1||p.getX()>=56+c.map.dx)
+                && (point!=c.map.SHOP2||p.getX()>=231+c.map.dx)
+                && (point!=c.map.SHOP3||p.getX()<198+c.map.dx)
                 // Check the exposed top of the recessed lamp on open, request and session tick.
                 && c.level.clip(new ClipContext(p.getEyePosition(),point.add(0,.025,0),
                     ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,p)).getType()==HitResult.Type.MISS;

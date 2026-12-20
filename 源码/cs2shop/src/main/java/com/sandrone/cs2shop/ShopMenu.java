@@ -466,7 +466,8 @@ public class ShopMenu extends AbstractContainerMenu {
                     if (teamAction != null) {
                         LobbyMenu.click(sp, teamAction);
                     } else if (button == 1 && slotId == 32 && LobbyMenu.isPage(def.id())
-                            && def.title().equals("大厅") && sp.hasPermissions(2)) {
+                            && def.title().equals("大厅") && entry.commands().equals(List.of("cs2lobby click ready"))
+                            && sp.hasPermissions(2)) {
                         LobbyMenu.startFromMenu(sp);
                     } else {
                         ShopActions.runCommands(sp, entry.commands());

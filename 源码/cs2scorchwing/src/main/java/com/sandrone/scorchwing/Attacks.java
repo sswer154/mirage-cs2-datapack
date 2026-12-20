@@ -45,7 +45,7 @@ final class Attacks {
         cancel(); impacts=locks=volleys=flashes=strikes=crashes=0;collision="none";
     }
     void endCast(){focus=null;tracks.clear();rammed.clear();}
-    private Vec3 onDeck(Vec3 p){return new Vec3(p.x,Arena.Y+.12,p.z);}
+    private Vec3 onDeck(Vec3 p){return new Vec3(p.x,fight.arena.Y+.12,p.z);}
     private ServerPlayer resolve(ServerLevel l, UUID id){
         if(id==null)return null;
         for(ServerPlayer p:l.players())if(p.getUUID().equals(id)&&Arena.participant(p))return p;
@@ -53,12 +53,12 @@ final class Attacks {
     }
     Vec3 diveAim(ServerLevel l){
         ServerPlayer p=resolve(l,focus);
-        return p==null ? Arena.CENTER.add(0,0,1) : p.position();
+        return p==null ? fight.arena.CENTER.add(0,0,1) : p.position();
     }
     private Vec3 aim(ServerLevel l){
         ServerPlayer p=resolve(l,focus);
         // In an empty lab a deliberate command can still exercise the pillar and dodge windows.
-        return p==null ? Arena.PILLARS.get(0).feet() : p.position();
+        return p==null ? fight.arena.PILLARS.get(0).feet() : p.position();
     }
     private boolean visible(ServerLevel l,Vec3 from,Vec3 to) {
         return l.clip(new ClipContext(from,to,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,boss)).getType()==HitResult.Type.MISS;
@@ -107,7 +107,7 @@ final class Attacks {
                 fx.announce("冲撞蓄力 · 将直线引向黑黄粗柱");
             }
             case "dive" -> {
-                facing=Arena.planar(diveAim(l).subtract(Arena.CENTER));
+                facing=Arena.planar(diveAim(l).subtract(fight.arena.CENTER));
                 fx.sound(boss.position(),SoundEvents.BLAZE_SHOOT,.7f);
                 fx.announce("俯冲喷吐 · 横移离开扇区或躲到柱后，低空时瞄准头部");
             }
@@ -126,7 +126,7 @@ final class Attacks {
                     p.displayClientMessage(Component.literal("§6猎火齐射  §f虚线跟随，锁定后离圈！"),true);
                 }
                 if(available.isEmpty() && Rainport.current(l)==null)
-                    tracks.put(new UUID(0,0),onDeck(Arena.CENTER.add(0,0,17)));
+                    tracks.put(new UUID(0,0),onDeck(fight.arena.CENTER.add(0,0,17)));
                 if(!tracks.isEmpty())fx.sound(boss.position(),SoundEvents.FIREWORK_ROCKET_LAUNCH,.8f);
             }
         }
@@ -134,7 +134,7 @@ final class Attacks {
 
     private List<Mob> reinforcements(ServerLevel l){
         if(Rainport.current(l)==null)return List.of();
-        return l.getEntitiesOfClass(Mob.class,Arena.SEARCH,
+        return l.getEntitiesOfClass(Mob.class,fight.arena.SEARCH,
                 m->m.isAlive() && m.getTags().contains("rainport_reserve"));
     }
     private void friendly(Mob m,float amount,boolean blast){
@@ -154,7 +154,7 @@ final class Attacks {
     void breath(ServerLevel l,Signals fx,int age,Vec3 origin){
         if(age<=28){
             facing=Arena.planar(aim(l).subtract(origin));
-            boss.place(origin.lerp(new Vec3(origin.x,Arena.Y+2.3,origin.z),age/28d),facing);
+            boss.place(origin.lerp(new Vec3(origin.x,fight.arena.Y+2.3,origin.z),age/28d),facing);
         }
         spray(l,fx,age,false);
     }
@@ -207,14 +207,14 @@ final class Attacks {
                 for(int i=0;i<28;i++){
                     Vec3 at=onDeck(f.origin.add(f.direction.yRot((l.random.nextFloat()-.5F)*.95F)
                         .scale(2+l.random.nextDouble()*22)));
-                    if(Arena.inside(at)&&visible(l,f.origin,at))
+                    if(fight.arena.inside(at)&&visible(l,f.origin,at))
                         l.sendParticles(ParticleTypes.FLAME,at.x,at.y,at.z,2,.21,.12,.21,.012);
                 }
             }
             if((f.expiry-now)%20!=0 || f.expiry-now==60)continue;
             for(ServerPlayer p:Arena.players(l)){
                 if(now==lastDirect&&direct.contains(p.getUUID()))continue;
-                if(p.getY()<=Arena.Y+1.3 && inCone(f.origin,f.direction,p.position())
+                if(p.getY()<=fight.arena.Y+1.3 && inCone(f.origin,f.direction,p.position())
                     &&visible(l,f.origin,onDeck(p.position()))&&touched.add(p.getUUID()))harm(p,1f);
             }
         }
@@ -290,14 +290,14 @@ final class Attacks {
     void charge(ServerLevel l,Signals fx,int age,Vec3 origin){
         if(age<=BossRules.WINDUP){
             facing=Arena.planar(aim(l).subtract(origin));
-            boss.place(origin.lerp(new Vec3(origin.x,Arena.Y+1.6,origin.z),age/(double)BossRules.WINDUP),facing);
+            boss.place(origin.lerp(new Vec3(origin.x,fight.arena.Y+1.6,origin.z),age/(double)BossRules.WINDUP),facing);
             if(age%3==0){
                 Vec3 start=onDeck(boss.position());
-                Vec3 end=Arena.limit(start.add(facing.scale(80)),Arena.RADIUS);
+                Vec3 end=fight.arena.limit(start.add(facing.scale(80)),Arena.RADIUS);
                 fx.line(start,end,RED,.6);
                 ServerPlayer p=resolve(l,focus);
                 if(p!=null)fx.ring(onDeck(p.position()),1.25,RED,16,0,false);
-                for(Arena.Pillar pillar:Arena.PILLARS)fx.ring(pillar.feet().add(0,.2,0),pillar.radius()+.16,CYAN,16,0,false);
+                for(Arena.Pillar pillar:fight.arena.PILLARS)fx.ring(pillar.feet().add(0,.2,0),pillar.radius()+.16,CYAN,16,0,false);
             }
         }
         if(age==BossRules.WINDUP){
@@ -315,8 +315,8 @@ final class Attacks {
             Vec3 next=boss.position().add(facing.scale(.25));
             Vec3 tip=next.add(facing.scale(5.25));
             boolean pillarHit=false;
-            for(Arena.Pillar p:Arena.PILLARS)if(p.intersects(tip,.95)){pillarHit=true;break;}
-            if(pillarHit||Arena.distance(tip)>=Arena.RADIUS-1){
+            for(Arena.Pillar p:fight.arena.PILLARS)if(p.intersects(tip,.95)){pillarHit=true;break;}
+            if(pillarHit||fight.arena.distance(tip)>=Arena.RADIUS-1){
                 collision=pillarHit?"pillar":"rim";
                 crashes++;
                 if(pillarHit){
@@ -335,7 +335,7 @@ final class Attacks {
                 m.push(facing.x*1.2,.55,facing.z*1.2);
             }
             for(ServerPlayer p:players){
-                if(rammed.contains(p.getUUID())||p.getY()>Arena.Y+5.6)continue;
+                if(rammed.contains(p.getUUID())||p.getY()>fight.arena.Y+5.6)continue;
                 if(p.position().subtract(tip).horizontalDistance()>2.4)continue;
                 rammed.add(p.getUUID());strikes++;
                 if(harm(p,Math.min(14f,p.getMaxHealth()*.8f))){

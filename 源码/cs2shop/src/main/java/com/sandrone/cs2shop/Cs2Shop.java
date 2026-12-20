@@ -77,6 +77,12 @@ public class Cs2Shop {
                 LobbyRename.forget(player);
             }
         });
+        NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerChangedDimensionEvent event) -> {
+            if (event.getEntity() instanceof ServerPlayer player && RainportLobby.selected(player.server)) {
+                LobbyMenu.discardSelection(player);
+                LobbyMenu.forget(player);
+            }
+        });
         NeoForge.EVENT_BUS.addListener(MatchHistory::register);
         NeoForge.EVENT_BUS.addListener(this::onRightClick);
         NeoForge.EVENT_BUS.addListener(MapBoundaryTool::left);
