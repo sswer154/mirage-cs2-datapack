@@ -248,9 +248,9 @@ final class RaidWorld extends SavedData {
                 && level.getBlockState(pos.below()).is(Blocks.SPRUCE_PLANKS);
     }
 
-    private ItemStack supply(String id) {
+    private static ItemStack supply(String id, RaidCollectibles.Stock collectibles) {
         var tier = RaidCollectibles.tier(id);
-        if (tier != null) return tier.create(lootRun);
+        if (tier != null) return collectibles.next(tier);
         if (!id.equals("speed") && !id.equals("regeneration")) return RaidKit.supply(id);
         var potion = new ItemStack(Items.POTION);
         potion.set(DataComponents.POTION_CONTENTS,
@@ -260,6 +260,7 @@ final class RaidWorld extends SavedData {
 
     private void stock(ServerLevel level, RaidWorldPlan plan) {
         var random = new Random(level.getRandom().nextLong());
+        var collectibles = new RaidCollectibles.Stock(lootRun);
         for (var cache : plan.caches()) {
             if (cache.temporary()) {
                 if (!vacant(level, cache.pos())) throw new IllegalStateException("Captain cache occupied " + cache.pos());
@@ -268,7 +269,7 @@ final class RaidWorld extends SavedData {
             }
             var barrel = barrel(level, cache.pos());
             for (var id : plan.roll(cache, random)) {
-                var item = supply(id);
+                var item = supply(id, collectibles);
                 if (item.isEmpty()) throw new IllegalStateException("Missing raid supply " + id);
                 int slot = random.nextInt(barrel.getContainerSize());
                 while (!barrel.getItem(slot).isEmpty()) slot = (slot + 1) % barrel.getContainerSize();
