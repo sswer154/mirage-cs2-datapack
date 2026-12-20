@@ -8,11 +8,45 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * Single source of truth for Co-op enemy body & TaCZ headshot AABB geometry.
- * Shared between server-side TaCZHitboxMixin and client-side CoopHitboxDebugRenderer
- * so visual debug wireframes always match server bullet hit registration 1:1.
+ * The client draws the profile at the rendered pose. The server applies TaCZ's
+ * movement correction to the same geometry before clipping each bullet.
  */
 public final class CoopHitboxResolver {
+    // Match the extra search margin in cs2taczcompat. A teleport must not project
+    // the hitboxes far away from the target or leave an oversized swept volume.
+    private static final double MAX_FACE_SHIFT = 3.0;
+
     private CoopHitboxResolver() {}
+
+    public record Parts(AABB body, AABB headLocal) {}
+
+    public static Parts serverParts(Entity entity, AABB fixed) {
+        AABB body = serverBodyBox(entity);
+        if (body == null) return null;
+        AABB head = serverHeadBoxLocal(entity);
+        return head == null ? null : align(body, head, entity.getBoundingBox(), fixed);
+    }
+
+    // TaCZ may both translate and sweep the box. Transfer each face's displacement
+    // in world units after model scaling and rotation, including for the local head.
+    static Parts align(AABB body, AABB head, AABB current, AABB fixed) {
+        if (fixed == null || fixed.equals(current)) return new Parts(body, head);
+        double x0 = fixed.minX - current.minX, x1 = fixed.maxX - current.maxX;
+        double y0 = fixed.minY - current.minY, y1 = fixed.maxY - current.maxY;
+        double z0 = fixed.minZ - current.minZ, z1 = fixed.maxZ - current.maxZ;
+        if (!validShift(x0, x1) || !validShift(y0, y1) || !validShift(z0, z1)) {
+            return new Parts(body, head);
+        }
+        return new Parts(
+                new AABB(body.minX + x0, body.minY + y0, body.minZ + z0,
+                        body.maxX + x1, body.maxY + y1, body.maxZ + z1),
+                new AABB(head.minX + x0, head.minY + y0, head.minZ + z0,
+                        head.maxX + x1, head.maxY + y1, head.maxZ + z1));
+    }
+
+    private static boolean validShift(double lower, double upper) {
+        return lower >= -MAX_FACE_SHIFT && upper <= MAX_FACE_SHIFT && lower <= upper + 1e-7;
+    }
 
     /** Computes world-space body AABB for a tracked entity, or null to keep vanilla/TaCZ default. */
     public static AABB serverBodyBox(Entity entity) {
