@@ -11,15 +11,13 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.damagesource.DamageSource;
-import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 /** One type per silhouette. Only the server can decide hits, locks and life-cycle transitions. */
-public final class PortMob extends PathfinderMob {
+public final class PortMob extends PortActor {
     static final List<String> CLIPS=List.of("idle","walk","attack","hit","stun","windup","skill","death");
     private static final EntityDataAccessor<String> CLIP=SynchedEntityData.defineId(PortMob.class,EntityDataSerializers.STRING);
     private static final EntityDataAccessor<Long> START=SynchedEntityData.defineId(PortMob.class,EntityDataSerializers.LONG);
@@ -31,9 +29,17 @@ public final class PortMob extends PathfinderMob {
     private long fuseStart;
     private float shield;
 
-    PortMob(EntityType<? extends PortMob> type, Level level, PortKind kind) {
-        super(type,level);
+    PortMob(Level level, PortKind kind) {
+        super(level, kind.id, kind==PortKind.HUNTER ? 1.12f : kind.heavy() ? 1.02f : .94f,
+                kind==PortKind.HUNTER ? 1.15f : 2.0f);
         this.kind=kind;
+        getAttribute(Attributes.MAX_HEALTH).setBaseValue(kind.hp(1));
+        getAttribute(Attributes.ARMOR).setBaseValue(kind.armor(1));
+        getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(kind.movement());
+        getAttribute(Attributes.ATTACK_DAMAGE).setBaseValue(PortKind.melee(1));
+        getAttribute(Attributes.KNOCKBACK_RESISTANCE).setBaseValue(kind.heavy() ? .8 : .25);
+        getAttribute(Attributes.FOLLOW_RANGE).setBaseValue(80);
+        setHealth(getMaxHealth());
         combat=new PortCombat(this);
         setPersistenceRequired();
     }

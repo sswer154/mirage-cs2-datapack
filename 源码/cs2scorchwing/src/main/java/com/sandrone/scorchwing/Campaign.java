@@ -85,6 +85,7 @@ final class Campaign extends CampaignTeam {
     }
     void disconnected(ServerPlayer p){
         if(!member(p))return;
+        fragments.cancel(p);
         var s=seat(p);
         votes.changed();stopRescue(s);exchange.seal(p);
         s.offline=PortKit.Bag.read(p);
@@ -115,6 +116,7 @@ final class Campaign extends CampaignTeam {
     }
     boolean leave(ServerPlayer p){
         if(!member(p))return false;
+        fragments.cancel(p);
         votes.changed();exchange.seal(p);seat(p).quit=true;bar.removePlayer(p);
         returnToPort(p);restoreMode(p);
         if(seats.values().stream().allMatch(s->s.quit))close("队员已全部退出");
@@ -260,8 +262,7 @@ final class Campaign extends CampaignTeam {
         for(var s:seats.values())if(!s.quit&&s.offline!=null){
             s.down=s.out=false;s.deferredRevive=s.deferredService=true;
         }
-        boss=ScorchwingMod.TYPE.get().create(level);
-        if(boss==null){close("无法创建灼翼");return;}
+        boss=new ScorchwingEntity(level);
         boss.encounter.start(level);
         if(!level.addFreshEntity(boss)){close("灼翼入场失败");return;}
         if((flags&FLAK)!=0){pin();tell("防空炮击落灼翼 · 趁机攻击！");}

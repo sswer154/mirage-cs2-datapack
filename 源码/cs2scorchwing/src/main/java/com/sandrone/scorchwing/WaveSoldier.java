@@ -1,27 +1,61 @@
 package com.sandrone.scorchwing;
 
 import java.util.List;
+import java.util.Locale;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.EquipmentSlotGroup;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.Husk;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.DyedItemColor;
+import net.minecraft.world.item.component.ItemAttributeModifiers;
+import net.minecraft.world.item.component.Unbreakable;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Use the vanilla husk's appearance, navigation and immunity to daylight.
+ * Keep vanilla husk navigation, daylight immunity and network identity.
  * The campaign director supplies all targets. No village AI, infection, drops,
  * saved zombies, lingering projectiles or extra reinforcements.
  */
-final class WaveSoldier extends Husk {
+public final class WaveSoldier extends Husk {
+    /** The normal equipment packet carries the uniform to late trackers as well. */
+    public enum Uniform {
+        WALKER(0x387370), RUNNER(0xe43927), SHOOTER(0x6e428e), HEAVY(0xd47c24),
+        ELITE(0x355eb0), GUNNER(0x1cc5c7), LEADER(0xffd239);
+
+        public final String id = name().toLowerCase(Locale.ROOT);
+        public final ResourceLocation marker = ResourceLocation.fromNamespaceAndPath(
+                ScorchwingMod.MOD_ID, "wave_uniform/" + id);
+        private final int color;
+
+        Uniform(int color) { this.color = color; }
+
+        ItemStack jacket() {
+            var jacket = new ItemStack(Items.LEATHER_CHESTPLATE);
+            jacket.set(DataComponents.DYED_COLOR, new DyedItemColor(color, false));
+            jacket.set(DataComponents.UNBREAKABLE, new Unbreakable(false));
+            // An empty modifier list restores leather's default armor in NeoForge.
+            // This explicit zero also identifies the role without new synced entity data.
+            var tag = new AttributeModifier(marker, 0, AttributeModifier.Operation.ADD_VALUE);
+            jacket.set(DataComponents.ATTRIBUTE_MODIFIERS, ItemAttributeModifiers.EMPTY
+                    .withModifierAdded(Attributes.ARMOR, tag, EquipmentSlotGroup.CHEST));
+            return jacket;
+        }
+    }
+
     private final WavePlan.Unit role;
     private ServerPlayer aim;
     private Vec3 mark;
@@ -51,10 +85,20 @@ final class WaveSoldier extends Husk {
             case HEAVY -> new ItemStack(Items.IRON_AXE);
             default -> ItemStack.EMPTY;
         };
+        setItemSlot(EquipmentSlot.CHEST, Uniform.valueOf(role.name()).jacket());
         setItemSlot(EquipmentSlot.MAINHAND,hand);
         if(role.elite())setItemSlot(EquipmentSlot.OFFHAND,new ItemStack(Items.RED_BANNER));
     }
 
+    @Override public boolean broadcastToPlayer(ServerPlayer player){
+        return ShopWire.supported(player) && super.broadcastToPlayer(player);
+    }
+    @Override public void push(Entity other){
+        if(!(other instanceof ServerPlayer p)||ShopWire.supported(p))super.push(other);
+    }
+    @Override protected void doPush(Entity other){
+        if(!(other instanceof ServerPlayer p)||ShopWire.supported(p))super.doPush(other);
+    }
     @Override protected void registerGoals(){}
     @Override protected boolean shouldDespawnInPeaceful(){return false;}
     @Override protected boolean convertsInWater(){return false;}

@@ -15,10 +15,17 @@ final class PortAdmission {
         return new SimpleCommandExceptionType(Component.literal(reason)).create();
     }
 
+    // Check the client before the lobby changes any existing team assignment.
+    static String clientProblem(ServerPlayer p){
+        if(p.isFakePlayer()||p.connection==null||p.hasDisconnected()||p.isRemoved()||p.server.getPlayerList().getPlayer(p.getUUID())!=p)
+            return "玩家不在线，请重新核对队伍。";
+        return ShopWire.supported(p)?null:"参加雨夜临港战役需安装或更新客户端模组 cs2scorchwing 至 0.9.4。";
+    }
+
     // Read-only. The lobby still has its own menu open while the player readies.
     static String lobbyProblem(ServerPlayer p){
-        if(p.isFakePlayer()||p.hasDisconnected()||p.isRemoved()||p.server.getPlayerList().getPlayer(p.getUUID())!=p)
-            return "玩家不在线，请重新核对队伍。";
+        String problem=clientProblem(p);
+        if(problem!=null)return problem;
         if(p.serverLevel()!=p.server.overworld())return "请先返回主世界，再准备雨港战役。";
         if(!p.isAlive())return "请先复活，再准备雨港战役。";
         if(p.isSpectator())return "请先退出观战模式，再准备雨港战役。";

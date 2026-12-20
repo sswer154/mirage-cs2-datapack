@@ -69,8 +69,7 @@ final class PortCommands {
         var all=roster(l);
         if(id.equals("winch")&&all.stream().anyMatch(m->m.kind==PortKind.WINCH))return fail(src,"同场只允许一名牵引者。");
         if(all.size()>=32)return fail(src,"试验场已满，请先清场。");
-        var mob=PortTypes.TYPES.get(id).get().create(l);
-        if(mob==null)return fail(src,"无法创建实体。");
+        var mob=new PortMob(l,PortTypes.TYPES.get(id));
         mob.moveTo(at.x,at.y,at.z,0,0);
         mob.setup(act,clip);
         if(!l.noCollision(mob) || l.noBlockCollision(mob,mob.getBoundingBox().move(0,-.12,0)))

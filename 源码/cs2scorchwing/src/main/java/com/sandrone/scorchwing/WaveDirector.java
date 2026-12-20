@@ -156,8 +156,7 @@ final class WaveDirector {
         if(unit.kind==null){
             mob=new WaveSoldier(level,unit);
         }else{
-            var special=PortTypes.TYPES.get(unit.kind.id).get().create(level);
-            if(special==null)return false;
+            var special=new PortMob(level,unit.kind);
             special.setup(act,null);
             special.campaignScale(plan.hpScale(act));
             mob=special;

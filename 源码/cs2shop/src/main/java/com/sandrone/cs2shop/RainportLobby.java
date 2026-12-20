@@ -22,8 +22,8 @@ final class RainportLobby {
     // Local map IDs cannot contain ':'. A local map named "rainport" remains a regular editable map.
     static final String KEY = "rainport:campaign";
     static final String NAME = "雨夜临港";
-    private static final String MISSING = "请在服务端安装支持大厅的 cs2scorchwing 0.9.3 或更新版本。";
-    private static final List<String> INTERFACE = List.of("check_join", "lobby_ready", "lobby_active", "lobby_start");
+    private static final String MISSING = "请在服务端安装支持大厅的 cs2scorchwing 0.9.4 或更新版本。";
+    private static final List<String> INTERFACE = List.of("check_client", "check_join", "lobby_ready", "lobby_active", "lobby_start");
     private record Launch(String difficulty, Set<UUID> players) {}
     private static final Map<MinecraftServer, Launch> STARTING = new WeakHashMap<>();
 
@@ -76,12 +76,20 @@ final class RainportLobby {
         return player.getPersistentData().contains("cs2scorchwing:entry_inventory");
     }
 
+    static String clientProblem(ServerPlayer p) {
+        return check(p, "check_client");
+    }
+
     static String rejection(ServerPlayer p) {
+        return check(p, "check_join");
+    }
+
+    private static String check(ServerPlayer p, String action) {
         var dispatcher = p.server.getCommands().getDispatcher();
         if (!installed(dispatcher)) return MISSING;
         try {
             var src = p.createCommandSourceStack().withPermission(2).withSuppressedOutput();
-            return dispatcher.execute("rainport check_join", src) == 1 ? null : "暂时无法加入雨夜临港。";
+            return dispatcher.execute("rainport " + action, src) == 1 ? null : "暂时无法加入雨夜临港。";
         } catch (CommandSyntaxException error) {
             return error.getRawMessage().getString();
         }

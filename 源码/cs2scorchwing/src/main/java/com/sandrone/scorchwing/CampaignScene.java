@@ -25,8 +25,7 @@ final class CampaignScene {
     }
     private void fly(Vec3 at,Vec3 face,String clip){
         if(flight==null||flight.isRemoved()){
-            flight=ScorchwingMod.TYPE.get().create(l);
-            if(flight==null)return;
+            flight=new ScorchwingEntity(l);
             flight.flyby=true;
             flight.place(at,face);
             if(!l.addFreshEntity(flight)){flight=null;return;}

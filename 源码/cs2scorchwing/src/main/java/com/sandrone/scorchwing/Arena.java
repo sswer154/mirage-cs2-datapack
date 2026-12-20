@@ -56,7 +56,7 @@ final class Arena {
     // A standalone roof demo is an operator tool. A live campaign always takes precedence.
     static boolean participant(ServerPlayer p) {
         return p.isAlive() && !p.isSpectator() && !p.isRemoved() && p.level().dimension()==Level.OVERWORLD
-            && Rainport.eligible(p) && of(p.serverLevel()).inside(p.position())
+            && ShopWire.supported(p) && Rainport.eligible(p) && of(p.serverLevel()).inside(p.position())
             && (Rainport.current(p.serverLevel())!=null || p.hasPermissions(2));
     }
     static List<ServerPlayer> players(ServerLevel l) {return l.players().stream().filter(Arena::participant).toList();}

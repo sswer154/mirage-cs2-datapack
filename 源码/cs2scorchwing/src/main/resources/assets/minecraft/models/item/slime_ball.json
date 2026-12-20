@@ -1,0 +1,16 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "minecraft:item/slime_ball"
+  },
+  "overrides": [
+    {
+      "predicate": { "custom_model_data": 729301 },
+      "model": "cs2scorchwing:item/port_frag"
+    },
+    {
+      "predicate": { "custom_model_data": 729302 },
+      "model": "cs2scorchwing:item/slime_ball_base"
+    }
+  ]
+}

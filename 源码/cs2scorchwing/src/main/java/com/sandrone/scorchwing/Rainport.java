@@ -67,6 +67,11 @@ final class Rainport {
             if(!PortLocation.get(l).ready(l))return fail(s,description+" · 未找到全部港区标记，请核对平移包和粘贴点。");
             return say(s,description+" · 泊位、信标与天台标记通过。");
         }));
+        root.then(Commands.literal("check_client").requires(s->s.hasPermission(2)).executes(ctx->{
+            var problem=PortAdmission.clientProblem(ctx.getSource().getPlayerOrException());
+            if(problem!=null)throw PortAdmission.denied(problem);
+            return 1;
+        }));
         root.then(Commands.literal("check_join").requires(s->s.hasPermission(2)).executes(ctx->{
             var problem=PortAdmission.lobbyProblem(ctx.getSource().getPlayerOrException());
             if(problem!=null)throw PortAdmission.denied(problem);
@@ -84,10 +89,10 @@ final class Rainport {
                 .executes(ctx->start(ctx.getSource(),StringArgumentType.getString(ctx,"difficulty"),true))));
         root.then(Commands.literal("join").executes(ctx->{
             var s=ctx.getSource();var p=s.getPlayerOrException();var l=s.getLevel();
-            if(p.serverLevel()!=l||p.isSpectator()||!p.isAlive())return fail(s,"请在主世界以非观战状态加入。");
-            if(PortAdmission.busy(p))return fail(s,"请先退出其他对局，再加入雨港战役。");
+            if(p.serverLevel()!=l)return fail(s,"请在主世界加入雨港战役。");
+            String problem=PortAdmission.lobbyProblem(p);
+            if(problem!=null)return fail(s,problem);
             if(!valid(l))return fail(s,"港区尚未就绪。请管理员用 /rainport anchor 检查平移包与地图。");
-            if(current(l)!=null)return fail(s,"队伍已锁定，请等待本局结束。");
             var queue=LOBBY.computeIfAbsent(l,k->new LinkedHashSet<>());
             if(!queue.contains(p.getUUID())&&queue.size()>=4)return fail(s,"队伍已满。");
             queue.add(p.getUUID());
@@ -171,7 +176,11 @@ final class Rainport {
                 team=l.players().stream().filter(p->p.isAlive()&&!p.isSpectator()&&
                     (queue.isEmpty()?p==s.getEntity():queue.contains(p.getUUID()))).toList();
                 if(team.isEmpty()||team.size()>4)return fail(s,"请先让 1 至 4 名玩家使用 /rainport join。");
-                if(team.stream().anyMatch(PortAdmission::busy))return fail(s,"有队员正在其他对局中，请先退出再开战。");
+                // An operator starting a queued team can stay outside the campaign.
+                for(var p:team){
+                    String problem=PortAdmission.lobbyProblem(p);
+                    if(problem!=null)return fail(s,p.getScoreboardName()+" · "+problem);
+                }
             }
             balance=requireReady(l);
         }catch(CommandSyntaxException error){
@@ -183,7 +192,7 @@ final class Rainport {
             for(var p:team)entries.put(p,PortKit.prepare(p));
             for(var e:entries.entrySet())PortKit.enter(e.getKey(),e.getValue());
             ACTIVE.put(l,c);c.start();
-            if(fromLobby && team.stream().anyMatch(p->!c.active(p)||!c.exchange.browsing(p)
+            if(team.stream().anyMatch(p->!ShopWire.supported(p)||!c.active(p)||!c.exchange.browsing(p)
                     ||p.distanceToSqr(c.map.SPAWN)>.25))
                 throw new IllegalStateException("雨港队员未能全部到达泊位并打开配装。");
         }catch(RuntimeException failure){
@@ -266,8 +275,15 @@ final class Rainport {
             var level=p.serverLevel();
             var c=current(level);
             // Joining a shared server neither inspects port chunks nor touches a visitor.
-            if(c!=null&&c.member(p))c.rejoin(p);
-            else if(PortKit.isolated(p)){
+            if(c!=null&&c.member(p)){
+                // The new connection may no longer have the mod. Never reapply its combat inventory.
+                if(ShopWire.supported(p))c.rejoin(p);
+                else{
+                    c.leave(p);
+                    PortScenery.hide(c,p);
+                    p.sendSystemMessage(Component.literal("§e当前客户端不支持雨夜临港，已退出本局。"));
+                }
+            }else if(PortKit.isolated(p)){
                 CampaignTeam.returnToPort(p);
                 CampaignTeam.restoreMode(p);
             }

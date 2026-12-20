@@ -1303,6 +1303,11 @@ final class LobbyMenu {
         boolean inLobby = idle(server);
         int phase = state(server);
         if (side < 0 || side > (mode.hasSides() || mode == Mode.SOLO_DM ? 2 : 1)) return 0;
+        if (inLobby && side != 0 && RainportLobby.selected(server)) {
+            // Reject before dropping another seat or taking the player out of spectator mode.
+            String problem = RainportLobby.clientProblem(player);
+            if (problem != null) return LobbyMaps.reply(source, problem, 0);
+        }
         if (inLobby && side != 0 && mode == Mode.PVE && rosterSide(player) == 0 && roster(server).size() >= 4)
             return LobbyMaps.reply(source, "挑战队伍已满，最多 4 人", 0);
         if (side == 0) {

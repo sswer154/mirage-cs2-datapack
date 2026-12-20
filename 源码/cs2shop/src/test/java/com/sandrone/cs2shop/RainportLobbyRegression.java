@@ -16,7 +16,7 @@ import java.util.Map;
 /** Exercise the optional command bridge without a server or a dependency on the Rainport JAR. */
 final class RainportLobbyRegression {
     private static final String KEY = "rainport:campaign";
-    private static final List<String> BRIDGE = List.of("check_join", "lobby_ready", "lobby_active", "lobby_start");
+    private static final List<String> BRIDGE = List.of("check_client", "check_join", "lobby_ready", "lobby_active", "lobby_start");
 
     private static void check(boolean pass, String label) {
         if (!pass) throw new AssertionError(label);
@@ -80,7 +80,7 @@ final class RainportLobbyRegression {
         var dispatcher = new CommandDispatcher<String>();
         var calls = new ArrayList<String>();
         var root = literal("rainport");
-        for (String name : List.of("check_join", "lobby_ready", "lobby_active"))
+        for (String name : List.of("check_client", "check_join", "lobby_ready", "lobby_active"))
             root.then(literal(name).executes(ctx -> 1));
         root.then(literal("lobby_start").requires("op"::equals).then(
                 RequiredArgumentBuilder.<String, String>argument("difficulty", StringArgumentType.word()).executes(ctx -> {

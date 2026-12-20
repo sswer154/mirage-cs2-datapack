@@ -17,6 +17,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.CustomModelData;
 import net.minecraft.world.item.enchantment.Enchantments;
 
 /** One isolated vanilla inventory per participant. The entry copy is durable across disconnects. */
@@ -198,6 +199,12 @@ final class PortKit {
         clear(p.getInventory(),"armor");
         armor(p,tier);
     }
+    // Both the held stack and the flight display use our own model, without cs2_util.
+    static ItemStack grenade(int count){
+        var stack=new ItemStack(Items.SLIME_BALL,count);
+        stack.set(DataComponents.CUSTOM_MODEL_DATA,new CustomModelData(729301));
+        return stack;
+    }
     static void consumables(ServerPlayer p,CampaignTeam.Seat s){
         var inv=p.getInventory();
         for(String key:List.of("kit","grenade","ticket")){
@@ -208,13 +215,17 @@ final class PortKit {
                 inv.setItem(i,ItemStack.EMPTY);
             }
             if(count==0)continue;
-            Item item=switch(key){case "kit"->Items.RED_DYE;case "grenade"->Items.SLIME_BALL;default->Items.PAPER;};
+            var item=switch(key){
+                case "kit"->new ItemStack(Items.RED_DYE,count);
+                case "grenade"->grenade(count);
+                default->new ItemStack(Items.PAPER,count);
+            };
             String label=switch(key){
                 case "kit"->"§c急救针 · 右键治疗";
                 case "grenade"->"§6破片手雷 · 右键投掷";
                 default->"§b复活券 · 倒地时右键";
             };
-            var stack=tag(new ItemStack(item,count),key);
+            var stack=tag(item,key);
             stack.set(DataComponents.CUSTOM_NAME,Component.literal(label));
             if(old>=0)inv.setItem(old,stack);else put(inv,key.equals("kit")?3:key.equals("grenade")?4:5,stack);
         }

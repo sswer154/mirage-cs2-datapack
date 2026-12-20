@@ -21,6 +21,8 @@ final class ArenaCommands {
         root.then(Commands.literal("enter").executes(ctx->{
             var src=ctx.getSource();
             var player=src.getPlayerOrException();
+            String problem=PortAdmission.clientProblem(player);
+            if(problem!=null)return fail(src,problem);
             var l=src.getLevel();
             var map=PortLocation.get(l);
             if(!map.arena.ready(l))return fail(src,"未检测到雨夜临港天台，请核对部署坐标。");
@@ -69,8 +71,7 @@ final class ArenaCommands {
         if(!Arena.of(l).ready(l))return fail(src,"未检测到雨夜临港天台，请核对主世界部署坐标。");
         if(current(l)!=null)return fail(src,"天台已有灼翼，使用 /scorchwing status 查看。");
         if(PortCommands.active(l))return fail(src,"先用 /portmob clear 清场，再召唤灼翼。");
-        var boss=ScorchwingMod.TYPE.get().create(l);
-        if(boss==null)return fail(src,"无法创建实体");
+        var boss=new ScorchwingEntity(l);
         boss.encounter.reset(l);
         if(!l.addFreshEntity(boss))return fail(src,"实体加入世界失败");
         return ok(src,boss.report());

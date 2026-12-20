@@ -15,14 +15,13 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.BossEvent;
 import net.minecraft.world.damagesource.DamageSource;
-import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 /** The root is a pose origin. Only the animated child boxes are pickable. */
-public final class ScorchwingEntity extends PathfinderMob {
+public final class ScorchwingEntity extends PortActor {
     private static final EntityDataAccessor<String> CLIP = SynchedEntityData.defineId(ScorchwingEntity.class, EntityDataSerializers.STRING);
     private static final EntityDataAccessor<Long> START = SynchedEntityData.defineId(ScorchwingEntity.class, EntityDataSerializers.LONG);
     private static final EntityDataAccessor<Boolean> REVERSE = SynchedEntityData.defineId(ScorchwingEntity.class, EntityDataSerializers.BOOLEAN);
@@ -43,8 +42,13 @@ public final class ScorchwingEntity extends PathfinderMob {
     private long blastWindow;
     private float blastSpent;
 
-    public ScorchwingEntity(EntityType<? extends ScorchwingEntity> type, Level level) {
-        super(type,level);
+    ScorchwingEntity(Level level) {
+        super(level, "scorchwing", 3.0F, 4.5F);
+        getAttribute(Attributes.MAX_HEALTH).setBaseValue(1000);
+        getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(0);
+        getAttribute(Attributes.KNOCKBACK_RESISTANCE).setBaseValue(1);
+        getAttribute(Attributes.FOLLOW_RANGE).setBaseValue(96);
+        setHealth(getMaxHealth());
         setNoGravity(true);
         setNoAi(true);
         noPhysics = true;
@@ -62,6 +66,7 @@ public final class ScorchwingEntity extends PathfinderMob {
     @Override public void setId(int id) {super.setId(id); if(parts!=null) parts.setIds(id);}
     @Override public boolean isMultipartEntity(){return true;}
     @Override public ScorchwingPart[] getParts(){return parts==null ? new ScorchwingPart[0] : parts.all();}
+    @Override public boolean fireImmune(){return true;}
     @Override public boolean isPickable(){return false;}
     @Override public boolean canBeHitByProjectile(){return false;}
     @Override public boolean isPushable(){return false;}

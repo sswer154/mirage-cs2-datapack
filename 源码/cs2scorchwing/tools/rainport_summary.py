@@ -302,7 +302,7 @@ def section(key, runs):
 
 def markdown(groups, duplicate, ignored):
     count = sum(map(len, groups.values()))
-    yield "# 雨夜临港 V0.9.3 联测汇总"
+    yield "# 雨夜临港 V0.9.4 联测汇总"
     yield ""
     yield f"纳入 {count} 局，按局号跳过 {duplicate} 份重复报告，忽略 {ignored} 份无效记录或其他格式文件。"
     yield ""

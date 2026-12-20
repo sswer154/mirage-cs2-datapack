@@ -15,6 +15,7 @@ public final class ScorchwingRegression {
         checks++;
     }
     public static void main(String[] args) throws Exception {
+        PortVisualRegression.verify();
         for(int i=0;i<=5;i++){
             int total=BossRules.maxHp(i);
             eq(total,Math.max(1,Math.min(4,i))*3000);
