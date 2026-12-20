@@ -16,7 +16,7 @@ final class ChallengeServicesRegression {
         sparsePool();
         extraOffers();
         teamSkills();
-        ammoAndMedical();
+        medical();
     }
 
     private static boolean unexpected() {
@@ -32,7 +32,14 @@ final class ChallengeServicesRegression {
         check(Service.ARMOR.price == 280 && Service.HEAL.price == 180, "rest supply prices");
         check(ChallengeServices.UPGRADE_PRICE == 500 && ChallengeServices.ARMOR_UPGRADED == (1 << 27), "armor upgrade price and display flag");
         check(Service.values().length == 2 && java.util.Arrays.stream(Service.values()).noneMatch(s -> s.name().equals("AMMO")),
-                "ammo supply was replaced by resting firepower supply");
+                "ammo is now free at relay stations");
+        check(ChallengeServices.upgradeArmor(499, false, ChallengeServicesRegression::unexpected) != null,
+                "insufficient upgrade credits");
+        check(ChallengeServices.upgradeArmor(500, true, ChallengeServicesRegression::unexpected) != null,
+                "no second upgrade");
+        check(ChallengeServices.upgradeArmor(500, false, () -> false) != null,
+                "failed upgrade does not charge");
+        check(ChallengeServices.upgradeArmor(500, false, () -> true) == null, "upgrade exact price");
         check(ChallengeServices.healTo(10, 20) == 20 && ChallengeServices.healTo(31, 32) == 32, "heal and cap");
         check(ChallengeServices.healTo(0, 20) == 0 && ChallengeServices.healTo(20, 20) == 20, "no revive/full health");
         for (var service : Service.values()) {
@@ -161,12 +168,7 @@ final class ChallengeServicesRegression {
         check(freeze.tryUse(701) == null, "new game");
     }
 
-    private static void ammoAndMedical() {
-        check(ChallengeAmmo.portion("smg", 50) == 150 && ChallengeAmmo.portion("rifle", 30) == 90, "minimums");
-        check(ChallengeAmmo.portion("mg", 100) == 200 && ChallengeAmmo.portion("mg", 47) == 150, "large magazines");
-        check(ChallengeAmmo.portion("pistol", 17) == 60 && ChallengeAmmo.portion("shotgun", 12) == 32, "small magazines");
-        check(ChallengeAmmo.refill(90, 240) == 30 && ChallengeAmmo.refill(90, 310) == 0, "clip to cap");
-        check(ChallengeAmmo.refill(100, 60) == 100 && ChallengeAmmo.portion("mg", 0) == 0, "valid supply only");
+    private static void medical() {
         var p = new ChallengePerks();
         while (p.upgrade(Perk.SHIELD)) { }
         p.shield = 23;

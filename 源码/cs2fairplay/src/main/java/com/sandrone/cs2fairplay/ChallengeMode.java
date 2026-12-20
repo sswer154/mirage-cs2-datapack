@@ -48,6 +48,7 @@ import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.common.EffectCure;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.item.ItemTossEvent;
@@ -196,7 +197,7 @@ final class ChallengeMode {
             announce(server, "§a同步终端已完成 · 增援停止" + (enemies.isEmpty() ? "" : "，请清除场上残余敌人后进入休整"));
             return true;
         }
-        if (relaySpawning && difficulty.relaySpawnIntervalTicks() > 0
+        if (!worldFrozen && relaySpawning && difficulty.relaySpawnIntervalTicks() > 0
                 && now >= relayNextSpawn && enemies.size() < rules.limit(teamSize, wave, difficulty)) {
             relayNextSpawn = now + difficulty.relaySpawnIntervalTicks();
             String kind = difficulty.relayReinforcementKind(relaySpawnSeq++);
@@ -220,18 +221,25 @@ final class ChallengeMode {
             Component.literal("封锁区守卫"), net.minecraft.world.BossEvent.BossBarColor.RED,
             net.minecraft.world.BossEvent.BossBarOverlay.PROGRESS);
     private static final ResourceLocation EVENT_SPEED = ResourceLocation.fromNamespaceAndPath("cs2", "challenge_event_speed");
-    private static final int BOUNTY_EACH = 20, BOUNTY_CAP = 600, BOUNTY_LIMIT = BOUNTY_CAP / BOUNTY_EACH;
-    private static final List<String> INTRUDER_KINDS = List.of("splitter", "spore", "shade", "screamer", "healer");
+    private static final int BOUNTY_EACH = 20, BOUNTY_CAP = 600;
     private String positiveEvent = "", negativeEvent = "";
     private boolean mistUsed, worldFrozen;
-    private int pendingSpecial, bountyPoints;
-    private final Set<UUID> eventMedic = new HashSet<>();
-    private final Map<UUID, Integer> supplyTicks = new LinkedHashMap<>();
+    private int pendingSpecial, originalSpores;
+    private List<Spawn> supplyPoints = List.of();
+    private final Map<UUID, SupplyProgress> supplyTicks = new LinkedHashMap<>();
 
     private boolean loadStages(MinecraftServer server, List<Spawn> starts, Mode requested) {
         stages.clear();
         hordes.clear();
         relays.clear();
+        // Resupply is a map service. Reading relay positions here must not activate campaign objectives in other modes.
+        var supplies = new LinkedHashSet<Spawn>();
+        for (int n = 1; n <= rules.totalWaves(difficulty); n++) {
+            for (var point : readPoints(server, "relay" + n)) {
+                if (point.level() == starts.getFirst().level()) supplies.add(point);
+            }
+        }
+        supplyPoints = supplies.isEmpty() ? List.copyOf(starts) : List.copyOf(supplies);
         exits = readPoints(server, "exit");
         if (requested != Mode.CAMPAIGN) return true;
         if (exits.isEmpty() || exits.stream().anyMatch(p -> p.level() != starts.getFirst().level())) return false;
@@ -301,16 +309,12 @@ final class ChallengeMode {
     }
 
     private void rollEvent(MinecraftServer server, List<ServerPlayer> online) {
-        positiveEvent = "";
-        negativeEvent = "";
-        pendingSpecial = 0;
-        bountyPoints = 0;
         var roll = difficulty.rollEvents(random, wave, !mistUsed);
         positiveEvent = roll.positive();
         negativeEvent = roll.negative();
         if ("迷雾".equals(negativeEvent)) mistUsed = true;
         if (!positiveEvent.isEmpty() || !negativeEvent.isEmpty()) {
-            String pos = positiveEvent.isEmpty() ? "无" : positiveEvent;
+            String pos = positiveEvent.isEmpty() ? "无" : eventLabel();
             String neg = negativeEvent.isEmpty() ? "无" : negativeEvent;
             String note = switch (negativeEvent) {
                 case "皮肤硬化" -> " §7（普通怪抗性+1，特感抗性+1级）";
@@ -338,28 +342,34 @@ final class ChallengeMode {
         for (var p : online) refreshEventState(p);
     }
 
-    private String randomSpecialKind() {
-        List<String> kinds = INTRUDER_KINDS.stream().filter(k -> rules.enemies().containsKey(k)).toList();
-        return kinds.isEmpty() ? "normal" : kinds.get(random.nextInt(kinds.size()));
+    private String eventLabel() {
+        return ChallengeDifficulty.WORLD.equals(positiveEvent) ? "【The World！】" : positiveEvent;
     }
 
     private double enemyAttack(double base) {
         return "血怒".equals(negativeEvent) ? base * 1.12 : base;
     }
 
-    private void stripCombatEvents(ServerPlayer p) {
+    private static EffectCure medicCure() {
+        return EffectCure.get("cs2fairplay:challenge_medic");
+    }
+
+    private static void stripCombatEvents(ServerPlayer p) {
         if (p == null) return;
         ChallengeAmmo.revokeUnlimited(p.getInventory());
         var speed = p.getAttribute(Attributes.MOVEMENT_SPEED);
         if (speed != null) speed.removeModifier(EVENT_SPEED);
-        if (eventMedic.remove(p.getUUID())) p.removeEffect(MobEffects.REGENERATION);
+        var active = p.getEffect(MobEffects.REGENERATION);
+        if (active != null && active.getCures().remove(medicCure()) && active.getAmplifier() == 1
+                && active.getDuration() == MobEffectInstance.INFINITE_DURATION)
+            p.removeEffect(MobEffects.REGENERATION);
     }
 
     private void refreshEventState(ServerPlayer p) {
         stripCombatEvents(p);
         var row = players.get(p.getUUID());
         if (row == null) return;
-        boolean combat = !expedition && wave > 0 && nextWave < 0 && positiveEvent != null
+        boolean combat = !expedition && wave > 0 && nextWave < 0 && evacuation == 0
                 && p.isAlive() && !p.isSpectator() && row.alive && !row.coop.down();
         if (!combat) return;
         if ("无限火力".equals(positiveEvent)) {
@@ -372,62 +382,91 @@ final class ChallengeMode {
         var speed = p.getAttribute(Attributes.MOVEMENT_SPEED);
         if (speed != null && speedBonus != 0) speed.addOrUpdateTransientModifier(
                 new AttributeModifier(EVENT_SPEED, speedBonus, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
-        if ("战地医疗".equals(positiveEvent)) {
-            p.addEffect(new MobEffectInstance(MobEffects.REGENERATION, MobEffectInstance.INFINITE_DURATION,
-                    1, true, false, true));
-            eventMedic.add(p.getUUID());
-        }
+        applyMedic(p);
+    }
+
+    private void applyMedic(ServerPlayer p) {
+        if (!"战地医疗".equals(positiveEvent) || !standing(p) || p.hasEffect(MobEffects.REGENERATION)) return;
+        var regen = new MobEffectInstance(MobEffects.REGENERATION, MobEffectInstance.INFINITE_DURATION,
+                1, true, false, true);
+        regen.getCures().add(medicCure());
+        p.addEffect(regen);
     }
 
     private boolean worldStopped(int now) {
         return ChallengeDifficulty.WORLD.equals(positiveEvent) && evacuation == 0 && wave > 0
-                && nextWave < 0 && ((now - waveStartedAt) % 100) >= 80;
+                && nextWave < 0 && ChallengeDifficulty.stopWindow(now - waveStartedAt);
     }
 
-    private void applyWorldFreeze(boolean stopped) {
-        if (worldFrozen == stopped) return;
-        worldFrozen = stopped;
-        for (var mob : enemies.values()) mob.setNoAi(stopped);
+    private void applyWorldFreeze(boolean stopped, List<ServerPlayer> online) {
+        if (worldFrozen != stopped) {
+            worldFrozen = stopped;
+            announceHud(online, stopped ? "§b【The World！】时停 1 秒" : "§e【The World！】时间恢复");
+            for (var mob : enemies.values()) {
+                mob.getPersistentData().putBoolean("Cs2CoopFrozen", stopped);
+                mob.setNoAi(stopped);
+                ((net.minecraft.server.level.ServerLevel) mob.level()).sendParticles(
+                        stopped ? ParticleTypes.SNOWFLAKE : ParticleTypes.END_ROD,
+                        mob.getX(), mob.getY() + 1.1, mob.getZ(), 4, 0.35, 0.6, 0.35, 0.02);
+            }
+        }
+        if (!stopped) return;
+        // A charging boss and a spore winding up must resume with their remaining warning time.
+        if (bossStrike != null) bossStrikeTick++;
+        if (chargeUntil > 0) chargeUntil++;
+        if (bossReadyTick > 0) bossReadyTick++;
+        for (var mob : enemies.values()) {
+            mob.setDeltaMovement(Vec3.ZERO);
+            if (mob == boss) mob.getNavigation().stop();
+        }
     }
 
-    private void suppressWaveSpawns() {
-        for (var mob : enemies.values()) mob.setNoAi(true);
-        worldFrozen = true;
+    record SupplyProgress(Spawn point, int ticks) {
+        static SupplyProgress advance(SupplyProgress previous, Spawn point) {
+            int ticks = previous == null || !previous.point.equals(point) ? 1 : Math.min(41, previous.ticks + 1);
+            return new SupplyProgress(point, ticks);
+        }
+        boolean complete() { return ticks == 40; }
     }
 
     private void tickSupplyPoints(List<ServerPlayer> online, int now) {
-        if (expedition || wave <= 0) return;
-        var points = relays.get(wave);
-        if (points == null || points.isEmpty()) {
-            supplyTicks.clear();
-            return;
+        if (expedition) return;
+        if (now % 20 == 0) {
+            for (var point : supplyPoints) {
+                var pos = point.position();
+                point.level().sendParticles(ParticleTypes.HAPPY_VILLAGER,
+                        pos.x, pos.y + 0.8, pos.z, 6, 0.4, 0.35, 0.4, 0);
+            }
         }
         for (var p : online) {
-            var row = players.get(p.getUUID());
-            if (row == null || !standing(p) || !p.isShiftKeyDown()) {
-                supplyTicks.remove(p.getUUID());
+            var id = p.getUUID();
+            if (!standing(p) || p.isFullyFrozen()) {
+                supplyTicks.remove(id);
                 continue;
             }
-            boolean inRange = false;
-            for (var point : points) {
+            Spawn nearest = null;
+            double distance = 9.0;
+            for (var point : supplyPoints) {
                 if (point.level() != p.level()) continue;
-                if (point.position().distanceToSqr(p.position()) <= 9.0) {
-                    inRange = true;
-                    break;
+                double d = point.position().distanceToSqr(p.position());
+                if (d <= distance) {
+                    distance = d;
+                    nearest = point;
                 }
             }
-            if (!inRange) {
-                supplyTicks.remove(p.getUUID());
+            if (nearest == null || !p.isShiftKeyDown()) {
+                supplyTicks.remove(id);
+                if (nearest != null && now % 40 == 5)
+                    p.displayClientMessage(Component.literal("§b弹药补给点 · 潜行 2 秒补满备弹"), true);
                 continue;
             }
-            int ticks = supplyTicks.merge(p.getUUID(), 1, Integer::sum);
-            if (ticks % 10 == 0) {
-                var particles = (net.minecraft.server.level.ServerLevel) p.level();
-                particles.sendParticles(ParticleTypes.END_ROD, p.getX(), p.getY() + 1.0, p.getZ(), 6, 0.3, 0.5, 0.3, 0.01);
+            var progress = SupplyProgress.advance(supplyTicks.get(id), nearest);
+            supplyTicks.put(id, progress);
+            if (progress.ticks() > 40) continue; // Hold until release. Avoid repeating full-inventory messages.
+            if (progress.ticks() % 5 == 0) {
+                p.displayClientMessage(Component.literal("§b弹药补给中 " + progress.ticks() * 100 / 40 + "% · 保持潜行"), true);
             }
-            p.displayClientMessage(Component.literal("§b弹药补给中 " + ticks * 100 / 40 + "% · 保持潜行"), true);
-            if (ticks < 40) continue;
-            supplyTicks.remove(p.getUUID());
+            if (!progress.complete()) continue;
             int changed = ChallengeAmmo.refillAtPoint(p.getInventory());
             if (changed > 0) {
                 p.sendSystemMessage(Component.literal("§a弹药补给完成 · 已补满 " + changed + " 个弹药盒"));
@@ -438,14 +477,18 @@ final class ChallengeMode {
     }
 
     private void awardBounty(MinecraftServer server) {
-        if (!"赏金令".equals(positiveEvent) || bountyPoints >= BOUNTY_LIMIT) return;
-        bountyPoints++;
-        for (var p : online(server)) {
-            var row = players.get(p.getUUID());
-            if (row == null || !row.alive) continue;
-            int balance = score(server, p, "cs2_pve_credit");
-            setScore(server, p, "cs2_pve_credit", WaveReward.addCredits(balance, BOUNTY_EACH));
+        int bounty = waveReward.bounty();
+        if (!"赏金令".equals(positiveEvent) || bounty == 0) return;
+        // Use the same roster and stable score holders as the wave payout, including reserved offline seats.
+        for (var row : players.values()) {
+            var member = ScoreHolder.forNameOnly(row.name);
+            int balance = score(server, member, "cs2_pve_credit");
+            setScore(server, member, "cs2_pve_credit", WaveReward.addCredits(balance, bounty));
         }
+    }
+
+    private java.util.Random inspirationRandom() {
+        return mode == Mode.WEEKLY ? new java.util.Random(weeklySeed ^ (wave * 0x9E3779B97F4A7C15L)) : random;
     }
 
     private void grantInspiration(ServerPlayer p, PlayerRun row) {
@@ -456,7 +499,7 @@ final class ChallengeMode {
             p.sendSystemMessage(Component.literal("§e灵感迸发 · 已没有可继续升级的强化。"));
             return;
         }
-        row.coop.prepareOffer(mode == Mode.WEEKLY ? new java.util.Random(weeklySeed + wave) : random, solo);
+        row.coop.prepareOffer(inspirationRandom(), solo);
         row.coop.reopenOffer(p);
         publishServices(p);
         p.sendSystemMessage(Component.literal("§6灵感迸发 · 获得一次免费额外强化抽选"));
@@ -574,6 +617,9 @@ final class ChallengeMode {
                 var current = GAMES.get(p.server);
                 var row = current == null ? null : current.players.get(p.getUUID());
                 if (hasReturn(p)) {
+                    // Remove temporary items from cursor/crafting slots before detaching the menu.
+                    stripCombatEvents(p);
+                    if (current != null) current.supplyTicks.remove(p.getUUID());
                     // Vanilla removes the disconnected menu after saving and drops its contents.
                     var menu = ChallengeInventory.detachMenu(p);
                     if (row != null) row.disconnectedMenu = menu;
@@ -625,7 +671,7 @@ final class ChallengeMode {
         var current = GAMES.get(player.getServer());
         if (current == null || current.session == null || current.expedition) return false;
         var row = current.players.get(player.getUUID());
-        return row != null && row.alive && !row.coop.down() && current.nextWave < 0
+        return row != null && row.alive && !row.coop.down() && current.nextWave < 0 && !current.reconnect.paused()
                 && player.isAlive() && !player.isSpectator()
                 && score(player.server, STATE, "cs2_state") == PHASE;
     }
@@ -639,19 +685,23 @@ final class ChallengeMode {
         return row != null && score(player.server, STATE, "cs2_state") == PHASE;
     }
 
-    /** Alive, audible enemies owned by the current wave; frozen casters and the time stop stay silent. */
+    /** Suppress vanilla steps on every tracked enemy. Custom audibility is checked separately. */
+    static boolean challengeEnemy(Entity entity) {
+        if (!(entity instanceof Zombie enemy) || enemy.getServer() == null) return false;
+        var current = GAMES.get(enemy.getServer());
+        return current != null && current.session != null && !current.expedition
+                && current.enemies.get(enemy.getUUID()) == enemy;
+    }
+
     private boolean enemyFootsteps(Zombie enemy) {
-        return enemy != null && enemies.get(enemy.getUUID()) == enemy
+        if (enemy == null || enemy.isInvisible() || reconnect.paused()) return false;
+        var spore = spores.get(enemy.getUUID());
+        if (spore != null && spore.holding()) return false;
+        return enemies.get(enemy.getUUID()) == enemy
                 && enemy.isAlive() && !enemy.isRemoved() && !enemy.isSilent()
                 && !enemy.isSpectator() && !enemy.isNoAi()
                 && !expedition && nextWave < 0 && !worldFrozen
                 && score(enemy.getServer(), STATE, "cs2_state") == PHASE;
-    }
-
-    static boolean challengeEnemyFootsteps(Entity entity) {
-        if (!(entity instanceof Zombie enemy) || entity.getServer() == null) return false;
-        var current = GAMES.get(entity.getServer());
-        return current != null && current.session != null && current.enemyFootsteps(enemy);
     }
 
     /** Enemies the server may authorize as custom footstep sources for challenge listeners this tick. */
@@ -1034,8 +1084,7 @@ final class ChallengeMode {
         mistUsed = false;
         worldFrozen = false;
         pendingSpecial = 0;
-        bountyPoints = 0;
-        eventMedic.clear();
+        originalSpores = 0;
         supplyTicks.clear();
         wave = 0;
         spawned = 0;
@@ -1168,6 +1217,7 @@ final class ChallengeMode {
             // Wave changes reset charges, not a survivor's health. Read logout HP before begin clears it.
             float health = row.healthAcrossWave(player.getHealth(), loadedMax, player.getMaxHealth());
             state.begin(player, fullWaveStart, wave);
+            if ("护盾充能".equals(positiveEvent)) state.grantShield(6);
             activate(player, health);
         } else if (!row.alive) {
             respawn(player);
@@ -1215,9 +1265,9 @@ final class ChallengeMode {
         var row = players.get(player.getUUID());
         row.alive = true;
         row.coop.apply(player);
-        refreshEventState(player);
         giveArmor(player);
         player.setGameMode(GameType.ADVENTURE);
+        refreshEventState(player);
         row.checkShopItem = true;
         if (carriedHealth > 0) player.setHealth(Math.min(carriedHealth, player.getMaxHealth()));
         else player.setHealth(player.getMaxHealth());
@@ -1245,9 +1295,7 @@ final class ChallengeMode {
     private static void restore(ServerPlayer player) {
         if (!player.hasData(RETURN_STATE)) return;
         ChallengePerks.clear(player);
-        var speed = player.getAttribute(Attributes.MOVEMENT_SPEED);
-        if (speed != null) speed.removeModifier(EVENT_SPEED);
-        ChallengeAmmo.revokeUnlimited(player.getInventory());
+        stripCombatEvents(player);
         setScore(player.server, player, "cs2_pve_armor", 0);
         setScore(player.server, player, ChallengeServices.OBJECTIVE, 0);
         setScore(player.getServer(), player, "cs2_pve_credit", 0);
@@ -1298,7 +1346,7 @@ final class ChallengeMode {
         event.setCanceled(true);
         p.setHealth(1);
         state.startDown(run.ticks(p.server), run.difficulty.downedTicks());
-        run.stripCombatEvents(p);
+        stripCombatEvents(p);
         run.supplyTicks.remove(p.getUUID());
         state.applyDowned(p);
         run.announce(p.server, "§c" + row.name + " 倒地（已高亮标记）· 2.5 格内持续潜行救援");
@@ -1506,7 +1554,10 @@ final class ChallengeMode {
         var online = online(server);
         for (var player : online) {
             var row = players.get(player.getUUID());
-            if (row.alive && now % 10 == 0) saturate(player);
+            if (row.alive && now % 10 == 0) {
+                saturate(player);
+                applyMedic(player);
+            }
             if (row.checkShopItem && player.isAlive() && !player.isSpectator()) {
                 row.checkShopItem = false;
                 ChallengeShopItem.ensure(player);
@@ -1541,7 +1592,8 @@ final class ChallengeMode {
         gates.tick(now, alive, playerPoints);
         tickSupplyPoints(online, now);
         boolean stopped = worldStopped(now);
-        applyWorldFreeze(stopped);
+        boolean freezeTransition = stopped != worldFrozen;
+        applyWorldFreeze(stopped, online);
         if (evacuation != 0) {
             if (difficulty.evacSpawnIntervalTicks() > 0 || !enemies.isEmpty() || !sporeZones.isEmpty()) {
                 if (!pruneEnemies(server)) return;
@@ -1581,13 +1633,13 @@ final class ChallengeMode {
                 }
                 spawned++;
             }
+            tickSpecial(now, alive);
+            tickSporeZones(now, alive);
             if (!stopped) {
-                tickSpecial(now, alive);
-                tickSporeZones(now, alive);
                 if (!tickPursuit(server, now, alive)) return;
                 tickBoss(now);
             }
-            if (!stopped && spawned == enemyCount && relays.containsKey(wave) && !relayCompleted
+            if (spawned == enemyCount && relays.containsKey(wave) && !relayCompleted
                     && (relaySpawning || enemies.isEmpty())) {
                 if (!synchronizedRelay(server, alive, now)) return;
                 if (!difficulty.relayPersistsOnLeave() && !unlock(server, Kind.RELAY, wave)) return;
@@ -1601,7 +1653,7 @@ final class ChallengeMode {
                 for (var p : online) stripCombatEvents(p);
                 supplyTicks.clear();
                 pendingSpecial = 0;
-                bountyPoints = 0;
+                originalSpores = 0;
                 if (waveReward.hasRest) rest(server, online, now);
                 else if (mode == Mode.CAMPAIGN) {
                     positiveEvent = "";
@@ -1630,7 +1682,7 @@ final class ChallengeMode {
                 return;
             }
         }
-        if (now % 20 == 0 && !relaySpawning && online.stream().noneMatch(p -> players.get(p.getUUID()).coop.down())) {
+        if (now % 20 == 0 && !freezeTransition && !relaySpawning && online.stream().noneMatch(p -> players.get(p.getUUID()).coop.down())) {
             String status = nextWave >= 0 ? "休整 " + Math.max(0, (nextWave - now + 19) / 20) + " 秒"
                     : "剩余敌人 " + (enemyCount - spawned + enemies.size()) + waveReward.progress();
             String diffPrefix = difficulty == ChallengeDifficulty.NORMAL ? "" : difficulty.badge() + " ";
@@ -1643,6 +1695,10 @@ final class ChallengeMode {
                 else if (nextWave < 0) {
                     String ready = coop.activeSkillsSummary();
                     if (!ready.isEmpty()) suffix = " · §b技能 " + ready + " (/cs2challenge skills)";
+                }
+                if (nextWave < 0 && (!positiveEvent.isEmpty() || !negativeEvent.isEmpty())) {
+                    if (!positiveEvent.isEmpty()) suffix += " §a" + eventLabel();
+                    if (!negativeEvent.isEmpty()) suffix += " §c" + negativeEvent;
                 }
                 player.displayClientMessage(Component.literal(baseText + suffix), true);
             }
@@ -1670,7 +1726,7 @@ final class ChallengeMode {
         positiveEvent = "";
         negativeEvent = "";
         pendingSpecial = 0;
-        bountyPoints = 0;
+        originalSpores = 0;
         worldFrozen = false;
         freezeUntil = extra = pending = calls = 0;
         freeze.nextWave();
@@ -1684,21 +1740,25 @@ final class ChallengeMode {
             player.closeContainer();
             var row = players.get(player.getUUID());
             row.joinedWave = wave;
-            row.coop.begin(player, true, wave);
             if (row.inspirationPending) {
+                // Resolve both offers before begin resets charges for the new wave.
                 row.inspirationPending = false;
-                boolean solo = teamSize == 1;
-                if (row.coop.canUpgrade(solo) && player.isAlive()) {
-                    row.coop.prepareOffer(random, solo);
-                    row.coop.choose(player, 1);
-                    player.sendSystemMessage(Component.literal("§e灵感迸发 · 未领取的额外强化已自动选择第一项"));
-                }
+                row.coop.choose(player, 1);
+                row.coop.prepareOffer(inspirationRandom(), teamSize == 1);
             }
+            row.coop.begin(player, true, wave);
             if (player.isAlive() && !players.get(player.getUUID()).alive) activate(player);
         }
         // A paid or free choice cannot be carried into another rest by logging out.
         for (var member : players.entrySet()) {
-            if (server.getPlayerList().getPlayer(member.getKey()) == null) member.getValue().coop.claim(1);
+            if (server.getPlayerList().getPlayer(member.getKey()) != null) continue;
+            var row = member.getValue();
+            row.coop.claim(1);
+            if (row.inspirationPending) {
+                row.inspirationPending = false;
+                row.coop.prepareOffer(inspirationRandom(), teamSize == 1);
+                row.coop.claim(1);
+            }
         }
         if (newStage && gates.teleportOnStage()) {
             playerPoints = stages.get(wave);
@@ -1740,6 +1800,10 @@ final class ChallengeMode {
 
         boolean defeated(UUID enemy) {
             return originals.contains(enemy) && credited.add(enemy);
+        }
+
+        int bounty() {
+            return !credited.isEmpty() && credited.size() <= BOUNTY_CAP / BOUNTY_EACH ? BOUNTY_EACH : 0;
         }
 
         boolean markAssisted() {
@@ -1790,6 +1854,7 @@ final class ChallengeMode {
         sporeZones.clear();
         cloakedUntil.clear();
         supplyTicks.clear();
+        worldFrozen = false;
         boolean inspired = "灵感迸发".equals(positiveEvent);
         boolean perkWave = wave % 2 == 0;
         nextWave = now + (perkWave ? difficulty.perkRestTicks(rules.perkRestTicks())
@@ -1814,6 +1879,14 @@ final class ChallengeMode {
             if (player.isAlive() && !players.get(player.getUUID()).alive) activate(player);
         }
         recoverAtTransition(server, now);
+        if (inspired) {
+            for (var member : players.entrySet()) {
+                if (server.getPlayerList().getPlayer(member.getKey()) != null) continue;
+                var row = member.getValue();
+                if (row.coop.hasPendingOptions()) row.inspirationPending = true;
+                else row.coop.prepareOffer(inspirationRandom(), teamSize == 1);
+            }
+        }
         for (var p : online) {
             var row = players.get(p.getUUID());
             var s = row.coop;
@@ -1825,7 +1898,7 @@ final class ChallengeMode {
                     row.inspirationPending = true;
                     p.sendSystemMessage(Component.literal("§6灵感迸发 · 选完本次强化后，将再获得一次免费额外强化抽选"));
                 } else if (s.canUpgrade(solo)) {
-                    s.offer(p, rng, solo);
+                    s.offer(p, inspirationRandom(), solo);
                     p.sendSystemMessage(Component.literal("§6灵感迸发 · 获得一次免费额外强化抽选"));
                 } else {
                     p.sendSystemMessage(Component.literal("§e灵感迸发 · 已没有可继续升级的强化。"));
@@ -1920,22 +1993,24 @@ final class ChallengeMode {
     private int extra, pending, calls;
     private final Map<UUID, String> variants = new LinkedHashMap<>();
     private void tickSpecial(int now, List<ServerPlayer> alive) {
-        for (var mob : enemies.values()) {
+        // Screamer reinforcements can append to enemies immediately during relay defense and evacuation.
+        for (var mob : List.copyOf(enemies.values())) {
             String type = variants.get(mob.getUUID());
-            if (mob == boss || "elite".equals(type)) continue;
-            boolean frozen = now < freezeUntil;
+            if (type == null || mob == boss || "elite".equals(type)) continue;
+            boolean frozen = worldFrozen || now < freezeUntil;
             var hints = mob.getPersistentData();
             if (hints.getBoolean("Cs2CoopFrozen") != frozen) hints.putBoolean("Cs2CoopFrozen", frozen);
             var caster = spores.get(mob.getUUID());
             if (caster != null) {
-                caster.tick(now, alive, frozen);
+                if (worldFrozen) caster.stopCastingClock(alive);
+                else caster.tick(now, alive, frozen);
                 var impact = caster.pollImpact();
-                if (impact != null && !frozen && difficulty.sporeZoneTicks() > 0) {
+                if (impact != null && difficulty.sporeZoneTicks() > 0) {
                     var level = (net.minecraft.server.level.ServerLevel) mob.level();
                     var ground = ChallengeSporeZone.snapToGround(level, impact);
                     if (sporeZones.size() >= ChallengeSporeZone.MAX_ACTIVE) sporeZones.removeFirst();
                     sporeZones.add(new ChallengeSporeZone(level, ground, difficulty.sporeZoneRadius(),
-                            now, difficulty.sporeZoneTicks(), difficulty.sporeZoneDamagePerHalfSec()));
+                            now, difficulty.sporeZoneTicks(), (float) enemyAttack(difficulty.sporeZoneDamagePerHalfSec())));
                 }
                 if (hints.getBoolean("Cs2CoopCasting") != caster.casting())
                     hints.putBoolean("Cs2CoopCasting", caster.casting());
@@ -1966,7 +2041,8 @@ final class ChallengeMode {
             if (now % 10 == 0) {
                 int cloakExpiry = cloakedUntil.getOrDefault(mob.getUUID(), 0);
                 if (cloakExpiry > 0 && cloakExpiry <= now) cloakedUntil.remove(mob.getUUID());
-                boolean cloakActive = "shade".equals(type) || "迷雾".equals(negativeEvent) || cloakExpiry > now;
+                boolean cloakActive = "shade".equals(type) || cloakExpiry > now
+                        || "迷雾".equals(negativeEvent) && ChallengeDifficulty.isRegular(type);
                 boolean shouldHide = cloakActive && alive.stream()
                         .noneMatch(p -> p.level() == mob.level() && p.distanceToSqr(mob) < 36);
                 if (mob.isInvisible() != shouldHide) mob.setInvisible(shouldHide);
@@ -1984,8 +2060,10 @@ final class ChallengeMode {
                 ((net.minecraft.server.level.ServerLevel) mob.level()).sendParticles(
                         ParticleTypes.HEART, mob.getX(), mob.getY()+2, mob.getZ(), 2, 0.2, 0.2, 0.2, 0);
             }
-            if ("screamer".equals(type) && !relayCompleted && mob.tickCount == 80
-                    && calls++ < (difficulty == ChallengeDifficulty.HELL ? 3 : 2)) {
+            if ("screamer".equals(type) && !relayCompleted && mob.tickCount >= 80
+                    && !hints.getBoolean("Cs2CoopShouted") && calls < (difficulty == ChallengeDifficulty.HELL ? 3 : 2)) {
+                hints.putBoolean("Cs2CoopShouted", true);
+                calls++;
                 int count = difficulty == ChallengeDifficulty.HELL ? 3 : 2;
                 boolean spawnedReinforcement = false;
                 if (evacuation != 0 || relaySpawning || relayCompleted) {
@@ -2061,12 +2139,18 @@ final class ChallengeMode {
     private boolean spawnEnemy(int now, List<ServerPlayer> alive) {
         var point = pickEnemySpawn(alive);
         boolean reinforcement = pending > 0;
-        String kind = reinforcement ? "normal" : rules.enemyKindFor(wave, spawned - extra, difficulty);
-        if (pendingSpecial > 0 && !reinforcement) {
+        String kind;
+        if (reinforcement) {
+            pending--;
+            kind = "normal";
+        } else if (ChallengeDifficulty.isIntruderSlot(enemyCount - spawned, pendingSpecial)) {
+            // Append extras after the authored roster. In particular, index zero may be a required boss.
             pendingSpecial--;
-            kind = randomSpecialKind();
+            kind = difficulty.intruderKind(rules, wave, originalSpores, random);
+        } else {
+            kind = rules.enemyKindFor(wave, spawned - extra, difficulty);
         }
-        if (reinforcement) pending--;
+        if ("spore".equals(kind)) originalSpores++;
         return spawnMob(now, point, kind, reinforcement);
     }
 
@@ -2116,7 +2200,7 @@ final class ChallengeMode {
         if (!label.isEmpty()) spawn.setCustomName(Component.literal(label));
         if (!point.level().addFreshEntity(spawn)) return false;
         if (waveReward != null) waveReward.spawned(spawn.getUUID(), reinforcement);
-        if (ranged) spores.put(spawn.getUUID(), new ChallengeSpore(spawn, (int) Math.max(1, Math.round(enemyAttack(stats.damage())))));
+        if (ranged) spores.put(spawn.getUUID(), new ChallengeSpore(spawn, (float) enemyAttack(stats.damage())));
         variants.put(spawn.getUUID(), kind);
         enemies.put(spawn.getUUID(), spawn);
         if (kind.equals("boss")) {
@@ -2237,7 +2321,7 @@ final class ChallengeMode {
         player.clearFire();
         player.resetFallDistance();
         if (entry.markDead()) {
-            run.stripCombatEvents(player);
+            stripCombatEvents(player);
             run.supplyTicks.remove(player.getUUID());
             ChallengePerks.clearDowned(player);
             ChallengeGuns.clear(player);
@@ -2351,6 +2435,12 @@ final class ChallengeMode {
             }
             event.setAmount(Math.min(event.getAmount(), caster.damage));
         }
+        if (mode.worldFrozen && attacker != null && mode.enemies.get(attacker.getUUID()) == attacker
+                && event.getSource().getDirectEntity() == attacker
+                && !event.getSource().is(net.minecraft.world.damagesource.DamageTypes.MOB_PROJECTILE)) {
+            event.setCanceled(true);
+            return;
+        }
         if (teamDisabled(mode, attacker) || victim instanceof ServerPlayer p && mode.players.containsKey(p.getUUID())
                 && (attacker instanceof ServerPlayer && victim != attacker || !mode.expedition && mode.blockDamage(p, event))) {
             event.setCanceled(true);
@@ -2366,7 +2456,8 @@ final class ChallengeMode {
                 || teamVictim && mode.nextWave >= 0) {
             event.setCanceled(true);
         } else {
-            if (enemyVictim && teamAttacker && "火力激励".equals(mode.positiveEvent)) {
+            if (enemyVictim && teamAttacker && "火力激励".equals(mode.positiveEvent)
+                    && KillFeedHandler.resolveGunId(event.getSource(), null) != null) {
                 event.setAmount(event.getAmount() * 1.10f);
             }
             if (victim == mode.boss && teamAttacker && mode.ticks(server) < mode.bossVulnerableUntil) {
@@ -2492,9 +2583,15 @@ final class ChallengeMode {
     }
 
     private static boolean giveArmor(ServerPlayer player) {
-        boolean upgraded = score(player.server, player, "cs2_pve_armor") >= 1;
+        return giveArmor(player, score(player.server, player, "cs2_pve_armor") >= 1);
+    }
+
+    private static final List<EquipmentSlot> ARMOR_SLOTS =
+            List.of(EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET);
+
+    private static boolean giveArmor(ServerPlayer player, boolean upgraded) {
         boolean changed = false;
-        for (var slot : List.of(EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET)) {
+        for (var slot : ARMOR_SLOTS) {
             var base = baseArmor(slot);
             var premium = upgradedArmor(slot);
             var worn = player.getItemBySlot(slot);
@@ -2519,13 +2616,17 @@ final class ChallengeMode {
 
     private int upgradeArmor(ServerPlayer player) {
         if (!serviceActive(player)) return rejectService(player, "请在挑战休整时升级护甲。");
-        if (score(player.server, player, "cs2_pve_armor") >= 1)
-            return rejectService(player, "护甲已经升级为下界合金。");
         int balance = score(player.server, player, "cs2_pve_credit");
-        if (balance < ChallengeServices.UPGRADE_PRICE) return rejectService(player, "挑战积分不足。");
-        setScore(player.server, player, "cs2_pve_credit", balance - ChallengeServices.UPGRADE_PRICE);
+        String rejected = ChallengeServices.upgradeArmor(balance, score(player.server, player, "cs2_pve_armor") >= 1, () -> {
+            for (var slot : ARMOR_SLOTS) {
+                var worn = player.getItemBySlot(slot);
+                if (!worn.isEmpty() && !worn.is(baseArmor(slot)) && !worn.is(upgradedArmor(slot))) return false;
+            }
+            return giveArmor(player, true);
+        });
+        if (rejected != null) return rejectService(player, rejected);
         setScore(player.server, player, "cs2_pve_armor", 1);
-        giveArmor(player);
+        setScore(player.server, player, "cs2_pve_credit", balance - ChallengeServices.UPGRADE_PRICE);
         publishServices(player);
         player.sendSystemMessage(Component.literal("§a本局护甲已升级为下界合金 · 剩余 "
                 + (balance - ChallengeServices.UPGRADE_PRICE) + " 积分"));
@@ -2580,17 +2681,17 @@ final class ChallengeMode {
         evacNextSpawn = evacSpawnSeq = 0;
         sporeZones.clear();
         cloakedUntil.clear();
-        eventMedic.clear();
         supplyTicks.clear();
         positiveEvent = "";
         negativeEvent = "";
         mistUsed = false;
         worldFrozen = false;
         pendingSpecial = 0;
-        bountyPoints = 0;
+        originalSpores = 0;
         difficulty = ChallengeDifficulty.NORMAL;
         relays.clear();
         exits = List.of();
+        supplyPoints = List.of();
         for (var mob : enemies.values()) mob.discard();
         enemies.clear();
         pause.release();

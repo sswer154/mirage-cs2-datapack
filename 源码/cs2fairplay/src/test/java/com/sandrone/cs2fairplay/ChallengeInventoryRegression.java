@@ -171,12 +171,14 @@ final class ChallengeInventoryRegression {
         check(ChallengeShopItem.matches(diamond), "recognize moved shop item");
         target.setItem(8, diamond);
         for (int i = 9; i < 36; i++) target.setItem(i, ItemStack.EMPTY);
-        var supply = new ChallengeAmmo.Supply(9);
-        supply.order(net.minecraft.resources.ResourceLocation.parse("tacz:9mm"), 60);
-        for (int i = 0; i < 36; i++) if (target.getItem(i).isEmpty()) supply.empty(i);
-        check(supply.plan(id -> 60).isEmpty(), "diamond occupies last free accessible slot");
-        supply.empty(7);
-        check(supply.plan(id -> 60).keySet().equals(java.util.Set.of(7)), "use only the newly available slot");
+        var station = new ChallengeAmmo.Station(9);
+        var ammo = net.minecraft.resources.ResourceLocation.parse("tacz:9mm");
+        station.gun(ammo);
+        station.box(9, ammo, 0, 2, false, false);
+        check(station.plan(id -> 60).isEmpty(), "never fill locked boxes or create new ones");
+        station.box(7, ammo, 20, 2, false, false);
+        check(station.plan(id -> 60).keySet().equals(java.util.Set.of(7)), "use only the available box slot");
+        ChallengeAmmoRegression.temporaryBoxes();
         System.out.println("Challenge inventory regression passed (41 slots, cursor, crafting, locked slots, restart, death and restore order)");
     }
 }

@@ -70,6 +70,14 @@ final class ChallengeServices {
         return null;
     }
 
+    // A personal upgrade is independent of the once-per-rest repair and gift ledgers.
+    static String upgradeArmor(int balance, boolean upgraded, BooleanSupplier deliver) {
+        if (upgraded) return "护甲已经升级为下界合金。";
+        if (balance < UPGRADE_PRICE) return "挑战积分不足。";
+        if (!deliver.getAsBoolean()) return "无法升级整套护甲，请先检查装备栏。未扣分。";
+        return null;
+    }
+
     static float healTo(float health, float maximum) {
         return health <= 0 || health >= maximum ? health : maximum;
     }

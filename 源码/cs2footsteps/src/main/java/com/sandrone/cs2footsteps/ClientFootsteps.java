@@ -51,6 +51,7 @@ public final class ClientFootsteps {
         int stepTicks;
         boolean moving;
         int lastLandingTick = -100;
+        int lastObservedTick = -100;
     }
 
     private static final Map<LivingEntity, State> STATES = new HashMap<>();
@@ -209,7 +210,9 @@ public final class ClientFootsteps {
     }
 
     public static boolean replacesFootsteps(LivingEntity entity) {
-        return entity != null && entity.level().isClientSide() && entity.isAlive() && !entity.isSilent() && !entity.isSpectator()
+        return entity != null && entity.level().isClientSide() && !entity.isRemoved()
+                && entity.isAlive() && !entity.isSilent() && !entity.isSpectator()
+                && (!(entity instanceof Zombie enemy) || !enemy.isNoAi() && !enemy.isInvisible())
                 && FootstepWire.permits(entity.level().dimension().location(), entity.getId());
     }
 
@@ -234,7 +237,13 @@ public final class ClientFootsteps {
                 || !(entity instanceof Player) && !replacesFootsteps(entity));
         int now = localPlayer.tickCount;
         var manager = mc.getSoundManager();
-        playing.removeIf(voice -> now - voice.start() > 2 && !manager.isActive(voice.sound()));
+        playing.removeIf(voice -> {
+            if (!replacesFootsteps(voice.player())) {
+                manager.stop(voice.sound());
+                return true;
+            }
+            return now - voice.start() > 2 && !manager.isActive(voice.sound());
+        });
         for (Player p : players) {
             if (!replacesFootsteps(p)) {
                 STATES.remove(p);
@@ -256,6 +265,8 @@ public final class ClientFootsteps {
         }
         pending.sort(Comparator.comparingDouble(Voice::priority).reversed());
         for (var voice : pending) {
+            // The optional audio pipeline can return a fallback after a policy has been revoked.
+            if (voice.player().level() != level || !replacesFootsteps(voice.player())) continue;
             if (voice.player() != localPlayer) {
                 long sourceVoices = playing.stream().filter(active -> active.player() == voice.player()).count();
                 long remoteVoices = playing.stream().filter(active -> active.player() != localPlayer).count();
@@ -280,7 +291,9 @@ public final class ClientFootsteps {
         boolean onGround = p.onGround();
         boolean prone = p.getPose() == Pose.SWIMMING && !p.isInWater();
 
-        if (st.last == null || st.last.distanceToSqr(pos) >= 2.25) {
+        boolean skipped = now - st.lastObservedTick > 1;
+        st.lastObservedTick = now;
+        if (st.last == null || skipped || st.last.distanceToSqr(pos) >= 2.25) {
             st.last = pos;
             st.speed = 0;
             st.wasProne = prone;
@@ -348,7 +361,9 @@ public final class ClientFootsteps {
             st.stepTicks = 0;
             st.moving = false;
         } else {
-            if (!st.moving && now - st.lastLandingTick > 2) {
+            // Network interpolation of slower mobs can insert a still frame between updates.
+            boolean restart = !(p instanceof Zombie) || now - st.lastPlayedTick >= interval;
+            if (!st.moving && restart && now - st.lastLandingTick > 2) {
                 st.moving = true;
                 st.stepTicks = 0;
                 st.lastPlayedTick = now;

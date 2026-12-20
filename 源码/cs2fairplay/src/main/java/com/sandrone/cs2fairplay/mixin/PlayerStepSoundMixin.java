@@ -42,7 +42,7 @@ abstract class PlayerStepSoundMixin {
         if (entity instanceof Zombie) {
             return entity.level().isClientSide()
                     ? FootstepWire.permits(entity.level().dimension().location(), entity.getId())
-                    : ServerFootsteps.challengeEnemySource(entity);
+                    : ServerFootsteps.replacesChallengeSteps(entity);
         }
         return entity.level().isClientSide() && (entity instanceof Player || entity instanceof Vindicator)
                 && FootstepWire.permits(entity.level().dimension().location(), entity.getId());

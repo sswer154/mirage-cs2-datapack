@@ -7,6 +7,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.monster.Vindicator;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
@@ -50,9 +51,16 @@ public final class ServerFootsteps {
                 && (raidListener(tags) ? !tags.contains("cs2_raid_down") : otherwiseEnabled);
     }
 
+    static boolean playerSource(boolean inChallenge, boolean standingInWave, boolean otherwiseEnabled) {
+        // An admin opt-in or a previous scoreboard team must not unmute a downed teammate.
+        return inChallenge ? standingInWave : otherwiseEnabled;
+    }
+
     public static boolean customSource(ServerPlayer player) {
-        return sourceAllowed(player.getTags(), onTeam(player) || Deathmatch.hasParticipant(player) || allowed(player)
-                        || ChallengeMode.challengeFootsteps(player),
+        boolean inChallenge = ChallengeMode.challengeListener(player);
+        boolean enabled = playerSource(inChallenge, inChallenge && ChallengeMode.challengeFootsteps(player),
+                onTeam(player) || Deathmatch.hasParticipant(player) || allowed(player));
+        return sourceAllowed(player.getTags(), enabled,
                 player.isAlive(), player.isSpectator(), player.isSilent(), Cs2FairPlay.supportsFootsteps(player));
     }
 
@@ -62,7 +70,9 @@ public final class ServerFootsteps {
         var source = event.getTarget();
         if (botSource(source)) TRACKED_BOTS.add(source);
         else if (!(source instanceof ServerPlayer player) || !customSource(player)) return;
-        if (listener.level() != source.level() || !canHear(listener) || !Cs2FairPlay.supportsFootsteps(listener)) return;
+        boolean challenge = source instanceof ServerPlayer player && ChallengeMode.challengeListener(player);
+        if (listener.level() != source.level() || !canHear(listener, challenge)
+                || !Cs2FairPlay.supportsFootsteps(listener)) return;
         var dimension = listener.level().dimension().location();
         var previous = SENT.get(listener);
         var sources = new ArrayList<Integer>();
@@ -73,35 +83,40 @@ public final class ServerFootsteps {
         sendPolicy(listener, new FootstepWire.Policy(dimension, List.copyOf(sources)));
     }
 
-    @SubscribeEvent
+    // Rebuild the policy after ChallengeMode has applied this tick's freezes, cloaking and exits.
+    @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void tick(ServerTickEvent.Post event) {
         var players = event.getServer().getPlayerList();
         SENT.keySet().removeIf(player -> players.getPlayer(player.getUUID()) != player);
         ALLOWED.removeIf(id -> players.getPlayer(id) == null);
         Map<ServerPlayer, List<Integer>> sources = new IdentityHashMap<>();
+        Map<ServerPlayer, List<Integer>> regular = new IdentityHashMap<>();
+        Map<ServerPlayer, List<Integer>> challenge = new IdentityHashMap<>();
         for (ServerPlayer player : players.getPlayers()) {
-            if (canHear(player) && Cs2FairPlay.supportsFootsteps(player)) sources.put(player, new ArrayList<>());
+            if (!Cs2FairPlay.supportsFootsteps(player)) continue;
+            var ids = new ArrayList<Integer>();
+            sources.put(player, ids);
+            if (canHear(player, false)) regular.put(player, ids);
+            if (canHear(player, true)) challenge.put(player, ids);
         }
         for (ServerPlayer source : players.getPlayers()) {
             if (!customSource(source)) continue;
             sources.get(source).add(source.getId());
-            collectWatchers(source, sources);
+            collectWatchers(source, ChallengeMode.challengeListener(source) ? challenge : regular);
         }
         TRACKED_BOTS.removeIf(bot -> bot.isRemoved() || !bot.isAlive());
         for (var bot : TRACKED_BOTS) {
-            if (botSource(bot) && bot.getServer() == event.getServer()) collectWatchers(bot, sources);
+            if (botSource(bot) && bot.getServer() == event.getServer()) collectWatchers(bot, regular);
         }
-        for (var enemy : ChallengeMode.challengeFootstepEnemies(event.getServer())) {
-            collectWatchers(enemy, sources);
+        if (!challenge.isEmpty()) {
+            for (var enemy : ChallengeMode.challengeFootstepEnemies(event.getServer())) {
+                collectWatchers(enemy, challenge);
+            }
         }
-        for (ServerPlayer listener : players.getPlayers()) {
-            if (!Cs2FairPlay.supportsFootsteps(listener)) continue;
-            var allowed = sources.get(listener);
-            if (allowed != null) allowed.sort(null);
-            var policy = new FootstepWire.Policy(listener.level().dimension().location(),
-                    allowed == null ? List.of() : List.copyOf(allowed));
-            sendPolicy(listener, policy);
-        }
+        sources.forEach((listener, ids) -> {
+            ids.sort(null);
+            sendPolicy(listener, new FootstepWire.Policy(listener.level().dimension().location(), List.copyOf(ids)));
+        });
     }
 
     private static void collectWatchers(Entity source, Map<ServerPlayer, List<Integer>> sources) {
@@ -137,9 +152,9 @@ public final class ServerFootsteps {
         return entity instanceof ServerPlayer player ? customSource(player) : botSource(entity);
     }
 
-    /** Challenge enemies use the compatible client's footsteps instead of vanilla zombie steps. */
-    public static boolean challengeEnemySource(Entity entity) {
-        return ChallengeMode.challengeEnemyFootsteps(entity);
+    /** Suppress zombie steps even during a freeze or cloak, when no custom source is sent. */
+    public static boolean replacesChallengeSteps(Entity entity) {
+        return ChallengeMode.challengeEnemy(entity);
     }
 
     private static boolean botSource(Entity entity) {
@@ -158,10 +173,15 @@ public final class ServerFootsteps {
         TRACKED_BOTS.clear();
     }
 
-    private static boolean canHear(ServerPlayer player) {
-        return raidListener(player.getTags()) || onTeam(player) || Deathmatch.hasParticipant(player) || allowed(player)
-                || ChallengeMode.challengeListener(player)
-                || (player.getTeam() != null && "cs2_cast".equals(player.getTeam().getName()));
+    static boolean listenerAllowed(boolean challengeSource, boolean challengeMember,
+                                   boolean regularMember, boolean privileged) {
+        return privileged || (challengeSource ? challengeMember : regularMember && !challengeMember);
+    }
+
+    private static boolean canHear(ServerPlayer player, boolean challengeSource) {
+        return listenerAllowed(challengeSource, ChallengeMode.challengeListener(player),
+                raidListener(player.getTags()) || onTeam(player) || Deathmatch.hasParticipant(player),
+                allowed(player) || player.getTeam() != null && "cs2_cast".equals(player.getTeam().getName()));
     }
 
     private static boolean onTeam(ServerPlayer player) {

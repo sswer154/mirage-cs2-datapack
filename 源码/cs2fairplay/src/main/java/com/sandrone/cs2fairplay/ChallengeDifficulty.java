@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Random;
 import java.util.Locale;
 
-/** Challenge difficulty presets. NORMAL preserves the 0.7.7 baseline identically. */
+/** Challenge difficulty and per-wave event presets. */
 enum ChallengeDifficulty {
     NORMAL("normal", "普通", "", "", 10, 1.0, 1.0, 1.0, 0, 0, 0, 1.0, 0, 0, 0, 600, 1.0,
             60, false, 0, 0, 0, 0, 0, 0.0, 0f, 0, 0.0, 0),
@@ -266,13 +266,25 @@ enum ChallengeDifficulty {
         return 0.02 + 0.04 * progress(wave);
     }
 
-    private static String pick(Random rng, String first, List<String> weighted) {
-        double total = weighted.size() + 1.0;
-        double roll = rng.nextDouble() * total;
-        if (roll < 1.0) {
-            return first;
-        }
-        return weighted.get(Math.min(weighted.size() - 1, (int) (roll - 1.0)));
+    private static final List<String> INTRUDER_KINDS = List.of("splitter", "spore", "shade", "screamer", "healer");
+
+    String intruderKind(ChallengeRules rules, int wave, int originalSpores, Random random) {
+        var rotation = rules.waveFor(wave, this).rotation();
+        var available = INTRUDER_KINDS.stream()
+                .filter(k -> rules.enemies().containsKey(k))
+                .filter(k -> !k.equals("spore") || originalSpores < maxSporePerWave(wave))
+                .toList();
+        var preferred = available.stream().filter(rotation::contains).toList();
+        var choices = preferred.isEmpty() ? available : preferred;
+        return choices.isEmpty() ? "normal" : choices.get(random.nextInt(choices.size()));
+    }
+
+    static boolean isIntruderSlot(int remaining, int pendingSpecial) {
+        return pendingSpecial > 0 && remaining <= pendingSpecial;
+    }
+
+    static boolean stopWindow(int elapsedTicks) {
+        return elapsedTicks >= 100 && elapsedTicks % 100 < 20;
     }
 
     private static String pickNegative(Random rng, boolean mistAvailable, boolean forceHigh) {

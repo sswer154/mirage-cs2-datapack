@@ -35,9 +35,9 @@ final class ChallengeShop {
     private final List<UUID> seats = new ArrayList<>(4);
     private UUID recipient;
     // cs2_pve_service is a read-only view. Fair Play rechecks every order against the run ledger.
-    private static final int AMMO_FULL = 1, GIFT_USED = 8, REROLL = 16, WEEKLY = 32,
+    private static final int GIFT_USED = 8, REROLL = 16, WEEKLY = 32,
             ROLL_LIMIT = 64, NO_ALTERNATIVE = 128, UNCLAIMED = 256, ACTIVE = 512,
-            AMMO_ONCE = 1024, ROLLED_OFFER = 2048, ROLLED_ONCE = 4096, EXTRA = 8192,
+            ROLLED_OFFER = 2048, ROLLED_ONCE = 4096, EXTRA = 8192,
             EXTRA_USED = 16384, MAXED = 32768, UPGRADED = 1 << 27;
 
     ChallengeShop(ServerPlayer owner) {
@@ -89,9 +89,9 @@ final class ChallengeShop {
             if (matches.size() == 1) products.add(matches.getFirst());
             else Cs2Shop.LOGGER.warn("挑战商品 {} 无法唯一匹配死斗分类页，暂停销售", offer.sku());
         }
-        products.add(new Product(24, "armor", 280, 1, icon(Items.IRON_CHESTPLATE, "护甲补给"), "补齐或修复挑战全套四件铁甲（头盔、胸甲、护腿、靴子）", null));
+        products.add(new Product(24, "armor", 280, 1, icon(Items.IRON_CHESTPLATE, "护甲补给"), "补齐或修复全套护甲 · 随领取人当前等级提供铁甲或合金甲", null));
         products.add(new Product(25, "heal", 180, 1, icon(Items.GLISTERING_MELON_SLICE, "医疗补给"), "回满生命 · 下波临时护盾 +4（上限 24）", null));
-        products.add(new Product(27, "upgrade", 500, 1, icon(Items.NETHERITE_CHESTPLATE, "护甲升级"), "仅本人 · 本局一次 · 全套铁甲升级为下界合金", null));
+        products.add(new Product(23, "upgrade", 500, 1, icon(Items.NETHERITE_CHESTPLATE, "护甲升级"), "仅本人 · 本局一次 · 全套铁甲升级为下界合金", null));
         products.add(new Product(26, "reroll", 300, 3, icon(Items.AMETHYST_SHARD, "强化重抽"), "仅本人 · 每组候选可重抽一次 · 每周禁用", null));
         products.add(new Product(41, "extra", 1200, 3, icon(Items.ENCHANTED_BOOK, "额外强化抽选"), "仅本人 · 每次休整一次 · 购买后立即选择", null));
         stock = new Stock(List.copyOf(products));
@@ -135,14 +135,14 @@ final class ChallengeShop {
         return id == null ? null : owner.server.getPlayerList().getPlayer(id);
     }
 
-    static boolean service(int slot) { return slot >= 23 && slot <= 25; }
+    static boolean service(int slot) { return slot == 24 || slot == 25; }
 
     private static int extrasBought(int flags) { return (flags >>> 16) & 3; }
 
     static String quota(int slot, int payer, int receiver) {
         return switch (slot) {
             case 24, 25 -> "本次休整已领 " + (((receiver & (1 << (slot - 23))) != 0) ? 1 : 0) + "/1";
-            case 27 -> (payer & UPGRADED) != 0 ? "本局已升级合金护甲" : "本局一次 · 铁甲升级为下界合金";
+            case 23 -> (payer & UPGRADED) != 0 ? "本局已升级合金护甲" : "本局一次 · 铁甲升级为下界合金";
             case 26 -> "本十波已重抽 " + ((payer & ROLL_LIMIT) != 0 ? 2 : (payer & ROLLED_ONCE) != 0 ? 1 : 0) + "/2";
             case 41 -> "本十波已购买 " + extrasBought(payer) + "/3";
             default -> "随附两个满弹匣的备弹";
@@ -167,7 +167,7 @@ final class ChallengeShop {
             if ((payer & MAXED) != 0) return "可选强化均已满级";
             if ((payer & EXTRA) == 0) return "当前无法额外抽选";
         }
-        if (slot == 27) {
+        if (slot == 23) {
             if (gift) return "护甲升级仅限本人";
             if ((payer & UPGRADED) != 0) return "本局已升级合金护甲";
         }
@@ -217,7 +217,7 @@ final class ChallengeShop {
         grid.setItem(1, label(Items.CHEST, "主槽", "每次休整可购一件，禁止重复购买同款"));
         grid.setItem(5, label(Items.CHEST, "副槽", "与主槽分别限购"));
         grid.setItem(22, label(Items.BREAD, "补给与强化", "选中后在下方指定补给领取人"));
-        grid.setItem(31, label(Items.NAME_TAG, "领取人", "仅三种补给可以代付，每次休整最多一次"));
+        grid.setItem(31, label(Items.NAME_TAG, "领取人", "仅护甲补给和医疗补给可代付，每次休整最多一次"));
         grid.setItem(46, label(Items.BARRIER, "清空选择", "领取人重置为本人"));
         grid.setItem(50, label(Items.BOOK, "换购说明", "旧价七折，向下取整到十位，最多抵到新价"));
         grid.setItem(53, label(Items.OAK_DOOR, "关闭", "未经确认不会扣款"));

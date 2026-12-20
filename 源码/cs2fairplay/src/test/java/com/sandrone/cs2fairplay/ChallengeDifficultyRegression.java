@@ -134,6 +134,51 @@ final class ChallengeDifficultyRegression {
         p.startDown(100, ChallengeDifficulty.HARD.downedTicks());
         check(p.until == 600, "hard 25s downed timer");
         events();
+        mechanics(rules);
+    }
+
+    private static void mechanics(ChallengeRules rules) {
+        for (int tick = 0; tick < 400; tick++) {
+            boolean stopped = (tick >= 100 && tick < 120) || (tick >= 200 && tick < 220)
+                    || (tick >= 300 && tick < 320);
+            check(ChallengeDifficulty.stopWindow(tick) == stopped, "The World window at " + tick);
+        }
+        var rng = new java.util.Random(1176);
+        for (var difficulty : ChallengeDifficulty.values()) {
+            int wave = rules.totalWaves(difficulty);
+            int base = rules.initialCount(wave, 4, false, false, difficulty);
+            int pending = 5;
+            int cap = difficulty.maxSporePerWave(wave);
+            check(rules.enemyKindFor(wave, 0, difficulty).equals("boss"), "final wave boss");
+            for (int index = 0; index < base + 5; index++) {
+                boolean intruder = ChallengeDifficulty.isIntruderSlot(base + 5 - index, pending);
+                check(intruder == (index >= base), "extra specials preserve existing wave and boss");
+                if (intruder) {
+                    var kind = difficulty.intruderKind(rules, wave, cap, rng);
+                    check(ChallengeDifficulty.isSpecial(kind) && !kind.equals("spore"), "spore limit");
+                    pending--;
+                }
+            }
+            check(pending == 0, "one extra special per player plus one");
+        }
+        var ledger = new ChallengeMode.WaveReward(8, 36, 900, false, true);
+        int total = 0;
+        for (int i = 0; i < 38; i++) {
+            var id = new java.util.UUID(1176, i);
+            ledger.spawned(id, i < 2);
+            if (ledger.defeated(id)) total += ledger.bounty();
+            check(!ledger.defeated(id), "duplicate kills and reinforcements earn no bounty");
+            check(total == Math.min(600, 20 * Math.max(0, i - 1)), "bounty cap and payout");
+        }
+        var first = new Deathmatch.Spawn(null, Vec3.ZERO, 0f, 0f, null);
+        var next = new Deathmatch.Spawn(null, new Vec3(5, 0, 0), 0f, 0f, null);
+        ChallengeMode.SupplyProgress progress = null;
+        for (int tick = 1; tick <= 85; tick++) {
+            progress = ChallengeMode.SupplyProgress.advance(progress, first);
+            check(progress.complete() == (tick == 40), "one supply per continuous sneak");
+        }
+        check(ChallengeMode.SupplyProgress.advance(progress, next).ticks() == 1, "cannot carry progress between relays");
+        check(ChallengeMode.SupplyProgress.advance(null, first).ticks() == 1, "restarting requires another 40 ticks");
     }
 
     private static void events() {
