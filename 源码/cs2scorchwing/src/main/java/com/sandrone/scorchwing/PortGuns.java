@@ -46,6 +46,21 @@ final class PortGuns {
             && BULLET.equals(BuiltInRegistries.ENTITY_TYPE.getKey(projectile.getType())) && source.is(BULLETS);
     }
 
+    /** Use the actual projectile. A player can switch hands before a distant shot lands. */
+    static String shotKey(DamageSource source, CampaignTeam.Seat seat) {
+        if (!bullet(source) || Bridge.SHOT_ID == null) return "";
+        try {
+            Object id = Bridge.SHOT_ID.invoke(source.getDirectEntity());
+            if (id instanceof ResourceLocation gun) {
+                if (gun.equals(Bridge.ISSUED.get(seat.primary))) return seat.primary;
+                if (gun.equals(Bridge.ISSUED.get(seat.secondary))) return seat.secondary;
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            // An unsupported optional TaCZ API must not prevent the hit from being counted.
+        }
+        return "";
+    }
+
     static ResourceLocation gunId(ItemStack stack) {
         if (stack.isEmpty() || !GUN.equals(BuiltInRegistries.ITEM.getKey(stack.getItem()))) return null;
         var data = stack.get(DataComponents.CUSTOM_DATA);
@@ -80,7 +95,9 @@ final class PortGuns {
             var stack = new ItemInput(item.item(), item.components()).createItemStack(1, false);
             var id = gunId(stack);
             if (reader.canRead() || id == null) throw new IllegalStateException("无效的港区武器预设");
-            return Bridge.API.build(stack, id, tier);
+            var kit = Bridge.API.build(stack, id, tier);
+            Bridge.ISSUED.put(template, id);
+            return kit;
         } catch (IllegalStateException problem) {
             throw problem;
         } catch (CommandSyntaxException | ReflectiveOperationException | LinkageError | RuntimeException problem) {
@@ -91,7 +108,18 @@ final class PortGuns {
     // Only cache bundled item expressions and reflection metadata. Re-read pack data on each request.
     private static final class Bridge {
         static final Map<String, String> PRESETS = presets();
+        // Only validated preset IDs, never player data or mutable item stacks.
+        static final Map<String, ResourceLocation> ISSUED = new HashMap<>();
+        static final Method SHOT_ID = shotId();
         static final Bridge API = load();
+
+        private static Method shotId() {
+            try {
+                return Class.forName("com.tacz.guns.entity.EntityKineticBullet").getMethod("getGunId");
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                return null;
+            }
+        }
 
         private static Map<String, String> presets() {
             try (var input = PortGuns.class.getResourceAsStream("/scorchwing/port_guns.json")) {

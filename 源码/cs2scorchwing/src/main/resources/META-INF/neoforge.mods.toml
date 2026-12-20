@@ -4,9 +4,9 @@ license = "All rights reserved"
 
 [[mods]]
 modId = "cs2scorchwing"
-version = "0.8.0"
+version = "0.9.0"
 displayName = "Mirage · 雨港与灼翼"
-description = "Rainport campaign with squad loadouts, personal upgrades, field stores and Scorchwing."
+description = "Rainport campaign with squad recovery, field stores, Scorchwing, after-action reports and difficulty records."
 
 [[dependencies.cs2scorchwing]]
 modId = "neoforge"

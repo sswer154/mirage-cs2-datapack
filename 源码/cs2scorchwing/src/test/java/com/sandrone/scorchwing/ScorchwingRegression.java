@@ -39,6 +39,30 @@ public final class ScorchwingRegression {
         eq(BossRules.multiplier("core","hover",true,false),1.5);
         eq(BossRules.multiplier("head","wall",false,false),1);
         eq(BossRules.multiplier("body","stun",false,false),1.25);
+        eq(BossRules.multiplier("body","support",false,false),1);
+        eq(BossRules.multiplier("head","support",false,false),1.5);
+        eq(BossRules.multiplier("head","dive",false,false),1.5);
+        eq(CampaignStats.score(true,15,7,0,0,4),100);
+        eq(CampaignStats.score(false,15,7,0,0,4),45);
+        eq(CampaignStats.score(true,15,7,1,2,4),91);
+        eq(CampaignStats.rank(CampaignStats.grade(95)),4);
+        eq(CampaignStats.rank(CampaignStats.grade(94)),3);
+        eq(CampaignStats.rank(CampaignStats.grade(59)),0);
+        for(int players=1;players<=4;players++)for(int difficulty=0;difficulty<3;difficulty++){
+            var baseline=new WavePlan(players,difficulty);
+            var tuning=new PortBalance("batchInterval",3,90);
+            var variant=new WavePlan(players,difficulty,tuning);
+            for(int wave=1;wave<=15;wave++){
+                int act=WavePlan.act(wave);
+                eq(variant.hpScale(act),baseline.hpScale());
+                eq(variant.attackScale(act),baseline.attackScale());
+                eq(variant.interval(wave),act==3?Math.round(110*(1-.05*difficulty)*.9):baseline.interval(wave));
+                if(!variant.roster(wave).equals(baseline.roster(wave)))throw new AssertionError("changed roster");
+            }
+            eq(tuning.boss(players,difficulty),PortBalance.DEFAULT.boss(players,difficulty));
+            eq(new PortBalance("bossHealth",4,120).boss(players,difficulty),
+                    Math.round(PortBalance.DEFAULT.boss(players,difficulty)*1.2));
+        }
         eq(BossRules.multiplier("core","overheat",false,true),1);
         eq(BossRules.gap(3,false),50);eq(BossRules.gap(3,true),43);
         for(String path:List.of("/scorchwing/parts.bin.gz","/assets/cs2scorchwing/models/entity/scorchwing.bin.gz")){

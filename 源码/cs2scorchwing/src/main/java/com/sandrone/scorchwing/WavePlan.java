@@ -57,7 +57,10 @@ final class WavePlan {
     static final int WAVES=ROWS.size();
     private final int players,difficulty;
 
-    WavePlan(int players,int difficulty){
+    private final PortBalance balance;
+    WavePlan(int players,int difficulty){this(players,difficulty,PortBalance.DEFAULT);}
+    WavePlan(int players,int difficulty,PortBalance balance){
+        this.balance=balance;
         if(players<1||players>4||difficulty<0||difficulty>2)throw new IllegalArgumentException("Invalid party or difficulty");
         this.players=players;
         this.difficulty=difficulty;
@@ -70,9 +73,11 @@ final class WavePlan {
         return switch(players){case 1->1;case 2->1.55;case 3->1.9;default->2.15;} / 2.15 * (1+difficulty*.10);
     }
     double attackScale(){return 1+difficulty*.15;}
+    double hpScale(int act){return hpScale()*balance.factor("mobHealth",act);}
+    double attackScale(int act){return attackScale()*balance.factor("mobDamage",act);}
     int interval(int wave){
         int base=switch(act(wave)){case 1,2->120;case 3->110;default->100;};
-        return (int)Math.round(base*(1-.05*difficulty));
+        return (int)Math.round(base*(1-.05*difficulty)*balance.factor("batchInterval",act(wave)));
     }
     int batch(int wave,boolean first){
         int base=act(wave)+(first?4:3);

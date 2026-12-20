@@ -1,4 +1,4 @@
-"""Build the V0.8 map from a clean V0.4 map, keeping the server directory name. Python 3.10+, nbtlib.
+"""Build the V0.9 map from a clean V0.4 map, keeping the server directory name. Python 3.10+, nbtlib.
 
     python tools/campaign_world.py <path/to/Rainport-v04> <new output parent>
     python tools/campaign_world.py --check <path/to/Rainport-Campaign-07>
@@ -25,7 +25,7 @@ POINTS = {k: tuple(map(int, xyz)) for k, *xyz in
 GATES = [tuple(map(int, g.split(','))) for g in re.findall(r'new Gate\(([^)]*)\)', SOURCE)]
 PADS = [tuple(map(int, g.split(','))) for g in re.findall(r'pads\((\d+,[0-9,]+)\)', SOURCE)]
 WORLD = 'Rainport-Campaign-07'
-TITLE = 'Mirage · 雨夜临港 0.8 · 四幕战役'
+TITLE = 'Mirage · 雨夜临港 0.9 · 四幕战役'
 SIGNS = {
     'SHOP1': ('泊位终端', 'shop'), 'SHOP2': ('吊装终端', 'shop'),
     'SHOP3': ('二号仓终端', 'shop'), 'SHOP4': ('天台终端', 'shop'),
@@ -163,7 +163,10 @@ def pack(src, dest):
         tell('战斗中  ',button('用针','rainport heal','green'),button('投雷','rainport frag','yellow'),
              button('持券自救','rainport revive','green')),
         tell(*[dict(text=label+'    ', color=colour) for _, colour, label in MARKS.values()]),
-        tell('整备期右键终端脚下的海晶灯，或靠近后用 /rainport shop。'),
+        tell('协作  ',button('集合','rainport rally','green'),button('查看投票','rainport vote'),
+             button('全队放弃','rainport abandon','red')),
+        tell('联调  ',button('最近战报','rainport result','gold'),button('当前数值','rainport balance')),
+        tell('整备期靠近终端并保持无遮挡，右键海晶灯或用 /rainport shop。'),
         tell('在其他发光地标上按住潜行交互。躲避龙息请从青色避难龛侧面进入。'),
         tell(dict(text='点击按钮填入命令，按回车确认。重开菜单  /function rainport:help', color='gray'))]))
     signs = []

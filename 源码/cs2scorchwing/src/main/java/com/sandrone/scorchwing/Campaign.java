@@ -17,6 +17,9 @@ final class Campaign extends CampaignTeam {
     enum Step { LOADOUT, APPROACH, FIGHT, ALARM, VALVE, CRANE, BREATH, RELAYS, BEACON, BARRAGE, LIFT, STAGING, FINAL }
     final CampaignExchange exchange=new CampaignExchange(this);
     final PortFrag fragments=new PortFrag();
+    final CampaignVote votes=new CampaignVote(this);
+    final CampaignStats stats;
+    final PortBalance balance;
     private static final String[] ACT={"","雨夜泊位","箱城龙息","罐林火雨","天台终局","天台决战"};
     private static final int[] FIRST={0,1,5,9,14,15};
     static final int HOIST=1, CACHE=2, FLAK=4;
@@ -31,17 +34,26 @@ final class Campaign extends CampaignTeam {
     private final Map<UUID,Long> ammoWait=new HashMap<>();
     private record Hold(Vec3 station,Vec3 from,int ticks,long last){}
     private ScorchwingEntity boss;
-    private final long began;
+    private long began;
     private int checkpoint=1,age,quiet,flags,savedFlags,relays,volleys,completed,savedCount;
     private boolean valve,loaded,used,finalBlow,closed;
     int wave=1,cleared;
     Step state=Step.APPROACH;
 
-    Campaign(ServerLevel level,List<ServerPlayer> team,int diff){
+    Campaign(ServerLevel level,List<ServerPlayer> team,int diff,PortBalance balance){
         super(level,team,diff);began=now();
-        director=new WaveDirector(players,diff);scene=new CampaignScene(level);signals=new Signals(level);
+        this.balance=balance;
+        stats=new CampaignStats(this,team);
+        director=new WaveDirector(players,diff,balance);scene=new CampaignScene(level);signals=new Signals(level);
     }
-    int bossHealth(){return players*new int[]{3000,3240,3450}[difficulty];}
+    int bossHealth(){return balance.boss(players,difficulty);}
+    int bossPhase(){return onRoof()&&boss!=null?boss.encounter.phase:0;}
+    int liveEnemies(){return director.alive();}
+    boolean busy(ServerPlayer p){
+        var s=seat(p);
+        return holds.containsKey(p.getUUID())||s.helping!=null||s.healAt!=0
+                ||s.busyUntil>now()||s.throwReady>now()||p.hurtTime>0||p.swinging;
+    }
     boolean onRoof(){return state==Step.FINAL;}
     Vec3 terminal(){
         if(state==Step.STAGING)return SHOP4;
@@ -66,6 +78,7 @@ final class Campaign extends CampaignTeam {
     }
     void start(){
         tell("四幕战役 · "+players+" 人 · "+new String[]{"普通","困难","地狱"}[difficulty]+" · 共享重试 "+retries+" 次");
+        if(!balance.standard())tell("§e"+balance.label()+" · 本局不更新最佳纪录");
         tell("请选择主副武器并确认。可用 /rainport loadout 重开，所有人确认后出发。");
         change(Step.LOADOUT);setCleared(0);
         for(var p:online()){
@@ -76,7 +89,7 @@ final class Campaign extends CampaignTeam {
     void disconnected(ServerPlayer p){
         if(!member(p))return;
         var s=seat(p);
-        exchange.seal(p);
+        votes.changed();stopRescue(s);exchange.seal(p);
         s.offline=PortKit.Bag.read(p);
         bar.removePlayer(p);
         if(!s.ready)s.quit=true;
@@ -84,7 +97,7 @@ final class Campaign extends CampaignTeam {
     private void waiting(){
         long ready=online().stream().filter(p->seat(p).ready).count();
         if(ready==online().size()){
-            save(1);approach(1);return;
+            began=now();save(1);approach(1);return;
         }
         if(age++%20==0)for(var p:online()){
             if(p.distanceToSqr(SPAWN)>25)move(p,SPAWN);
@@ -92,20 +105,26 @@ final class Campaign extends CampaignTeam {
         }
     }
     void rejoin(ServerPlayer p){
+        votes.changed();
         var s=seat(p);
         if(s.offline!=null){s.offline.apply(p);s.offline=null;}
         if(s.out)p.setGameMode(GameType.SPECTATOR);
         else p.setGameMode(GameType.ADVENTURE);
         move(p,s.down?s.fallen:regroup());
+        if(s.deferredRevive&&!s.down&&!s.out)revive(p,p.getMaxHealth());
+        if(s.deferredService)PortKit.service(p,s.armor);
+        s.deferredService=s.deferredRevive=false;
         p.sendSystemMessage(Component.literal("已恢复战役 · "+ACT[checkpoint]+" · "+wallet(p)));
     }
     boolean leave(ServerPlayer p){
         if(!member(p))return false;
-        exchange.seal(p);seat(p).quit=true;bar.removePlayer(p);restoreMode(p);
+        votes.changed();exchange.seal(p);seat(p).quit=true;bar.removePlayer(p);
+        move(p,SPAWN);restoreMode(p);
         if(seats.values().stream().allMatch(s->s.quit))close("队员已全部退出");
         return true;
     }
     private Vec3 regroup(){
+        if(state==Step.LOADOUT)return SPAWN;
         if(onRoof())return ENTRY;
         if(state==Step.STAGING)return PLATFORM;
         if(state==Step.APPROACH)return wave==FIRST[checkpoint]?PortMap.checkpoint(checkpoint):PortMap.wave(wave-1);
@@ -115,12 +134,17 @@ final class Campaign extends CampaignTeam {
     }
     private void save(int index){
         exchange.sealAll();
-        checkpoint=index;savedFlags=flags;savedCount=completed;
+        checkpoint=index;savedFlags=flags;savedCount=completed;stats.save();
         for(var p:online()){
             var s=seat(p);
             s.checkpoint=s.capture(PortKit.Bag.read(p));
         }
-        for(var s:seats.values())if(!s.quit && s.offline!=null)s.checkpoint=s.capture(s.offline);
+        for(var s:seats.values())if(!s.quit && s.offline!=null){
+            s.checkpoint=s.capture(s.offline);
+            if(index>1){
+                s.deferredService=true;s.deferredRevive=!s.down;
+            }
+        }
     }
     private void setCleared(int n){
         cleared=n;gates(level,n);
@@ -136,7 +160,7 @@ final class Campaign extends CampaignTeam {
         if(n==1||n==5||n==9||n==14)tell("§6第 "+WavePlan.act(n)+" 幕 · "+ACT[WavePlan.act(n)]+" §f全员前往青色信标");
     }
     private void begin(){
-        director.start(wave);change(Step.FIGHT);
+        director.start(wave);change(Step.FIGHT);stats.begin(wave);
         tell("第 "+wave+"/15 波 · "+director.total()+" 名"+switch(wave){
             case 4 -> " · 防守并完成液压阀，橙衣敌人死后会爆炸！";
             case 6 -> " · 射盾卫腿部，警惕侧翼扑击";
@@ -147,41 +171,51 @@ final class Campaign extends CampaignTeam {
         });
     }
     private void clean(){
-        exchange.sealAll();fragments.clear();director.clear();scene.clear();PortHazards.clear(level);
+        votes.reset();exchange.sealAll();fragments.clear();director.clear();scene.clear();PortHazards.clear(level);
         if(boss!=null){boss.discard();boss=null;}
         holds.clear();breadcrumbs.clear();route.clear();ammoWait.clear();
     }
-    void close(String why){
+    void close(String why){finish("abort",why);}
+    private void finish(String outcome,String why){
         if(closed)return;
-        closed=true;clean();gates(level,-1);bar.removeAllPlayers();
+        closed=true;
+        var team=online();
+        clean();gates(level,-1);bar.removeAllPlayers();
         tell(why+" · "+completed+" 名 · "+(now()-began)/20+" 秒 · 重试已用 "+(2-difficulty-retries)+" 次 · "+bonuses());
-        for(var p:online()){
+        Rainport.end(level);
+        for(var p:team){
             var s=seat(p);
             p.sendSystemMessage(Component.literal("个人收入 "+(s.spent+s.balance())+" · 消费 "+s.spent+" · 结余 "+s.balance()
                     +" · 救援 "+s.rescues+" · 倒地 "+s.downs));
-            restoreMode(p);
+            move(p,SPAWN);restoreMode(p);
         }
-        Rainport.end(level);
+        try{stats.finish(outcome,flags,team);}
+        catch(RuntimeException error){
+            com.mojang.logging.LogUtils.getLogger().warn("Rainport debrief failed after exit",error);
+            tell("§e战报生成失败，已正常退出。");
+        }
     }
     private void retry(){
-        if(retries<=0){close("团灭，重试额度用尽");return;}
-        retries--;clean();flags=savedFlags;completed=savedCount;used=loaded=valve=finalBlow=false;relays=volleys=0;
+        if(retries<=0){finish("loss","团灭，重试额度用尽");return;}
+        retries--;stats.retry();clean();flags=savedFlags;completed=savedCount;used=loaded=valve=finalBlow=false;relays=volleys=0;
         for(var s:seats.values()){
             if(s.quit||s.checkpoint==null)continue;
             s.restore(s.checkpoint);s.offline=s.checkpoint.bag();s.out=s.down=false;
-            s.hold=0;s.helping=null;s.healAt=s.medReady=s.throwReady=0;
+            s.deferredRevive=true;s.deferredService=checkpoint>1;
+            stopRescue(s);s.healAt=s.medReady=s.throwReady=s.busyUntil=0;
         }
         wave=FIRST[checkpoint];setCleared(checkpoint==5?16:wave-1);
         for(var p:online()){
             var s=seat(p);
             if(s.offline!=null){s.offline.apply(p);s.offline=null;}
+            s.deferredRevive=s.deferredService=false;
             deploy(p,PortMap.checkpoint(checkpoint));
         }
         tell("重整于"+ACT[checkpoint]+" · 共享重试剩余 "+retries+" 次");
         if(checkpoint==5)change(Step.STAGING);else approach(wave);
     }
     private void afterWave(){
-        reward(wave,director.credits());completed+=director.total();
+        stats.cleared(wave,reward(wave,director.credits()));completed+=director.total();
         fragments.clear();PortHazards.clear(level);
         tell("第 "+wave+" 波清空 · 已消灭 "+completed+" 名");
         for(var p:online())p.sendSystemMessage(Component.literal("§6"+wallet(p)+" · 本局已消费 "+seat(p).spent+" 分"));
@@ -226,6 +260,9 @@ final class Campaign extends CampaignTeam {
         if(!snapshot){save(5);snapshot=true;}
         change(Step.FINAL);director.beginBoss();scene.clear();bar.removeAllPlayers();
         for(var p:fighters()){revive(p,p.getMaxHealth());PortKit.service(p,seat(p).armor);}
+        for(var s:seats.values())if(!s.quit&&s.offline!=null){
+            s.down=s.out=false;s.deferredRevive=s.deferredService=true;
+        }
         boss=ScorchwingMod.TYPE.get().create(level);
         if(boss==null){close("无法创建灼翼");return;}
         boss.encounter.start(level);
@@ -243,16 +280,16 @@ final class Campaign extends CampaignTeam {
     boolean support(ServerPlayer p){
         if(!onRoof()||!active(p)||used||(flags&HOIST)==0||boss==null
                 ||!Set.of("recover","orbit","charge","breath","dive").contains(boss.encounter.label()))return false;
-        used=true;pin();tell("吊机牵制 4 秒 · 全队集火");return true;
+        used=true;seat(p).busyUntil=now()+60;pin();tell("吊机牵制 4 秒 · 全队集火");return true;
     }
     boolean divertSalvo(){return (flags&CACHE)!=0 && ++volleys%2==0;}
     void defeated(ScorchwingEntity entity){if(entity==boss)finalBlow=true;}
     private void finale(List<ServerPlayer> alive){
-        if(finalBlow){close(flags==7?"§6港区守护者 · 全部支援完成，灼翼已击败":"§a战役胜利 · 灼翼已击败");return;}
+        if(finalBlow){finish("win",flags==7?"§6港区守护者 · 全部支援完成，灼翼已击败":"§a战役胜利 · 灼翼已击败");return;}
         if(boss==null||boss.isRemoved()){retry();return;}
         var fight=boss.encounter;
         boolean allowed=!fight.protectedNow() && (fight.phase!=2 || fight.attacks.volleys>0)
-                && !Set.of("phase","blackflash","rush","salvo","execute","crash","death","stun","charge","overheat").contains(fight.label());
+                && !Set.of("phase","blackflash","rush","salvo","execute","crash","death","stun","charge","overheat","impact","wall").contains(fight.label());
         director.boss(level,alive,fight.phase,(double)boss.remaining()/boss.capacity(),allowed);
     }
     Vec3 goal(ServerPlayer p){
@@ -310,7 +347,7 @@ final class Campaign extends CampaignTeam {
             }
         }
         if(box!=null && now()>=ammoWait.getOrDefault(p.getUUID(),0L) && hold(p,box,40,"补充弹药",true)){
-            ammoWait.put(p.getUUID(),now()+20);CampaignSupplies.refill(p);hint(p,"§a已补充弹药");
+            ammoWait.put(p.getUUID(),now()+20);stats.refill(p);CampaignSupplies.refill(p);hint(p,"§a已补充弹药");
         }
     }
     private boolean together(List<ServerPlayer> team,Vec3 p,double r){
@@ -435,10 +472,18 @@ final class Campaign extends CampaignTeam {
     void tick(){
         if(closed)return;
         var online=online();
+        stats.tick(online,bossPhase(),director.remaining());
+        if(finalBlow){finale(fighters());return;}
         if(online.isEmpty()){if(++quiet>=1200)close("无人在线，结束战役");return;}
         quiet=0;
+        votes.tick();
+        if(closed)return;
         if(state==Step.LOADOUT){waiting();return;}
-        exchange.tick();fragments.tick(this);
+        exchange.tick();
+        if(onRoof()&&boss!=null&&boss.remaining()<=1){
+            if(director.wave()!=0)director.clear();
+            fragments.clear();PortHazards.clear(level);
+        }else fragments.tick(this);
         // A safe platform cannot strand an incapacitated player in spectator
         // mode while the gate waits for all seats. No ticket is charged here.
         if(state==Step.STAGING){
@@ -448,6 +493,9 @@ final class Campaign extends CampaignTeam {
                 else if(s.down){s.bleed++;s.downSince++;}
             }
         }
+        // The final point has already been taken. Let the victory animation
+        // finish even if the finisher disconnects before its last frame.
+        if(onRoof()&&boss!=null&&boss.encounter.label().equals("death")&&!boss.isRemoved())return;
         if(!partyTick(online)){retry();return;}
         var team=fighters();
         if(team.isEmpty())return;

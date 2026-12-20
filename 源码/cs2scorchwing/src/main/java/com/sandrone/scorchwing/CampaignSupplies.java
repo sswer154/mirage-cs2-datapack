@@ -32,6 +32,22 @@ final class CampaignSupplies {
         p.containerMenu.broadcastChanges();
     }
 
+    /** Count empty reserve boxes, separately from the rounds left in a gun. */
+    static int emptyBoxes(ServerPlayer p){
+        var api=Ammo.API;
+        if(api==null)return -1;
+        int empty=0,found=0;
+        try{
+            for(int i=0;i<p.getInventory().getContainerSize();i++){
+                var stack=p.getInventory().getItem(i);
+                if(stack.isEmpty()||!api.box.isInstance(stack.getItem())||PortGuns.boundAmmo(stack)==null)continue;
+                if((int)api.count.invoke(stack.getItem(),stack)==0)empty++;
+                found++;
+            }
+        }catch(ReflectiveOperationException|LinkageError|RuntimeException ignored){return -1;}
+        return found==0?-1:empty;
+    }
+
     // Optional TaCZ 1.1.8 interface. Resolve lazily so the core mod runs on a vanilla NeoForge server.
     private static final class Ammo {
         private static final boolean PRESENT=ModList.get().isLoaded("tacz");

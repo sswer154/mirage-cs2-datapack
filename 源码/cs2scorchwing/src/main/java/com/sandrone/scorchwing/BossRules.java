@@ -16,10 +16,11 @@ public final class BossRules {
     public static float multiplier(String part, String action, boolean rage, boolean blast) {
         if (blast) return 1;
         boolean stuck = action.equals("stun");
+        boolean exposed = stuck || action.equals("support");
         boolean hot = action.equals("overheat");
         boolean weak = switch (part) {
-            case "head" -> stuck || action.equals("breath") || action.equals("roar");
-            case "engine_l", "engine_r" -> stuck || hot || action.equals("dive") || action.equals("salvo");
+            case "head" -> exposed || action.equals("dive") || action.equals("breath") || action.equals("roar");
+            case "engine_l", "engine_r" -> exposed || hot || action.equals("dive") || action.equals("salvo");
             case "core" -> rage || hot;
             default -> false;
         };

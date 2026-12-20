@@ -1,6 +1,9 @@
 package com.sandrone.scorchwing;
 
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.Locale;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -14,6 +17,7 @@ import net.minecraft.world.BossEvent;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
@@ -29,6 +33,7 @@ public final class ScorchwingEntity extends PathfinderMob {
     private final ServerBossEvent bar = new ServerBossEvent(Component.literal("灼翼"),
         BossEvent.BossBarColor.RED, BossEvent.BossBarOverlay.NOTCHED_10);
     private final ScorchwingParts parts;
+    private final Set<Projectile> weakShots=Collections.newSetFromMap(new WeakHashMap<>());
     final Encounter encounter;
     private PartObserver observer = PartObserver.DISABLED;
     boolean flyby;
@@ -108,6 +113,7 @@ public final class ScorchwingEntity extends PathfinderMob {
         capacity=c==null ? BossRules.maxHp(players) : c.bossHealth();
         blastWindow=0;
         blastSpent=0;
+        weakShots.clear();
         setPoolValue(capacity*ratio);
         lastHit="none";
     }
@@ -123,15 +129,35 @@ public final class ScorchwingEntity extends PathfinderMob {
         if(flyby || !(level() instanceof ServerLevel) || !isAlive() || !(amount>0) || !Float.isFinite(amount)
                 || !(src.getEntity() instanceof ServerPlayer player) || !Arena.participant(player)
                 || player.level()!=level() || !encounter.canReceiveDamage()) return false;
-        return acceptDamage(part,PortActions.damage((ServerLevel)level(),src,amount),src.is(DamageTypeTags.IS_EXPLOSION),player);
+        return acceptDamage(part,PortActions.damage((ServerLevel)level(),src,amount),src.is(DamageTypeTags.IS_EXPLOSION),player,src);
     }
     boolean acceptDamage(String part,float amount,boolean blast,ServerPlayer player){
+        return acceptDamage(part,amount,blast,player,null);
+    }
+    private void recordHit(ServerPlayer player,DamageSource source,float actual,boolean weak){
+        if(source==null || !(level() instanceof ServerLevel l))return;
+        var c=Rainport.current(l);
+        if(c==null || !c.onRoof() || !c.active(player))return;
+        // TaCZ can split one projectile across an ordinary and an armour-piercing channel.
+        // Both may deal real damage, but they are one weak-point contact.
+        if(weak && source.getDirectEntity() instanceof Projectile shot)weak=weakShots.add(shot);
+        c.stats.damage(player,actual,true,weak,PortGuns.shotKey(source,c.seat(player)));
+    }
+    private boolean acceptDamage(String part,float amount,boolean blast,ServerPlayer player,DamageSource source){
         if(!encounter.canReceiveDamage()|| !Float.isFinite(amount) || amount<=0)return false;
         if(encounter.executing()){
             if(player==null||blast)return false;
+            // Execution consumes the final reserved HP once. No credit for excess weapon damage.
+            recordHit(player,source,1,switch(part){
+                case "head","core","engine_l","engine_r" -> true;
+                default -> false;
+            });
             encounter.finish();return true;
         }
-        float scale=BossRules.multiplier(part,encounter.label(),remaining<=capacity*.15f,blast);
+        boolean rage=remaining<=capacity*.15f;
+        // Hoist and AA give a stationary target, not the collision damage bonus.
+        String window=encounter.taskStun()?"support":encounter.label();
+        float scale=BossRules.multiplier(part,window,rage,blast);
         if(blast){
             long now=level().getGameTime();
             if(now>=blastWindow){blastWindow=now+20;blastSpent=0;}
@@ -145,6 +171,8 @@ public final class ScorchwingEntity extends PathfinderMob {
         float applied=before-remaining;
         lastHit=String.format(Locale.ROOT,"%s x%.2f (-%.2f)",part,scale,applied);
         if(player!=null && applied>0) {
+            // A whole-body stun bonus alone is not a weak point hit.
+            recordHit(player,source,applied,scale>BossRules.multiplier("body",window,rage,blast));
             observer.onImpact(this,part,player,applied);
             if(encounter.debug)player.displayClientMessage(Component.literal("§b灼翼  "+lastHit),true);
         }

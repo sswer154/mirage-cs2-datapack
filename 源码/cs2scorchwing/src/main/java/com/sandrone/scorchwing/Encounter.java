@@ -24,7 +24,7 @@ final class Encounter {
     private int duration,sequence,majors;
     private Vec3 origin=Arena.CENTER;
     private Vec3 heading=FORWARD;
-    private boolean rageAnnounced;
+    private boolean rageAnnounced,impactStun;
     private int emptyTicks;
     private double orbitAngle;
     Encounter(ScorchwingEntity boss){this.boss=boss;attacks=new Attacks(boss,this);}
@@ -53,6 +53,7 @@ final class Encounter {
         enter("phase","phase",60,false);
     }
     void enter(String name,String clip,int ticks,boolean reverse){
+        impactStun=name.equals("stun") && action.equals("impact");
         action=name;age=0;duration=ticks;origin=boss.position();
         heading=Arena.planar(boss.getLookAngle());
         boss.animate(clip,reverse);
@@ -71,6 +72,7 @@ final class Encounter {
         enter("preview",clip,ScorchwingEntity.DURATIONS[i],false);
     }
     String label(){return action;}
+    boolean taskStun(){return action.equals("stun")&&!impactStun;}
     boolean canReceiveDamage(){
         return switch(action){case "preview","death","phase","crash" -> false;default -> true;};
     }
@@ -110,14 +112,13 @@ final class Encounter {
             fx.announce("炉芯过热 · 瞄准胸口下半部");fx.sound(boss.position(),SoundEvents.BEACON_ACTIVATE,.65f);
         }
         if(next.equals("dive")){
-            var targets=Arena.players(level);
-            heading=targets.isEmpty()?FORWARD:Arena.planar(targets.getFirst().position().subtract(Arena.CENTER));
+            heading=Arena.planar(attacks.diveAim(level).subtract(Arena.CENTER));
         }
         return true;
     }
-    private void afterAttack(){
+    void afterAttack(){
         attacks.endCast();
-        if(phase==3)majors++;
+        if(phase==3 && !action.equals("blackflash"))majors++;
         if(automatic&&phase==3&&majors>=2){
             majors=0;cast("overheat",false);
         } else recover();
@@ -211,7 +212,7 @@ final class Encounter {
             }
             case "stun" -> {
                 if(age>=duration){
-                    if(phase==3)majors++;
+                    if(phase==3 && impactStun)majors++;
                     if(automatic && majors>=2){majors=0;cast("overheat",false);}
                     else enter("takeoff","takeoff",42,false);
                 }
@@ -242,6 +243,7 @@ final class Encounter {
                 Vec3 dest=Arena.CENTER.add(heading.scale(-9*Math.cos(Math.PI*u)))
                     .add(0,9-7*Math.sin(Math.PI*u),0);
                 move(u*4,dest,heading);
+                attacks.dive(level,fx,age);
                 if(age==30)fx.sound(boss.position(),SoundEvents.ENDER_DRAGON_FLAP,1.15f);
                 if(age>=duration)afterAttack();
             }

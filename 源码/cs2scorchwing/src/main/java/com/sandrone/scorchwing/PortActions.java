@@ -67,7 +67,7 @@ final class PortActions {
             if(!e.getPos().equals(BlockPos.containing(terminal).below()))continue;
             e.setCanceled(true);e.setCancellationResult(InteractionResult.SUCCESS);
             if(e.getHand()==InteractionHand.MAIN_HAND && (!terminal.equals(c.terminal()) || !c.exchange.open(p)))
-                CampaignTeam.hint(p,"§e终端暂不可用，整备时靠近并停止使用物品。");
+                CampaignTeam.hint(p,"§e终端暂不可用，整备时靠近海晶灯，确保无遮挡并停止使用物品。");
             return;
         }
         if(held(c,p,e.getHand())){
@@ -130,7 +130,7 @@ final class PortActions {
         if(action.equals("open")){
             if(c.exchange.open(p))return 1;
             var at=c.terminal();
-            ctx.getSource().sendFailure(Component.literal(at==null?"当前无法交易。":"请靠近整备终端 X"+(int)at.x+" Z"+(int)at.z+" 并停止使用物品。"));
+            ctx.getSource().sendFailure(Component.literal(at==null?"当前无法交易。":"请靠近整备终端 X"+(int)at.x+" Z"+(int)at.z+"，确保无遮挡并停止使用物品。"));
             return 0;
         }
         if(List.of("heal","revive","frag").contains(action))return use(c,p,action)?1:0;

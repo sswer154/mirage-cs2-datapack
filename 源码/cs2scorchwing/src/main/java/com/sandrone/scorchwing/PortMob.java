@@ -59,6 +59,7 @@ public final class PortMob extends PathfinderMob {
         return Math.max(0,level().getGameTime()-entityData.get(START)+partialTick)*.05f;
     }
     boolean preview(){return showcase;}
+    boolean disarmed(){return disarmed;}
     void campaignScale(double factor){
         shield*=(float)factor;
         addTag("rainport_unit");
@@ -147,6 +148,7 @@ public final class PortMob extends PathfinderMob {
         disarmed=kind==PortKind.VOLATILE && hit.projectile && hit.height>=.78 && !blast;
         float before=getHealth();
         boolean ok=super.hurt(src,amount);
+        if(ok)WaveDirector.damaged(this,src,before);
         if(ok && isAlive() && before>getHealth()){
             boolean arm=hit.projectile && hit.height>=.37 && hit.height<.75 && hit.arm>.18;
             combat.wounded(before-getHealth(),src.getEntity(),arm);

@@ -10,6 +10,7 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -33,8 +34,8 @@ final class WaveDirector {
     private final List<Member> active=new ArrayList<>();
     private final Map<UUID,Integer> points=new HashMap<>();
     private int killed,clock,cursor,retrySpawn;
-    WaveDirector(int players,int difficulty){
-        plan=new WavePlan(players,difficulty);
+    WaveDirector(int players,int difficulty,PortBalance balance){
+        plan=new WavePlan(players,difficulty,balance);
         queue=new WaveQueue(plan);
     }
     void start(int wave){
@@ -64,6 +65,15 @@ final class WaveDirector {
         points.clear();
         killed=clock=cursor=retrySpawn=0;
         queue.reset(0);
+    }
+    /** Account actual red health lost after armour, invulnerability and overkill. */
+    static void damaged(Mob mob,DamageSource source,float before){
+        if(!(source.getEntity() instanceof ServerPlayer p) || !(mob.level() instanceof ServerLevel l)
+                || !mob.getTags().contains("rainport_unit"))return;
+        var c=Rainport.current(l);
+        float actual=before-Math.max(0,mob.getHealth());
+        if(c!=null && c.active(p) && actual>0 && Float.isFinite(actual))
+            c.stats.damage(p,actual,false,false,PortGuns.shotKey(source,c.seat(p)));
     }
     void tick(ServerLevel level,List<ServerPlayer> team){
         if(wave()>0 && !queue.boss())advance(level,team);
@@ -99,8 +109,12 @@ final class WaveDirector {
                     member.deathTick=clock;
                     killed++;
                     var source=mob.getLastDamageSource();
-                    if(!queue.boss() && source!=null && source.getEntity() instanceof ServerPlayer p)
+                    var c=Rainport.current(level);
+                    if(!queue.boss() && source!=null && source.getEntity() instanceof ServerPlayer p
+                            && c!=null && c.member(p)){
                         points.merge(p.getUUID(),member.unit.value(),Integer::sum);
+                        c.stats.kill(p,member.unit,mob instanceof PortMob special && special.disarmed());
+                    }
                 }
                 // A retreat can leave a dead body outside ticking distance. Its
                 // longest fuse is 50 ticks. Never leave a stale body blocking a gate.
@@ -143,15 +157,15 @@ final class WaveDirector {
             var special=PortTypes.TYPES.get(unit.kind.id).get().create(level);
             if(special==null)return false;
             special.setup(act,null);
-            special.campaignScale(plan.hpScale());
+            special.campaignScale(plan.hpScale(act));
             mob=special;
         }
         mob.addTag("rainport_unit");
         if(unit.elite())mob.addTag("rainport_elite");
         if(queue.boss())mob.addTag("rainport_reserve");
-        mob.getAttribute(Attributes.MAX_HEALTH).setBaseValue(Math.round(unit.hp(act)*plan.hpScale()));
+        mob.getAttribute(Attributes.MAX_HEALTH).setBaseValue(Math.round(unit.hp(act)*plan.hpScale(act)));
         mob.getAttribute(Attributes.ARMOR).setBaseValue(unit.armor(act));
-        mob.getAttribute(Attributes.ATTACK_DAMAGE).setBaseValue(unit.damage(act)*plan.attackScale());
+        mob.getAttribute(Attributes.ATTACK_DAMAGE).setBaseValue(unit.damage(act)*plan.attackScale(act));
         mob.setHealth(mob.getMaxHealth());
         Vec3 at=pad(level,mob,team,false);
         if(at==null)return false;

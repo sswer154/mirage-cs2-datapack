@@ -9,7 +9,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
-/** V0.8 world contract. Coordinates are block centres at standing height. */
+/** V0.9 world contract. Coordinates are block centres at standing height. */
 final class PortMap {
     private PortMap() {}
     private static Vec3 p(int x,int y,int z){return new Vec3(x+.5,y,z+.5);}

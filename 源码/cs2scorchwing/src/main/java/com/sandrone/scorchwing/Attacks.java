@@ -7,6 +7,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -50,6 +51,10 @@ final class Attacks {
         for(ServerPlayer p:l.players())if(p.getUUID().equals(id)&&Arena.participant(p))return p;
         return null;
     }
+    Vec3 diveAim(ServerLevel l){
+        ServerPlayer p=resolve(l,focus);
+        return p==null ? Arena.CENTER.add(0,0,1) : p.position();
+    }
     private Vec3 aim(ServerLevel l){
         ServerPlayer p=resolve(l,focus);
         // In an empty lab a deliberate command can still exercise the pillar and dodge windows.
@@ -59,20 +64,40 @@ final class Attacks {
         return l.clip(new ClipContext(from,to,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,boss)).getType()==HitResult.Type.MISS;
     }
     private boolean hittable(ServerPlayer p){return !fight.safe && !p.isCreative() && Arena.participant(p);}
+    /** WavePlan already sets attack power. Keep the attacker and armour rules but
+     * do not multiply damage by the world's separate vanilla difficulty setting. */
+    static DamageSource strike(Mob attacker){
+        if(!(attacker instanceof ScorchwingEntity) && !attacker.getTags().contains("rainport_unit"))
+            return attacker.damageSources().mobAttack(attacker);
+        var damage=attacker.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(ATTACK);
+        return new DamageSource(damage,attacker);
+    }
     private boolean harm(ServerPlayer p,float amount){
         if(!hittable(p)||amount<=0)return false;
-        var damage=boss.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(ATTACK);
-        return p.hurt(new DamageSource(damage,boss),amount);
+        return p.hurt(strike(boss),amount);
     }
-    private List<ServerPlayer> targets(ServerLevel l) {
+    private List<ServerPlayer> targets(ServerLevel l,boolean salvo) {
         var eligible=new ArrayList<>(Arena.players(l));
         if(eligible.stream().anyMatch(p->!p.isCreative()))eligible.removeIf(ServerPlayer::isCreative);
+        var c=Rainport.current(l);
+        // Only for new markers. A locked circle is an independent world position.
+        if(salvo && c!=null)eligible.removeIf(c::protectedNow);
         for(int i=eligible.size()-1;i>0;i--)Collections.swap(eligible,i,l.random.nextInt(i+1));
+        if(!salvo && c!=null && fight.phase==3 && eligible.size()>1){
+            // Single-target P3 focus. Rescuers retain a nonzero chance, 1:3 per candidate.
+            int total=0;
+            for(var p:eligible)total+=c.seat(p).helping==null?3:1;
+            int roll=l.random.nextInt(total);
+            for(int i=0;i<eligible.size();i++){
+                roll-=c.seat(eligible.get(i)).helping==null?3:1;
+                if(roll<0){Collections.swap(eligible,0,i);break;}
+            }
+        }
         return eligible;
     }
     void prepare(ServerLevel l,Signals fx,String action){
         endCast();
-        var available=targets(l);
+        var available=targets(l,action.equals("salvo"));
         if(!available.isEmpty())focus=available.getFirst().getUUID();
         facing=Arena.planar(aim(l).subtract(boss.position()));
         switch(action){
@@ -80,6 +105,11 @@ final class Attacks {
                 collision="none";
                 fx.sound(boss.position(),SoundEvents.ENDER_DRAGON_GROWL,.83f);
                 fx.announce("冲撞蓄力 · 将直线引向黑黄粗柱");
+            }
+            case "dive" -> {
+                facing=Arena.planar(diveAim(l).subtract(Arena.CENTER));
+                fx.sound(boss.position(),SoundEvents.BLAZE_SHOOT,.7f);
+                fx.announce("俯冲喷吐 · 横移离开扇区或躲到柱后，低空时瞄准头部");
             }
             case "breath" -> {
                 fx.sound(boss.position(),SoundEvents.BLAZE_SHOOT,.55f);
@@ -95,18 +125,19 @@ final class Attacks {
                     ServerPlayer p=available.get(i);tracks.put(p.getUUID(),onDeck(p.position()));
                     p.displayClientMessage(Component.literal("§6猎火齐射  §f虚线跟随，锁定后离圈！"),true);
                 }
-                if(available.isEmpty())tracks.put(new UUID(0,0),onDeck(Arena.CENTER.add(0,0,17)));
-                fx.sound(boss.position(),SoundEvents.FIREWORK_ROCKET_LAUNCH,.8f);
+                if(available.isEmpty() && Rainport.current(l)==null)
+                    tracks.put(new UUID(0,0),onDeck(Arena.CENTER.add(0,0,17)));
+                if(!tracks.isEmpty())fx.sound(boss.position(),SoundEvents.FIREWORK_ROCKET_LAUNCH,.8f);
             }
         }
     }
 
-    private List<net.minecraft.world.entity.Mob> reinforcements(ServerLevel l){
+    private List<Mob> reinforcements(ServerLevel l){
         if(Rainport.current(l)==null)return List.of();
-        return l.getEntitiesOfClass(net.minecraft.world.entity.Mob.class,Arena.SEARCH,
+        return l.getEntitiesOfClass(Mob.class,Arena.SEARCH,
                 m->m.isAlive() && m.getTags().contains("rainport_reserve"));
     }
-    private void friendly(net.minecraft.world.entity.Mob m,float amount,boolean blast){
+    private void friendly(Mob m,float amount,boolean blast){
         if(m instanceof PortMob unit)unit.hazardHit(amount,blast);
         if(m instanceof WaveSoldier soldier)soldier.hazardHit(amount,blast);
     }
@@ -125,8 +156,16 @@ final class Attacks {
             facing=Arena.planar(aim(l).subtract(origin));
             boss.place(origin.lerp(new Vec3(origin.x,Arena.Y+2.3,origin.z),age/28d),facing);
         }
+        spray(l,fx,age,false);
+    }
+    // A dive follows the already marked flight axis. Never steer into a sidestepping player.
+    void dive(ServerLevel l,Signals fx,int age){
+        spray(l,fx,age,true);
+    }
+    private void spray(ServerLevel l,Signals fx,int age,boolean diving){
+        int endTick=diving?58:78;
         Vec3 mouth=boss.part("head");
-        boolean active=age>=28 && age<78;
+        boolean active=age>=28 && age<endTick;
         if(age<=28 && age%4==0){
             for(int sign:new int[]{-1,1}){
                 Vec3 dir=facing.yRot((float)Math.toRadians(27.5*sign));
@@ -135,7 +174,8 @@ final class Attacks {
         }
         if(age==28)fx.sound(mouth,SoundEvents.ENDER_DRAGON_SHOOT,.65f);
         if(!active)return;
-        flameOrigin=mouth;
+        // Anchor the burn at the low pass, not the high-altitude exit pose.
+        if(age==28 || !diving)flameOrigin=mouth;
         if((age-28)%3==0){
             for(int i=0;i<5;i++){
                 double theta=-27.5+((age-28)*.7+i*13.75)%55;
@@ -156,7 +196,7 @@ final class Attacks {
                 }
             }
         }
-        if(age==77)patches.add(new Patch(flameOrigin,facing,l.getGameTime()+60));
+        if(age==endTick-1)patches.add(new Patch(flameOrigin,facing,l.getGameTime()+60));
     }
     void residue(ServerLevel l,Signals fx){
         long now=l.getGameTime();patches.removeIf(p->p.expiry<now);
@@ -202,11 +242,12 @@ final class Attacks {
     void salvo(ServerLevel l,Signals fx,int age){
         if(age>BossRules.IMPACT)return;
         if(age<=BossRules.LOCK){
+            var c=Rainport.current(l);
             tracks.replaceAll((id,old)->{
                 ServerPlayer p=resolve(l,id);
-                return p==null ? old : onDeck(p.position());
+                return p==null || c!=null && c.protectedNow(p) ? old : onDeck(p.position());
             });
-            if(age==BossRules.LOCK){
+            if(age==BossRules.LOCK && !tracks.isEmpty()){
                 locks++;
                 for(Vec3 p:tracks.values())fx.sound(p,SoundEvents.ANVIL_LAND,1.8f);
                 fx.announce("落点已固定 · 立刻离开实线圈");
@@ -260,6 +301,8 @@ final class Attacks {
             }
         }
         if(age==BossRules.WINDUP){
+            // A missing target falls back to a lab pillar and cannot earn a lure.
+            if(resolve(l,focus)==null)focus=null;
             fx.sound(boss.position(),SoundEvents.ENDER_DRAGON_FLAP,1.75F);
             fight.enter("rush","rush",32,false);
         }
@@ -276,6 +319,11 @@ final class Attacks {
             if(pillarHit||Arena.distance(tip)>=Arena.RADIUS-1){
                 collision=pillarHit?"pillar":"rim";
                 crashes++;
+                if(pillarHit){
+                    var c=Rainport.current(l);
+                    var target=resolve(l,focus);
+                    if(c!=null && c.onRoof() && target!=null)c.stats.lure(target);
+                }
                 fx.burst(tip);
                 fight.enter(pillarHit?"impact":"wall","impact",pillarHit?13:25,false);
                 return;
@@ -292,6 +340,8 @@ final class Attacks {
                 rammed.add(p.getUUID());strikes++;
                 if(harm(p,Math.min(14f,p.getMaxHealth()*.8f))){
                     p.push(facing.x*.95,.48,facing.z*.95);p.hurtMarked=true;
+                    // A successful ram ends the pass. It must never also earn a pillar stun.
+                    collision="player";fight.afterAttack();return;
                 }
             }
         }

@@ -26,8 +26,14 @@ public final class ShopWire {
                 ByteBufCodecs.stringUtf8(32),Request::a,ByteBufCodecs.stringUtf8(32),Request::b,Request::new);
         public Type<Request> type(){return TYPE;}
     }
+    private record Result(String json) implements CustomPacketPayload {
+        static final Type<Result> TYPE=new Type<>(ResourceLocation.fromNamespaceAndPath(ScorchwingMod.MOD_ID,"result"));
+        static final StreamCodec<ByteBuf,Result> CODEC=ByteBufCodecs.stringUtf8(16384).map(Result::new,Result::json);
+        public Type<Result> type(){return TYPE;}
+    }
     static void register(RegisterPayloadHandlersEvent e){
-        var registrar=e.registrar("8");
+        var registrar=e.registrar("9");
+        registrar.playToClient(Result.TYPE,Result.CODEC,(v,ctx)->ctx.enqueueWork(()->Client.results(v.json)));
         registrar.playToServer(Request.TYPE,Request.CODEC,(r,ctx)->ctx.enqueueWork(()->{
             if(ctx.player() instanceof ServerPlayer p){
                 var c=Rainport.current(p.serverLevel());
@@ -38,9 +44,15 @@ public final class ShopWire {
     }
     // Keep client symbols out of the class loaded on dedicated servers.
     private static class Client {
+        static void results(String json){
+            com.sandrone.scorchwing.client.PortResultScreen.receive(JSON.fromJson(json,PortResult.class));
+        }
         static void open(String json){
             com.sandrone.scorchwing.client.PortShopScreen.receive(JSON.fromJson(json,ShopView.class));
         }
+    }
+    static void results(ServerPlayer p,PortResult result){
+        if(!(p instanceof FakePlayer))PacketDistributor.sendToPlayer(p,new Result(JSON.toJson(result)));
     }
     static void show(ServerPlayer player,ShopView view){
         if(!(player instanceof FakePlayer))PacketDistributor.sendToPlayer(player,new View(JSON.toJson(view)));

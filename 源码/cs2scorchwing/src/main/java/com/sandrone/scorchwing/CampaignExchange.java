@@ -4,6 +4,8 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.HitResult;
 import com.sandrone.scorchwing.CampaignTeam.Receipt;
 import com.sandrone.scorchwing.CampaignTeam.Seat;
 import com.sandrone.scorchwing.ShopView.Offer;
@@ -24,7 +26,10 @@ final class CampaignExchange {
         return point!=null && c.active(p) && p.distanceToSqr(point)<=36 && c.seat(p).ready
                 && (point!=PortMap.SHOP1||p.getX()>=56)
                 && (point!=PortMap.SHOP2||p.getX()>=231)
-                && (point!=PortMap.SHOP3||p.getX()<198);
+                && (point!=PortMap.SHOP3||p.getX()<198)
+                // Check the exposed top of the recessed lamp on open, request and session tick.
+                && c.level.clip(new ClipContext(p.getEyePosition(),point.add(0,.025,0),
+                    ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,p)).getType()==HitResult.Type.MISS;
     }
     private boolean canChoose(ServerPlayer p){
         return opening() && c.active(p) && !c.seat(p).ready;
@@ -132,13 +137,14 @@ final class CampaignExchange {
         String message;
         boolean ok=false;
         try{
-            if(select?!canChoose(p):!inStore(p))throw new IllegalStateException("请在正确的整备窗口靠近已开启终端。");
+            if(select?!canChoose(p):!inStore(p))throw new IllegalStateException("请在整备时靠近已开启终端，确保与海晶灯之间无遮挡。");
             if(!PortKit.clearHands(p))throw new IllegalStateException("请先停止使用物品、放下鼠标物品并清空合成栏。");
             if(select)message=choose(p,a,b,action.equals("fallback"));
             else if(action.equals("buy")&&a.equals("undo"))message=undo(p);
             else if(action.equals("swap"))message=purchase(p,"swap",a);
             else if(action.equals("buy")&&!a.equals("swap"))message=purchase(p,a,"");
             else throw new IllegalStateException("无效操作");
+            c.seat(p).busyUntil=c.now()+20;
             ok=true;
         }catch(IllegalStateException invalid){
             message=invalid.getMessage()==null?"操作失败，未扣分":invalid.getMessage();
@@ -196,12 +202,14 @@ final class CampaignExchange {
         }catch(RuntimeException error){
             s.restore(before);before.bag().apply(p);throw issue(error);
         }
+        c.stats.purchase(p,id.equals("swap")?"swap_"+gun:id,q.cost());
         return q.name()+"成功 · "+(q.cost()==0?"免费":"−"+q.cost()+" 分");
     }
     private String undo(ServerPlayer p){
         var last=previous(p);
         if(last==null)throw new IllegalStateException("没有可完整还原的未使用交易。");
         last.before.bag().apply(p);c.seat(p).restore(last.before);receipts.get(p.getUUID()).removeFirst();
+        c.stats.purchase(p,"undo",-last.paid);
         return "已撤销"+last.title+" · 退还 "+last.paid+" 分";
     }
     private static IllegalStateException issue(RuntimeException e){

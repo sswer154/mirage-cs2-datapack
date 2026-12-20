@@ -217,7 +217,7 @@ final class PortCombat {
             && mob.forward().dot(Arena.planar(p.position().subtract(mob.position())))>=arc;
     }
     private boolean hit(ServerPlayer p,float raw,int slow){
-        if(!p.hurt(mob.damageSources().mobAttack(mob),raw))return false;
+        if(!p.hurt(Attacks.strike(mob),raw))return false;
         if(slow>0)p.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN,slow,0,false,false,true));
         return true;
     }

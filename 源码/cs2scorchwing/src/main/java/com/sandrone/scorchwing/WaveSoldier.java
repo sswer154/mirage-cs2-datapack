@@ -65,7 +65,11 @@ final class WaveSoldier extends Husk {
     @Override public boolean shouldDropExperience(){return false;}
     @Override public boolean hurt(DamageSource src,float amount){
         if(src.getEntity() instanceof ServerPlayer p && (p.level()!=level()||!PortField.player(p)))return false;
-        return super.hurt(src,PortActions.damage((ServerLevel)level(),src,amount));
+        if(!(level() instanceof ServerLevel l))return false;
+        float before=getHealth();
+        boolean ok=super.hurt(src,PortActions.damage(l,src,amount));
+        if(ok)WaveDirector.damaged(this,src,before);
+        return ok;
     }
 
     void hazardHit(float amount,boolean blast){
@@ -130,6 +134,6 @@ final class WaveSoldier extends Husk {
 
     private void strike(ServerPlayer p,float scale){
         float power=(float)getAttribute(Attributes.ATTACK_DAMAGE).getBaseValue()*scale;
-        p.hurt(damageSources().mobAttack(this),power);
+        p.hurt(Attacks.strike(this),power);
     }
 }

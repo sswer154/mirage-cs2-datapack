@@ -12,7 +12,12 @@ import net.minecraft.world.phys.Vec3;
 abstract class CampaignTeam {
     private static final String ORIGINAL="cs2scorchwing:campaign_mode";
     static final class Seat {
-        boolean quit,down,out,ticket,ready,freeUsed;
+        boolean quit,down,out,ticket,ready,freeUsed,rescueGrace;
+        int ticketsUsed;
+        boolean deferredService,deferredRevive;
+        long busyUntil;
+        UUID pausedPatient;
+        int patientFall;
         String primary="",secondary="";
         int spent,attack,armor,ammo,grenades;
         long immune,bleed,medReady,healAt,downSince,throwReady;
@@ -70,14 +75,19 @@ abstract class CampaignTeam {
         if(!PortKit.leave(p)||!n.contains(ORIGINAL))return;
         p.setGameMode(GameType.byId(n.getInt(ORIGINAL)));n.remove(ORIGINAL);
         p.setHealth(p.getMaxHealth());p.clearFire();
+        p.removeEffect(MobEffects.MOVEMENT_SLOWDOWN);p.removeEffect(MobEffects.BLINDNESS);
+        n.remove("cs2scorchwing:winch_release");
     }
     void deploy(ServerPlayer p,Vec3 at){
         var tag=p.getPersistentData();
         if(!tag.contains(ORIGINAL))tag.putInt(ORIGINAL,p.gameMode.getGameModeForPlayer().getId());
         move(p,at);revive(p,p.getMaxHealth());
     }
+    static void stopRescue(Seat s){
+        s.helping=s.pausedPatient=null;s.hold=0;
+    }
     void revive(ServerPlayer p,float hp){
-        var s=seat(p);s.down=s.out=false;s.immune=now()+60;s.healAt=0;
+        var s=seat(p);s.down=s.out=false;s.immune=now()+60;s.healAt=0;stopRescue(s);
         p.setGameMode(GameType.ADVENTURE);p.setHealth(hp);p.setAirSupply(p.getMaxAirSupply());
         p.clearFire();p.removeEffect(MobEffects.MOVEMENT_SLOWDOWN);p.removeEffect(MobEffects.BLINDNESS);
         p.removeEffect(MobEffects.HUNGER);p.getFoodData().setFoodLevel(20);
@@ -86,6 +96,7 @@ abstract class CampaignTeam {
     void down(ServerPlayer p){
         var s=seat(p);
         if(s.down||s.out)return;
+        stopRescue(s);s.rescueGrace=false;
         s.down=true;s.downs++;s.healAt=0;s.downSince=now();s.bleed=now()+600-difficulty*100;
         s.fallen=p.position();p.clearFire();p.stopRiding();
         tell(p.getScoreboardName()+" 倒地，靠近后连续潜行 4 秒救援。"+(s.ticket?"持券可用 /rainport revive":""));
@@ -93,8 +104,17 @@ abstract class CampaignTeam {
     boolean reviveSelf(ServerPlayer p){
         if(!member(p))return false;
         var s=seat(p);if(!s.down||!s.ticket)return false;
-        s.ticket=false;PortKit.consumables(p,s);
-        revive(p,p.getMaxHealth()*.5f);tell(p.getScoreboardName()+" 已使用个人复活券");return true;
+        boolean alone=fighters().isEmpty();
+        s.ticket=false;s.ticketsUsed++;PortKit.consumables(p,s);
+        revive(p,p.getMaxHealth()*.5f);
+        if(alone)for(var mate:online()){
+            var waiting=seat(mate);
+            if(waiting.down && !waiting.out && !waiting.rescueGrace){
+                waiting.bleed=Math.max(waiting.bleed,now()+160);
+                waiting.rescueGrace=true;
+            }
+        }
+        tell(p.getScoreboardName()+" 已使用个人复活券");return true;
     }
     boolean heal(ServerPlayer p){
         if(!active(p))return false;
@@ -103,41 +123,68 @@ abstract class CampaignTeam {
         s.packs--;s.healAt=now()+12;s.medReady=now()+160;PortKit.consumables(p,s);
         return true;
     }
-    // If nobody can stand, a usable personal ticket has precedence over a team retry.
+    // A short interruption preserves up to 75% once, then drains twice as fast
+    // as active aid. Changing patients or a new fall always starts at zero.
+    private void aid(ServerPlayer p,List<ServerPlayer> team){
+        var s=seat(p);
+        ServerPlayer patient=null;
+        if(p.isShiftKeyDown())for(var q:team){
+            if(seat(q).down && p.distanceToSqr(q)<9 && p.hasLineOfSight(q)){
+                patient=q;
+                if(q.getUUID().equals(s.helping)||q.getUUID().equals(s.pausedPatient))break;
+            }
+        }
+        if(patient==null){
+            if(s.helping!=null){
+                s.pausedPatient=s.helping;s.helping=null;s.hold=s.hold*3/4;
+            }else s.hold=Math.max(0,s.hold-2);
+            if(s.hold==0)s.pausedPatient=null;
+            return;
+        }
+        var id=patient.getUUID();
+        if((!id.equals(s.helping)&&!id.equals(s.pausedPatient))||s.patientFall!=seat(patient).downs)s.hold=0;
+        s.helping=id;s.pausedPatient=null;s.patientFall=seat(patient).downs;
+        if(++s.hold>=80){
+            revive(patient,8);s.rescues++;stopRescue(s);
+            tell(patient.getScoreboardName()+" 已获救。");
+        }else if(s.hold%5==0)hint(p,"§a救援 "+(s.hold*100/80)+"%");
+    }
+
+    // One tick is a batch: finish already-held rescues, process valid tickets,
+    // then expire the remaining casualties. Never expire in player iteration order.
     boolean partyTick(List<ServerPlayer> team){
-        boolean canRecover=false;
         for(var p:team){
             var s=seat(p);
             if(s.out)continue;
             if(s.down){
                 if(p.distanceToSqr(s.fallen)>.12)move(p,s.fallen);
-                if(s.ticket && now()-s.downSince>=(players==1?100:600-100*difficulty)){
-                    reviveSelf(p);continue;
-                }
-                if(now()>=s.bleed){
-                    s.down=false;s.out=true;p.setGameMode(GameType.SPECTATOR);tell(p.getScoreboardName()+" 阵亡，过幕后归队。");
-                }else{
-                    canRecover|=s.ticket;
-                    if(now()%10==0)hint(p,"§c等待救援 "+((s.bleed-now()+19)/20)+" 秒"+(s.ticket?" · /rainport revive":""));
-                }
                 continue;
             }
+            if(!active(p))continue;
             if(s.healAt!=0&&now()>=s.healAt){s.healAt=0;p.heal(8);}
             if(now()%40==0)p.getFoodData().setFoodLevel(20);
-            ServerPlayer patient=null;
-            if(p.isShiftKeyDown())for(var q:team)
-                if(seat(q).down&&p.distanceToSqr(q)<9 && p.hasLineOfSight(q)){patient=q;break;}
-            if(patient==null){s.helping=null;s.hold=0;continue;}
-            if(!patient.getUUID().equals(s.helping)){s.helping=patient.getUUID();s.hold=0;}
-            if(++s.hold>=80){
-                revive(patient,8);s.rescues++;s.helping=null;s.hold=0;
-                tell(patient.getScoreboardName()+" 已获救。");
-            }else if(s.hold%5==0)hint(p,"§a救援 "+(s.hold*100/80)+"%");
+            aid(p,team);
+        }
+        for(var p:team){
+            var s=seat(p);
+            if(s.down && s.ticket && (players==1?now()-s.downSince>=100:now()>=s.bleed))reviveSelf(p);
+        }
+        boolean canRecover=false;
+        for(var p:team){
+            var s=seat(p);
+            if(!s.down)continue;
+            if(now()>=s.bleed){
+                s.down=false;s.out=true;p.setGameMode(GameType.SPECTATOR);tell(p.getScoreboardName()+" 阵亡，过幕后归队。");
+            }else{
+                canRecover|=s.ticket;
+                if(now()%10==0)hint(p,"§c等待救援 "+((s.bleed-now()+19)/20)+" 秒"+(s.ticket?" · /rainport revive":""));
+            }
         }
         return canRecover||!fighters().isEmpty();
     }
-    void reward(int wave,Map<UUID,Integer> earned){
-        var payouts=PortLedger.split(List.copyOf(seats.keySet()),difficulty,wave,earned);
-        payouts.forEach((id,amount)->seats.get(id).credit+=amount);
+    Map<UUID,PortLedger.Payout> reward(int wave,Map<UUID,Integer> earned){
+        var payouts=PortLedger.detail(List.copyOf(seats.keySet()),difficulty,wave,earned);
+        payouts.forEach((id,amount)->seats.get(id).credit+=amount.total());
+        return payouts;
     }
 }
