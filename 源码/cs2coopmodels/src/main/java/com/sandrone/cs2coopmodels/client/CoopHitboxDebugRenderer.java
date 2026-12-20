@@ -17,8 +17,8 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
 /**
  * Live wireframe visualizer for artists & testers (toggled via /cs2coopclient hitbox).
- * Draws exact TaCZ body hitbox (green) and TaCZ headshot hitbox (red / yellow if yaw-rotated)
- * directly over every synced Co-op enemy using the same math as server TaCZHitboxMixin.
+ * Draws the profile at the interpolated client pose. TaCZ applies motion correction
+ * on the server when testing each shot.
  */
 public final class CoopHitboxDebugRenderer {
     private static volatile boolean enabled = false;
