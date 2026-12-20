@@ -48,13 +48,17 @@ public final class ChallengeShopRegression {
         for (var row : menu.entries()) grid.setItem(row.slot(), row.display().copy());
         ChallengeShop.decorate(grid, 1);
         for (int slot = 0; slot < 54; slot++) check(!grid.getItem(slot).isEmpty(), "unrendered slot " + slot);
-        for (var row : Map.of(23, 100, 24, 280, 25, 180, 26, 300, 41, 1200).entrySet()) {
+        for (var row : Map.of(23, 500, 24, 280, 25, 180, 26, 300, 41, 1200).entrySet()) {
             var entry = menu.entryAt(row.getKey());
             check(entry != null && entry.commands().isEmpty(), "service button " + row.getKey());
             var lore = entry.display().get(DataComponents.LORE).lines();
             check(lore.get(1).getString().equals(row.getValue() + " 积分"), "service price " + row.getKey());
-            check(lore.get(2).getString().contains("第 3 波解锁") == (row.getKey() >= 26), "service unlock");
+            check(lore.get(2).getString().contains("第 3 波解锁") == (row.getKey() == 26 || row.getKey() == 41), "service unlock");
         }
+        check(menu.entryAt(23).display().getHoverName().getString().equals("护甲升级")
+                && grid.getItem(23).is(net.minecraft.world.item.Items.NETHERITE_CHESTPLATE),
+                "self-only armor upgrade replaces ammo charge");
+        check(grid.getItem(27).getHoverName().getString().contains("第 5 波"), "wave marker preserved");
         int counts = (2 << 20) | (3 << 23);
         check(ChallengeShop.readyButton(counts).getHoverName().getString().equals("准备下一波")
                 && ChallengeShop.readyButton(counts | (1 << 19)).getHoverName().getString().equals("取消准备")
@@ -175,12 +179,16 @@ public final class ChallengeShopRegression {
             check(!ChallengeShop.unavailable(slot, 3, flags, active, true).isEmpty(), "no gifted perks");
             check(!ChallengeShop.unavailable(slot, 3, flags ^ active, active, false).isEmpty(), "inactive payer");
         }
-        check(ChallengeShop.quota(23, 0, active).endsWith("0/2"), "fresh ammo quota");
-        check(ChallengeShop.quota(23, 0, active | 1024).endsWith("1/2"), "first ammo");
-        check(ChallengeShop.quota(23, 0, active | 1024 | 1).endsWith("2/2"), "second ammo");
-        check(ChallengeShop.unavailable(23, 1, active, active | 1024, true).isEmpty(), "second ammo via gift");
-        check(!ChallengeShop.unavailable(23, 1, active, active | 1024 | 1, false).isEmpty(), "third ammo");
-        for (int slot = 23; slot <= 25; slot++) {
+        int upgraded = active | (1 << 27);
+        check(!ChallengeShop.service(23) && ChallengeShop.service(24) && ChallengeShop.service(25),
+                "only armor repair and healing can be gifted");
+        check(ChallengeShop.unavailable(23, 1, active, 0, false).isEmpty(), "upgrade available on first rest");
+        check(!ChallengeShop.unavailable(23, 1, active, active, true).isEmpty(), "upgrade cannot be gifted");
+        check(!ChallengeShop.unavailable(23, 3, upgraded, active, false).isEmpty()
+                && ChallengeShop.quota(23, upgraded, 0).contains("已升级"), "upgrade once per run");
+        check(ChallengeShop.unavailable(24, 1, upgraded, upgraded, false).isEmpty(), "repair quota independent of tier");
+        check(ChallengeShop.unavailable(23, 1, active | 2, active | 2, false).isEmpty(), "upgrade after repair");
+        for (int slot = 24; slot <= 25; slot++) {
             check(ChallengeShop.unavailable(slot, 1, active, active, true).isEmpty(), "gift");
             check(!ChallengeShop.unavailable(slot, 1, active, 0, true).isEmpty(), "offline target");
             check(!ChallengeShop.unavailable(slot, 1, active, active | (1 << (slot - 23)), true).isEmpty(), "claimed");

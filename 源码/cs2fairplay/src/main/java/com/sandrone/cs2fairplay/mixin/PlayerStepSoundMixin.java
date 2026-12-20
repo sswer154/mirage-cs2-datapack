@@ -7,6 +7,7 @@ import net.minecraft.sounds.SoundEvent;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.entity.monster.Vindicator;
 import net.minecraft.world.level.block.state.BlockState;
 import org.spongepowered.asm.mixin.Mixin;
@@ -38,6 +39,11 @@ abstract class PlayerStepSoundMixin {
     private boolean cs2fairplay$useCustomSteps() {
         if ((Object) this instanceof ServerPlayer player) return ServerFootsteps.customSource(player);
         Entity entity = (Entity) (Object) this;
+        if (entity instanceof Zombie) {
+            return entity.level().isClientSide()
+                    ? FootstepWire.permits(entity.level().dimension().location(), entity.getId())
+                    : ServerFootsteps.replacesChallengeSteps(entity);
+        }
         return entity.level().isClientSide() && (entity instanceof Player || entity instanceof Vindicator)
                 && FootstepWire.permits(entity.level().dimension().location(), entity.getId());
     }

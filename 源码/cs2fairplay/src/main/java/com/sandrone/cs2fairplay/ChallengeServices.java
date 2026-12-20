@@ -7,6 +7,9 @@ final class ChallengeServices {
     static final String OBJECTIVE = "cs2_pve_service";
     static final int REROLL_PRICE = 300;
     static final int EXTRA_PRICE = 1200;
+    static final int UPGRADE_PRICE = 500;
+    /** Also written into the service scoreboard so cs2shop can render the armor upgrade. */
+    static final int ARMOR_UPGRADED = 1 << 27;
     private static final int CYCLE_WAVES = 10;
     // Server-only cs2shop reads these flags for display. Commands use the ledger itself.
     private static final int GIFTED = 8;
@@ -16,7 +19,6 @@ final class ChallengeServices {
     private static final int NO_ALTERNATIVE = 128;
     private static final int PENDING = 256;
     private static final int ACTIVE = 512;
-    private static final int AMMO_ONCE = 1024;
     private static final int OFFER_REROLLED = 2048;
     private static final int USED_REROLL = 4096;
     private static final int CAN_BUY = 8192;
@@ -25,7 +27,6 @@ final class ChallengeServices {
     private static final int EXTRA_SHIFT = 16;
 
     enum Service {
-        AMMO(1, 100, "常规补给", "未发放备弹，请检查装备、持有上限、弹药盒容量和已解锁的背包空位。"),
         ARMOR(2, 280, "护甲补给", "领取人的护甲无需补给。"),
         HEAL(4, 180, "医疗补给", "领取人当前无需治疗或临时护盾。");
 
@@ -64,9 +65,16 @@ final class ChallengeServices {
         if (gift && (used(upcoming) & GIFTED) != 0) return "本次休整已为队友代付过一次。";
         if (balance < service.price) return "挑战积分不足。";
         if (!deliver.getAsBoolean()) return service.failed;
-        boolean firstAmmo = service == Service.AMMO && (recipient.used(upcoming) & AMMO_ONCE) == 0;
-        recipient.record(upcoming, firstAmmo ? AMMO_ONCE : service.bit);
+        recipient.record(upcoming, service.bit);
         if (gift) record(upcoming, GIFTED);
+        return null;
+    }
+
+    // A personal upgrade is independent of the once-per-rest repair and gift ledgers.
+    static String upgradeArmor(int balance, boolean upgraded, BooleanSupplier deliver) {
+        if (upgraded) return "护甲已经升级为下界合金。";
+        if (balance < UPGRADE_PRICE) return "挑战积分不足。";
+        if (!deliver.getAsBoolean()) return "无法升级整套护甲，请先检查装备栏。未扣分。";
         return null;
     }
 

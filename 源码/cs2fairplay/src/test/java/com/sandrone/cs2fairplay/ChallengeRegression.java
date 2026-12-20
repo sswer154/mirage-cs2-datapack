@@ -135,6 +135,19 @@ public final class ChallengeRegression {
                 && !ServerFootsteps.sourceAllowed(raid, false, true, false, false, false)
                 && ServerFootsteps.sourceAllowed(java.util.Set.of(), true, true, false, false, true),
                 "raid steps ignore downed, spectator, silent, unmodded and waiting players");
+        check(ServerFootsteps.playerSource(true, true, false)
+                && !ServerFootsteps.playerSource(true, false, true)
+                && ServerFootsteps.playerSource(false, false, true)
+                && !ServerFootsteps.playerSource(false, true, false),
+                "challenge wave eligibility overrides team, admin opt-in and stale states");
+        check(ServerFootsteps.listenerAllowed(true, true, false, false)
+                && !ServerFootsteps.listenerAllowed(true, false, true, false)
+                && !ServerFootsteps.listenerAllowed(true, false, false, false)
+                && !ServerFootsteps.listenerAllowed(false, true, true, false)
+                && ServerFootsteps.listenerAllowed(false, false, true, false)
+                && ServerFootsteps.listenerAllowed(true, false, false, true)
+                && ServerFootsteps.listenerAllowed(false, false, false, true),
+                "only challenge members, casters and manual listeners hear challenge sources");
         GateRegression.verify(Path.of(args[0]));
         CampaignProgressRegression.verify();
         ChallengeReconnectRegression.verify();

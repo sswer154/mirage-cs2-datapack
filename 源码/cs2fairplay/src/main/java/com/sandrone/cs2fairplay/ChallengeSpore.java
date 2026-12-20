@@ -22,7 +22,7 @@ final class ChallengeSpore {
     private static final int INTERRUPT_COOLDOWN = 15;
     private static final double STEP = 0.5;
     final Zombie mob;
-    final int damage;
+    final float damage;
     private int readyAt;
     private int releaseAt;
     private ServerPlayer target;
@@ -33,7 +33,7 @@ final class ChallengeSpore {
     private boolean holding;
     private Vec3 lastImpact;
 
-    ChallengeSpore(Zombie mob, int damage) {
+    ChallengeSpore(Zombie mob, float damage) {
         this.mob = mob;
         this.damage = damage;
         mob.setGlowingTag(true);
@@ -62,6 +62,13 @@ final class ChallengeSpore {
         } else {
             speed.removeModifier(HOLD_MODIFIER);
         }
+    }
+
+    // The World pauses the caster, but a projectile that already left it still resolves normally.
+    void stopCastingClock(List<ServerPlayer> alive) {
+        if (target != null) releaseAt++;
+        if (readyAt > 0) readyAt++;
+        if (position != null) advance((ServerLevel) mob.level(), alive);
     }
 
     void tick(int now, List<ServerPlayer> alive, boolean frozen) {

@@ -133,5 +133,144 @@ final class ChallengeDifficultyRegression {
         check(p.until == 500, "hell 20s downed timer");
         p.startDown(100, ChallengeDifficulty.HARD.downedTicks());
         check(p.until == 600, "hard 25s downed timer");
+        events();
+        mechanics(rules);
+    }
+
+    private static void mechanics(ChallengeRules rules) {
+        for (int tick = 0; tick < 400; tick++) {
+            boolean stopped = (tick >= 100 && tick < 120) || (tick >= 200 && tick < 220)
+                    || (tick >= 300 && tick < 320);
+            check(ChallengeDifficulty.stopWindow(tick) == stopped, "The World window at " + tick);
+        }
+        var rng = new java.util.Random(1176);
+        for (var difficulty : ChallengeDifficulty.values()) {
+            int wave = rules.totalWaves(difficulty);
+            int base = rules.initialCount(wave, 4, false, false, difficulty);
+            int pending = 5;
+            int cap = difficulty.maxSporePerWave(wave);
+            check(rules.enemyKindFor(wave, 0, difficulty).equals("boss"), "final wave boss");
+            for (int index = 0; index < base + 5; index++) {
+                boolean intruder = ChallengeDifficulty.isIntruderSlot(base + 5 - index, pending);
+                check(intruder == (index >= base), "extra specials preserve existing wave and boss");
+                if (intruder) {
+                    var kind = difficulty.intruderKind(rules, wave, cap, rng);
+                    check(ChallengeDifficulty.isSpecial(kind) && !kind.equals("spore"), "spore limit");
+                    pending--;
+                }
+            }
+            check(pending == 0, "one extra special per player plus one");
+        }
+        var ledger = new ChallengeMode.WaveReward(8, 36, 900, false, true);
+        int total = 0;
+        for (int i = 0; i < 38; i++) {
+            var id = new java.util.UUID(1176, i);
+            ledger.spawned(id, i < 2);
+            if (ledger.defeated(id)) total += ledger.bounty();
+            check(!ledger.defeated(id), "duplicate kills and reinforcements earn no bounty");
+            check(total == Math.min(600, 20 * Math.max(0, i - 1)), "bounty cap and payout");
+        }
+        var first = new Deathmatch.Spawn(null, Vec3.ZERO, 0f, 0f, null);
+        var next = new Deathmatch.Spawn(null, new Vec3(5, 0, 0), 0f, 0f, null);
+        ChallengeMode.SupplyProgress progress = null;
+        for (int tick = 1; tick <= 85; tick++) {
+            progress = ChallengeMode.SupplyProgress.advance(progress, first);
+            check(progress.complete() == (tick == 40), "one supply per continuous sneak");
+        }
+        check(ChallengeMode.SupplyProgress.advance(progress, next).ticks() == 1, "cannot carry progress between relays");
+        check(ChallengeMode.SupplyProgress.advance(null, first).ticks() == 1, "restarting requires another 40 ticks");
+    }
+
+    private static void events() {
+        for (var difficulty : ChallengeDifficulty.values()) {
+            check(difficulty.positiveChance(1) == difficulty.positiveChance(2), "wave 1 keeps base rate if queried");
+            check(Math.abs(difficulty.positiveChance(2) - switch (difficulty) {
+                case NORMAL -> 0.35;
+                case HARD -> 0.30;
+                case HELL -> 0.18;
+            }) < 1e-9, "positive base rate " + difficulty);
+            check(Math.abs(difficulty.positiveChance(12) - switch (difficulty) {
+                case NORMAL -> 0.70;
+                case HARD -> 0.60;
+                case HELL -> 0.45;
+            }) < 1e-9 && difficulty.positiveChance(20) == difficulty.positiveChance(12), "positive cap and endless plateau " + difficulty);
+            check(Math.abs(difficulty.negativeChance(2) - switch (difficulty) {
+                case NORMAL -> 0.12;
+                case HARD -> 0.22;
+                case HELL -> 0.40;
+            }) < 1e-9, "negative base rate " + difficulty);
+            check(Math.abs(difficulty.negativeChance(12) - switch (difficulty) {
+                case NORMAL -> 0.40;
+                case HARD -> 0.55;
+                case HELL -> 0.75;
+            }) < 1e-9 && difficulty.negativeChance(20) == difficulty.negativeChance(12), "negative cap and endless plateau " + difficulty);
+            check(Math.abs(difficulty.worldChance(2) - 0.02) < 1e-9 && Math.abs(difficulty.worldChance(12) - 0.06) < 1e-9
+                    && difficulty.worldChance(20) == difficulty.worldChance(12), "The World ramp 2% to 6%");
+            double prevPositive = -1, prevNegative = -1, prevWorld = -1;
+            for (int wave = 2; wave <= 12; wave++) {
+                check(difficulty.positiveChance(wave) > prevPositive && difficulty.negativeChance(wave) > prevNegative
+                        && difficulty.worldChance(wave) > prevWorld, "linear growth at wave " + wave);
+                prevPositive = difficulty.positiveChance(wave);
+                prevNegative = difficulty.negativeChance(wave);
+                prevWorld = difficulty.worldChance(wave);
+            }
+        }
+        check(ChallengeDifficulty.NORMAL.positiveChance(2) > ChallengeDifficulty.NORMAL.negativeChance(2)
+                && ChallengeDifficulty.HELL.negativeChance(2) > ChallengeDifficulty.HELL.positiveChance(2), "difficulty leanings");
+        var rng = new java.util.Random(0x5EED1176L);
+        int quietWaves = 0, bothEvents = 0;
+        for (var difficulty : ChallengeDifficulty.values()) {
+            for (int wave : new int[]{1, 2, 3, 7, 12, 18, 30}) {
+                for (int i = 0; i < 2500; i++) {
+                    for (boolean mist : new boolean[]{true, false}) {
+                        var r = difficulty.rollEvents(rng, wave, mist);
+                        if (wave < 2) {
+                            check(!r.hasPositive() && !r.hasNegative(), "wave 1 has no events");
+                            continue;
+                        }
+                        // Positive and negative rolls are independent: a wave may have none, either one, or both.
+                        if (!r.hasPositive() && !r.hasNegative()) quietWaves++;
+                        if (r.hasPositive() && r.hasNegative()) bothEvents++;
+                        check(r.positive().isEmpty() || r.positive().equals(ChallengeDifficulty.WORLD)
+                                || ChallengeDifficulty.POSITIVE_EVENTS.contains(r.positive()), "positive comes from ordinary pool or The World");
+                        check(r.negative().isEmpty() || ChallengeDifficulty.HIGH_NEGATIVE_EVENTS.contains(r.negative())
+                                || ChallengeDifficulty.NORMAL_NEGATIVE_EVENTS.contains(r.negative()), "negative comes from known pools");
+                        check(r.highNegative() == false || r.hasPositive(), "high negative always grants a positive event");
+                        check(!r.worldActive() || r.highNegative(), "The World binds a high negative");
+                        check(!r.worldActive() || !ChallengeDifficulty.POSITIVE_EVENTS.contains(r.positive()), "The World excludes ordinary positive");
+                        check(mist || !"迷雾".equals(r.negative()), "mist respects per-run lock");
+                    }
+                }
+            }
+        }
+        check(quietWaves > 0 && bothEvents > 0, "independent event rolls can be empty or combined");
+        var sample = new java.util.Random(1176L);
+        int worldAt2 = 0, worldAt14 = 0;
+        int[] negativeCounts = new int[ChallengeDifficulty.HIGH_NEGATIVE_EVENTS.size() + ChallengeDifficulty.NORMAL_NEGATIVE_EVENTS.size()];
+        var pool = new java.util.ArrayList<String>(ChallengeDifficulty.HIGH_NEGATIVE_EVENTS);
+        pool.addAll(ChallengeDifficulty.NORMAL_NEGATIVE_EVENTS);
+        int trials = 60000, withMist = 0;
+        for (int i = 0; i < trials; i++) {
+            var early = ChallengeDifficulty.NORMAL.rollEvents(sample, 2, true);
+            if (early.worldActive()) {
+                worldAt2++;
+                check(early.highNegative(), "sampled The World binds high negative");
+            }
+            var late = ChallengeDifficulty.NORMAL.rollEvents(sample, 14, true);
+            if (late.worldActive()) {
+                worldAt14++;
+                check(late.highNegative(), "sampled late The World binds high negative");
+            }
+            var onlyNegative = ChallengeDifficulty.NORMAL.rollEvents(sample, 2, true);
+            if (onlyNegative.hasNegative() && !onlyNegative.worldActive()) {
+                negativeCounts[pool.indexOf(onlyNegative.negative())]++;
+                if ("迷雾".equals(onlyNegative.negative())) withMist++;
+            }
+        }
+        check(worldAt2 > trials * 0.010 && worldAt2 < trials * 0.032, "warmup The World low rate: " + worldAt2);
+        check(worldAt14 > trials * 0.043 && worldAt14 < trials * 0.078, "capped The World low rate: " + worldAt14);
+        int mistIndex = ChallengeDifficulty.HIGH_NEGATIVE_EVENTS.indexOf("迷雾");
+        int hardenedIndex = ChallengeDifficulty.HIGH_NEGATIVE_EVENTS.indexOf("皮肤硬化");
+        check(withMist > 0 && negativeCounts[mistIndex] * 2 < negativeCounts[hardenedIndex], "mist weight is lower than other negatives");
     }
 }

@@ -16,7 +16,7 @@ final class ChallengeServicesRegression {
         sparsePool();
         extraOffers();
         teamSkills();
-        ammoAndMedical();
+        medical();
     }
 
     private static boolean unexpected() {
@@ -29,7 +29,17 @@ final class ChallengeServicesRegression {
         var other = new ChallengeMode.PlayerRun("third");
         var from = payer.services;
         var to = recipient.services;
-        check(Service.AMMO.price == 100 && Service.ARMOR.price == 280 && Service.HEAL.price == 180, "service prices");
+        check(Service.ARMOR.price == 280 && Service.HEAL.price == 180, "rest supply prices");
+        check(ChallengeServices.UPGRADE_PRICE == 500 && ChallengeServices.ARMOR_UPGRADED == (1 << 27), "armor upgrade price and display flag");
+        check(Service.values().length == 2 && java.util.Arrays.stream(Service.values()).noneMatch(s -> s.name().equals("AMMO")),
+                "ammo is now free at relay stations");
+        check(ChallengeServices.upgradeArmor(499, false, ChallengeServicesRegression::unexpected) != null,
+                "insufficient upgrade credits");
+        check(ChallengeServices.upgradeArmor(500, true, ChallengeServicesRegression::unexpected) != null,
+                "no second upgrade");
+        check(ChallengeServices.upgradeArmor(500, false, () -> false) != null,
+                "failed upgrade does not charge");
+        check(ChallengeServices.upgradeArmor(500, false, () -> true) == null, "upgrade exact price");
         check(ChallengeServices.healTo(10, 20) == 20 && ChallengeServices.healTo(31, 32) == 32, "heal and cap");
         check(ChallengeServices.healTo(0, 20) == 0 && ChallengeServices.healTo(20, 20) == 20, "no revive/full health");
         for (var service : Service.values()) {
@@ -39,23 +49,21 @@ final class ChallengeServicesRegression {
         }
         check(from.status(1, false, false, payer.coop) == 512
                 && to.status(1, false, false, recipient.coop) == 512, "no quota spent for failures");
-        check(from.supply(1, 100, Service.AMMO, to, () -> true) == null, "third-party payment");
+        check(from.supply(1, 280, Service.ARMOR, to, () -> true) == null, "third-party armor payment");
         check(from.status(1, false, false, payer.coop) == (512 | 8)
-                && to.status(1, false, false, recipient.coop) == (512 | 1024), "gift and first receipt flags");
-        payer.coop.disconnect(20);
-        recipient.coop.disconnect(20);
-        check(from.supply(1, 500, Service.HEAL, other.services, ChallengeServicesRegression::unexpected) != null,
-                "payer can gift only once across recipients and services");
-        check(to.supply(1, 100, Service.AMMO, to, () -> true) == null, "second refill after a gift");
-        check(other.services.supply(1, 500, Service.AMMO, to, ChallengeServicesRegression::unexpected) != null,
-                "different payer cannot bypass the two-delivery limit");
-        check(to.supply(1, 500, Service.AMMO, to, ChallengeServicesRegression::unexpected) != null,
-                "self purchase shares the receipt quota");
-        check(from.supply(1, 100, Service.AMMO, from, () -> true) == null, "gift quota independent of self purchase");
-        check(to.supply(1, 280, Service.ARMOR, to, () -> true) == null, "independent service quota");
-        check(other.services.supply(1, 180, Service.HEAL, to, () -> true) == null, "failed gift kept payer quota");
-        check(to.status(1, false, false, recipient.coop) == (512 | 1024 | 7), "all receipts accounted for");
-        check(from.supply(2, 100, Service.AMMO, to, () -> true) == null, "new rest resets both quotas");
+                && to.status(1, false, false, recipient.coop) == (512 | Service.ARMOR.bit), "gift and first receipt flags");
+        check(to.supply(1, 180, Service.HEAL, to, () -> true) == null, "self purchase after receiving a gift");
+        check((to.status(1, false, false, recipient.coop) & (Service.ARMOR.bit | Service.HEAL.bit)) == (Service.ARMOR.bit | Service.HEAL.bit),
+                "both independent supplies accounted for");
+        check(to.supply(1, 280, Service.ARMOR, to, ChallengeServicesRegression::unexpected) != null,
+                "same service cannot be received twice in one rest");
+        check(other.services.supply(1, 280, Service.ARMOR, to, ChallengeServicesRegression::unexpected) != null,
+                "another payer cannot bypass recipient quota or consume gift quota");
+        check((other.services.status(1, false, false, other.coop) & 8) == 0, "rejected gift keeps payer quota");
+        check(from.supply(1, 180, Service.HEAL, other.services, ChallengeServicesRegression::unexpected) != null,
+                "payer can gift only once per rest across recipients and services");
+        check(from.supply(1, 180, Service.HEAL, from, () -> true) == null, "gift quota independent of self purchase");
+        check(from.supply(2, 280, Service.ARMOR, to, () -> true) == null, "new rest resets quotas");
         check(from.supply(1, 600, Service.ARMOR, to, ChallengeServicesRegression::unexpected) != null, "stale rest");
         check(new ChallengeMode.PlayerRun("first").services.status(1, false, true, new ChallengePerks()) == 512,
                 "new run has no old quotas");
@@ -160,12 +168,7 @@ final class ChallengeServicesRegression {
         check(freeze.tryUse(701) == null, "new game");
     }
 
-    private static void ammoAndMedical() {
-        check(ChallengeAmmo.portion("smg", 50) == 150 && ChallengeAmmo.portion("rifle", 30) == 90, "minimums");
-        check(ChallengeAmmo.portion("mg", 100) == 200 && ChallengeAmmo.portion("mg", 47) == 150, "large magazines");
-        check(ChallengeAmmo.portion("pistol", 17) == 60 && ChallengeAmmo.portion("shotgun", 12) == 32, "small magazines");
-        check(ChallengeAmmo.refill(90, 240) == 30 && ChallengeAmmo.refill(90, 310) == 0, "clip to cap");
-        check(ChallengeAmmo.refill(100, 60) == 100 && ChallengeAmmo.portion("mg", 0) == 0, "valid supply only");
+    private static void medical() {
         var p = new ChallengePerks();
         while (p.upgrade(Perk.SHIELD)) { }
         p.shield = 23;
