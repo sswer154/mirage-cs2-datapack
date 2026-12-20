@@ -1,4 +1,4 @@
-"""Pack the v0.2 rigid GLB for the NeoForge renderer. Bake only: Python 3.10+, Pillow."""
+"""Pack Scorchwing.glb or --roster <Rainport-V06/models> for NeoForge. Python 3.10+, Pillow."""
 import argparse
 import gzip
 import io
@@ -8,6 +8,9 @@ from pathlib import Path
 import struct
 
 from PIL import Image
+
+ROSTER = ("volatile", "bulwark", "hunter", "cinder", "spotter", "winch", "breaker")
+PORT_CLIPS = {"idle", "walk", "attack", "windup", "skill", "stun", "hit", "death"}
 
 
 def unpack_glb(path):
@@ -37,14 +40,22 @@ def unpack_glb(path):
     return model, textures, accessor
 
 
-def pack(path, output):
+def pack(path, output, entity="scorchwing"):
     model, textures, get = unpack_glb(path)
-    glow = Image.open(io.BytesIO(textures["scorchwing_emissive"]))
-    assert glow.mode == "RGB" and glow.size == Image.open(io.BytesIO(textures["scorchwing"])).size
+    glow = Image.open(io.BytesIO(textures[entity + "_emissive"]))
+    assert glow.mode == "RGB" and glow.size == Image.open(io.BytesIO(textures[entity])).size
+    names = [anim["name"].split(".")[-1] for anim in model.get("animations", [])]
+    required = {"hover"} if entity == "scorchwing" else PORT_CLIPS
+    if missing := required.difference(names):
+        raise ValueError(f"Missing clips in {path}: {sorted(missing)}")
+    if len(names) != len(set(names)):
+        raise ValueError(f"Duplicate clip names in {path}")
     skin = model["skins"][0]
     count = len(skin["joints"])
     assert skin["joints"] == list(range(count))
     nodes = model["nodes"][:count]
+    if entity == "bulwark" and sum(n["name"] == "shield" for n in nodes) != 1:
+        raise ValueError("Bulwark must have one detachable shield")
     parents = {j: i for i, node in enumerate(nodes) for j in node.get("children", [])}
     bind = get(skin["inverseBindMatrices"])
     assert all(m[:12] == (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0) and m[15] == 1 for m in bind)
@@ -71,26 +82,34 @@ def pack(path, output):
         faces[j].append((emits, values))
 
     # Big-endian fields mirror DataInputStream. Emissive quads come first in each joint.
-    packed = bytearray(b"SCW1")
+    # Keep the original boss asset byte-compatible. SCW2 also names the joints
+    # so detached equipment can be skipped without hard-coding a joint index.
+    named = entity != "scorchwing"
+    packed = bytearray(b"SCW2" if named else b"SCW1")
 
     def put(fmt, *values):
         packed.extend(struct.pack(">" + fmt, *values))
+
+    def text(name):
+        data = name.encode("ascii")
+        put("H", len(data))
+        packed.extend(data)
 
     put("H", count)
     for j, node in enumerate(nodes):
         parent = parents.get(j, -1)
         assert -1 <= parent < j and (parent == -1) == (j == 0)
         assert "rotation" not in node and "scale" not in node
+        if named:
+            text(node["name"])
         put("h3fHH", parent, *node["translation"], len(faces[j]), sum(f[0] for f in faces[j]))
         for _, values in sorted(faces[j], key=lambda f: not f[0]):
             put("23f", *values)
 
     put("H", len(model["animations"]))
-    for anim in model["animations"]:
-        name = anim["name"].split(".")[-1].encode("ascii")
+    for name, anim in zip(names, model["animations"]):
         extra = anim["extras"]
-        put("H", len(name))
-        packed.extend(name)
+        text(name)
         put("f?H", extra["length"], extra["loop"] == "loop", len(anim["channels"]))
         for channel in anim["channels"]:
             target = channel["target"]
@@ -107,21 +126,27 @@ def pack(path, output):
             for time, value in zip(times, values):
                 put("5f" if kind == 1 else "4f", time, *value)
 
-    out = output / "models/entity/scorchwing.bin.gz"
+    out = output / f"models/entity/{entity}.bin.gz"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(gzip.compress(packed, mtime=0))
     tex = output / "textures/entity"
     tex.mkdir(parents=True, exist_ok=True)
-    for name in ("scorchwing", "scorchwing_emissive"):
+    for name in (entity, entity + "_emissive"):
         (tex / (name + ".png")).write_bytes(textures[name])
-    print(f"{count} joints, {len(pos)//4} quads ({sum(e for fs in faces for e, _ in fs)} emissive), "
+    print(f"{entity}: {count} joints, {len(pos)//4} quads ({sum(e for fs in faces for e, _ in fs)} emissive), "
           f"{len(model['animations'])} clips, {out.stat().st_size:,} bytes")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     module = Path(__file__).resolve().parents[1]
-    parser.add_argument("glb", nargs="?", type=Path, default=module.parents[2] / "Mirage-Scorchwing-v02/Scorchwing.glb")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("glb", nargs="?", type=Path)
+    source.add_argument("--roster", type=Path, help="Root containing <entity>/<entity>.glb")
     parser.add_argument("--out", type=Path, default=module / "src/main/resources/assets/cs2scorchwing")
     args = parser.parse_args()
-    pack(args.glb, args.out)
+    if args.roster:
+        for entity in ROSTER:
+            pack(args.roster / entity / f"{entity}.glb", args.out, entity)
+    else:
+        pack(args.glb or module.parents[2] / "Mirage-Scorchwing-v02/Scorchwing.glb", args.out)

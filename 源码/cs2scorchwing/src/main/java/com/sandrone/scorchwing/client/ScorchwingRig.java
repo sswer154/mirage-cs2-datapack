@@ -18,6 +18,7 @@ final class ScorchwingRig {
 
     static final class Joint {
         final int parent;
+        final boolean shield;
         final Vector3f rest;
         final float[] faces;
         final int glowFloats;
@@ -27,9 +28,11 @@ final class ScorchwingRig {
         final Quaternionf rotation = new Quaternionf();
         final Vector3f scale = new Vector3f();
 
-        Joint(DataInputStream in, int index) throws IOException {
+        Joint(DataInputStream in, int index, Joint[] previous, boolean named) throws IOException {
+            String name = named ? in.readUTF() : "";
             parent = in.readShort();
             if (parent < -1 || parent >= index) throw new IOException("Invalid joint parent");
+            shield = name.equals("shield") || (parent >= 0 && previous[parent].shield);
             rest = new Vector3f(in.readFloat(), in.readFloat(), in.readFloat());
             int size = in.readUnsignedShort() * QUAD;
             glowFloats = in.readUnsignedShort() * QUAD;
@@ -70,12 +73,17 @@ final class ScorchwingRig {
 
     final Joint[] joints;
     private final Map<String, Clip> clips = new HashMap<>();
+    private final Clip rest;
 
     ScorchwingRig(InputStream stream) throws IOException {
         try (var in = new DataInputStream(new BufferedInputStream(new GZIPInputStream(stream)))) {
-            if (in.readInt() != 0x53435731) throw new IOException("Expected SCW1 asset");
+            boolean named = switch (in.readInt()) {
+                case 0x53435731 -> false; // SCW1, original boss
+                case 0x53435732 -> true;  // SCW2, named equipment joints
+                default -> throw new IOException("Expected SCW1 or SCW2 asset");
+            };
             joints = new Joint[in.readUnsignedShort()];
-            for (int i = 0; i < joints.length; i++) joints[i] = new Joint(in, i);
+            for (int i = 0; i < joints.length; i++) joints[i] = new Joint(in, i, joints, named);
             int count = in.readUnsignedShort();
             for (int i = 0; i < count; i++) {
                 String name = in.readUTF();
@@ -93,7 +101,8 @@ final class ScorchwingRig {
                     throw new IOException("Invalid clip " + name);
                 }
             }
-            if (!clips.containsKey("hover") || in.read() != -1) throw new IOException("Invalid Scorchwing asset");
+            rest = clips.get(named ? "idle" : "hover");
+            if (rest == null || in.read() != -1) throw new IOException("Invalid rigid model asset");
         }
     }
 
@@ -103,8 +112,10 @@ final class ScorchwingRig {
         return data;
     }
 
+    float duration(String name) { return clips.get(name).duration(); }
+
     void pose(String name, float elapsed, Matrix4f root) {
-        Clip clip = clips.getOrDefault(name, clips.get("hover"));
+        Clip clip = clips.getOrDefault(name, rest);
         float t = Math.max(0, elapsed);
         t = clip.loop ? t % clip.duration : Math.min(t, clip.duration);
         for (Joint joint : joints) joint.reset();

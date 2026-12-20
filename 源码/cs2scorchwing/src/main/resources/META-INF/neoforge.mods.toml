@@ -4,9 +4,9 @@ license = "All rights reserved"
 
 [[mods]]
 modId = "cs2scorchwing"
-version = "0.5.0"
-displayName = "Mirage · 灼翼"
-description = "Standalone Rainport rooftop encounter and test controls."
+version = "0.6.0"
+displayName = "Mirage · 雨港与灼翼"
+description = "Rainport rooftop encounter, seven special enemies and isolated test controls."
 
 [[dependencies.cs2scorchwing]]
 modId = "neoforge"

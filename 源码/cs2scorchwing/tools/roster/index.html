@@ -1,0 +1,126 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>雨港  /  特殊敌人图鉴</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b1119;color:#f4f7ff;font:16px "Microsoft YaHei",sans-serif}header,footer,.row,nav{display:flex;align-items:center;gap:14px}header{height:9vh;min-height:62px;padding:0 3.5vw;border-bottom:1px solid #30404e;background:linear-gradient(90deg,#172634,transparent)}strong{font-size:clamp(22px,2.2vw,38px);letter-spacing:.08em}i{width:6px;height:31px;transform:skew(-18deg);background:#ffbf54;box-shadow:10px 0 #ffbf5460;margin-right:10px}small,.num,#stamp{font:bold 13px Consolas,monospace;letter-spacing:.14em;color:#a3b7c5}#stamp{margin-left:auto}#grid{display:grid;grid-template-columns:repeat(12,1fr);gap:1.4vh 1vw;padding:2.1vh 3.5vw;height:86vh}article,#stage{position:relative;background:radial-gradient(ellipse at 50% 44%,#374c5a,#1e303f 50%,#121e2b 95%);overflow:hidden;isolation:isolate}article{grid-column:span 3;border-top:3px solid var(--accent);cursor:pointer}article:nth-child(n+5){grid-column:span 4}article:before,#stage:before{content:"";position:absolute;inset:0;background:linear-gradient(#bfd1f309 1px,transparent 1px),linear-gradient(90deg,#bfd1f309 1px,transparent 1px);background-size:36px 36px;mask-image:linear-gradient(to top,#fff,transparent)}article:after,#stage:after{content:"";position:absolute;bottom:18%;left:20%;width:60%;height:12%;border-radius:50%;background:radial-gradient(ellipse,#020710cb,transparent 70%);filter:blur(2px);z-index:-1}
+.num{position:absolute;top:5%;left:6%;color:var(--accent)}.caption{position:absolute;bottom:0;left:0;width:100%;height:18%;background:#14202de6;display:flex;align-items:center;justify-content:space-between;padding:0 5%;gap:3px}.caption b{font-size:clamp(15px,1.5vw,26px);letter-spacing:.06em}.caption span{font-size:clamp(11px,1vw,16px);color:#b8c9d5}article:hover{box-shadow:inset 0 0 0 2px var(--accent)}canvas{pointer-events:none;position:fixed;top:0;left:0;width:100%;height:100%}footer{height:5vh;justify-content:space-between;padding:0 3.5vw;color:#9db2c1;font-size:13px}#detail{display:grid;grid-template-columns:3fr 2fr;gap:3vw;padding:3vh 4vw;height:86vh}#stage{cursor:grab;touch-action:none}#stage:after{bottom:8%}#panel{align-self:center}h1{font-size:clamp(28px,3.5vw,66px);margin:16px 0}h3{color:#ffd087}p{color:#b8c9d5;line-height:1.8}button,select{padding:9px 14px;background:#1c2c3b;border:1px solid #324254;color:white;cursor:pointer;font:inherit}button:hover,button.on{color:#ffce81;border-color:#ffce81}nav{flex-wrap:wrap;gap:6px;margin-top:2em}nav button{font-size:14px}input{width:100%;margin:22px 0;accent-color:#ffbd65}.row{flex-wrap:wrap}body.list #detail,body:not(.list) #grid,[hidden]{display:none!important}#failure{position:fixed;bottom:0;color:orange}
+@media(max-width:850px){#detail{grid-template-columns:1fr;height:auto}#stage{height:49vh}#grid{grid-template-columns:1fr 1fr;height:auto}article,article:nth-child(n+5){grid-column:span 1;height:40vh}.caption span,#stamp,footer small{display:none}header{gap:8px}header small{font-size:10px}}
+</style><body class=list>
+<header><i></i><strong>雨港行动</strong><small> / &nbsp; RAINPORT &nbsp; 06</small><span id=stamp>FIELD GUIDE &nbsp; ── &nbsp; 07 SPECIALISTS</span><button id=show>播放全员动作</button></header>
+<div id=grid></div><div id=detail><div id=stage></div><div id=panel><button id=back>← 全员图鉴</button>
+<h1></h1><small id=en></small><h3></h3><p></p>
+<div class=row id=controls><select id=clips></select><button id=pause>暂停</button><button id=flip>转身</button><button id=lamp>暗光</button></div>
+<input id=seek type=range min=0 max=1000 value=0><small id=counter></small><nav></nav></div></div>
+<footer><span id=tip>点击角色查看装备及动作</span><small>MIRAGE &nbsp; / &nbsp; ENEMY ROSTER &nbsp; + &nbsp; V0.6</small></footer>
+<canvas></canvas><div id=failure></div><!--PNG-->
+<script>
+const $=s=>document.querySelector(s), data=/*RECORDS*/, refs=[],options=location.hash.slice(1).split(',');
+window.onerror=(m,u,l)=>$('#failure').textContent=m+'  '+l;
+let index=-1,ang=.49,tilt=.18,zoom=1,light=1,drag=false,sec=0,playing=true,clip=0,prev=0,live=false;
+const specials=[['引信过载','背罐殉爆'],['架盾蓄力','盾击'],['压低重心','飞扑'],['倒地漏油','受击冲刺'],['激光引导','确认落点'],['绞盘上弦','抛钩收索'],['举锤重砸','震退收锤']];
+const cv=$('canvas'),gl=cv.getContext('webgl2',{alpha:true,antialias:true,preserveDrawingBuffer:true});
+if(!gl)throw new Error('需要在浏览器中开启 WebGL 2 硬件加速。');
+const program=gl.createProgram();
+for(const [type,src] of [[gl.VERTEX_SHADER,`#version 300 es
+layout(location=0) in vec3 p;layout(location=1) in vec3 n;layout(location=2) in vec2 uv;layout(location=3) in vec4 j;
+uniform mat4 bones[22];uniform vec4 cam;uniform vec4 frame;out vec3 norm;out vec2 st;
+void main(){mat4 b=bones[int(j.x)];vec3 w=(b*vec4(p,1.)).xyz-vec3(frame.z,frame.w,0.);
+vec3 right=vec3(-cam.x,0.,-cam.y);vec3 front=vec3(cam.y*cam.z,cam.w,-cam.x*cam.z);vec3 up=cross(front,right);
+gl_Position=vec4(dot(w,right)*frame.x,dot(w,up)*frame.y,-dot(w,front)*.18,1.);
+norm=normalize(mat3(b)*n);st=uv;}`],[gl.FRAGMENT_SHADER,`#version 300 es
+precision highp float;in vec3 norm;in vec2 st;uniform sampler2D diffuse;uniform sampler2D emit;uniform float power;out vec4 frag;
+void main(){vec3 al=texture(diffuse,st).rgb;vec3 e=texture(emit,st).rgb;
+float f=max(0.,dot(norm,normalize(vec3(.52,.86,-.75))));
+float r=max(0.,dot(norm,normalize(vec3(-.85,.5,.65))));
+vec3 c=al*(vec3(.6,.64,.7)+f*vec3(.82,.76,.64)+r*vec3(.36,.55,.72))+r*r*vec3(.055,.087,.115);
+frag=vec4(max(c*power,e*1.25),1.);}`]]){
+ let sh=gl.createShader(type);gl.shaderSource(sh,src);gl.compileShader(sh);if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh));gl.attachShader(program,sh)}
+gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+gl.useProgram(program);gl.enable(gl.DEPTH_TEST);const loc=k=>gl.getUniformLocation(program,k);
+gl.uniform1i(loc('diffuse'),0);gl.uniform1i(loc('emit'),1);
+function load(r){
+ const bytes=Uint8Array.from(atob(r.glb),c=>c.charCodeAt(0)),len=new DataView(bytes.buffer).getUint32(12,true),d=JSON.parse(new TextDecoder().decode(bytes.slice(20,20+len)));
+ const acc=i=>{let a=d.accessors[i],v=d.bufferViews[a.bufferView];return new (a.componentType===5123?Uint16Array:Float32Array)(bytes.buffer,28+len+v.byteOffset,v.byteLength/(a.componentType===5123?2:4))};
+ let geo=d.meshes[0].primitives[0],vao=gl.createVertexArray();gl.bindVertexArray(vao);
+ ['POSITION','NORMAL','TEXCOORD_0','JOINTS_0'].forEach((key,i)=>{let buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,acc(geo.attributes[key]),gl.STATIC_DRAW);gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,[3,3,2,4][i],i===3?gl.UNSIGNED_SHORT:gl.FLOAT,false,0,0)});
+ gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());let ids=acc(geo.indices);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,ids,gl.STATIC_DRAW);
+ let tex=[r.id,r.id+'_emissive'].map(k=>{let t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,document.getElementById(k));for(let f of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,f,gl.NEAREST);return t});
+ return {vao,tex,n:ids.length,nodes:d.nodes,bind:acc(d.skins[0].inverseBindMatrices),tracks:(d.animations||[]).map(a=>a.channels.map(c=>{let s=a.samplers[c.sampler];return [c.target.node,c.target.path,acc(s.input),acc(s.output)]}))};
+}
+function mul(a,b){if(!a)return b;let m=new Float32Array(16);for(let i=0;i<16;i++)for(let k=0;k<4;k++)m[i]+=a[(i&3)+4*k]*b[(i&12)+k];return m}
+function skin(model,which,t){
+ let nodes=model.nodes.map(n=>({...n})),out=new Float32Array(model.bind.length);
+ for(let [j,path,times,values] of model.tracks[which]||[]){
+  let k=1;while(k<times.length-1&&times[k]<t)k++;
+  let f=Math.min(1,Math.max(0,(t-times[k-1])/(times[k]-times[k-1]))),n=path==='rotation'?4:3;
+  let a=Array.from(values.slice((k-1)*n,k*n)),b=values.slice(k*n,k*n+n);
+  let dot=a.reduce((s,v,i)=>s+v*b[i],0),sign=n===4&&dot<0?-1:1;
+  let q=a.map((v,i)=>v+(b[i]*sign-v)*f);
+  nodes[j][path]=n===4?q.map(v=>v/Math.hypot(...q)):q;
+ }
+ function visit(j,parent){
+  let node=nodes[j],[x,y,z,w]=node.rotation||[0,0,0,1],m=[1-2*(y*y+z*z),2*(x*y+w*z),2*(x*z-w*y),0,2*(x*y-w*z),1-2*(x*x+z*z),2*(y*z+w*x),0,2*(x*z+w*y),2*(y*z-w*x),1-2*(x*x+y*y),0,...node.translation,1];
+  if(node.scale)for(let k=0;k<12;k++)m[k]*=node.scale[k>>2];
+  m=mul(parent,m);out.set(mul(m,model.bind.slice(16*j,16*j+16)),16*j);
+  for(let c of node.children||[])visit(c,m)
+ }visit(0);return out;
+}
+const labels={idle:'待机',walk:'行进',attack:'近攻',windup:'蓄力',skill:'特技',stun:'硬直',hit:'受击',death:'倒地',armed:'引信',guard:'护盾',reel:'收索',pounce:'扑击',charge:'冲锋',burn:'泄漏',lock:'锁定',bash:'盾击',slam:'重砸'};
+function focus(j){
+ index=j;document.body.classList.toggle('list',j<0);sec=clip=0;ang=.49;tilt=.18;zoom=1;light=1;$('#lamp').textContent='暗光';
+ $('#show').hidden=j>=0;
+ $('#tip').textContent=j<0?'点击角色查看装备及动作':'拖动旋转 · 滚轮缩放 · 左右键切换角色';
+ if(j<0)return;
+ let r=data[j],a=r.labels;$('h1').textContent=a[0];$('#en').textContent=a[1]+'  /  '+r.boxes+' CUBES  /  '+r.joints+' JOINTS';$('h3').textContent=a[5];$('p').textContent=a[6];
+ $('#clips').innerHTML=r.actions.map(([k,t])=>'<option>'+ (k==='skill'?specials[j][1]:k==='windup'?specials[j][0]:labels[k]||k)+'   ·   '+t+' s</option>').join('');
+ for(let el of [$('#seek'),$('#clips'),$('#pause')])el.hidden=!r.actions.length;
+ [...$('nav').children].forEach((b,i)=>b.classList.toggle('on',j===i));
+}
+function paint(now){
+ let dpr=Math.min(2,devicePixelRatio),w=Math.round(innerWidth*dpr),h=Math.round(innerHeight*dpr);
+ if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ let dt=Math.min(.08,(now-prev)/1000);prev=now;
+ if(index<0&&live)sec+=dt;
+ data.forEach((r,i)=>{
+  let all=index<0;if(!all&&i!==index)return;
+  let box=(all?refs[i].el:$('#stage')).getBoundingClientRect(),crop=all?.82:1,W=box.width*dpr,H=box.height*dpr*crop,m=refs[i].m;
+  gl.viewport(box.x*dpr,(innerHeight-box.y)*dpr-H,W,H);
+  let show=all&&(live||options[0]==='motion');
+  let a=all?(show?[2.44,-.78,1.21,.7,.7,.87,.73]:[.58,-.34,1.04,.53,.47,.63,.51])[i]:ang,b=all?.16:tilt;
+  const dog=r.id==='hunter',big=r.id==='breaker'&&(show||!all),swing=r.id==='winch'&&(show||!all);
+  let span=(big?3.43:swing?3.13:all?(dog?1.91:2.55):(dog?2.27:2.92))/zoom;
+  span=Math.max(span,H/W*(dog&&(show||!all)?3.12:dog?2.42:2.15)/zoom);
+  gl.uniform4f(loc('cam'),Math.cos(a),Math.sin(a),Math.cos(b),Math.sin(b));
+  gl.uniform4f(loc('frame'),2*H/W/span,2/span,big?.31:swing?.39:r.id==='breaker'?.18:0,dog?.71:big?1.45:show&&(i===0||i===3)?.94:1.05);
+  gl.uniform1f(loc('power'),light);
+  let duration=r.actions[clip]?.[1]||1;
+  if(!all&&r.actions.length){if(playing)sec=(sec+dt)%duration;$('#seek').value=sec/duration*1000;$('#counter').textContent=sec.toFixed(2)+'  /  '+duration.toFixed(2)+' s'}
+  let action=['windup','skill','skill','windup','windup','skill','windup'][i];
+  let sample=show?[1.76,.13,.26,.88,2.5,.16,1.26][i]:all?0:sec;
+  if(all&&live){
+    let sequence=[['idle',.75],['walk',1.65],['windup',r.actions.find(a=>a[0]==='windup')[1]]];
+    if(i!==0&&i!==3)sequence.push(['skill',r.actions.find(a=>a[0]==='skill')[1]]);
+    else sequence.splice(2,0,[i===0?'attack':'skill',i===0?.7:1.2]);
+    sample=sec%sequence.reduce((s,a)=>s+a[1],0);
+    for(let [id,duration] of sequence){action=id;if(sample<duration)break;sample-=duration}
+    refs[i].el.querySelector('.caption span').textContent=action==='windup'?specials[i][0]:action==='skill'?specials[i][1]:labels[action];
+  }
+  gl.uniformMatrix4fv(loc('bones[0]'),false,skin(m,show?r.actions.findIndex(a=>a[0]===action):all?-1:clip,sample));
+  m.tex.forEach((t,j)=>{gl.activeTexture(gl.TEXTURE0+j);gl.bindTexture(gl.TEXTURE_2D,t)});
+  gl.bindVertexArray(m.vao);gl.drawElements(gl.TRIANGLES,m.n,gl.UNSIGNED_SHORT,0);
+ });
+ if(index>=0?playing:live)next();
+}
+let queued=false;function next(){if(!queued){queued=true;requestAnimationFrame(t=>{queued=false;paint(t)})}}
+function play(v){playing=v;$('#pause').textContent=v?'暂停':'播放';next()}
+onload=()=>{
+ data.forEach((r,i)=>{let el=document.createElement('article'),a=r.labels;el.style.setProperty('--accent','#'+['FF9A51','68C6FF','B4EE87','F9CE62','FF7F8A','5EE2CF','FF8770'][i]);el.innerHTML='<div class=num>0'+(i+1)+' &nbsp; '+a[1]+'</div><div class=caption><b>'+a[0]+'</b><span>'+a[5]+'</span></div>';$('#grid').append(el);refs.push({m:load(r),el});let b=document.createElement('button');b.textContent=a[0];$('nav').append(b);el.onclick=b.onclick=()=>{focus(i);play(true)}});
+ focus(data.findIndex(r=>r.id===options[0]));if(index>=0&&options[1]){clip=Math.max(0,data[index].actions.findIndex(a=>a[0]===options[1]));$('#clips').selectedIndex=clip;sec=Number(options[2]||0);ang=Number(options[3]||.49);play(false)}
+ paint(performance.now());
+};
+$('#show').onclick=()=>{live=!live;sec=0;$('#show').textContent=live?'回到静态图':'播放全员动作';refs.forEach((r,i)=>r.el.querySelector('.caption span').textContent=data[i].labels[5]);next()};
+$('#back').onclick=()=>{focus(-1);next()};$('#clips').onchange=e=>{clip=e.target.selectedIndex;sec=0;play(true)};
+$('#pause').onclick=()=>play(!playing);$('#flip').onclick=()=>{ang+=Math.PI;next()};$('#lamp').onclick=e=>{light=light===1?.25:1;e.target.textContent=light===1?'暗光':'常亮';next()};
+$('#seek').oninput=e=>{play(false);sec=e.target.value/1000*data[index].actions[clip][1];next()};
+$('#stage').onpointerdown=e=>{drag=true;e.target.setPointerCapture(e.pointerId)};onpointerup=()=>drag=false;onpointermove=e=>{if(drag){ang-=.009*e.movementX;tilt=Math.max(-1.3,Math.min(1.3,tilt+.008*e.movementY));next()}};
+$('#stage').onwheel=e=>{e.preventDefault();zoom=Math.max(.55,Math.min(2.3,zoom-e.deltaY*.001));next()};onresize=onscroll=next;
+onkeydown=e=>{if(index>=0&&e.target.tagName!=='SELECT'&&e.target.tagName!=='INPUT'&&['ArrowLeft','ArrowRight'].includes(e.key)){focus((index+(e.key==='ArrowLeft'?6:1))%7);next()}};
+</script></body></html>

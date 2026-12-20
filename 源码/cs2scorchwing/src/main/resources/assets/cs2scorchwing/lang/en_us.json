@@ -1,4 +1,11 @@
 {
+  "entity.cs2scorchwing.volatile": "Volatile",
+  "entity.cs2scorchwing.bulwark": "Bulwark",
+  "entity.cs2scorchwing.hunter": "Hunter",
+  "entity.cs2scorchwing.cinder": "Cinder",
+  "entity.cs2scorchwing.spotter": "Spotter",
+  "entity.cs2scorchwing.winch": "Winch",
+  "entity.cs2scorchwing.breaker": "Armor Breaker",
   "entity.cs2scorchwing.scorchwing": "Scorchwing",
   "death.attack.cs2scorchwing": "%1$s fell to %2$s"
 }

@@ -65,6 +65,7 @@ final class ArenaCommands {
         ServerLevel l=src.getLevel();
         if(!Arena.ready(l))return fail(src,"需要 V0.4 天台。请先进入主世界的独立测试地图。");
         if(current(l)!=null)return fail(src,"天台已有灼翼，使用 /scorchwing status 查看。");
+        if(PortCommands.active(l))return fail(src,"先用 /portmob clear 清场，再召唤灼翼。");
         var boss=ScorchwingMod.TYPE.get().create(l);
         if(boss==null)return fail(src,"无法创建实体");
         boss.encounter.reset(l);

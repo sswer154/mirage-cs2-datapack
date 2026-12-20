@@ -24,12 +24,17 @@ public final class ScorchwingMod {
             .clientTrackingRange(12).updateInterval(1).build(MOD_ID + ":scorchwing"));
 
     public ScorchwingMod(IEventBus bus) {
+        PortTypes.register(ENTITIES);
         ENTITIES.register(bus);
         bus.addListener(this::attributes);
         NeoForge.EVENT_BUS.addListener(ArenaCommands::register);
+        NeoForge.EVENT_BUS.addListener(PortCommands::register);
+        NeoForge.EVENT_BUS.addListener(PortTypes::tick);
+        NeoForge.EVENT_BUS.addListener(PortTypes::unload);
     }
 
     private void attributes(EntityAttributeCreationEvent event) {
+        PortTypes.attributes(event);
         event.put(TYPE.get(), Mob.createMobAttributes()
             .add(Attributes.MAX_HEALTH, 1000.0)
             .add(Attributes.MOVEMENT_SPEED, 0)
