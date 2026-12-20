@@ -101,6 +101,15 @@ final class Attacks {
         }
     }
 
+    private List<net.minecraft.world.entity.Mob> reinforcements(ServerLevel l){
+        if(Rainport.current(l)==null)return List.of();
+        return l.getEntitiesOfClass(net.minecraft.world.entity.Mob.class,Arena.SEARCH,
+                m->m.isAlive() && m.getTags().contains("rainport_reserve"));
+    }
+    private void friendly(net.minecraft.world.entity.Mob m,float amount,boolean blast){
+        if(m instanceof PortMob unit)unit.hazardHit(amount,blast);
+        if(m instanceof WaveSoldier soldier)soldier.hazardHit(amount,blast);
+    }
     private static boolean inCone(Vec3 from,Vec3 axis,Vec3 feet) {
         Vec3 v=feet.subtract(from);
         return v.horizontalDistanceSqr()<=24*24 && (v.horizontalDistanceSqr()<.01 ||
@@ -138,6 +147,9 @@ final class Attacks {
         }
         if((age-28)%10==0){
             lastDirect=l.getGameTime();direct.clear();
+            for(var m:reinforcements(l))if(inCone(mouth,facing,m.position())&&visible(l,mouth,m.getEyePosition())){
+                friendly(m,6,false);m.igniteForSeconds(2);
+            }
             for(ServerPlayer p:Arena.players(l)){
                 if(inCone(mouth,facing,p.position()) && visible(l,mouth,p.getEyePosition())){
                     harm(p,2f);direct.add(p.getUUID());
@@ -180,6 +192,11 @@ final class Attacks {
                visible(l,at,p.getEyePosition()))
                 p.addEffect(new MobEffectInstance(MobEffects.BLINDNESS,BossRules.FLASH,0,false,false,true));
         }
+        for(var m:reinforcements(l)){
+            if(m.distanceToSqr(at)>22*22 || !visible(l,at,m.getEyePosition()))continue;
+            if(m instanceof PortMob unit)unit.combat.stun(BossRules.FLASH);
+            if(m instanceof WaveSoldier soldier)soldier.flash(BossRules.FLASH);
+        }
         fight.protectedUntil=l.getGameTime()+BossRules.FLASH+BossRules.PROTECTION;
     }
     void salvo(ServerLevel l,Signals fx,int age){
@@ -218,6 +235,12 @@ final class Attacks {
                 }
                 if(strongest>0)batch.add(new Impact(p,strongest));
             }
+            for(var m:reinforcements(l)){
+                float strongest=0;
+                for(Vec3 mark:tracks.values())strongest=Math.max(strongest,
+                    BossRules.missile(mark.subtract(m.position()).horizontalDistance()));
+                if(strongest>0)friendly(m,strongest,true);
+            }
             for(Vec3 p:tracks.values()){fx.burst(p);impacts++;}
             for(Impact h:batch)harm(h.target,h.amount);
             volleys++;
@@ -244,6 +267,7 @@ final class Attacks {
     void rush(ServerLevel l,Signals fx){
         // Ten quarter-block substeps prevent crossing the thinnest pillar in one tick.
         var players=Arena.players(l);
+        var reserves=reinforcements(l);
         for(int i=0;i<10;i++){
             Vec3 next=boss.position().add(facing.scale(.25));
             Vec3 tip=next.add(facing.scale(5.25));
@@ -257,6 +281,11 @@ final class Attacks {
                 return;
             }
             boss.place(next,facing);
+            for(var m:reserves){
+                if(m.position().subtract(tip).horizontalDistance()>2.4||!rammed.add(m.getUUID()))continue;
+                friendly(m,m.getMaxHealth()*.7f,false);
+                m.push(facing.x*1.2,.55,facing.z*1.2);
+            }
             for(ServerPlayer p:players){
                 if(rammed.contains(p.getUUID())||p.getY()>Arena.Y+5.6)continue;
                 if(p.position().subtract(tip).horizontalDistance()>2.4)continue;

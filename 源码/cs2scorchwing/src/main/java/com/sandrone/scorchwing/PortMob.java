@@ -59,6 +59,10 @@ public final class PortMob extends PathfinderMob {
         return Math.max(0,level().getGameTime()-entityData.get(START)+partialTick)*.05f;
     }
     boolean preview(){return showcase;}
+    void campaignScale(double factor){
+        shield*=(float)factor;
+        addTag("rainport_unit");
+    }
     void play(String name){
         entityData.set(CLIP,name);entityData.set(START,level().getGameTime());
     }
@@ -70,13 +74,19 @@ public final class PortMob extends PathfinderMob {
     }
     Vec3 forward(){return Vec3.directionFromRotation(0,getYRot());}
     static List<ServerPlayer> targets(ServerLevel l) {
+        Campaign session=Rainport.current(l);
+        if(session!=null)return session.fighters();
         return l.players().stream().filter(p->Arena.participant(p)&&!p.isCreative()).toList();
     }
 
     @Override public void tick(){
         super.tick();
         if(!(level() instanceof ServerLevel l)||isRemoved())return;
-        if(!Arena.inside(position())){combat.release();discard();return;}
+        if(!PortField.inside(l,position())){
+            combat.release();getNavigation().stop();
+            if(!getTags().contains("rainport_unit")||Rainport.current(l)==null)discard();
+            return;
+        }
         if(!isAlive())return;
         if(showcase){
             if(tickCount%kind.ticks(clipName())==0)play(clipName());
@@ -122,7 +132,7 @@ public final class PortMob extends PathfinderMob {
     }
     @Override public boolean hurt(DamageSource src,float amount){
         if(!(level() instanceof ServerLevel)||showcase||!(amount>0)||!Float.isFinite(amount)||!isAlive())return false;
-        if(src.getEntity() instanceof ServerPlayer p && (!Arena.participant(p)||p.level()!=level()))return false;
+        if(src.getEntity() instanceof ServerPlayer p && (!PortField.player(p)||p.level()!=level()))return false;
         Shot hit=shot(src);
         boolean blast=src.is(DamageTypeTags.IS_EXPLOSION);
         if(shield>0 && hit.front>.48 && (blast || hit.height>=.27 && hit.height<.925)){

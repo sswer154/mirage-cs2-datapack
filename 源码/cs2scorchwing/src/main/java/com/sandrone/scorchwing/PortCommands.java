@@ -16,7 +16,7 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
 final class PortCommands {
     static void register(RegisterCommandsEvent event){
-        var root=Commands.literal("portmob").requires(s->s.hasPermission(2));
+        var root=Commands.literal("portmob").requires(s->s.hasPermission(2) && Rainport.current(s.getLevel())==null);
         root.executes(ctx->say(ctx.getSource(),"spawn <id> <x y z> [1..4] | pose <id> <x y z> <clip> | lineup | clear | status"));
         for(boolean pose:new boolean[]{false,true}){
             var pos=Commands.argument("pos",Vec3Argument.vec3());

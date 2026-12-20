@@ -38,7 +38,8 @@ final class Arena {
         return p.y >= Y-0.65 && p.y <= Y+17 && distance(p) <= RADIUS;
     }
     static boolean participant(ServerPlayer p) {
-        return p.isAlive() && !p.isSpectator() && inside(p.position()) && !p.isRemoved();
+        return p.isAlive() && !p.isSpectator() && inside(p.position()) && !p.isRemoved()
+            && Rainport.eligible(p);
     }
     static List<ServerPlayer> players(ServerLevel l) {return l.players().stream().filter(Arena::participant).toList();}
     static Vec3 planar(Vec3 v) {

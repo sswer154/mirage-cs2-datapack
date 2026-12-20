@@ -29,6 +29,7 @@ public final class ScorchwingMod {
         bus.addListener(this::attributes);
         NeoForge.EVENT_BUS.addListener(ArenaCommands::register);
         NeoForge.EVENT_BUS.addListener(PortCommands::register);
+        Rainport.register();
         NeoForge.EVENT_BUS.addListener(PortTypes::tick);
         NeoForge.EVENT_BUS.addListener(PortTypes::unload);
     }

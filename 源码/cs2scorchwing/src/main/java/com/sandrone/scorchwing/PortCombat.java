@@ -65,7 +65,7 @@ final class PortCombat {
         }
     }
     private boolean valid(ServerPlayer p){
-        return p!=null && p.level()==mob.level() && Arena.participant(p) && !p.isCreative();
+        return p!=null && p.level()==mob.level() && PortField.player(p) && !p.isCreative();
     }
     private ServerPlayer choose(List<ServerPlayer> players){
         return players.stream().min(Comparator.comparingDouble(p->{
@@ -138,7 +138,7 @@ final class PortCombat {
             else if(kind==BULWARK && seen && !mob.brokenShield() && d>5)screen(level);
             else if(ranged && seen && d<standOff){
                 Vec3 away=mob.position().add(Arena.planar(mob.position().subtract(target.position())).scale(4));
-                if(Arena.inside(away))mob.getNavigation().moveTo(away.x,away.y,away.z,1);
+                if(PortField.inside(level,away))mob.getNavigation().moveTo(away.x,away.y,away.z,1);
             }else mob.getNavigation().moveTo(target,rush>now?1.45:1);
         }
         if(flinch<=now)animate(rush>now?"skill":mob.getNavigation().isDone()?"idle":"walk");
@@ -153,7 +153,7 @@ final class PortCombat {
             Vec3 line=Arena.planar(ally.position().subtract(target.position()));
             double distance=Math.min(ally.distanceTo(target)-1.6,mob.distanceTo(target)-3);
             Vec3 screen=target.position().add(line.scale(Math.max(2,distance)));
-            if(Arena.inside(screen)&&mob.getNavigation().moveTo(screen.x,Arena.Y,screen.z,1))return;
+            if(PortField.inside(l,screen)&&mob.getNavigation().moveTo(screen.x,mob.getY(),screen.z,1))return;
         }
         mob.getNavigation().moveTo(target,1);
     }

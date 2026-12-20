@@ -31,7 +31,7 @@ final class Signals {
     }
     void point(Vec3 p,DustParticleOptions color) {
         for (ServerPlayer viewer:level.players()){
-            if(viewer.distanceToSqr(Arena.CENTER)<58*58)
+            if(viewer.distanceToSqr(p)<64*64)
                 level.sendParticles(viewer,color,true,p.x,p.y,p.z,1,0,0,0,0);
         }
     }

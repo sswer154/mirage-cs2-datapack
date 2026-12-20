@@ -13,7 +13,7 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
 final class ArenaCommands {
     static void register(RegisterCommandsEvent event){
-        var root=Commands.literal("scorchwing").requires(s->s.hasPermission(2));
+        var root=Commands.literal("scorchwing").requires(s->s.hasPermission(2) && Rainport.current(s.getLevel())==null);
         root.executes(ctx->ok(ctx.getSource(),"enter | spawn | start | status | cast | phase | debug | safe | animation | land | reset | remove"));
         root.then(Commands.literal("land").executes(ctx->use(ctx,b->b.encounter.land())));
         root.then(Commands.literal("spawn").executes(ctx->spawn(ctx.getSource())));

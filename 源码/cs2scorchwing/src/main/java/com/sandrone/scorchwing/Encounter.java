@@ -132,7 +132,10 @@ final class Encounter {
             rageAnnounced=true;enter("rage","rage",60,false);return;
         }
         String[] order=ROTATIONS[phase-1];
-        if(cast(order[sequence%order.length],false))sequence++;
+        String next=order[sequence%order.length];
+        Campaign c=Rainport.current((ServerLevel)boss.level());
+        if(next.equals("salvo") && c!=null && c.divertSalvo())next="dive";
+        if(cast(next,false))sequence++;
     }
     private void move(double fraction,Vec3 to,Vec3 look){
         double u=Math.clamp(fraction,0d,1d);
@@ -160,7 +163,7 @@ final class Encounter {
     void tick(ServerLevel level){
         Signals fx=new Signals(level);
         if(debug)fx.overlay(boss);
-        if(automatic && Arena.players(level).isEmpty()){
+        if(automatic && Rainport.current(level)==null && Arena.players(level).isEmpty()){
             if(++emptyTicks>120){reset(level);return;}
         }else emptyTicks=0;
         age++;
@@ -259,7 +262,10 @@ final class Encounter {
             case "death" -> {
                 if(age==13 || age==31)fx.burst(boss.part("core"));
                 if(age>=duration){
-                    fx.announce("灼翼已被击败");boss.discard();return;
+                    fx.announce("灼翼已被击败");
+                    var campaign=Rainport.current(level);
+                    if(campaign!=null)campaign.defeated(boss);
+                    boss.discard();return;
                 }
             }
             default -> throw new IllegalStateException(action);

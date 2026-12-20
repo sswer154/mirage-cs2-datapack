@@ -16,12 +16,12 @@ final class PortMovement {
 
     // Test the whole swept volume. A clear endpoint alone can miss thin railings.
     private static boolean clear(ServerLevel level, Entity entity, Vec3 next) {
-        return Arena.inside(next) && level.noCollision(entity,
+        return PortField.inside(level,next) && level.noCollision(entity,
             entity.getBoundingBox().expandTowards(next.subtract(entity.position())));
     }
 
     static boolean pull(ServerLevel level, PortMob caster, ServerPlayer target) {
-        if (target.level() != level || caster.level() != level || !Arena.participant(target)
+        if (target.level() != level || caster.level() != level || !PortField.player(target)
                 || target.isPassenger() || target.isSleeping() || !caster.hasLineOfSight(target)) return false;
         Vec3 toward = caster.position().subtract(target.position());
         double distance = toward.horizontalDistance();
@@ -32,7 +32,7 @@ final class PortMovement {
         AABB feet = new AABB(next.x-.1, next.y-.08, next.z-.1, next.x+.1, next.y, next.z+.1);
         if (level.noBlockCollision(target, feet) || level.containsAnyLiquid(feet)
                 || PortHazards.danger(level, next)) return false;
-        for (PortMob other : level.getEntitiesOfClass(PortMob.class, Arena.SEARCH)) {
+        for (PortMob other : level.getEntitiesOfClass(PortMob.class, target.getBoundingBox().inflate(7))) {
             if (other != caster && other.fuseDanger(next)) return false;
         }
         target.setDeltaMovement(Vec3.ZERO);
@@ -42,7 +42,7 @@ final class PortMovement {
     }
 
     static boolean leap(ServerLevel level, PortMob hunter, Vec3 origin, Vec3 dest, int age) {
-        if (age < 1 || age > 11 || !Arena.inside(origin) || !Arena.inside(dest)) return false;
+        if (age < 1 || age > 11 || !PortField.inside(level,origin) || !PortField.inside(level,dest)) return false;
         // Integer samples at ticks 5 and 6 both reach 1.3 blocks above the chord.
         double lift = 1.3 * age * (11 - age) / 30.0;
         Vec3 next = age == 11 ? dest : origin.lerp(dest, age / 11.0).add(0, lift, 0);
@@ -66,8 +66,8 @@ final class PortMovement {
     }
 
     private static boolean approach(ServerLevel level, PortMob hunter, ServerPlayer target, Vec3 point) {
-        Vec3 feet = new Vec3(point.x, Arena.Y, point.z);
-        if (!Arena.inside(feet) || !level.noCollision(hunter,
+        Vec3 feet = new Vec3(point.x, target.getY(), point.z);
+        if (!PortField.inside(level,feet) || !level.noCollision(hunter,
                 hunter.getBoundingBox().move(feet.subtract(hunter.position())))) return false;
         Vec3 eye = feet.add(0, hunter.getEyeHeight(), 0);
         if (level.clip(new ClipContext(eye, target.getEyePosition(), ClipContext.Block.COLLIDER,
@@ -80,7 +80,7 @@ final class PortMovement {
     private static boolean inside(PortMob hunter, Path path) {
         if (path == null || path.isDone()) return false;
         for (int i = path.getNextNodeIndex(); i < path.getNodeCount(); i++) {
-            if (!Arena.inside(path.getEntityPosAtNode(hunter, i))) return false;
+            if (!PortField.inside((ServerLevel)hunter.level(),path.getEntityPosAtNode(hunter, i))) return false;
         }
         return true;
     }

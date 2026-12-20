@@ -43,11 +43,11 @@ final class PortHazards {
     }
 
     private static boolean valid(ServerLevel level, Vec3 p) {
-        return Arena.inside(p) && Arena.ready(level);
+        return PortField.inside(level,p) && PortField.ready(level);
     }
 
     private static Vec3 floor(Vec3 p) {
-        return new Vec3(p.x, Arena.Y, p.z);
+        return PortField.floor(p);
     }
 
     private static boolean exposed(ServerLevel level, Vec3 from, Vec3 to) {
@@ -62,9 +62,9 @@ final class PortHazards {
         return (float)(peak * (1 - distance / radius));
     }
 
-    private static List<PortMob> enemies(ServerLevel level) {
-        return level.getEntitiesOfClass(PortMob.class, Arena.SEARCH,
-            mob -> !mob.preview() && !mob.isRemoved() && Arena.inside(mob.position()));
+    private static List<PortMob> enemies(ServerLevel level,Vec3 center) {
+        return level.getEntitiesOfClass(PortMob.class, new net.minecraft.world.phys.AABB(center,center).inflate(6),
+            mob -> !mob.preview() && !mob.isRemoved() && PortField.inside(level,mob.position()));
     }
 
     static void blast(ServerLevel level, Vec3 at) {
@@ -78,7 +78,11 @@ final class PortHazards {
             if (amount > 0) player.hurt(level.damageSources().generic(), amount);
         }
         // Include armed bodies. PortMob owns the fuse and chain-reaction minimum.
-        for (PortMob mob : enemies(level)) {
+        for(var soldier:level.getEntitiesOfClass(WaveSoldier.class,new net.minecraft.world.phys.AABB(center,center).inflate(6))){
+            float amount=impact(level,center,soldier.position(),BLAST,24);
+            if(amount>0)soldier.hazardHit(amount,true);
+        }
+        for (PortMob mob : enemies(level,center)) {
             float amount = impact(level, center, mob.position(), BLAST, 24);
             if (amount > 0) mob.hazardHit(amount, true);
         }
@@ -105,7 +109,7 @@ final class PortHazards {
 
     static boolean danger(ServerLevel level, Vec3 p) {
         Deck deck = LIVE.get(level);
-        if (deck == null || !Arena.inside(p)) return false;
+        if (deck == null || !PortField.inside(level,p)) return false;
         for (Zone missile : deck.missiles) {
             if (missile.at.distanceToSqr(p) <= MISSILE*MISSILE) return true;
         }
@@ -119,20 +123,24 @@ final class PortHazards {
 
     private static boolean burning(ServerLevel level, Zone fire, Vec3 p) {
         // Keep a continuous route around the rim even if both fires flank a pillar.
-        if (p.y > Arena.Y + 1.3 || Arena.distance(p) > ESCAPE_LANE) return false;
+        if (Math.abs(p.y-fire.at.y)>1.3 || !fireLane(p)) return false;
         return p.subtract(fire.at).horizontalDistanceSqr() <= FIRE*FIRE
             && exposed(level, fire.at.add(0,.2,0), floor(p).add(0,.2,0));
+    }
+
+    private static boolean fireLane(Vec3 at){
+        return at.y<96 || Arena.distance(at)<=ESCAPE_LANE;
     }
 
     private static void drawFire(ServerLevel level, Signals fx, Zone fire, long now) {
         for (int i = 0; i < 20; i++) {
             double angle = i * Math.PI / 10 + now * .025;
             Vec3 at = fire.at.add(FIRE * Math.cos(angle), .15, FIRE * Math.sin(angle));
-            if (Arena.distance(at) > ESCAPE_LANE || !exposed(level, fire.at.add(0,.2,0), at)) continue;
+            if (!fireLane(at) || !exposed(level, fire.at.add(0,.2,0), at)) continue;
             fx.point(at, Signals.FIRE);
             if (i % 4 == 0) {
                 Vec3 ember = fire.at.lerp(at, .2 + level.random.nextDouble() * .75);
-                if (Arena.distance(ember) <= ESCAPE_LANE)
+                if (fireLane(ember))
                     level.sendParticles(ParticleTypes.FLAME, ember.x, ember.y+.12, ember.z, 3,.12,.06,.12,.02);
             }
         }
@@ -161,7 +169,8 @@ final class PortHazards {
     static void tick(ServerLevel level) {
         Deck deck = LIVE.get(level);
         if (deck == null) return;
-        if (level.getChunkSource().getChunkNow(Arena.X>>4,Arena.Z>>4)==null || !Arena.ready(level)) {
+        if ((Rainport.current(level)==null && level.getChunkSource().getChunkNow(Arena.X>>4,Arena.Z>>4)==null)
+                || !PortField.ready(level)) {
             clear(level);
             return;
         }
@@ -199,9 +208,11 @@ final class PortHazards {
                 for (ServerPlayer player : PortMob.targets(level)) {
                     if (pulse(level,deck,source,player,now)) player.hurt(level.damageSources().inFire(), 2);
                 }
-                for (PortMob mob : enemies(level)) {
+                for (PortMob mob : enemies(level,source.at)) {
                     if (pulse(level,deck,source,mob,now)) mob.hazardHit(2, false);
                 }
+                for(var soldier:level.getEntitiesOfClass(WaveSoldier.class,new net.minecraft.world.phys.AABB(source.at,source.at).inflate(4)))
+                    if(pulse(level,deck,source,soldier,now))soldier.hazardHit(2,false);
             }
         }
         if (deck.missiles.isEmpty() && deck.fires.isEmpty()) LIVE.remove(level, deck);

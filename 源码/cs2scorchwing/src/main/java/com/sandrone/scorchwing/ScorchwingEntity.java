@@ -31,6 +31,7 @@ public final class ScorchwingEntity extends PathfinderMob {
     private final ScorchwingParts parts;
     final Encounter encounter;
     private PartObserver observer = PartObserver.DISABLED;
+    boolean flyby;
     private int capacity = 3000;
     private float remaining = capacity;
     private String lastHit = "none";
@@ -85,11 +86,12 @@ public final class ScorchwingEntity extends PathfinderMob {
         super.tick();
         setDeltaMovement(Vec3.ZERO);
         if(level() instanceof ServerLevel l){
+            if(flyby){parts.update();return;}
             encounter.tick(l);
             if(isRemoved()) return;
             if(tickCount%5==1) {
                 for(ServerPlayer p:l.players()) {
-                    if(p.distanceToSqr(Arena.CENTER)<55*55)bar.addPlayer(p);else bar.removePlayer(p);
+                    if(p.distanceToSqr(Arena.CENTER)<55*55 && Rainport.eligible(p))bar.addPlayer(p);else bar.removePlayer(p);
                 }
                 bar.setProgress(Math.clamp(remaining/capacity,0f,1f));
                 bar.setName(Component.literal("灼翼  ·  P"+encounter.phase+"  "+encounter.label()+"  |  "+(int)Math.ceil(remaining)+" / "+capacity));
@@ -102,7 +104,8 @@ public final class ScorchwingEntity extends PathfinderMob {
     int capacity(){return capacity;}
     float remaining(){return remaining;}
     void setPool(int players,float ratio){
-        capacity=BossRules.maxHp(players);
+        var c=level() instanceof ServerLevel l ? Rainport.current(l) : null;
+        capacity=c==null ? BossRules.maxHp(players) : c.bossHealth();
         blastWindow=0;
         blastSpent=0;
         setPoolValue(capacity*ratio);
@@ -117,7 +120,7 @@ public final class ScorchwingEntity extends PathfinderMob {
         return hitPart("body",source,amount);
     }
     public boolean hitPart(String part,DamageSource src,float amount){
-        if(!(level() instanceof ServerLevel) || !isAlive() || !(amount>0) || !Float.isFinite(amount)
+        if(flyby || !(level() instanceof ServerLevel) || !isAlive() || !(amount>0) || !Float.isFinite(amount)
                 || !(src.getEntity() instanceof ServerPlayer player) || !Arena.participant(player)
                 || player.level()!=level() || !encounter.canReceiveDamage()) return false;
         return acceptDamage(part,amount,src.is(DamageTypeTags.IS_EXPLOSION),player);
