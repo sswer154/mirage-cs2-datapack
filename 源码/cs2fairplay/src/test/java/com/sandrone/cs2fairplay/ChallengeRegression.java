@@ -263,6 +263,21 @@ public final class ChallengeRegression {
         ChallengeInventoryRegression.verify();
         ActivityTeamRegression.run();
         DeathmatchTeamRegression.run();
+        var downed = ProneTransition.DOWNED;
+        check(downed.phase().low() && !downed.phase().transitioning() && !downed.phase().blocksMovement()
+                && downed.phase().blocksHands(false) && downed.phase().blocksHands(true), "downed prone phase rules");
+        check(downed.request(false, true, true, 10) == downed
+                && downed.request(true, true, true, 10) == downed
+                && downed.tick(999, true) == downed, "downed phase ignores toggle and timers");
+        check(RoundBloodDecals.classify(true, true, 9, true, true, true, true) == null, "spectator blood ignored");
+        check(RoundBloodDecals.classify(false, true, 9, false, false, false, false) == RoundBloodDecals.Bucket.DEATHMATCH, "dm blood bucket");
+        check(RoundBloodDecals.classify(false, false, 9, false, false, false, false) == RoundBloodDecals.Bucket.CHALLENGE, "challenge blood bucket");
+        check(RoundBloodDecals.classify(false, false, 0, false, false, true, false) == RoundBloodDecals.Bucket.RAID, "raid blood bucket");
+        check(RoundBloodDecals.classify(false, false, 0, false, false, false, true) == RoundBloodDecals.Bucket.RAINPORT, "rainport blood bucket");
+        check(RoundBloodDecals.classify(false, false, 3, true, true, false, false) == RoundBloodDecals.Bucket.ROUND, "bomb round blood bucket");
+        check(RoundBloodDecals.classify(false, false, 0, false, false, false, false) == null, "lobby blood ignored");
+        check(RoundBloodDecals.Bucket.CHALLENGE.timed() && RoundBloodDecals.Bucket.RAID.timed()
+                && RoundBloodDecals.Bucket.RAINPORT.timed() && !RoundBloodDecals.Bucket.ROUND.timed(), "pve buckets timed");
         System.out.println("Challenge regression passed");
     }
 }

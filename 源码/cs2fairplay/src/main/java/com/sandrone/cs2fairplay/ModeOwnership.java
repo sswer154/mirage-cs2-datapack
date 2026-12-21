@@ -9,4 +9,9 @@ final class ModeOwnership {
         var tags = player.getTags();
         return tags.contains("cs2_raid_member") || tags.contains("cs2_icebreaker");
     }
+
+    static boolean rainport(ServerPlayer player) {
+        return player.getTags().contains("cs2_rainport_member")
+                || player.getPersistentData().contains("cs2scorchwing:entry_inventory");
+    }
 }

@@ -34,7 +34,28 @@ final class RaidKitMenu extends ChestMenu {
     }
     record Seat(String name, boolean ready) {}
     private java.util.List<Seat> seats = java.util.List.of();
-    private boolean warned, ready, roster;
+    private final java.util.List<Integer> bagSlots = new java.util.ArrayList<>();
+    private boolean warned, ready, roster, bag;
+
+    static java.util.List<Integer> purchasedSlots(RaidKit.Cart cart) {
+        var list = new java.util.ArrayList<Integer>();
+        for (int i = 0; i < RaidKit.SLOT_COUNT; i++) {
+            var offer = RaidKit.offer(i);
+            if (offer != null && cart.count(i) > 0 && offer.price() > 0) list.add(i);
+        }
+        return list;
+    }
+
+    private static String bagNote(int slot, int count) {
+        if (slot < 18) return (slot < 16 ? "主武器" : "副武器") + " · 与基础盒共占 2 格";
+        if (slot <= 21) return "出击时自动穿戴，不占背包格";
+        if (slot <= 26) return "决定解锁格数，与护甲独立";
+        if (slot == 27) return "出击时自动启用，不占头盔";
+        if (slot == 28) return "炸开锁链门 · 占 " + count + " 格";
+        if (slot == 36 || slot == 37) return "并入随枪钻石盒，不额外占格";
+        if (slot == RaidKit.REPAIR_SLOT) return "持续右键 10 秒修满全身护甲 · 占 " + count + " 格";
+        return "消耗品入背包 · 占 " + count + " 格";
+    }
 
     static String teamTitle(java.util.List<Seat> seats) {
         if (seats.isEmpty()) return "小队 0/4 · 等待加入";
@@ -131,6 +152,10 @@ final class RaidKitMenu extends ChestMenu {
             drawRoster();
             return;
         }
+        if (bag) {
+            drawBag();
+            return;
+        }
         if (cart.guide) {
             put(4, new ItemStack(Items.NETHER_STAR), "§b破冰船 · 黑狐突袭", "§c高难 · 1–4 人 · 限时 50 分钟",
                     "§7悬停查看四步引导，本次预算 " + budget + " 分");
@@ -165,8 +190,12 @@ final class RaidKitMenu extends ChestMenu {
         put(47, new ItemStack(Items.BOOK), "§b战备说明", "上两行选择主、副武器，第三行选择护甲和背包",
                 "第四行选择道具，第五行购买同口径备弹与维修套件（限 4 份）", "左键加购，右键退回，重复选择武器将替换同类");
         put(49, new ItemStack(Items.CHEST), (used > limit ? "§c" : "§a") + space,
-                "枪与基础盒各占一格，额外备弹并入盒内", "预留空间用于搜刮与任务物品");
+                "枪与基础盒各占一格，额外备弹并入盒内", "预留空间用于搜刮与任务物品", "§e左键查看已购入物品清单");
         put(51, new ItemStack(Items.WRITABLE_BOOK), "§b回看突袭引导", "预算、准备、救援和撤离", "/cs2raid guide");
+        drawReadyButton(used, limit, left, space);
+    }
+
+    private void drawReadyButton(int used, int limit, int left, String space) {
         if (used > limit || left < 0) {
             put(53, new ItemStack(Items.RED_CONCRETE), "§c无法出击",
                     used > limit ? "§c格数不足，请升级背包或减少道具" : "§c超出预算，请减少装备", space);
@@ -178,6 +207,42 @@ final class RaidKitMenu extends ChestMenu {
         } else {
             put(53, new ItemStack(Items.LIME_CONCRETE), "§a确认准备 · 出击", space, "§6留存 " + left + " 分");
         }
+    }
+
+    private void drawBag() {
+        bagSlots.clear();
+        var bought = purchasedSlots(cart);
+        int cell = 0;
+        for (int offerSlot : bought) {
+            if (cell >= 45) break;
+            var offer = RaidKit.offer(offerSlot);
+            int n = cart.count(offerSlot);
+            var preview = icon(offerSlot, offer);
+            preview.setCount(Math.min(n, Math.max(1, preview.getMaxStackSize())));
+            preview.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+            put(cell, preview, "§a" + offer.name() + "  §b×" + n,
+                    "§6小计 " + (offer.price() * n) + " 分 §7（单价 " + offer.price() + " 分）",
+                    "§7" + bagNote(offerSlot, n),
+                    "§7右键退回 1 件");
+            bagSlots.add(offerSlot);
+            cell++;
+        }
+        if (bagSlots.isEmpty()) {
+            put(22, new ItemStack(Items.PAPER), "§7暂未购入任何战备",
+                    "§7当前默认：无护甲 · 9 格基础背包",
+                    "§7点击下方箭头返回配装页选购");
+        }
+        int cost = RaidKit.cost(cart), left = budget - cost;
+        int used = RaidKit.used(cart), limit = RaidKit.capacity(owner, cart);
+        String space = "已占格 " + used + " / 解锁格 " + limit;
+        put(45, new ItemStack(Items.GOLD_INGOT), "§6预算 " + budget + "  ·  已花 " + cost,
+                (left < 0 ? "§c超出 " + -left + " 分" : "§a留存 " + left + " 分并入全队行动积分池"),
+                "§7已购入 " + bought.size() + " 种战备");
+        put(47, new ItemStack(Items.CHEST), (used > limit ? "§c" : "§a") + space,
+                "§7不含免费默认项（无护甲 / 9 格背包）",
+                "§7右键任意已购物品可退回 1 件");
+        put(BACK, new ItemStack(Items.ARROW), "§a返回战备配装", "保留当前配装和准备状态");
+        drawReadyButton(used, limit, left, space);
     }
 
     @Override public void broadcastChanges() {
@@ -215,10 +280,26 @@ final class RaidKitMenu extends ChestMenu {
                 return;
             } else if (roster) {
                 if (button == 0 && slot == BACK) roster = false;
+            } else if (bag) {
+                if (button == 0 && slot == BACK) {
+                    bag = false;
+                } else if (button == 0 && slot == TEAM) {
+                    bag = false;
+                    roster = true;
+                } else if (button == 0 && slot == 53) {
+                    RaidLoop.ready(owner);
+                } else if (button == 1 && slot >= 0 && slot < bagSlots.size()) {
+                    int offerSlot = bagSlots.get(slot);
+                    int previous = cart.count(offerSlot);
+                    cart.change(offerSlot, false, RaidKitAmmo.maxGroups());
+                    if (cart.count(offerSlot) != previous) RaidLoop.changed(owner);
+                }
             } else if (button == 0 && slot == TEAM) {
                 roster = true;
             } else if (cart.guide) {
                 if (button == 0 && (slot == 45 || slot == 49)) cart.guide = false;
+            } else if (button == 0 && slot == BACK) {
+                bag = true;
             } else if (slot == 51 && button == 0) {
                 cart.guide = true;
             } else if (slot == 53 && button == 0) {

@@ -1112,6 +1112,7 @@ final class ChallengeMode {
         int firstRestTicks = difficulty.firstRestTicks(rules.firstRestTicks());
         nextWave = expedition ? -1 : server.getTickCount() + firstRestTicks;
         setScore(server, STATE, "cs2_state", PHASE);
+        RoundBloodDecals.endPve(server, RoundBloodDecals.Bucket.CHALLENGE);
         if (expedition) pause.expedition(server, false, reconnect);
         int previous = score(server, SHOP_SESSION, "cs2_pve");
         shopSession = previous > 0 && previous < Integer.MAX_VALUE ? previous + 1 : 1;
@@ -2676,6 +2677,7 @@ final class ChallengeMode {
 
     private void end(MinecraftServer server, String reason, Result result, boolean stopping) {
         gates = null;
+        RoundBloodDecals.endPve(server, RoundBloodDecals.Bucket.CHALLENGE);
         if (!GateSnapshots.restoreAll(server)) announce(server, "§c门禁还原未完成，请联系管理员检查快照。");
         ready.clear();
         hud.reset(online(server));
