@@ -86,6 +86,13 @@ final class WaveRegression {
         var q=new WaveQueue(plan);q.reset(16);
         q.updateBoss(1,.7,true);
         check(q.empty()&&q.cap()==2*team,"phase 1 adds");
+        q.sentBonus();
+        q.sentBonus();
+        check(q.empty()&&q.spawned()==2&&q.total()==2,"boss rally bonus spawn on empty queue");
+        q.updateBoss(2,.5,true);
+        check(!q.empty()&&q.total()>2,"boss rally does not break threshold reserves");
+        q.reset(16);
+        q.updateBoss(1,.7,true);
         q.updateBoss(2,.50,false);
         for(int i=0;i<100;i++)check(q.next(0,0,false)==null,"spawn during stun");
         q.updateBoss(2,.5,true);

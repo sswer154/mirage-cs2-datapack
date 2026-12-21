@@ -92,6 +92,10 @@ final class WaveQueue {
         if(!boss())budget--;
         spacing=6;
     }
+    void sentBonus(){
+        if(!boss())throw new IllegalStateException("Bonus spawn outside boss");
+        spawned++;
+    }
     void returnSlot(Unit unit){
         if(!boss()){
             waiting.add(0,unit);
