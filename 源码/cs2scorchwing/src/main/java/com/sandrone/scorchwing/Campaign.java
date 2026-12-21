@@ -305,10 +305,12 @@ final class Campaign extends CampaignTeam {
     }
     boolean support(ServerPlayer p){
         if(!onRoof()||!active(p)||used||(flags&HOIST)==0||boss==null
-                ||!Set.of("recover","orbit","charge","breath","dive").contains(boss.encounter.label()))return false;
+                ||!Set.of("recover","orbit","charge","breath","dive","barrage","sonic","pillarburn","rally","strafe").contains(boss.encounter.label()))return false;
         used=true;seat(p).busyUntil=now()+60;pin();tell("吊机牵制 4 秒 · 全队集火");return true;
     }
-    boolean divertSalvo(){return (flags&CACHE)!=0 && ++volleys%2==0;}
+    boolean cacheDestroyed(){return (flags&CACHE)!=0;}
+    boolean divertSalvo(){return cacheDestroyed() && ++volleys%2==0;}
+    int rallyReinforcements(){return onRoof()?director.rally(level,fighters()):0;}
     void onBossSlain(ScorchwingEntity entity){
         if(entity==boss)atmosphere.beginSunrise(level,online());
     }
@@ -318,7 +320,7 @@ final class Campaign extends CampaignTeam {
         if(boss==null||boss.isRemoved()){retry();return;}
         var fight=boss.encounter;
         boolean allowed=!fight.protectedNow() && (fight.phase!=2 || fight.attacks.volleys>0)
-                && !Set.of("phase","blackflash","rush","salvo","execute","crash","death","stun","charge","overheat","impact","wall").contains(fight.label());
+                && !Set.of("phase","blackflash","rush","salvo","barrage","rally","pillarburn","strafe","execute","crash","death","stun","charge","overheat","impact","wall").contains(fight.label());
         director.boss(level,alive,fight.phase,(double)boss.remaining()/boss.capacity(),allowed);
     }
     Vec3 goal(ServerPlayer p){

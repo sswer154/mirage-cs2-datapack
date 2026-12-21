@@ -8,13 +8,8 @@ import net.minecraft.world.phys.Vec3;
 
 /** All gameplay state is owned by one transient, server-ticked boss. */
 final class Encounter {
-    static final List<String> CASTS=List.of("charge","flash","breath","salvo","overheat","execute","dive");
+    static final List<String> CASTS=List.of("charge","flash","breath","salvo","barrage","sonic","pillarburn","rally","strafe","overheat","execute","dive");
     private static final Vec3 FORWARD=new Vec3(0,0,1);
-    private static final String[][] ROTATIONS={
-        {"breath","dive","flash","breath"},
-        {"charge","salvo","breath","flash","dive"},
-        {"salvo","charge","flash","breath","charge","salvo"}
-    };
     final ScorchwingEntity boss;
     final Arena arena;
     final Attacks attacks;
@@ -22,10 +17,11 @@ final class Encounter {
     boolean debug,safe,automatic;
     long protectedUntil;
     private String action="standby";
-    private int duration,sequence,majors;
+    private int duration,sequence,majors,barrageWaves=BossRules.BARRAGE_WAVES_HARD,strafeSign=1;
     private Vec3 origin;
     private Vec3 heading=FORWARD;
-    private boolean rageAnnounced,impactStun;
+    private boolean rageAnnounced,impactStun,barrageCruising;
+    private float barrageEngineDamage,rallyHeadDamage;
     private int emptyTicks;
     private double orbitAngle;
     Encounter(ScorchwingEntity boss){
@@ -39,7 +35,8 @@ final class Encounter {
         attacks.reset();
         automatic=false;debug=false;safe=false;
         phase=1;sequence=majors=emptyTicks=0;
-        protectedUntil=0;orbitAngle=0;rageAnnounced=false;
+        protectedUntil=0;orbitAngle=0;rageAnnounced=false;barrageCruising=false;
+        barrageEngineDamage=rallyHeadDamage=0f;barrageWaves=BossRules.BARRAGE_WAVES_HARD;
         var players=Arena.players(l);
         int fighters=(int)players.stream().filter(p->!p.isCreative()).count();
         boss.setPool(fighters==0?players.size():fighters,1);
@@ -62,6 +59,7 @@ final class Encounter {
         impactStun=name.equals("stun") && action.equals("impact");
         action=name;age=0;duration=ticks;origin=boss.position();
         heading=Arena.planar(boss.getLookAngle());
+        barrageCruising=false;barrageEngineDamage=rallyHeadDamage=0f;
         boss.animate(clip,reverse);
     }
     void standby(){enter("standby","hover",0,false);}
@@ -114,11 +112,32 @@ final class Encounter {
             boss.place(arena.CENTER.add(0,4,0),FORWARD);
         }
         if(command.equals("execute")){crash();return true;}
-        String next=command.equals("flash")?"blackflash":command;
-        int duration=ScorchwingEntity.DURATIONS[ScorchwingEntity.CLIPS.indexOf(next)];
-        enter(next,next,duration,false);
         var level=(ServerLevel)boss.level();var fx=new Signals(level);
-        attacks.prepare(level,fx,next);
+        String next=command.equals("flash")?"blackflash":command;
+        String clip=switch(next){
+            case "barrage" -> "takeoff";
+            case "sonic","pillarburn","rally" -> "roar";
+            case "strafe" -> strafeSign>0?"bank_l":"bank_r";
+            default -> next;
+        };
+        int length;
+        if(next.equals("barrage")){
+            Campaign c=Rainport.current(level);
+            int diff=c==null?1:c.difficulty;
+            barrageWaves=BossRules.barrageWaves(diff,c!=null&&c.cacheDestroyed());
+            length=BossRules.barrageDuration(barrageWaves);
+        }else{
+            length=switch(next){
+                case "sonic" -> 64;
+                case "pillarburn" -> 56;
+                case "rally" -> 51;
+                case "strafe" -> 76;
+                default -> ScorchwingEntity.DURATIONS[ScorchwingEntity.CLIPS.indexOf(next)];
+            };
+        }
+        if(next.equals("strafe"))strafeSign=-strafeSign;
+        enter(next,clip,length,false);
+        attacks.prepare(level,fx,next,barrageWaves,strafeSign);
         if(next.equals("overheat")){
             if(PortHints.forLevel(level).attackText())fx.announce("炉芯过热 · 瞄准胸口下半部");
             fx.sound(boss.position(),SoundEvents.BEACON_ACTIVATE,.65f);
@@ -139,14 +158,40 @@ final class Encounter {
         if(!automatic){enter("return","hover",32,false);return;}
         enter("recover","hover",BossRules.gap(phase,boss.remaining()<=boss.capacity()*.15f),false);
     }
+    void onDamage(String part,float applied){
+        if(applied<=0||!Float.isFinite(applied))return;
+        var level=(ServerLevel)boss.level();
+        if(action.equals("barrage")&&(part.equals("engine_l")||part.equals("engine_r"))){
+            barrageEngineDamage+=applied;
+            if(barrageEngineDamage>=BossRules.barrageBreakThreshold(boss.capacity())){
+                attacks.cancel();
+                var fx=new Signals(level);
+                fx.burst(boss.part(part));
+                fx.sound(boss.position(),SoundEvents.ANVIL_LAND,1.2f);
+                fx.announce("引擎受损 · 高空轰炸被打断！");
+                boss.place(new Vec3(boss.getX(),arena.Y,boss.getZ()),heading);
+                enter("stun","stun",BossRules.BARRAGE_BREAK_STUN,false);
+            }
+        }else if(action.equals("rally")&&part.equals("head")&&age<46){
+            rallyHeadDamage+=applied;
+            if(rallyHeadDamage>=BossRules.rallyInterruptThreshold(boss.capacity())){
+                attacks.cancel();
+                var fx=new Signals(level);
+                fx.burst(boss.part("head"));
+                fx.sound(boss.position(),SoundEvents.IRON_GOLEM_DAMAGE,1.0f);
+                fx.announce("战吼被打断！");
+                enter("flinch","flinch",ScorchwingEntity.DURATIONS[ScorchwingEntity.CLIPS.indexOf("flinch")],false);
+            }
+        }
+    }
     private void nextCast(){
         if(!automatic){standby();return;}
         if(phase==3 && !rageAnnounced && boss.remaining()<=boss.capacity()*.15f){
             rageAnnounced=true;enter("rage","rage",60,false);return;
         }
-        String[] order=ROTATIONS[phase-1];
-        String next=order[sequence%order.length];
         Campaign c=Rainport.current((ServerLevel)boss.level());
+        String[] order=BossRules.rotation(phase,c==null?0:c.difficulty);
+        String next=order[sequence%order.length];
         if(next.equals("salvo") && c!=null && c.divertSalvo())next="dive";
         if(cast(next,false))sequence++;
     }
@@ -240,6 +285,35 @@ final class Encounter {
             case "salvo" -> {
                 attacks.salvo(level,fx,age);
                 if(age>=duration)afterAttack();
+            }
+            case "barrage" -> {
+                if(!barrageCruising && age>=BossRules.BARRAGE_ASCENT){
+                    barrageCruising=true;
+                    boss.animate("cruise",false);
+                }
+                orbitAngle+=.045;
+                attacks.barrage(level,fx,age,origin,orbitAngle,barrageWaves);
+                if(age>=duration)afterAttack();
+            }
+            case "sonic" -> {
+                attacks.sonic(level,fx,age,origin);
+                if(age>=duration)afterAttack();
+            }
+            case "pillarburn" -> {
+                attacks.pillarBurn(level,fx,age,origin);
+                if(age>=duration)afterAttack();
+            }
+            case "rally" -> {
+                attacks.rally(level,fx,age,origin);
+                if(age>=duration)afterAttack();
+            }
+            case "strafe" -> {
+                attacks.strafe(level,fx,age,origin);
+                if(age>=duration)afterAttack();
+            }
+            case "flinch" -> {
+                move(age/(double)duration,arena.CENTER.add(0,3.5,0),heading);
+                if(age>=duration)recover();
             }
             case "overheat" -> {
                 move(age/18d,arena.limit(new Vec3(origin.x,arena.Y+.65,origin.z),25),heading);

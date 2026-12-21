@@ -30,21 +30,37 @@ final class Attacks {
     private final Map<UUID,Vec3> tracks=new LinkedHashMap<>();
     private final Set<UUID> rammed=new HashSet<>();
     private final List<Patch> patches=new ArrayList<>();
+    private final List<Bomb> bombs=new ArrayList<>();
+    private final List<Bolt> bolts=new ArrayList<>();
+    private final List<RingBurn> ringBurns=new ArrayList<>();
     private record Patch(Vec3 origin,Vec3 direction,long expiry) {}
+    private record RingBurn(Vec3 center,double radius,long expiry) {}
+    private record Bomb(Vec3 target,int spawned,int impact) {}
+    private static final class Bolt {
+        Vec3 pos,vel;
+        int life;
+        Bolt(Vec3 pos,Vec3 vel,int life){this.pos=pos;this.vel=vel;this.life=life;}
+    }
     private record Impact(ServerPlayer target, float amount){}
     private long lastDirect=-1;
     private final Set<UUID> direct=new HashSet<>();
+    private final Map<UUID,Vec3> lastPlayerPos=new HashMap<>();
+    private double strafeStartAngle;
+    private int strafeDir=1,barrageSpawnedWaves;
     int impacts, locks, volleys, flashes, strikes, crashes;
     String collision="none";
 
     Attacks(ScorchwingEntity boss,Encounter fight){this.boss=boss;this.fight=fight;}
     void cancel(){
         focus=null;tracks.clear();rammed.clear();patches.clear();direct.clear();
+        bombs.clear();bolts.clear();ringBurns.clear();lastPlayerPos.clear();barrageSpawnedWaves=0;
     }
     void reset(){
         cancel(); impacts=locks=volleys=flashes=strikes=crashes=0;collision="none";
     }
-    void endCast(){focus=null;tracks.clear();rammed.clear();}
+    void endCast(){
+        focus=null;tracks.clear();rammed.clear();bombs.clear();bolts.clear();lastPlayerPos.clear();barrageSpawnedWaves=0;
+    }
     private Vec3 onDeck(Vec3 p){return new Vec3(p.x,fight.arena.Y+.12,p.z);}
     private ServerPlayer resolve(ServerLevel l, UUID id){
         if(id==null)return null;
@@ -96,6 +112,9 @@ final class Attacks {
         return eligible;
     }
     void prepare(ServerLevel l,Signals fx,String action){
+        prepare(l,fx,action,BossRules.BARRAGE_WAVES_HARD,1);
+    }
+    void prepare(ServerLevel l,Signals fx,String action,int barrageWaves,int strafeSign){
         endCast();
         var available=targets(l,action.equals("salvo"));
         if(!available.isEmpty())focus=available.getFirst().getUUID();
@@ -130,6 +149,34 @@ final class Attacks {
                 if(available.isEmpty() && Rainport.current(l)==null)
                     tracks.put(new UUID(0,0),onDeck(fight.arena.CENTER.add(0,0,17)));
                 if(!tracks.isEmpty())fx.sound(boss.position(),SoundEvents.FIREWORK_ROCKET_LAUNCH,.8f);
+            }
+            case "barrage" -> {
+                barrageSpawnedWaves=0;
+                fx.sound(boss.position(),SoundEvents.ENDER_DRAGON_GROWL,.95f);
+                fx.sound(boss.position(),SoundEvents.FIREWORK_ROCKET_LAUNCH,1.1f);
+                if(hints.attackText())fx.announce("高空轰炸 · 持续跑位避开红圈，集火双引擎可提前打断");
+            }
+            case "sonic" -> {
+                fx.sound(boss.position(),SoundEvents.WARDEN_ROAR,.9f);
+                for(var p:available)lastPlayerPos.put(p.getUUID(),p.position());
+                if(hints.attackText())fx.announce("音爆连射 · 横移规避预判火弹");
+            }
+            case "pillarburn" -> {
+                fx.sound(boss.position(),SoundEvents.ENDER_DRAGON_GROWL,.9f);
+                fx.sound(boss.position(),SoundEvents.BLAZE_AMBIENT,1.2f);
+                if(hints.attackText())fx.announce("灼柱爆燃 · 立刻远离所有粗柱！");
+            }
+            case "rally" -> {
+                fx.sound(boss.position(),SoundEvents.WARDEN_ROAR,1.0f);
+                if(hints.attackText())fx.announce("战吼召援 · 集火头部可打断增援！");
+            }
+            case "strafe" -> {
+                strafeDir=strafeSign>=0?1:-1;
+                Vec3 ref=aim(l).subtract(fight.arena.CENTER);
+                double base=ref.horizontalDistanceSqr()>1e-4?Math.atan2(ref.z,ref.x):0;
+                strafeStartAngle=base-strafeDir*Math.toRadians(60);
+                fx.sound(boss.position(),SoundEvents.ENDER_DRAGON_FLAP,1.1f);
+                if(hints.attackText())fx.announce("掠地火线 · 绕柱切角规避横扫火幕");
             }
         }
     }
@@ -201,8 +248,10 @@ final class Attacks {
         if(age==endTick-1)patches.add(new Patch(flameOrigin,facing,l.getGameTime()+60));
     }
     void residue(ServerLevel l,Signals fx){
-        long now=l.getGameTime();patches.removeIf(p->p.expiry<now);
-        if(patches.isEmpty())return;
+        long now=l.getGameTime();
+        patches.removeIf(p->p.expiry<now);
+        ringBurns.removeIf(r->r.expiry<now);
+        if(patches.isEmpty()&&ringBurns.isEmpty())return;
         Set<UUID> touched=new HashSet<>();
         for(Patch f:patches){
             if((f.expiry-now)%5==0){
@@ -218,6 +267,22 @@ final class Attacks {
                 if(now==lastDirect&&direct.contains(p.getUUID()))continue;
                 if(p.getY()<=fight.arena.Y+1.3 && inCone(f.origin,f.direction,p.position())
                     &&visible(l,f.origin,onDeck(p.position()))&&touched.add(p.getUUID()))harm(p,1f);
+            }
+        }
+        for(RingBurn rb:ringBurns){
+            if((rb.expiry-now)%6==0){
+                for(int i=0;i<14;i++){
+                    double a=l.random.nextDouble()*Math.PI*2;
+                    double r=1.5+l.random.nextDouble()*(rb.radius-1.5);
+                    Vec3 at=onDeck(rb.center.add(Math.cos(a)*r,0,Math.sin(a)*r));
+                    if(fight.arena.inside(at))l.sendParticles(ParticleTypes.FLAME,at.x,at.y,at.z,1,.18,.12,.18,.01);
+                }
+            }
+            if((rb.expiry-now)%16!=0)continue;
+            for(ServerPlayer p:Arena.players(l)){
+                if(p.getY()<=fight.arena.Y+1.3
+                        &&p.position().subtract(rb.center).horizontalDistance()<=rb.radius
+                        &&touched.add(p.getUUID()))harm(p,1.5f);
             }
         }
     }
@@ -292,6 +357,251 @@ final class Attacks {
             volleys++;
         }
     }
+    void barrage(ServerLevel l,Signals fx,int age,Vec3 origin,double orbitAngle,int waves){
+        if(age<=BossRules.BARRAGE_ASCENT){
+            double u=age/(double)BossRules.BARRAGE_ASCENT;
+            Vec3 dest=fight.arena.CENTER.add(10*Math.sin(orbitAngle),BossRules.BARRAGE_HEIGHT,10*Math.cos(orbitAngle));
+            boss.place(origin.lerp(dest,u*u*(3-2*u)),new Vec3(Math.cos(orbitAngle),0,-Math.sin(orbitAngle)));
+        }else{
+            Vec3 dest=fight.arena.CENTER.add(10*Math.sin(orbitAngle),BossRules.BARRAGE_HEIGHT,10*Math.cos(orbitAngle));
+            boss.place(dest,new Vec3(Math.cos(orbitAngle),0,-Math.sin(orbitAngle)));
+        }
+        if(age>=BossRules.BARRAGE_ASCENT && barrageSpawnedWaves<waves
+                && (age-BossRules.BARRAGE_ASCENT)%BossRules.BARRAGE_INTERVAL==0){
+            barrageSpawnedWaves++;
+            var players=Arena.players(l);
+            int count=Math.clamp(4+Math.max(1,players.size()),4,8);
+            List<Vec3> wavePoints=new ArrayList<>();
+            int biasedCount=Math.round(count*0.6f);
+            for(int attempt=0;attempt<count*12 && wavePoints.size()<count;attempt++){
+                Vec3 candidate;
+                if(wavePoints.size()<biasedCount && !players.isEmpty()){
+                    ServerPlayer target=players.get(l.random.nextInt(players.size()));
+                    double a=l.random.nextDouble()*Math.PI*2;
+                    double r=4.0+l.random.nextDouble()*10.0;
+                    candidate=onDeck(target.position().add(Math.cos(a)*r,0,Math.sin(a)*r));
+                }else{
+                    double a=l.random.nextDouble()*Math.PI*2;
+                    double r=5.0+l.random.nextDouble()*(Arena.RADIUS-8.0);
+                    candidate=onDeck(fight.arena.CENTER.add(Math.cos(a)*r,0,Math.sin(a)*r));
+                }
+                if(!fight.arena.inside(candidate))continue;
+                boolean insidePillar=false;
+                for(Arena.Pillar p:fight.arena.PILLARS)if(p.intersects(candidate,1.0)){insidePillar=true;break;}
+                if(insidePillar)continue;
+                boolean tooClose=false;
+                for(Vec3 prev:wavePoints)if(prev.distanceToSqr(candidate)<4.2*4.2){tooClose=true;break;}
+                if(tooClose)continue;
+                wavePoints.add(candidate);
+                bombs.add(new Bomb(candidate,age,age+BossRules.BARRAGE_LOCK));
+            }
+            if(!wavePoints.isEmpty())fx.sound(boss.position(),SoundEvents.FIREWORK_ROCKET_LAUNCH,.95f);
+        }
+        boolean showRings=PortHints.forLevel(l).missileRings();
+        var it=bombs.iterator();
+        while(it.hasNext()){
+            Bomb b=it.next();
+            if(age<b.impact){
+                if(showRings && (age-b.spawned)%3==0){
+                    boolean late=b.impact-age<=10;
+                    fx.ring(b.target,BossRules.BARRAGE_RADIUS,late?RED:FIRE,28,age*.07,!late);
+                }
+                double u=Math.clamp((age-b.spawned)/(double)BossRules.BARRAGE_LOCK,0d,1d);
+                if(age%2==0){
+                    Vec3 tracer=boss.position().lerp(b.target,u).add(0,5*4*u*(1-u),0);
+                    l.sendParticles(ParticleTypes.FLAME,tracer.x,tracer.y,tracer.z,3,.1,.1,.1,.02);
+                    l.sendParticles(ParticleTypes.SMOKE,tracer.x,tracer.y,tracer.z,2,.12,.12,.12,.015);
+                }
+            }else{
+                fx.burst(b.target);
+                impacts++;
+                for(ServerPlayer p:Arena.players(l)){
+                    float dmg=BossRules.barrageDamage(b.target.subtract(p.position()).horizontalDistance());
+                    if(dmg>0)harm(p,dmg);
+                }
+                for(var m:reinforcements(l)){
+                    float dmg=BossRules.barrageDamage(b.target.subtract(m.position()).horizontalDistance());
+                    if(dmg>0)friendly(m,dmg,true);
+                }
+                it.remove();
+            }
+        }
+    }
+
+    void sonic(ServerLevel l,Signals fx,int age,Vec3 origin){
+        var players=Arena.players(l);
+        if(age<=18){
+            facing=Arena.planar(aim(l).subtract(origin));
+            boss.place(origin.lerp(fight.arena.CENTER.add(0,4.5,0),age/18d),facing);
+        }else if(!players.isEmpty()){
+            facing=Arena.planar(players.getFirst().position().subtract(boss.position()));
+            boss.place(boss.position(),facing);
+        }
+        boolean showLine=PortHints.forLevel(l).otherAttackRings();
+        if(showLine && age<22 && age%4==0){
+            for(ServerPlayer p:players){
+                fx.line(boss.part("head"),p.getEyePosition(),VIOLET,.4);
+            }
+        }
+        if(age==22||age==34||age==46){
+            var chosen=new ArrayList<>(players);
+            chosen.sort(Comparator.comparingDouble(p->-p.distanceToSqr(boss)));
+            int count=Math.min(2,chosen.size());
+            Vec3 muzzle=boss.part("head");
+            for(int i=0;i<count;i++){
+                ServerPlayer p=chosen.get(i);
+                Vec3 prev=lastPlayerPos.getOrDefault(p.getUUID(),p.position());
+                Vec3 vel=p.position().subtract(prev);
+                Vec3 lead=p.position().add(0,0.9,0).add(vel.scale(Math.clamp(p.distanceTo(boss)/18.0,0,0.8)));
+                Vec3 dir=lead.subtract(muzzle);
+                if(dir.lengthSqr()<1e-5)dir=facing;
+                bolts.add(new Bolt(muzzle,dir.normalize().scale(1.45),42));
+            }
+            if(count>0)fx.sound(muzzle,SoundEvents.WARDEN_SONIC_BOOM,.85f);
+        }
+        for(ServerPlayer p:players)lastPlayerPos.put(p.getUUID(),p.position());
+        var it=bolts.iterator();
+        while(it.hasNext()){
+            Bolt b=it.next();
+            boolean hit=false;
+            Vec3 impact=b.pos;
+            for(int s=0;s<4;s++){
+                Vec3 next=b.pos.add(b.vel.scale(0.25));
+                if(l.clip(new ClipContext(b.pos,next,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,boss)).getType()!=HitResult.Type.MISS
+                        || !fight.arena.inside(next) && next.y<=fight.arena.Y+.1){
+                    hit=true;impact=next;break;
+                }
+                for(Arena.Pillar pil:fight.arena.PILLARS){
+                    if(pil.intersects(next,0.4)){hit=true;impact=next;break;}
+                }
+                if(hit)break;
+                for(ServerPlayer p:players){
+                    if(p.position().add(0,0.9,0).distanceToSqr(next)<1.35*1.35){
+                        hit=true;impact=next;break;
+                    }
+                }
+                if(hit)break;
+                b.pos=next;
+            }
+            l.sendParticles(ParticleTypes.SONIC_BOOM,b.pos.x,b.pos.y,b.pos.z,1,0,0,0,0);
+            l.sendParticles(ParticleTypes.FLAME,b.pos.x,b.pos.y,b.pos.z,2,.12,.12,.12,.01);
+            if(hit || --b.life<=0){
+                fx.burst(impact);
+                for(ServerPlayer p:players){
+                    double d=p.position().add(0,0.9,0).distanceTo(impact);
+                    if(d<=BossRules.SONIC_RADIUS){
+                        float dmg=(float)(16.0*Math.clamp((BossRules.SONIC_RADIUS-d)/BossRules.SONIC_RADIUS,0.35,1.0));
+                        harm(p,dmg);
+                    }
+                }
+                it.remove();
+            }
+        }
+    }
+
+    void pillarBurn(ServerLevel l,Signals fx,int age,Vec3 origin){
+        if(age<=20){
+            boss.place(origin.lerp(fight.arena.CENTER.add(0,3.2,0),age/20d),facing);
+        }
+        boolean showRings=PortHints.forLevel(l).otherAttackRings();
+        if(age<34 && age%3==0){
+            for(Arena.Pillar pil:fight.arena.PILLARS){
+                Vec3 feet=pil.feet().add(0,.15,0);
+                if(showRings)fx.ring(feet,BossRules.PILLAR_BURN_RADIUS,age>22?RED:FIRE,28,age*.08,age<=22);
+                l.sendParticles(ParticleTypes.LAVA,feet.x,feet.y+.5,feet.z,4,1.2,.4,1.2,0);
+                l.sendParticles(ParticleTypes.FLAME,feet.x,feet.y+.4,feet.z,6,1.6,.5,1.6,.02);
+            }
+        }
+        if(age==34){
+            long expiry=l.getGameTime()+50;
+            for(Arena.Pillar pil:fight.arena.PILLARS){
+                Vec3 feet=pil.feet().add(0,.2,0);
+                fx.burst(feet);
+                fx.sound(feet,SoundEvents.GENERIC_EXPLODE.value(),1.1f);
+                ringBurns.add(new RingBurn(feet,BossRules.PILLAR_BURN_RADIUS,expiry));
+                for(ServerPlayer p:Arena.players(l)){
+                    double d=p.position().subtract(feet).horizontalDistance();
+                    if(d<=BossRules.PILLAR_BURN_RADIUS && p.getY()<=fight.arena.Y+5.5){
+                        float dmg=(float)(10.0+14.0*(1.0-d/BossRules.PILLAR_BURN_RADIUS));
+                        if(harm(p,dmg)){
+                            Vec3 push=Arena.planar(p.position().subtract(feet));
+                            p.push(push.x*0.75,0.32,push.z*0.75);p.hurtMarked=true;
+                        }
+                    }
+                }
+                for(var m:reinforcements(l)){
+                    double d=m.position().subtract(feet).horizontalDistance();
+                    if(d<=BossRules.PILLAR_BURN_RADIUS)friendly(m,12f,true);
+                }
+            }
+        }
+    }
+
+    void rally(ServerLevel l,Signals fx,int age,Vec3 origin){
+        if(age<=15){
+            facing=Arena.planar(aim(l).subtract(origin));
+            boss.place(origin.lerp(fight.arena.CENTER.add(0,3.0,0),age/15d),facing);
+        }
+        if(age<46 && age%4==0){
+            Vec3 head=boss.part("head");
+            l.sendParticles(ParticleTypes.SOUL_FIRE_FLAME,head.x,head.y,head.z,8,.5,.4,.5,.03);
+            if(PortHints.forLevel(l).otherAttackRings())fx.ring(onDeck(boss.position()),3.2,VIOLET,20,age*.12,true);
+        }
+        if(age==46){
+            fx.sound(boss.position(),SoundEvents.WARDEN_ROAR,1.2f);
+            fx.burst(boss.part("head"));
+            Campaign c=Rainport.current(l);
+            if(c!=null){
+                int added=c.rallyReinforcements();
+                if(added>0)c.tell("§c灼翼战吼唤来了 "+added+" 名增援特感！");
+            }
+        }
+    }
+
+    void strafe(ServerLevel l,Signals fx,int age,Vec3 origin){
+        double startX=fight.arena.CENTER.x+18*Math.cos(strafeStartAngle);
+        double startZ=fight.arena.CENTER.z+18*Math.sin(strafeStartAngle);
+        Vec3 entry=new Vec3(startX,fight.arena.Y+3.0,startZ);
+        if(age<=18){
+            Vec3 inward=Arena.planar(fight.arena.CENTER.subtract(entry));
+            boss.place(origin.lerp(entry,age/18d),inward);
+            if(PortHints.forLevel(l).otherAttackRings() && age%4==0){
+                fx.line(onDeck(entry),onDeck(entry.add(inward.scale(22))),FIRE,.8);
+            }
+            if(age==18)fx.sound(entry,SoundEvents.ENDER_DRAGON_SHOOT,.8f);
+            return;
+        }
+        if(age<=68){
+            double u=(age-18)/50d;
+            double angle=strafeStartAngle+strafeDir*Math.toRadians(120)*u;
+            Vec3 pos=new Vec3(fight.arena.CENTER.x+18*Math.cos(angle),fight.arena.Y+3.0,fight.arena.CENTER.z+18*Math.sin(angle));
+            Vec3 inward=Arena.planar(fight.arena.CENTER.subtract(pos));
+            boss.place(pos,inward);
+            Vec3 mouth=boss.part("head");
+            if((age-18)%2==0){
+                for(int i=-1;i<=1;i++){
+                    Vec3 d=inward.yRot((float)Math.toRadians(i*9));
+                    Vec3 end=edge(l,mouth,d);
+                    fx.line(mouth,end,i==0?RED:FIRE,.95);
+                    l.sendParticles(ParticleTypes.FLAME,end.x,end.y,end.z,4,.35,.2,.35,.02);
+                }
+            }
+            if((age-18)%6==0){
+                for(ServerPlayer p:Arena.players(l)){
+                    if(inCone(mouth,inward,p.position()) && visible(l,mouth,p.getEyePosition()))harm(p,2.5f);
+                }
+                for(var m:reinforcements(l)){
+                    if(inCone(mouth,inward,m.position()) && visible(l,mouth,m.getEyePosition())){
+                        friendly(m,5f,false);m.igniteForSeconds(2);
+                    }
+                }
+            }
+            if((age-18)%16==0){
+                patches.add(new Patch(mouth,inward,l.getGameTime()+45));
+            }
+        }
+    }
+
     void charge(ServerLevel l,Signals fx,int age,Vec3 origin){
         if(age<=BossRules.WINDUP){
             facing=Arena.planar(aim(l).subtract(origin));
