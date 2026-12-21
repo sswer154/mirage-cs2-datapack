@@ -43,8 +43,18 @@ final class SpectatorRegression {
             SpectatorFov.ObservedMotion.CODEC.encode(wire, actual);
             check(SpectatorFov.ObservedMotion.CODEC.decode(wire).equals(actual), "multi-stage reload wire timing");
             check(motion.valid() && SpectatorFov.Motion.IDLE.valid() && SpectatorFov.Motion.supported("bolt_scope")
+                    && SpectatorFov.Motion.supported("tactical_reload")
+                    && SpectatorFov.Motion.supported("empty_reload")
+                    && SpectatorFov.Motion.supported("put_away")
+                    && SpectatorFov.Motion.supported("chamber")
                     && !SpectatorFov.Motion.supported("gun:other") && !SpectatorFov.Motion.supported("reload_../other")
                     && !new SpectatorFov.Motion(5, "reload", 100_000, 6).valid(), "restricted animation inputs");
+            var observedRules = new ChallengeGuns.ObservedUpdate(42, new ChallengeGunRules(2, 1, 3, 2));
+            ChallengeGuns.ObservedUpdate.CODEC.encode(wire, observedRules);
+            check(ChallengeGuns.ObservedUpdate.CODEC.decode(wire).equals(observedRules),
+                    "observed gun buff packet roundtrip");
+            check(observedRules.rules().reloadScale() > 1f && observedRules.rules().rateScale() > 1f,
+                    "gun buff scales reflect reload and fire-rate perks");
             var policy = new Cs2FairPlay.Policy(true, true, false, false, false, false, false, true);
             Cs2FairPlay.Policy.CODEC.encode(wire, policy);
             check(Cs2FairPlay.Policy.CODEC.decode(wire).equals(policy), "PvE permission bit roundtrip");
@@ -56,14 +66,27 @@ final class SpectatorRegression {
         check(stride.advance(true, true, 1, 300_000_000L, .3f, .6f) == Phase.RUN, "run loop");
         stride.advance(true, true, 2, 350_000_000L, .3f, .6f);
         check(Math.abs(stride.seconds(.8f) - .4f) < .001, "movement follows stride");
+        // When remote walkDistance stops advancing, RUN falls back to elapsed time instead of freezing at frame 0.
+        var stalled = new SpectatorPlayback.Stride();
+        stalled.advance(true, true, 0, 0, 0f, 0f);
+        stalled.advance(true, true, 0, 400_000_000L, 0f, 0f);
+        check(stalled.seconds(.8f) > .39f, "stalled walkDistance still advances sprint cycle");
         check(stride.advance(true, false, 2, 400_000_000L, .3f, .6f) == Phase.HOLD, "airborne");
         check(stride.advance(false, true, 2, 500_000_000L, .3f, .6f) == Phase.END, "run end");
         check(stride.advance(false, true, 2, 1_100_000_000L, .3f, .6f) == Phase.IDLE, "restored idle");
+        var sight = new SpectatorPlayback.SightSwitch();
+        check(!sight.switchTo("scope_a", 0, 0L) && sight.progress(0L) == 1f, "initial scope snaps cleanly");
+        check(sight.switchTo("scope_a", 1, 100_000_000L), "zoom change starts transition");
+        float mid = sight.progress(230_000_000L);
+        check(mid > 0f && mid < 1f && sight.progress(400_000_000L) == 1f, "zoom ease curve finishes at 1");
+        check(!sight.switchTo("scope_b", 0, 500_000_000L) && sight.progress(500_000_000L) == 1f,
+                "changing scope resets zoom transition");
         check(SpectatorPlayback.crossed(-.001f, 0, 0) && SpectatorPlayback.crossed(.1f, .3f, .2)
                 && !SpectatorPlayback.crossed(.3f, .3f, .2) && !SpectatorPlayback.crossed(.3f, .2f, .25),
                 "sound cues play once even with skipped and repeated render passes");
         check(Math.abs(SpectatorPlayback.sampleTime(330, 50_000_000L, 2) - .38f) < .001
-                && SpectatorPlayback.sampleTime(2100, 80_000_000L, 2) == 2, "clip time and clamp");
+                && Math.abs(SpectatorPlayback.sampleTime(330, 50_000_000L, 2, 1.5f) - .405f) < .001
+                && SpectatorPlayback.sampleTime(2100, 80_000_000L, 2) == 2, "clip time, speed and clamp");
         check(SpectatorFov.Observed.TYPE.id().toString().equals("cs2fairplay:observed_view_v2")
                 && SpectatorFov.Action.TYPE.id().toString().equals("cs2fairplay:observed_action_v1"),
                 "optional spectator payload ids");

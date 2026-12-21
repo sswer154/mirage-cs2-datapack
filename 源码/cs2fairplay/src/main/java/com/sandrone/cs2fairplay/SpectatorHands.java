@@ -15,6 +15,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.player.PlayerModelPart;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.attachment.AttachmentType;
@@ -110,6 +111,20 @@ public final class SpectatorHands {
         return rendering == null ? original : rendering;
     }
 
+    static boolean isRenderProxy(Player player) {
+        return player != null && player == proxy;
+    }
+
+    public static boolean isWatchedAttacker(Object attacker) {
+        if (attacker == null) return false;
+        var watched = FairPlayClient.watchedPlayer(Minecraft.getInstance());
+        return watched != null && attacker == watched;
+    }
+
+    static float observedHorizontalSpeed(LocalPlayer hands) {
+        return hands instanceof RenderPlayer render ? render.lastHorizontalSpeed : 0f;
+    }
+
     public static boolean renderGunArm(HumanoidArm arm, PoseStack pose, int light) {
         if (rendering == null) return false;
         var game = Minecraft.getInstance();
@@ -132,6 +147,7 @@ public final class SpectatorHands {
     static void reset() {
         proxy = null;
         SpectatorGunRenderer.reset();
+        ChallengeGuns.clearObservedClient();
     }
 
     // This player is used only for render calls. It is never ticked, added to the level,
@@ -139,6 +155,11 @@ public final class SpectatorHands {
     private static final class RenderPlayer extends LocalPlayer {
         private final AbstractClientPlayer target;
         private int lastMotionTick = -1;
+        private float observedWalkDistO;
+        private float observedWalkDist;
+        private double lastTrackX;
+        private double lastTrackZ;
+        private float lastHorizontalSpeed;
 
         RenderPlayer(Minecraft game, AbstractClientPlayer target) {
             super(game, target.clientLevel, game.player.connection, game.player.getStats(),
@@ -183,14 +204,28 @@ public final class SpectatorHands {
             setSprinting(target.isSprinting());
             // One continuous stride per observed tick, even with multiple shader/hand passes.
             if (lastMotionTick != tickCount) {
-                if (lastMotionTick < 0 || tickCount != lastMotionTick + 1) {
+                double dx = target.getX() - lastTrackX;
+                double dz = target.getZ() - lastTrackZ;
+                double moved = Math.hypot(dx, dz);
+                if (lastMotionTick < 0 || tickCount != lastMotionTick + 1 || !Double.isFinite(moved) || moved > 4.0) {
                     walkAnimation.setSpeed(0);
                     ((WalkAnimationStateAccessor) (Object) walkAnimation).cs2fairplay$position(0);
+                    observedWalkDistO = 0f;
+                    observedWalkDist = 0f;
+                    lastHorizontalSpeed = 0f;
+                } else {
+                    observedWalkDistO = observedWalkDist;
+                    observedWalkDist += (float) Math.min(0.5, moved * 0.6);
+                    lastHorizontalSpeed = (float) Math.min(1.0, moved);
                 }
-                float speed = target.onGround() ? target.walkAnimation.speed() : 0;
+                lastTrackX = target.getX();
+                lastTrackZ = target.getZ();
+                float speed = target.onGround() ? Math.max(target.walkAnimation.speed(), lastHorizontalSpeed * 2.5f) : 0f;
                 walkAnimation.update(Float.isFinite(speed) ? Math.clamp(speed, 0f, 1f) : 0f, .5f);
                 lastMotionTick = tickCount;
             }
+            this.walkDistO = observedWalkDistO;
+            this.walkDist = observedWalkDist;
             setOnGround(target.onGround());
             setDeltaMovement(target.getDeltaMovement());
             getInventory().selected = target.getInventory().selected;

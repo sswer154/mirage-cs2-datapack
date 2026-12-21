@@ -575,7 +575,14 @@ public final class FairPlayClient {
         var mc = Minecraft.getInstance();
         if (mc.options.hideGui || mc.screen != null || !mc.options.getCameraType().isFirstPerson()) return;
         var target = SpectatorHands.target(mc);
-        if (target == null || !SpectatorGunRenderer.shouldShowCrosshair(target)) return;
+        if (target == null || !SpectatorGunRenderer.isGun(target.getMainHandItem())) return;
+        try {
+            SpectatorGunRenderer.renderHitMarker(graphics, mc.getWindow());
+        } finally {
+            RenderSystem.setShaderColor(1f, 1f, 1f, 1f);
+            RenderSystem.defaultBlendFunc();
+        }
+        if (!SpectatorGunRenderer.shouldShowCrosshair(target)) return;
         int cx = graphics.guiWidth() / 2;
         int cy = graphics.guiHeight() / 2;
         ResourceLocation taczCrosshair = SpectatorGunRenderer.crosshairTexture();
@@ -611,6 +618,10 @@ public final class FairPlayClient {
         var target = watchedPlayer(mc);
         var title = pveView ? Component.literal(watchingCast ? "PvE 观战" : "阵亡观战 · 队友")
                 : watchingCast ? Component.literal("解说跟随") : Component.translatable("hud.cs2fairplay.dead_spectator");
+        if (pveView) {
+            String waves = ChallengeHudClient.waveSummary();
+            if (!waves.isEmpty()) title = title.copy().append(" · " + waves);
+        }
         var detail = bombCamera(mc.getCameraEntity()) ? Component.translatable("hud.cs2fairplay.bomb_camera")
                 : target == null ? Component.translatable("hud.cs2fairplay.waiting") : target.getDisplayName();
         if (watchingCast && !pveView && target != null) {
@@ -808,6 +819,7 @@ public final class FairPlayClient {
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
         ChallengeHudClient.clear();
+        ChallengeGuns.clearObservedClient();
         ChallengeGuns.forget(event.getPlayer());
         TaserClient.clear();
         castHighlight = false;

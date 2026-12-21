@@ -1,6 +1,10 @@
 package com.sandrone.cs2fairplay;
 
 import io.netty.buffer.ByteBuf;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
@@ -25,6 +29,9 @@ public final class ChallengeGuns {
     private static final DeferredHolder<AttachmentType<?>, AttachmentType<State>> CURRENT =
             ATTACHMENTS.register("challenge_guns", () -> AttachmentType.builder(
                     () -> new State(ChallengeGunRules.NONE)).build());
+    private static final Map<ServerPlayer, ObservedUpdate> OBSERVED_SENT = new IdentityHashMap<>();
+    private static int observedTargetId = -1;
+    private static ChallengeGunRules observedRules = ChallengeGunRules.NONE;
     private static boolean available;
 
     static final class State {
@@ -58,6 +65,56 @@ public final class ChallengeGuns {
             Player player = context.player();
             if (player.level().isClientSide()) install(player, payload.rules());
         });
+        protocol.playToClient(ObservedUpdate.TYPE, ObservedUpdate.CODEC, (payload, context) -> {
+            if (context.player().level().isClientSide()) acceptObserved(payload);
+        });
+    }
+
+    private static void acceptObserved(ObservedUpdate payload) {
+        var mc = Minecraft.getInstance();
+        int previous = observedTargetId;
+        if (mc.level != null && previous >= 0 && previous != payload.targetId()
+                && mc.level.getEntity(previous) instanceof Player oldTarget && oldTarget != mc.player) {
+            install(oldTarget, ChallengeGunRules.NONE);
+        }
+        observedTargetId = payload.targetId();
+        observedRules = payload.rules();
+        if (mc.level != null && observedTargetId >= 0
+                && mc.level.getEntity(observedTargetId) instanceof Player target && target != mc.player) {
+            install(target, observedRules);
+        }
+    }
+
+    static void clearObservedClient() {
+        var mc = Minecraft.getInstance();
+        if (mc.level != null && observedTargetId >= 0
+                && mc.level.getEntity(observedTargetId) instanceof Player target && target != mc.player) {
+            install(target, ChallengeGunRules.NONE);
+        }
+        observedTargetId = -1;
+        observedRules = ChallengeGunRules.NONE;
+    }
+
+    static void syncObserver(ServerPlayer viewer, ServerPlayer target) {
+        if (!available || viewer == null || target == null) return;
+        var next = new ObservedUpdate(target.getId(), rules(target));
+        if (next.equals(OBSERVED_SENT.get(viewer))) return;
+        if (hasChannel(viewer, ObservedUpdate.TYPE.id())) {
+            OBSERVED_SENT.put(viewer, next);
+            PacketDistributor.sendToPlayer(viewer, next);
+        }
+    }
+
+    static void clearObserver(ServerPlayer viewer) {
+        var previous = OBSERVED_SENT.remove(viewer);
+        if (previous != null && !previous.rules().equals(ChallengeGunRules.NONE)
+                && hasChannel(viewer, ObservedUpdate.TYPE.id())) {
+            PacketDistributor.sendToPlayer(viewer, ObservedUpdate.CLEAR);
+        }
+    }
+
+    static void stopServer() {
+        OBSERVED_SENT.clear();
     }
 
     static State state(Player player) {
@@ -65,7 +122,12 @@ public final class ChallengeGuns {
     }
 
     public static ChallengeGunRules rules(LivingEntity shooter) {
-        State current = shooter instanceof Player player ? state(player) : null;
+        if (!(shooter instanceof Player player)) return ChallengeGunRules.NONE;
+        if (player.level().isClientSide() && (SpectatorHands.isRenderProxy(player)
+                || observedTargetId >= 0 && player.getId() == observedTargetId)) {
+            return observedRules;
+        }
+        State current = state(player);
         return current == null ? ChallengeGunRules.NONE : current.rules;
     }
 
@@ -107,10 +169,14 @@ public final class ChallengeGuns {
         ChallengeGunTaCZ.refresh(player);
     }
 
-    private static void send(ServerPlayer player, ChallengeGunRules rules) {
-        if (player.connection != null && player.connection.getConnection() != null
+    private static boolean hasChannel(ServerPlayer player, ResourceLocation channelId) {
+        return player.connection != null && player.connection.getConnection() != null
                 && player.connection.getConnection().channel() != null
-                && Cs2FairPlay.hasChannel(player, Update.TYPE.id())) {
+                && Cs2FairPlay.hasChannel(player, channelId);
+    }
+
+    private static void send(ServerPlayer player, ChallengeGunRules rules) {
+        if (hasChannel(player, Update.TYPE.id())) {
             PacketDistributor.sendToPlayer(player, new Update(rules));
         }
     }
@@ -124,5 +190,22 @@ public final class ChallengeGuns {
 
         @Override
         public Type<Update> type() { return TYPE; }
+    }
+
+    record ObservedUpdate(int targetId, ChallengeGunRules rules) implements CustomPacketPayload {
+        static final Type<ObservedUpdate> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(
+                Cs2FairPlay.MOD_ID, "challenge_guns_observed_v1"));
+        static final ObservedUpdate CLEAR = new ObservedUpdate(-1, ChallengeGunRules.NONE);
+        static final StreamCodec<ByteBuf, ObservedUpdate> CODEC = StreamCodec.of(
+                (buffer, packet) -> {
+                    ByteBufCodecs.VAR_INT.encode(buffer, packet.targetId());
+                    buffer.writeByte(packet.rules().pack());
+                },
+                buffer -> new ObservedUpdate(
+                        ByteBufCodecs.VAR_INT.decode(buffer),
+                        ChallengeGunRules.unpack(buffer.readByte())));
+
+        @Override
+        public Type<ObservedUpdate> type() { return TYPE; }
     }
 }

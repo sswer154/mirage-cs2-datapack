@@ -1564,8 +1564,20 @@ final class ChallengeMode {
         boolean rest = nextWave >= 0;
         boolean inRelay = !rest && (relaySpawning || left == 0 && relays.containsKey(wave) && !relayCompleted);
         String baseLabel = evacuation != 0 ? "EVACUATION" : inRelay ? "RELAY" : mode.name();
-        hud.update(online, now, baseLabel + difficulty.hudSuffix(), rest ? wave + 1 : wave, left,
+        int totalWaves = mode == Mode.ENDLESS ? 0 : rules.totalWaves(difficulty);
+        var viewers = MatchFairPlay.pveHudViewers(server, SpectatorRules.Arena.CHALLENGE);
+        var recipients = new ArrayList<ServerPlayer>(online.size() + viewers.size());
+        recipients.addAll(online);
+        for (var viewer : viewers) if (!players.containsKey(viewer.getUUID())) recipients.add(viewer);
+        hud.update(server, recipients, now, baseLabel + difficulty.hudSuffix(), rest ? wave + 1 : wave, totalWaves, left,
                 rest ? Math.max(0, nextWave - now) : -1, cards);
+        if (boss != null && boss.isAlive()) {
+            var allowed = new HashSet<ServerPlayer>(recipients);
+            for (var existing : new ArrayList<>(bar.getPlayers())) {
+                if (!allowed.contains(existing)) bar.removePlayer(existing);
+            }
+            for (var recipient : recipients) bar.addPlayer(recipient);
+        }
     }
 
     private void tickSession(MinecraftServer server) {
@@ -2680,7 +2692,7 @@ final class ChallengeMode {
         RoundBloodDecals.endPve(server, RoundBloodDecals.Bucket.CHALLENGE);
         if (!GateSnapshots.restoreAll(server)) announce(server, "§c门禁还原未完成，请联系管理员检查快照。");
         ready.clear();
-        hud.reset(online(server));
+        hud.reset(server, online(server));
         String diffBadge = !expedition && difficulty != ChallengeDifficulty.NORMAL && result != Result.ABORTED
                 ? difficulty.badge() + " " : "";
         announce(server, diffBadge + reason);

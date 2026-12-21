@@ -135,6 +135,36 @@ final class ChallengeInventoryRegression {
         } catch (RuntimeException expected) {
             check(match.getCompound("Carried").getString("id").equals("cs2:unregistered_item"), "preserve undecodable data");
         }
+        // Harmless NBT normalization differences (default namespace, byte count) must decode cleanly.
+        var normalized = reloaded.copy();
+        var looseCarried = new CompoundTag();
+        looseCarried.putString("id", "emerald");
+        looseCarried.putByte("count", (byte) 3);
+        normalized.put("Carried", looseCarried);
+        var looseMenu = InventorySnapshot.decodeMenu(registries, normalized);
+        check(looseMenu.carried().is(Items.EMERALD) && looseMenu.carried().getCount() == 3,
+                "accept harmless NBT normalization on carried item");
+        var looseBag = new ListTag();
+        var looseSlot = new CompoundTag();
+        looseSlot.putByte("Slot", (byte) 0);
+        looseSlot.putString("id", "gold_ingot");
+        looseSlot.putByte("count", (byte) 5);
+        looseBag.add(looseSlot);
+        var decodedBag = InventorySnapshot.decodeInventory(registries, null, looseBag);
+        check(decodedBag.getItem(0).is(Items.GOLD_INGOT) && decodedBag.getItem(0).getCount() == 5,
+                "accept harmless NBT normalization in inventory");
+        var badBag = new ListTag();
+        var badSlot = new CompoundTag();
+        badSlot.putByte("Slot", (byte) 0);
+        badSlot.putString("id", "cs2:unregistered_item");
+        badSlot.putInt("count", 1);
+        badBag.add(badSlot);
+        try {
+            InventorySnapshot.decodeInventory(registries, null, badBag);
+            throw new AssertionError("unregistered inventory item accepted");
+        } catch (IllegalStateException expected) {
+            check(badBag.getCompound(0).getString("id").equals("cs2:unregistered_item"), "preserve bad slot");
+        }
         check(menu.carried().is(Items.EMERALD) && menu.carried().getCount() == 23, "full backpack plus cursor");
         for (int i = 0; i < 4; i++) check(menu.craft()[i].getCount() == i + 1, "crafting input " + i);
         var original = new Inventory(null);

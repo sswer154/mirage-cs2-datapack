@@ -98,4 +98,12 @@ public record ChallengeGunRules(int damage, int piercing, int rate, int reload) 
         if (bonus == 0 || elapsed <= 0) return elapsed;
         return (long) (elapsed * (100 + bonus) / 100.0);
     }
+
+    public float reloadScale() {
+        return (100 + reloadBonus()) / 100f;
+    }
+
+    public float rateScale() {
+        return rate == 0 ? 1f : (100 + Perk.RPM.value(rate)) / 100f;
+    }
 }

@@ -1,20 +1,28 @@
 package cs2_inventory_package;
 
+import com.mojang.logging.LogUtils;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.protocol.game.ClientboundSetCarriedItemPacket;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
+import org.slf4j.Logger;
 
 /** Shared by the independently packaged raid and match mods. All decoding precedes live writes. */
 abstract class InventorySnapshot {
+    private static final Logger LOGGER = LogUtils.getLogger();
 
     static boolean validSlots(ListTag items) {
         var seen = new HashSet<Integer>();
@@ -66,11 +74,35 @@ abstract class InventorySnapshot {
         ChallengeSlots.capture(player, snapshot);
     }
 
-    private static ItemStack decode(HolderLookup.Provider registries, CompoundTag item) {
+    private static int inventoryIndex(int slot) {
+        if (slot >= 0 && slot < 36) return slot;
+        if (slot >= 100 && slot <= 103) return slot - 100 + 36;
+        if (slot == 150) return 40;
+        throw new IllegalStateException("背包槽位无效: " + slot);
+    }
+
+    static ItemStack decode(HolderLookup.Provider registries, CompoundTag item) {
         if (item.isEmpty()) return ItemStack.EMPTY;
-        var stack = ItemStack.parse(registries, item).orElseThrow();
-        if (!stack.saveOptional(registries).equals(item))
-            throw new IllegalStateException("物品组件不完整");
+        String rawId = item.getString("id");
+        ResourceLocation expectedId = ResourceLocation.tryParse(rawId);
+        if (expectedId == null) throw new IllegalStateException("物品ID无效: " + rawId);
+        int expectedCount = item.contains("count", Tag.TAG_ANY_NUMERIC) ? item.getInt("count") : 1;
+        if (expectedCount <= 0) throw new IllegalStateException("物品数量无效: " + expectedId + " x" + expectedCount);
+        var stack = ItemStack.parse(registries, item)
+                .orElseThrow(() -> new IllegalStateException("物品无法解码: " + expectedId));
+        if (stack.isEmpty()) throw new IllegalStateException("物品解码为空: " + expectedId);
+        var actualId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        if (!actualId.equals(expectedId))
+            throw new IllegalStateException("物品ID不匹配: 期望 " + expectedId + " 实际 " + actualId);
+        if (stack.getCount() != expectedCount)
+            throw new IllegalStateException("物品数量不匹配: " + expectedId + " 期望 " + expectedCount + " 实际 " + stack.getCount());
+        var normalized = stack.saveOptional(registries);
+        var comparable = item.copy();
+        comparable.remove("Slot");
+        if (!normalized.equals(comparable)) {
+            LOGGER.warn("背包物品 {} 存在无害 NBT 规范化差异，已按结构化校验继续恢复（原始={}，规范化={}）",
+                    expectedId, comparable, normalized);
+        }
         return stack;
     }
 
@@ -100,7 +132,39 @@ abstract class InventorySnapshot {
         return new Menu(decode(registries, snapshot.getCompound("Carried")), craft);
     }
 
-    record Contents(Inventory inventory, Menu menu, ChallengeSlots slots) {}
+    record Contents(Inventory inventory, Menu menu, ChallengeSlots slots,
+                    ListTag normalizedItems, Tag normalizedCarried, List<Tag> normalizedCraft) {}
+
+    static Inventory decodeInventory(HolderLookup.Provider registries, ServerPlayer player, ListTag items) {
+        var expected = new HashMap<Integer, ItemStack>(items.size());
+        for (var value : items) {
+            if (!(value instanceof CompoundTag tag) || !tag.contains("Slot", Tag.TAG_BYTE))
+                throw new IllegalStateException("背包槽位无效");
+            int index = inventoryIndex(Byte.toUnsignedInt(tag.getByte("Slot")));
+            var stack = decode(registries, tag);
+            expected.put(index, stack);
+        }
+        var inventory = new Inventory(player);
+        if (player == null) {
+            for (var entry : expected.entrySet()) inventory.setItem(entry.getKey(), entry.getValue());
+        } else {
+            inventory.load(items.copy());
+        }
+        int nonEmpty = 0;
+        for (int i = 0; i < inventory.getContainerSize(); i++) {
+            var actual = inventory.getItem(i);
+            var want = expected.getOrDefault(i, ItemStack.EMPTY);
+            if (!actual.isEmpty()) nonEmpty++;
+            if (want.isEmpty() != actual.isEmpty()
+                    || !want.isEmpty() && (want.getCount() != actual.getCount()
+                    || !ItemStack.isSameItemSameComponents(want, actual))) {
+                throw new IllegalStateException("背包物品槽位 " + i + " 解码核对失败");
+            }
+        }
+        if (nonEmpty != expected.size())
+            throw new IllegalStateException("背包物品数量核对失败: 期望 " + expected.size() + " 实际 " + nonEmpty);
+        return inventory;
+    }
 
     static Contents prepare(ServerPlayer player, CompoundTag snapshot, boolean legacy) throws ReflectiveOperationException {
         if (snapshot == null || !(snapshot.get("Items") instanceof ListTag items))
@@ -108,14 +172,25 @@ abstract class InventorySnapshot {
         if (!legacy && !complete(snapshot)) throw new IllegalStateException("背包快照字段不完整");
         if (!validSlots(items) || !snapshot.contains("Selected", Tag.TAG_INT))
             throw new IllegalStateException("背包槽位无效");
-        var inventory = new Inventory(player);
-        inventory.load(items.copy());
-        if (!items.equals(inventory.save(new ListTag())))
-            throw new IllegalStateException("背包物品无法完整解码");
+        var registries = player.registryAccess();
+        var inventory = decodeInventory(registries, player, items);
+        var normalizedItems = inventory.save(new ListTag());
+        if (!items.equals(normalizedItems)) {
+            LOGGER.warn("玩家 {} 背包快照存在无害 NBT 规范化差异，已按结构化校验继续恢复（条目数={}）",
+                    player.getScoreboardName(), items.size());
+        }
         inventory.selected = snapshot.getInt("Selected");
         if (!Inventory.isHotbarSlot(inventory.selected)) throw new IllegalStateException("选中槽位无效");
-        if (legacy) return new Contents(inventory, new Menu(ItemStack.EMPTY, new ItemStack[0]), null);
-        return new Contents(inventory, decodeMenu(player.registryAccess(), snapshot), new ChallengeSlots(player, snapshot));
+        if (legacy) {
+            return new Contents(inventory, new Menu(ItemStack.EMPTY, new ItemStack[0]), null,
+                    normalizedItems, null, List.of());
+        }
+        var menu = decodeMenu(registries, snapshot);
+        var normalizedCarried = menu.carried().saveOptional(registries);
+        var normalizedCraft = new ArrayList<Tag>(menu.craft().length);
+        for (var stack : menu.craft()) normalizedCraft.add(stack.saveOptional(registries));
+        return new Contents(inventory, menu, new ChallengeSlots(player, snapshot),
+                normalizedItems, normalizedCarried, List.copyOf(normalizedCraft));
     }
 
     static void isolateMenuAndSlots(ServerPlayer player, ChallengeSlots slots) throws ReflectiveOperationException {
@@ -149,16 +224,15 @@ abstract class InventorySnapshot {
         inventory.setChanged();
         contents.menu.apply(player);
         sync(player);
-        if (!inventory.save(new ListTag()).equals(snapshot.get("Items")) || inventory.selected != snapshot.getInt("Selected"))
+        if (!inventory.save(new ListTag()).equals(contents.normalizedItems) || inventory.selected != snapshot.getInt("Selected"))
             throw new IllegalStateException("返还背包核对失败");
         if (contents.slots == null) return; // Pre-upgrade records only contain Items and Selected.
         contents.slots.verify(player);
-        if (!player.inventoryMenu.getCarried().saveOptional(player.registryAccess()).equals(snapshot.get("Carried")))
+        if (!player.inventoryMenu.getCarried().saveOptional(player.registryAccess()).equals(contents.normalizedCarried))
             throw new IllegalStateException("返还光标物品核对失败");
         var grid = player.inventoryMenu.getCraftSlots();
-        var expected = snapshot.getList("Craft", Tag.TAG_COMPOUND);
         for (int i = 0; i < grid.getContainerSize(); i++)
-            if (!grid.getItem(i).saveOptional(player.registryAccess()).equals(expected.getCompound(i)))
+            if (!grid.getItem(i).saveOptional(player.registryAccess()).equals(contents.normalizedCraft.get(i)))
                 throw new IllegalStateException("返还合成格核对失败");
     }
 }

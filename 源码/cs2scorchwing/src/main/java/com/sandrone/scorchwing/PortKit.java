@@ -43,10 +43,49 @@ public final class PortKit {
             return new Bag(p.getInventory().save(new ListTag()),p.getInventory().selected,List.copyOf(loose));
         }
         Inventory decode(ServerPlayer p){
+            if(!Inventory.isHotbarSlot(selected))
+                throw new IllegalStateException("物品数据无法完整还原，已保留备份。");
+            var registries=p.registryAccess();
+            var seen=new java.util.HashSet<Integer>();
+            var expected=new java.util.HashMap<Integer,ItemStack>(items.size());
+            for(var raw:items){
+                if(!(raw instanceof CompoundTag tag)||!tag.contains("Slot",Tag.TAG_BYTE))
+                    throw new IllegalStateException("物品槽位无效，已保留备份。");
+                int slot=Byte.toUnsignedInt(tag.getByte("Slot"));
+                int index=slot<36?slot:slot>=100&&slot<=103?slot-100+36:slot==150?40:-1;
+                if(index<0||!seen.add(index))
+                    throw new IllegalStateException("物品槽位无效，已保留备份。");
+                String rawId=tag.getString("id");
+                var expectedId=net.minecraft.resources.ResourceLocation.tryParse(rawId);
+                int count=tag.contains("count",Tag.TAG_ANY_NUMERIC)?tag.getInt("count"):1;
+                if(expectedId==null||count<=0)
+                    throw new IllegalStateException("物品数据无法完整还原，已保留备份。");
+                var stack=ItemStack.parse(registries,tag)
+                        .orElseThrow(()->new IllegalStateException("物品无法解码: "+expectedId));
+                var actualId=net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem());
+                if(stack.isEmpty()||!actualId.equals(expectedId)||stack.getCount()!=count)
+                    throw new IllegalStateException("物品数据不匹配: "+expectedId);
+                expected.put(index,stack);
+            }
             var copy=new Inventory(p);
             copy.load(items.copy());
-            if(!Inventory.isHotbarSlot(selected)||!items.equals(copy.save(new ListTag())))
-                throw new IllegalStateException("物品数据无法完整还原，已保留备份。");
+            int nonEmpty=0;
+            for(int i=0;i<copy.getContainerSize();i++){
+                var actual=copy.getItem(i);
+                var want=expected.getOrDefault(i,ItemStack.EMPTY);
+                if(!actual.isEmpty())nonEmpty++;
+                if(want.isEmpty()!=actual.isEmpty()
+                        ||!want.isEmpty()&&(want.getCount()!=actual.getCount()
+                        ||!ItemStack.isSameItemSameComponents(want,actual)))
+                    throw new IllegalStateException("物品槽位 "+i+" 还原核对失败。");
+            }
+            if(nonEmpty!=expected.size())
+                throw new IllegalStateException("物品数量核对失败。");
+            if(!items.equals(copy.save(new ListTag()))){
+                com.mojang.logging.LogUtils.getLogger().warn(
+                        "Rainport 玩家 {} 背包备份存在无害 NBT 规范化差异，已按结构化校验继续恢复（条目数={}）",
+                        p.getScoreboardName(),items.size());
+            }
             copy.selected=selected;
             return copy;
         }
