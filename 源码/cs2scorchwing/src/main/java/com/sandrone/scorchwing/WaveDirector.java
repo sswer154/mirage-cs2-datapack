@@ -91,6 +91,20 @@ final class WaveDirector {
         }
         advance(level,team);
     }
+    /** Hell-difficulty Scorchwing rally summon: spawns up to two specialists within a bounded roof cap. */
+    int rally(ServerLevel level,List<ServerPlayer> team){
+        if(!queue.boss()||team.isEmpty())return 0;
+        int cap=queue.cap()+2;
+        int added=0;
+        for(Unit unit:List.of(Unit.HUNTER,Unit.SPOTTER)){
+            if(alive()>=cap)break;
+            if(spawn(level,team,unit)){
+                queue.sent(unit);
+                added++;
+            }
+        }
+        return added;
+    }
     private void advance(ServerLevel level,List<ServerPlayer> team){
         clock++;
         int controls=0;

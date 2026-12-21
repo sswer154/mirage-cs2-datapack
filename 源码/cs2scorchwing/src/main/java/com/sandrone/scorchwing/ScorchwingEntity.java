@@ -191,6 +191,7 @@ public final class ScorchwingEntity extends PortActor {
             observer.onImpact(this,part,player,applied);
             if(encounter.debug)player.displayClientMessage(Component.literal("§b灼翼  "+lastHit),true);
         }
+        if(applied>0)encounter.onDamage(part,applied);
         if(remaining<=threshold)encounter.crossThreshold();
         return applied>0;
     }

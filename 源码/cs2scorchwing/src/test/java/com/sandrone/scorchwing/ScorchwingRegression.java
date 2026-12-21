@@ -154,6 +154,43 @@ public final class ScorchwingRegression {
             throw new AssertionError("rainport down tag must be distinct");
         if(!"cs2_rainport_member".equals(CampaignTeam.MEMBER_TAG)||"cs2_raid_member".equals(CampaignTeam.MEMBER_TAG))
             throw new AssertionError("rainport member tag must be distinct");
+        // M1014 level-2 extended mag preset check (#1213)
+        try(var in=ScorchwingRegression.class.getResourceAsStream("/scorchwing/port_guns.json")){
+            var guns=com.google.gson.JsonParser.parseString(new String(Objects.requireNonNull(in).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
+            String xm=guns.get("xm1014").getAsString();
+            if(!xm.contains("tacz:shotgun_extended_mag_2")||!xm.contains("GunCurrentAmmoCount:10"))
+                throw new AssertionError("xm1014 must equip shotgun_extended_mag_2 with 10 rounds: "+xm);
+            checks++;
+        }
+        // Scorchwing difficulty rotations & 5 new skills (#1213)
+        for(String skill:List.of("barrage","sonic","pillarburn","rally","strafe")){
+            if(!Encounter.CASTS.contains(skill))throw new AssertionError("missing cast "+skill);
+            checks++;
+        }
+        if(!List.of(BossRules.rotation(2,0)).equals(List.of("charge","salvo","breath","flash","dive")))
+            throw new AssertionError("normal rotation must remain unchanged");
+        if(!List.of(BossRules.rotation(2,1)).containsAll(List.of("barrage","sonic"))
+                ||!List.of(BossRules.rotation(2,2)).containsAll(List.of("barrage","sonic","pillarburn","rally","strafe")))
+            throw new AssertionError("hard/hell rotations missing new moves");
+        double hardP2Charge=java.util.Arrays.stream(BossRules.rotation(2,1)).filter("charge"::equals).count()/(double)BossRules.rotation(2,1).length;
+        double hellP2Charge=java.util.Arrays.stream(BossRules.rotation(2,2)).filter("charge"::equals).count()/(double)BossRules.rotation(2,2).length;
+        double hellP3Charge=java.util.Arrays.stream(BossRules.rotation(3,2)).filter("charge"::equals).count()/(double)BossRules.rotation(3,2).length;
+        if(hardP2Charge>=0.20||hellP2Charge>0.101||hellP3Charge>0.101)
+            throw new AssertionError("charge frequency not reduced: "+hardP2Charge+","+hellP2Charge+","+hellP3Charge);
+        eq(BossRules.barrageWaves(1,false),3);eq(BossRules.barrageWaves(1,true),2);
+        eq(BossRules.barrageWaves(2,false),5);eq(BossRules.barrageWaves(2,true),4);
+        eq(BossRules.multiplier("body","barrage",false,false),0.25);
+        eq(BossRules.multiplier("engine_l","barrage",false,false),0.75);
+        eq(BossRules.multiplier("engine_r","barrage",false,false),0.75);
+        eq(BossRules.multiplier("head","barrage",false,false),0.25);
+        eq(BossRules.multiplier("head","sonic",false,false),1.5);
+        eq(BossRules.multiplier("head","pillarburn",false,false),1.5);
+        eq(BossRules.multiplier("head","rally",false,false),1.5);
+        eq(BossRules.multiplier("engine_l","strafe",false,false),1.5);
+        if(BossRules.barrageDamage(0)<=BossRules.barrageDamage(2)||BossRules.barrageDamage(3.5)!=0)
+            throw new AssertionError("barrage damage falloff");
+        if(BossRules.barrageBreakThreshold(3000)<120f||BossRules.rallyInterruptThreshold(3000)<90f)
+            throw new AssertionError("interrupt thresholds");
         System.out.println("Scorchwing regression OK, "+checks+" checks plus 500 falloff intervals");
         PortRegression.run();
         WaveRegression.run();
