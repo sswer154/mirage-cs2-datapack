@@ -64,6 +64,9 @@ final class SpectatorRegression {
                 "sound cues play once even with skipped and repeated render passes");
         check(Math.abs(SpectatorPlayback.sampleTime(330, 50_000_000L, 2) - .38f) < .001
                 && SpectatorPlayback.sampleTime(2100, 80_000_000L, 2) == 2, "clip time and clamp");
+        check(SpectatorFov.Observed.TYPE.id().toString().equals("cs2fairplay:observed_view_v2")
+                && SpectatorFov.Action.TYPE.id().toString().equals("cs2fairplay:observed_action_v1"),
+                "optional spectator payload ids");
         System.out.println("SpectatorRegression passed (PvE roster, caster mode, pose sync, sound and sprint)");
     }
 }

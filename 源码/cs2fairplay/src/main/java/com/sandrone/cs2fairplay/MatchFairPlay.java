@@ -872,8 +872,10 @@ public final class MatchFairPlay {
             var next = candidates.get(index);
             viewer.setCamera(next);
             SpectatorFov.clearViewer(viewer);
-            SpectatorFov.update(viewer, next);
-            SpectatorFlash.update(viewer, next);
+            if (Cs2FairPlay.ready(viewer)) {
+                SpectatorFov.update(viewer, next);
+                SpectatorFlash.update(viewer, next);
+            }
         }
         return true;
     }

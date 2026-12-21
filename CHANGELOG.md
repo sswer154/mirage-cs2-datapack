@@ -1,3 +1,4 @@
+- 2026-12-21 `cs2fairplay 0.7.12`：修复观战切视角向未协商 `observed_view_v2` 通道的客户端发包导致的崩服；补全 `SpectatorFov.update` / `sendAction`、`SpectatorFlash.update` 的通道校验并在 `MatchFairPlay.watch` 增加 `Cs2FairPlay.ready(viewer)` 保护（#1203）。
 - 2026-12-21 `cs2scorchwing 0.9.6`：雨夜临港新增独立参战标签 `cs2_rainport_member`，复活/离队/断线/局末安全解绑观战相机，并让观战队友与解说可见灼翼血条（配合 `cs2fairplay 0.7.11` 接入 PvE 观战系统）。
 - 2026-12-21 `cs2scorchwing 0.9.6`：雨夜临港倒地新增独立标签 `cs2_rainport_down` 并强制维持趴下姿态，复活/观战/离队/重连/异常退出均安全清理或恢复（配合 `cs2fairplay 0.7.11` 双端锁趴下，#1141）。
 - 2026-12-21 `cs2scorchwing 0.9.6`：雨夜临港按玩家发包锁定午夜无雨，第 9 波（第三幕）开始降雨，斩杀灼翼后立即雨停日出并保留约 7 秒结算可见窗口后平滑恢复真实世界天象（#1198）。
