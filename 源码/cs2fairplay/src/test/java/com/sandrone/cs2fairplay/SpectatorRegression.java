@@ -12,7 +12,7 @@ final class SpectatorRegression {
     }
 
     static void run() {
-        for (var arena : List.of(Arena.CHALLENGE, Arena.EXPEDITION, Arena.RAID)) {
+        for (var arena : List.of(Arena.CHALLENGE, Arena.EXPEDITION, Arena.RAID, Arena.RAINPORT)) {
             var dead = new Seat(arena, true, false, true);
             var down = new Seat(arena, false, true, false);
             var alive = new Seat(arena, false, false, false);
@@ -26,6 +26,10 @@ final class SpectatorRegression {
         check(!SpectatorRules.raid(true, false, false, true).watching(), "registration is not raid entry");
         check(!SpectatorRules.raid(true, true, true, true).watching(), "downed raid member");
         check(SpectatorRules.raid(true, true, false, true).watching(), "eliminated raid member");
+        check(!SpectatorRules.rainport(false, false, true).member(), "non-member not in rainport");
+        check(!SpectatorRules.rainport(true, true, true).watching(), "downed rainport member");
+        check(SpectatorRules.rainport(true, false, true).watching(), "eliminated rainport member");
+        check(SpectatorRules.rainport(true, false, false).standing(), "living rainport member");
         check(SpectatorRules.enterCaster(false, true, false) && !SpectatorRules.enterCaster(false, false, false)
                 && SpectatorRules.enterCaster(true, false, false), "deathmatch honors caster mode changes");
 

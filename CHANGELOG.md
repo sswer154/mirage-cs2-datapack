@@ -6,6 +6,8 @@
 
 ## 2026-12-20
 
+- 2026-12-21 `cs2fairplay 0.7.11`：新增 `SpectatorRules.Arena.RAINPORT` 与 `ModeOwnership.rainport`，将雨夜临港（`cs2_rainport_member` / `cs2_rainport_down`）正式接入 PvE 观战与解说跟随系统。
+- 2026-12-21 `cs2fairplay 0.7.11`：`ProneServer.downed()` 同步兼容雨夜临港独立标签 `cs2_rainport_down`，覆盖全部三个 PvE 模式倒地锁趴下（#1141）。
 - 2026-12-21 `cs2fairplay 0.7.11` / `cs2ai 0.5.11`：新增 `ProneTransition.Phase.DOWNED`，将合作挑战与破冰船倒地锁定趴下状态同步到客户端与附身观战者，拦截趴下切换与跳跃并修复站趴抽搐；`RaidLoop` 同步 `setForcedPose` 与 `setPose`（#1141）。
 - 2026-12-21 `cs2fairplay 0.7.11`：`RoundBloodDecals` 新增 PvE 血迹分桶（合作挑战、破冰船、雨夜临港），局内按定时周期滚动清理，开局与局末立即加速刷清（#1142）。
 - 2026-12-21 `cs2ai 0.5.11`：破冰船午夜效果改为仅向突袭队员发送 `ClientboundSetTimePacket` 冻结时间包，不再修改主世界全局昼夜与日光循环规则；保留旧存档 `originalTime` 回滚兼容（#1110）。

@@ -108,8 +108,11 @@ public final class MatchFairPlay {
         var seat = ChallengeMode.spectatorSeat(player);
         if (seat.member()) return seat;
         var tags = player.getTags();
-        return SpectatorRules.raid(tags.contains("cs2_raid_member"), tags.contains("cs2_icebreaker"),
+        var raid = SpectatorRules.raid(tags.contains("cs2_raid_member"), tags.contains("cs2_icebreaker"),
                 tags.contains("cs2_raid_down"), player.isSpectator());
+        if (raid.member()) return raid;
+        return SpectatorRules.rainport(tags.contains("cs2_rainport_member"),
+                tags.contains("cs2_rainport_down"), player.isSpectator());
     }
 
     private static boolean pveRunning(MinecraftServer server, SpectatorRules.Arena requested) {
@@ -126,7 +129,8 @@ public final class MatchFairPlay {
         if (team(player).equals("cs2_cast")) return true;
         // Unaffiliated spectators can opt into PvE only. A dead combatant never gains caster privileges.
         return !active(player.server) && !Deathmatch.inProgress(player.server)
-                && !ModeOwnership.raid(player) && !ChallengeMode.hasReturn(player)
+                && !ModeOwnership.raid(player) && !ModeOwnership.rainport(player)
+                && !ChallengeMode.hasReturn(player)
                 && pveRunning(player.server, SpectatorRules.Arena.NONE);
     }
 

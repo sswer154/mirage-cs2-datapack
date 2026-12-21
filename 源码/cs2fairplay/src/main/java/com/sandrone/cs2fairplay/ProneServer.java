@@ -52,8 +52,10 @@ public final class ProneServer {
     }
 
     static boolean downed(ServerPlayer player) {
-        return player.isAlive() && !player.isSpectator()
-                && (ChallengeMode.isDowned(player) || player.getTags().contains("cs2_raid_down"));
+        if (!player.isAlive() || player.isSpectator()) return false;
+        if (ChallengeMode.isDowned(player)) return true;
+        var tags = player.getTags();
+        return tags.contains("cs2_raid_down") || tags.contains("cs2_rainport_down");
     }
 
     public static boolean controlled(ServerPlayer player) {
