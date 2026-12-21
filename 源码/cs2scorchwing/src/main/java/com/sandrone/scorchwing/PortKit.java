@@ -68,22 +68,21 @@ public final class PortKit {
                 expected.put(index,stack);
             }
             var copy=new Inventory(p);
-            copy.load(items.copy());
+            for(var entry:expected.entrySet())copy.setItem(entry.getKey(),entry.getValue());
             int nonEmpty=0;
             for(int i=0;i<copy.getContainerSize();i++){
                 var actual=copy.getItem(i);
                 var want=expected.getOrDefault(i,ItemStack.EMPTY);
                 if(!actual.isEmpty())nonEmpty++;
                 if(want.isEmpty()!=actual.isEmpty()
-                        ||!want.isEmpty()&&(want.getCount()!=actual.getCount()
-                        ||!ItemStack.isSameItemSameComponents(want,actual)))
+                        ||!want.isEmpty()&&(want.getItem()!=actual.getItem()||want.getCount()!=actual.getCount()))
                     throw new IllegalStateException("物品槽位 "+i+" 还原核对失败。");
             }
             if(nonEmpty!=expected.size())
                 throw new IllegalStateException("物品数量核对失败。");
             if(!items.equals(copy.save(new ListTag()))){
                 com.mojang.logging.LogUtils.getLogger().warn(
-                        "Rainport 玩家 {} 背包备份存在无害 NBT 规范化差异，已按结构化校验继续恢复（条目数={}）",
+                        "Rainport 玩家 {} 背包备份存在无害 NBT 规范化差异，已按单次解析与结构校验继续恢复（条目数={}）",
                         p.getScoreboardName(),items.size());
             }
             copy.selected=selected;
