@@ -51,10 +51,15 @@ public final class ProneServer {
         });
     }
 
+    static boolean downed(ServerPlayer player) {
+        return player.isAlive() && !player.isSpectator()
+                && (ChallengeMode.isDowned(player) || player.getTags().contains("cs2_raid_down"));
+    }
+
     public static boolean controlled(ServerPlayer player) {
         var server = player.getServer();
         if (server == null || !player.isAlive() || player.isSpectator()) return false;
-        return MatchFairPlay.onTeam(player) || (MatchFairPlay.state(server, "#state", "cs2_state") == 8
+        return downed(player) || MatchFairPlay.onTeam(player) || (MatchFairPlay.state(server, "#state", "cs2_state") == 8
                 && MatchFairPlay.score(server, player, "cs2_dm") == 1);
     }
 
@@ -66,7 +71,7 @@ public final class ProneServer {
     }
 
     public static boolean blocksJump(ServerPlayer player) {
-        if (ChallengeMode.isDowned(player)) return true;
+        if (downed(player)) return true;
         var entry = ACTIVE.get(player);
         return entry != null && entry.transition.phase().low();
     }
@@ -89,10 +94,11 @@ public final class ProneServer {
     }
 
     public static boolean blocksHands(ServerPlayer player) {
-        if (ChallengeMode.isDowned(player)) return true;
+        if (downed(player)) return true;
         var entry = ACTIVE.get(player);
         if (entry == null) return false;
         var phase = entry.transition.phase();
+        if (phase == Phase.DOWNED) return true;
         if (phase != Phase.PRONE) return phase.transitioning();
         int now = player.getServer().getTickCount();
         updateMotion(player, entry, now);
@@ -110,7 +116,7 @@ public final class ProneServer {
         if (!controlled(player)) return;
         int now = player.getServer().getTickCount();
         var entry = entryFor(player);
-        if (fireLocked(entry, now)) {
+        if (downed(player) || entry.transition.phase() == Phase.DOWNED || fireLocked(entry, now)) {
             send(player, seen(player, entry, now), SELF, true, now, true);
             return;
         }
@@ -134,13 +140,15 @@ public final class ProneServer {
         if (current != null) return current;
         var entry = new Entry();
         ACTIVE.put(player, entry);
-        entry.applying = true;
-        try {
-            ProneTaCZ.serverCrawl(player, false);
-        } finally {
-            entry.applying = false;
+        if (!downed(player)) {
+            entry.applying = true;
+            try {
+                ProneTaCZ.serverCrawl(player, false);
+            } finally {
+                entry.applying = false;
+            }
+            if (player.getForcedPose() == Pose.SWIMMING && !player.isInWater()) player.setForcedPose(null);
         }
-        if (player.getForcedPose() == Pose.SWIMMING && !player.isInWater()) player.setForcedPose(null);
         return entry;
     }
 
@@ -154,6 +162,26 @@ public final class ProneServer {
                 continue;
             }
             var entry = entryFor(player);
+            if (downed(player)) {
+                if (entry.transition.phase() != Phase.DOWNED) {
+                    entry.transition = ProneTransition.DOWNED;
+                    ProneTaCZ.serverAimOff(player);
+                    applyPose(player, entry, true);
+                } else if (player.getForcedPose() != Pose.SWIMMING || player.getPose() != Pose.SWIMMING) {
+                    entry.applying = true;
+                    try {
+                        ProneTaCZ.serverCrawl(player, true);
+                    } finally {
+                        entry.applying = false;
+                    }
+                    forcePose(player, entry, Pose.SWIMMING);
+                }
+                continue;
+            }
+            if (entry.transition.phase() == Phase.DOWNED) {
+                entry.transition = ProneTransition.STANDING;
+                applyPose(player, entry, false);
+            }
             if (fireLocked(entry, now)) player.setShiftKeyDown(false);
             var current = entry.transition;
             if (current.phase().low()) updateMotion(player, entry, now);

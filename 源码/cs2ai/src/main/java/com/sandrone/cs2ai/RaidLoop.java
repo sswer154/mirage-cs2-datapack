@@ -16,6 +16,7 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundSetTimePacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -28,6 +29,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.DoorBlock;
@@ -546,6 +548,7 @@ final class RaidLoop {
                 player.removeTag(DOWN);
                 player.addTag("cs2_icebreaker");
                 RaidDoorWire.sync(player, true);
+                syncRaidTime(player, true);
                 player.sendSystemMessage(Component.literal("§b破冰船 · ")
                         .append(Component.keybind("key.cs2ai.raid.vote"))
                         .append(" 发起放弃投票 · /cs2raid status 查看任务 · /cs2raid leave 个人离队"));
@@ -883,7 +886,7 @@ final class RaidLoop {
         var p = m.player;
         p.setHealth(1);
         if (!m.up()) return;
-        m.startBleed(p.position(), p::setForcedPose);
+        m.startBleed(p.position(), pose -> applyDownedPose(p, pose));
         p.setSprinting(false);
         p.stopUsingItem();
         p.closeContainer();
@@ -957,7 +960,7 @@ final class RaidLoop {
             }
         } else {
             var t = m.target;
-            if (!m.stepRescue(squad.values(), t.player::setForcedPose)) return;
+            if (!m.stepRescue(squad.values(), pose -> applyDownedPose(t.player, pose))) return;
             t.player.removeTag(DOWN);
             t.player.setHealth(Math.min(8, t.player.getMaxHealth()));
             t.player.invulnerableTime = 20;
@@ -970,7 +973,7 @@ final class RaidLoop {
         p.setDeltaMovement(Vec3.ZERO);
         if (m.anchor.distanceToSqr(p.position()) > .01) p.teleportTo(m.anchor.x, m.anchor.y, m.anchor.z);
         p.setHealth(1);
-        if (m.stepBleed(squad.values(), p::setForcedPose)) spectate(m);
+        if (m.stepBleed(squad.values(), pose -> applyDownedPose(p, pose))) spectate(m);
     }
 
     private static void spectate(Member m) {
@@ -1025,8 +1028,28 @@ final class RaidLoop {
             net.minecraft.world.effect.MobEffects.SATURATION.value().applyEffectTick(player, 19);
     }
 
+    static void applyDownedPose(ServerPlayer player, Pose pose) {
+        player.setForcedPose(pose);
+        if (pose != null) player.setPose(pose);
+        else if (!player.isInWater()) player.setPose(Pose.STANDING);
+    }
+
+    static ClientboundSetTimePacket midnightPacket(long gameTime) {
+        return new ClientboundSetTimePacket(gameTime, 18000L, false);
+    }
+
+    static void syncRaidTime(ServerPlayer player, boolean midnight) {
+        if (player == null || player.connection == null || player.hasDisconnected()) return;
+        var lvl = player.serverLevel();
+        var packet = midnight
+                ? midnightPacket(lvl.getGameTime())
+                : new ClientboundSetTimePacket(lvl.getGameTime(), lvl.getDayTime(),
+                        lvl.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT));
+        player.connection.send(packet);
+    }
+
     private static void tick() {
-        RaidWorld.Time.MIDNIGHT.apply(level);
+        for (var m : squad.values()) syncRaidTime(m.player, true);
         expire(level.getServer().getTickCount());
         if (run == null) return;
         if (reconnect.paused()) {
@@ -1286,16 +1309,17 @@ final class RaidLoop {
             InventorySnapshot.sync(p);
         }
         if (m.dead) {
-            p.setForcedPose(null);
+            applyDownedPose(p, null);
             spectate(m);
         } else if (m.bleed > 0) {
             p.addTag(DOWN);
-            p.setForcedPose(Pose.SWIMMING);
+            applyDownedPose(p, Pose.SWIMMING);
             p.setHealth(1);
         }
         if (!m.dead) saturate(p);
         zones.update(p);
         RaidDoorWire.sync(p, true);
+        syncRaidTime(p, true);
         announce(m.name + " 已重连，继续突袭。");
         if (!m.dead && m.downs >= RaidRules.MAX_DOWNS && m.bleed == 0)
             m.tell("§e本局救援机会已用完，再次受致命伤将直接阵亡。");
@@ -1329,7 +1353,10 @@ final class RaidLoop {
         try {
             if (world.pending(p.getUUID())) world.restore(p);
             if (!world.pending(p.getUUID())) RaidOwnership.release(p);
-            if (!p.hasDisconnected()) RaidDoorWire.sync(p, false);
+            if (!p.hasDisconnected()) {
+                RaidDoorWire.sync(p, false);
+                syncRaidTime(p, false);
+            }
         } catch (RuntimeException ex) {
             LogUtils.getLogger().error("[cs2raid] pending login recovery for {}", p.getUUID(), ex);
             p.sendSystemMessage(Component.literal("恢复未完成，原包记录已保留，请重新登录重试或联系管理员。"));

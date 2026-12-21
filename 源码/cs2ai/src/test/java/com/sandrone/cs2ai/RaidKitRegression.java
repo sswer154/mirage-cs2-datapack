@@ -134,6 +134,14 @@ public final class RaidKitRegression {
                 && RaidKitAmmo.deficit(60, unlimited) == 0, "single-caliber creative reserve saturates");
         check(RaidKitAmmo.reserve(180, 120, false) == 300 && RaidKitAmmo.reserve(180, -1, false) == 180,
                 "mixed reserves cannot be reduced by a negative count");
+        var emptyCart = new RaidKit.Cart();
+        check(RaidKitMenu.purchasedSlots(emptyCart).isEmpty(), "default free armor/pack excluded from purchased list");
+        var shopCart = new RaidKit.Cart();
+        for (int i : new int[]{6, 16, 20, 25, 27, 28, 35, 36, 38}) shopCart.change(i, true, 9);
+        var bought = RaidKitMenu.purchasedSlots(shopCart);
+        check(bought.equals(java.util.List.of(6, 16, 20, 25, 27, 28, 35, 36, 38)), "all paid slots listed in order");
+        shopCart.change(6, false, 9);
+        check(RaidKitMenu.purchasedSlots(shopCart).equals(java.util.List.of(16, 20, 25, 27, 28, 35, 38)), "refund removes gun and linked ammo");
         repairKit();
         armory(path.resolveSibling("raid_v3.json"));
         RaidRecordRegression.run();

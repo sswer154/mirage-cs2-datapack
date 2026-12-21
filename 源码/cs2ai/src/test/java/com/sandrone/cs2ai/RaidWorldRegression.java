@@ -276,6 +276,8 @@ public final class RaidWorldRegression {
         timeRecovery(true, true);
         timeRecovery(true, false);
         new RaidWorld(new CompoundTag()).restoreTime(t -> { throw new AssertionError("legacy time mutation"); });
+        var midnight = RaidLoop.midnightPacket(1234L);
+        check(midnight.getGameTime() == 1234L && midnight.getDayTime() == -18000L, "per-player frozen midnight packet");
         System.out.println("RaidWorldRegression passed (shipped V3-Doors and synthetic variants)");
     }
 }

@@ -307,18 +307,16 @@ final class RaidWorld extends SavedData {
             }
             roster.put(player.getStringUUID(), RaidWorldPlayer.capture(player));
         }
-        var time = Time.capture(level);
         blocks = snapshots;
         chunkTickets = plan.chunkTickets();
         roster.forEach(players::put);
         try {
-            recordTime(time, () -> checkpoint(level));
+            checkpoint(level);
         } catch (RuntimeException failure) {
             blocks = new ListTag();
             roster.keySet().forEach(players::remove);
             throw failure;
         }
-        Time.MIDNIGHT.apply(level);
         for (var face : plan.faces()) if (!face.ordinary()) gateBlocks.add(face.pos());
         tickets(level, true);
         // Both real replacements and temporary door leaves are written only after the durable journal.

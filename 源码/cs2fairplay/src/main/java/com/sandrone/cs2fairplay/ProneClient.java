@@ -166,6 +166,10 @@ public final class ProneClient {
     @SubscribeEvent
     public static void clientTick(ClientTickEvent.Post event) {
         refreshConnection();
+        if (controlled(local) && own.phase == Phase.DOWNED
+                && (local.getForcedPose() != Pose.SWIMMING || local.getPose() != Pose.SWIMMING)) {
+            setPose(Pose.SWIMMING);
+        }
         updateMoving();
         if (riseSoundAt > 0) {
             if (own == null || own.phase != Phase.RISING) {

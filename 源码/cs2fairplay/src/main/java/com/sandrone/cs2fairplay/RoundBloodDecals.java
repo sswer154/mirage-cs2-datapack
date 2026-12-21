@@ -31,22 +31,51 @@ public final class RoundBloodDecals {
     private static final Map<Face, Mark> ROUND = new HashMap<>();
     private static final Map<Face, Mark> PENDING = new HashMap<>();
     private static final Map<MinecraftServer, LinkedHashMap<Face, Mark>> DEATHMATCH = new HashMap<>();
+    private static final Map<MinecraftServer, Map<Bucket, LinkedHashMap<Face, Mark>>> PVE = new HashMap<>();
+    private static final Map<MinecraftServer, java.util.EnumSet<Bucket>> ACTIVE_PVE = new HashMap<>();
     private static final int FACES_PER_TICK = 16;
 
+    enum Bucket {
+        ROUND, DEATHMATCH, CHALLENGE, RAID, RAINPORT;
+
+        boolean timed() {
+            return this != ROUND;
+        }
+
+        boolean pve() {
+            return this == CHALLENGE || this == RAID || this == RAINPORT;
+        }
+    }
+
     private RoundBloodDecals() {}
+
+    static Bucket classify(boolean spectator, boolean deathmatch, int phase, boolean formalBomb,
+                           boolean bombDimension, boolean raidMember, boolean rainportMember) {
+        if (spectator) return null;
+        if (deathmatch) return Bucket.DEATHMATCH;
+        if (phase == 9) return Bucket.CHALLENGE;
+        if (raidMember) return Bucket.RAID;
+        if (rainportMember) return Bucket.RAINPORT;
+        if ((phase == 3 || phase == 4) && formalBomb && bombDimension) return Bucket.ROUND;
+        return null;
+    }
 
     public static Mark before(ServerPlayer player) {
         var server = player.getServer();
         int phase = MatchFairPlay.state(server, "#state", "cs2_state");
         // 只按阶段与维度过滤：观众、解说与非参赛玩家在场上受伤留下的血迹同样要清掉。
         boolean deathmatch = Deathmatch.usesMapDimension(player.serverLevel());
-        if (player.isSpectator() || !deathmatch && ((phase != 3 && phase != 4)
-                || !MatchFairPlay.formal(server) || !onMapDimension(player))) return null;
+        boolean formalBomb = !deathmatch && (phase == 3 || phase == 4) && MatchFairPlay.formal(server);
+        boolean bombDimension = formalBomb && onMapDimension(player);
+        Bucket bucket = classify(player.isSpectator(), deathmatch, phase, formalBomb, bombDimension,
+                player.getTags().contains("cs2_icebreaker"),
+                player.getPersistentData().contains("cs2scorchwing:entry_inventory"));
+        if (bucket == null) return null;
         if (Access.INSTANCE == null) return null;
         var face = new Face(player.serverLevel(), player.getOnPos().immutable());
         try {
             return new Mark(face, Access.INSTANCE.pixels(face), null,
-                    server.getTickCount(), deathmatch, false);
+                    server.getTickCount(), bucket, false);
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             Access.warn(e);
             return null;
@@ -74,16 +103,21 @@ public final class RoundBloodDecals {
         try {
             byte[] applied = Access.INSTANCE.pixels(before.face);
             if (applied == null || Arrays.equals(applied, before.original)) return;
-            var marks = before.deathmatch
-                    ? DEATHMATCH.computeIfAbsent(before.face.level.getServer(), server -> new LinkedHashMap<>())
-                    : ROUND;
+            var server = before.face.level.getServer();
+            var marks = before.bucket == Bucket.DEATHMATCH
+                    ? DEATHMATCH.computeIfAbsent(server, s -> new LinkedHashMap<>())
+                    : before.bucket.pve()
+                        ? PVE.computeIfAbsent(server, s -> new java.util.EnumMap<>(Bucket.class))
+                                .computeIfAbsent(before.bucket, b -> new LinkedHashMap<>())
+                        : ROUND;
             var previous = marks.get(before.face);
             byte[] original = previous == null ? before.original : originalForNextMark(previous, before.original);
             // A busy spawn should still clear: repeated hits do not postpone the first stain's deadline.
-            int recordedAt = previous != null && before.deathmatch ? previous.recordedAt : before.recordedAt;
+            boolean timed = before.bucket.timed();
+            int recordedAt = previous != null && timed ? previous.recordedAt : before.recordedAt;
             boolean finished = previous != null && previous.finished;
-            marks.put(before.face, new Mark(before.face, original, applied, recordedAt, before.deathmatch, finished));
-            Cs2FairPlay.debug("cMagic blood marked at {} (deathmatch={})", before.face.pos, before.deathmatch);
+            marks.put(before.face, new Mark(before.face, original, applied, recordedAt, before.bucket, finished));
+            Cs2FairPlay.debug("cMagic blood marked at {} (bucket={})", before.face.pos, before.bucket);
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             Access.warn(e);
         }
@@ -91,7 +125,7 @@ public final class RoundBloodDecals {
 
     private static byte[] originalForNextMark(Mark previous, byte[] before) {
         if (Arrays.equals(previous.applied, before)) return previous.original;
-        if (!previous.deathmatch || before == null) return before;
+        if (!previous.bucket.timed() || before == null) return before;
         // Keep any edits made to the face between hits while carrying the prior blood baseline forward.
         return restorePixels(before, previous.applied, previous.original);
     }
@@ -125,7 +159,49 @@ public final class RoundBloodDecals {
     static void endDeathmatch(MinecraftServer server) {
         var marks = DEATHMATCH.get(server);
         if (marks == null) return;
-        marks.replaceAll((face, mark) -> new Mark(face, mark.original, mark.applied, mark.recordedAt, true, true));
+        marks.replaceAll((face, mark) -> new Mark(face, mark.original, mark.applied, mark.recordedAt, Bucket.DEATHMATCH, true));
+    }
+
+    static void tickPve(MinecraftServer server) {
+        var active = java.util.EnumSet.noneOf(Bucket.class);
+        if (MatchFairPlay.state(server, "#state", "cs2_state") == 9) active.add(Bucket.CHALLENGE);
+        for (var player : server.getPlayerList().getPlayers()) {
+            if (player.getTags().contains("cs2_icebreaker")) active.add(Bucket.RAID);
+            if (player.getPersistentData().contains("cs2scorchwing:entry_inventory")) active.add(Bucket.RAINPORT);
+        }
+        var previous = ACTIVE_PVE.put(server, active);
+        if (previous != null) {
+            for (var bucket : previous) {
+                if (!active.contains(bucket)) endPve(server, bucket);
+            }
+        }
+        var buckets = PVE.get(server);
+        if (buckets == null) return;
+        int now = server.getTickCount();
+        int remaining = FACES_PER_TICK;
+        int duration = Cs2FairPlay.deathmatchBloodTicks();
+        var mapIt = buckets.entrySet().iterator();
+        while (mapIt.hasNext() && remaining > 0) {
+            var marks = mapIt.next().getValue();
+            var it = marks.values().iterator();
+            while (it.hasNext() && remaining > 0) {
+                var mark = it.next();
+                if (!mark.finished && now - mark.recordedAt < duration) break;
+                restoreWhenLoaded(mark);
+                it.remove();
+                remaining--;
+            }
+            if (marks.isEmpty()) mapIt.remove();
+        }
+        if (buckets.isEmpty()) PVE.remove(server);
+    }
+
+    static void endPve(MinecraftServer server, Bucket bucket) {
+        var buckets = PVE.get(server);
+        if (buckets == null) return;
+        var marks = buckets.get(bucket);
+        if (marks == null) return;
+        marks.replaceAll((face, mark) -> new Mark(face, mark.original, mark.applied, mark.recordedAt, bucket, true));
     }
 
     private static void restoreWhenLoaded(Mark mark) {
@@ -148,6 +224,9 @@ public final class RoundBloodDecals {
         clean(server);
         var marks = DEATHMATCH.remove(server);
         if (marks != null) marks.values().forEach(RoundBloodDecals::restoreWhenLoaded);
+        var pve = PVE.remove(server);
+        if (pve != null) pve.values().forEach(map -> map.values().forEach(RoundBloodDecals::restoreWhenLoaded));
+        ACTIVE_PVE.remove(server);
         PENDING.keySet().removeIf(face -> face.level.getServer() == server);
     }
 
@@ -165,7 +244,7 @@ public final class RoundBloodDecals {
             } else {
                 // If another effect changed this face, only undo pixels that still match the blood snapshot.
                 byte[] restored = unchanged ? mark.original
-                        : mark.deathmatch ? restorePixels(pixels, mark.applied, mark.original) : pixels;
+                        : mark.bucket.timed() ? restorePixels(pixels, mark.applied, mark.original) : pixels;
                 if (Arrays.equals(restored, pixels)) return;
                 System.arraycopy(restored, 0, pixels, 0, pixels.length);
                 chunk.setUnsaved(true);
@@ -173,7 +252,7 @@ public final class RoundBloodDecals {
                         access.face.newInstance(mark.face.pos, Direction.UP), top);
                 PacketDistributor.sendToPlayersTrackingChunk(mark.face.level, chunk.getPos(), packet);
             }
-            Cs2FairPlay.debug("cMagic blood cleared at {} (deathmatch={})", mark.face.pos, mark.deathmatch);
+            Cs2FairPlay.debug("cMagic blood cleared at {} (bucket={})", mark.face.pos, mark.bucket);
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             Access.warn(e);
         }
@@ -199,7 +278,7 @@ public final class RoundBloodDecals {
         }
     }
 
-    public record Mark(Face face, byte[] original, byte[] applied, int recordedAt, boolean deathmatch, boolean finished) {}
+    public record Mark(Face face, byte[] original, byte[] applied, int recordedAt, Bucket bucket, boolean finished) {}
 
     private record Access(Supplier<AttachmentType<Object>> attachment, Field backing, Constructor<?> face,
                           Method meta, MethodHandle pop, Constructor<?> update) {

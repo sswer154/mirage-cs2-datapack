@@ -6,8 +6,10 @@ record ProneTransition(Phase phase, int deadline) {
     static final int FIRE_LOCK_TICKS = 6;
     static final ProneTransition STANDING = new ProneTransition(Phase.STANDING, 0);
     static final ProneTransition PRONE = new ProneTransition(Phase.PRONE, 0);
+    static final ProneTransition DOWNED = new ProneTransition(Phase.DOWNED, 0);
 
     ProneTransition request(boolean down, boolean grounded, boolean headroom, int now) {
+        if (phase == Phase.DOWNED) return this;
         if (down && phase == Phase.STANDING && grounded) {
             return new ProneTransition(Phase.RECOVERY, now + RECOVERY_TICKS);
         }
@@ -23,14 +25,14 @@ record ProneTransition(Phase phase, int deadline) {
     }
 
     enum Phase {
-        OFF, STANDING, CROUCHING, RECOVERY, PRONE, RISING;
+        OFF, STANDING, CROUCHING, RECOVERY, PRONE, RISING, DOWNED;
 
         boolean transitioning() {
             return this == RECOVERY || this == RISING;
         }
 
         boolean low() {
-            return this == RECOVERY || this == PRONE || this == RISING;
+            return this == RECOVERY || this == PRONE || this == RISING || this == DOWNED;
         }
 
         boolean blocksMovement() {
@@ -38,7 +40,7 @@ record ProneTransition(Phase phase, int deadline) {
         }
 
         boolean blocksHands(boolean moving) {
-            return transitioning() || this == PRONE && moving;
+            return this == DOWNED || transitioning() || this == PRONE && moving;
         }
     }
 }

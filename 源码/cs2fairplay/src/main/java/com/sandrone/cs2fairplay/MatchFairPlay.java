@@ -456,6 +456,7 @@ public final class MatchFairPlay {
         }
         BombMatchTracker.sampleReview(server);
         Deathmatch.sampleReview(server);
+        RoundBloodDecals.tickPve(server);
         processRebinds(event);
         var playerList = event.getServer().getPlayerList();
         WAITING.removeIf(player -> playerList.getPlayer(player.getUUID()) != player);
