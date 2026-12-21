@@ -26,7 +26,7 @@ final class SpectatorFlash {
     }
 
     static void update(ServerPlayer viewer, ServerPlayer target) {
-        if (!ModList.get().isLoaded("cs2grenade") || !NetworkRegistry.hasChannel(viewer.connection, Snapshot.TYPE.id())) return;
+        if (!ModList.get().isLoaded("cs2grenade") || !Cs2FairPlay.hasChannel(viewer, Snapshot.TYPE.id())) return;
         var mask = GrenadeIntegration.current(target);
         if (mask == null) {
             clear(viewer);

@@ -73,7 +73,7 @@ final class SpectatorFov {
             if (!sample.equals(DELIVERED.put(viewer, sample))) PacketDistributor.sendToPlayer(viewer, sample);
         }
         var sample = SAMPLES.get(target);
-        if (sample == null) {
+        if (sample == null || !Cs2FairPlay.hasChannel(viewer, Observed.TYPE.id())) {
             SENT.remove(viewer);
             return;
         }
@@ -88,7 +88,7 @@ final class SpectatorFov {
     }
 
     static void sendAction(ServerPlayer viewer, ServerPlayer target, byte kind) {
-        if (Cs2FairPlay.ready(viewer)) {
+        if (Cs2FairPlay.ready(viewer) && Cs2FairPlay.hasChannel(viewer, Action.TYPE.id())) {
             PacketDistributor.sendToPlayer(viewer, new Action(target.getId(), kind));
         }
     }
