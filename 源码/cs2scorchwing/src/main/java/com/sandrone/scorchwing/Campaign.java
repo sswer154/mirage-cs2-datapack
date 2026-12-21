@@ -89,6 +89,7 @@ final class Campaign extends CampaignTeam {
     }
     void disconnected(ServerPlayer p){
         if(!member(p))return;
+        p.removeTag(DOWN_TAG);applyDownedPose(p,null);
         fragments.cancel(p);
         var s=seat(p);
         votes.changed();stopRescue(s);exchange.seal(p);
@@ -121,6 +122,8 @@ final class Campaign extends CampaignTeam {
             }
         }
         move(p,dest);
+        if(s.down&&!s.out){p.addTag(DOWN_TAG);applyDownedPose(p,net.minecraft.world.entity.Pose.SWIMMING);}
+        else{p.removeTag(DOWN_TAG);applyDownedPose(p,null);}
         if(state!=Step.LOADOUT)atmosphere.syncPlayer(p);
         if(s.deferredRevive&&!s.down&&!s.out)revive(p,p.getMaxHealth());
         if(s.deferredService)PortKit.service(p,s.armor);
@@ -129,6 +132,7 @@ final class Campaign extends CampaignTeam {
     }
     boolean leave(ServerPlayer p){
         if(!member(p))return false;
+        p.removeTag(DOWN_TAG);applyDownedPose(p,null);
         fragments.cancel(p);
         votes.changed();exchange.seal(p);seat(p).quit=true;bar.removePlayer(p);
         lockedSector.remove(p.getUUID());warnedSector.remove(p.getUUID());
