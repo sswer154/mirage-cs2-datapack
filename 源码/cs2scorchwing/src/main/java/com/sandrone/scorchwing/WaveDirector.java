@@ -99,7 +99,7 @@ final class WaveDirector {
         for(Unit unit:List.of(Unit.HUNTER,Unit.SPOTTER)){
             if(alive()>=cap)break;
             if(spawn(level,team,unit)){
-                queue.sent(unit);
+                queue.sentBonus();
                 added++;
             }
         }

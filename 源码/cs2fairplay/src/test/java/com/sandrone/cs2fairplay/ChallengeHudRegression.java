@@ -62,6 +62,23 @@ final class ChallengeHudRegression {
         check(feed.changed(113, sample(-1, false)), "phase change");
         var battle = new Frame("ENDLESS", 15, 19, -1, List.of(frame.cards().getFirst()));
         check(feed.changed(114, battle) && battle.progress(0).equals("剩余 19"), "roster change and combat counter");
+        check(battle.waveLabel().equals("15波") && battle.remainingWaves() == -1
+                && battle.waveDetail().equals("无尽 · 第 15 波"), "endless wave summary");
+        var campaign = new Frame("CAMPAIGN", 3, 10, 5, -1, List.of(frame.cards().getFirst()));
+        var campaignRest = new Frame("CAMPAIGN", 4, 10, 0, 200, List.of(frame.cards().getFirst()));
+        check(campaign.waveLabel().equals("3/10波") && campaign.remainingWaves() == 7
+                && campaign.waveDetail().equals("第 3/10 波 · 余 7 波"), "finite combat wave summary");
+        check(campaignRest.waveLabel().equals("4/10波") && campaignRest.remainingWaves() == 7
+                && campaignRest.waveDetail().equals("准备第 4/10 波 · 余 7 波"), "finite rest wave summary");
+        var waveBuf = Unpooled.buffer();
+        try {
+            Frame.CODEC.encode(waveBuf, campaign);
+            var decodedCampaign = Frame.CODEC.decode(waveBuf);
+            check(!waveBuf.isReadable() && campaign.equals(decodedCampaign), "totalWaves wire roundtrip");
+        } finally {
+            waveBuf.release();
+        }
+        check(feed.changed(115, campaign), "totalWaves change triggers immediate HUD update");
         feed.reset(List.of());
         check(feed.changed(115, battle), "new session refreshes unconditionally");
         check(feed.changed(116, interrupted) && feed.changed(117, rescue) && !feed.changed(118, rescue)

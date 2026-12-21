@@ -164,6 +164,22 @@ public final class MatchFairPlay {
                 && isWatchingPlayer(viewer, target) ? target : null;
     }
 
+    static List<ServerPlayer> pveHudViewers(MinecraftServer server, SpectatorRules.Arena arena) {
+        boolean competitiveActive = active(server) || Deathmatch.inProgress(server);
+        boolean arenaActive = pveRunning(server, arena);
+        return server.getPlayerList().getPlayers().stream()
+                .filter(player -> {
+                    if (!isCaster(player)) return false;
+                    var session = CAST_SESSIONS.get(player);
+                    if (session != null && session.arena == arena) return true;
+                    if (!arenaActive || !team(player).equals("cs2_cast")) return false;
+                    if (!competitiveActive) return true;
+                    return server.getPlayerList().getPlayers().stream()
+                            .anyMatch(member -> pveSeat(member).arena() == arena && member.level() == player.level());
+                })
+                .toList();
+    }
+
     static boolean publishesSpectatorFov(ServerPlayer player) {
         // livingCastParticipant already requires a current match or an active PvE seat.
         return livingCastParticipant(player);
@@ -210,6 +226,7 @@ public final class MatchFairPlay {
         SpectatorFov.clearViewer(viewer);
         SpectatorFov.update(viewer, target);
         SpectatorFlash.update(viewer, target);
+        ChallengeGuns.syncObserver(viewer, target);
 
     }
 
@@ -221,6 +238,7 @@ public final class MatchFairPlay {
         }
         SpectatorFov.clearViewer(viewer);
         SpectatorFlash.clear(viewer);
+        ChallengeGuns.clearObserver(viewer);
         if (!session.waitingNotified) {
             session.waitingNotified = true;
             viewer.displayClientMessage(Component.literal(Deathmatch.inProgress(viewer.getServer())
@@ -268,6 +286,7 @@ public final class MatchFairPlay {
         }
         SpectatorFov.clearViewer(viewer);
         SpectatorFlash.clear(viewer);
+        ChallengeGuns.clearObserver(viewer);
     }
 
     private static void finishViewing(ServerPlayer player) {
@@ -573,13 +592,16 @@ public final class MatchFairPlay {
                         && ((policy.watchingTeam() && validTarget(player, target)) || target == castTarget)) {
                     SpectatorFov.update(player, target);
                     SpectatorFlash.update(player, target);
+                    ChallengeGuns.syncObserver(player, target);
                 } else {
                     updateOwnFlash(player);
                     SpectatorFov.clearViewer(player);
+                    ChallengeGuns.clearObserver(player);
                 }
             } else {
                 SENT.remove(player);
                 SpectatorFov.forget(player);
+                ChallengeGuns.clearObserver(player);
                 updateOwnFlash(player);
             }
         }
@@ -806,6 +828,7 @@ public final class MatchFairPlay {
             BombSpectator.discard(player);
             SpectatorFov.forget(player);
             SpectatorFlash.logout(player);
+            ChallengeGuns.clearObserver(player);
         }
     }
 
@@ -821,6 +844,7 @@ public final class MatchFairPlay {
         BombSpectator.stop();
         SpectatorFov.stop();
         SpectatorFlash.stop();
+        ChallengeGuns.stopServer();
     }
 
     static boolean watch(ServerPlayer viewer, int direction) {
@@ -875,6 +899,7 @@ public final class MatchFairPlay {
             if (Cs2FairPlay.ready(viewer)) {
                 SpectatorFov.update(viewer, next);
                 SpectatorFlash.update(viewer, next);
+                ChallengeGuns.syncObserver(viewer, next);
             }
         }
         return true;
@@ -948,11 +973,13 @@ public final class MatchFairPlay {
                 session.target = null;
                 SpectatorFov.clearViewer(viewer);
                 SpectatorFlash.clear(viewer);
+                ChallengeGuns.clearObserver(viewer);
                 return true;
             }
             CAST_SESSIONS.remove(viewer);
             SpectatorFov.clearViewer(viewer);
             SpectatorFlash.clear(viewer);
+            ChallengeGuns.clearObserver(viewer);
             return true;
         }
         if (target instanceof ServerPlayer player) {
@@ -965,6 +992,7 @@ public final class MatchFairPlay {
                 SpectatorFov.clearViewer(viewer);
                 SpectatorFov.update(viewer, player);
                 SpectatorFlash.update(viewer, player);
+                ChallengeGuns.syncObserver(viewer, player);
 
                 return true;
             }

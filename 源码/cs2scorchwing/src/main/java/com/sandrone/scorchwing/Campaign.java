@@ -465,8 +465,17 @@ final class Campaign extends CampaignTeam {
         String ready=gathering?" · 集合 "+arrived+"/"+team.size():"";
         bar.setName(Component.literal(ACT[checkpoint]+" · "+wave+"/15 · "+objective()+ready+" · 重试 "+retries));
         bar.setProgress(Math.clamp((state==Step.FIGHT?wave-1+director.kills()/(float)Math.max(1,director.total()):cleared)/15f,0,1));
-        for(var p:new ArrayList<>(bar.getPlayers()))if(!member(p)||!online().contains(p))bar.removePlayer(p);
-        for(var p:online())bar.addPlayer(p);
+        var viewers=new HashSet<ServerPlayer>(online());
+        if(level.getServer()!=null){
+            for(var p:level.getServer().getPlayerList().getPlayers()){
+                if(!p.isSpectator())continue;
+                boolean watchingMember=p.getCamera() instanceof ServerPlayer w && member(w);
+                boolean caster=p.getTeam()!=null && "cs2_cast".equals(p.getTeam().getName()) && p.level()==level;
+                if(watchingMember || caster)viewers.add(p);
+            }
+        }
+        for(var p:new ArrayList<>(bar.getPlayers()))if(!viewers.contains(p))bar.removePlayer(p);
+        for(var p:viewers)bar.addPlayer(p);
         if(state==Step.FIGHT && (wave!=4||valve)){
             if(checkpoint!=4)return;
         }

@@ -53,6 +53,17 @@ final class RaidInventoryRegression {
         var menu = InventorySnapshot.decodeMenu(registries, RaidWorldPlayer.inventoryRecord(bag));
         check(ItemStack.matches(menu.carried(), cursor), "cursor components and count");
         for (int i = 0; i < 4; i++) check(menu.craft()[i].getCount() == i + 1, "crafting input " + i);
+        // Harmless NBT normalization (implicit namespace / byte count) must succeed.
+        var loose = bag.copy();
+        var looseCarried = new CompoundTag();
+        looseCarried.putString("id", "gold_ingot");
+        looseCarried.putByte("count", (byte) 4);
+        loose.put("Carried", looseCarried);
+        var looseMenu = InventorySnapshot.decodeMenu(registries, loose);
+        check(looseMenu.carried().is(Items.GOLD_INGOT) && looseMenu.carried().getCount() == 4, "normalized NBT accepted");
+        var badCarried = bag.copy();
+        badCarried.getCompound("Carried").putString("id", "cs2:unregistered_item");
+        fails(() -> InventorySnapshot.decodeMenu(registries, badCarried));
         for (var key : List.of("Items", "Selected", "StackCount", "Craft", "Carried", "Unlocked", "Locked")) {
             var broken = bag.copy();
             broken.remove(key);

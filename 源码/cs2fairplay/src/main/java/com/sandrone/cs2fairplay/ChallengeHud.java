@@ -2,12 +2,16 @@ package com.sandrone.cs2fairplay;
 
 import io.netty.buffer.ByteBuf;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
@@ -16,6 +20,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 final class ChallengeHud {
     private static final int MAX_MEMBERS = 4;
     private static final int HEARTBEAT = 10;
+    private final Set<UUID> audience = new HashSet<>();
     private Frame last;
     private int sentAt;
 
@@ -65,19 +70,24 @@ final class ChallengeHud {
         }
     }
 
-    record Frame(String mode, int wave, int enemies, int restTicks, List<Member> cards)
+    record Frame(String mode, int wave, int totalWaves, int enemies, int restTicks, List<Member> cards)
             implements CustomPacketPayload {
         static final Type<Frame> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(
                 Cs2FairPlay.MOD_ID, "challenge_team_v1"));
-        static final Frame CLEAR = new Frame("", 0, 0, -1, List.of());
-        static final Frame TOGGLE = new Frame("toggle", 0, 0, -1, List.of());
+        static final Frame CLEAR = new Frame("", 0, 0, 0, -1, List.of());
+        static final Frame TOGGLE = new Frame("toggle", 0, 0, 0, -1, List.of());
         private static final StreamCodec<ByteBuf, String> MODE = ByteBufCodecs.stringUtf8(16);
         static final StreamCodec<ByteBuf, Frame> CODEC = StreamCodec.of(Frame::encode, Frame::decode);
+
+        Frame(String mode, int wave, int enemies, int restTicks, List<Member> cards) {
+            this(mode, wave, 0, enemies, restTicks, cards);
+        }
 
         Frame {
             if (cards.size() > MAX_MEMBERS) throw new IllegalArgumentException("challenge roster too large");
             cards = List.copyOf(cards);
             wave = Math.max(0, wave);
+            totalWaves = Math.max(0, totalWaves);
             enemies = Math.max(0, enemies);
             restTicks = Math.clamp(restTicks, -1, 72000);
         }
@@ -91,6 +101,7 @@ final class ChallengeHud {
             if (frame.cards.isEmpty()) return;
             MODE.encode(out, frame.mode);
             ByteBufCodecs.VAR_INT.encode(out, frame.wave);
+            ByteBufCodecs.VAR_INT.encode(out, frame.totalWaves);
             ByteBufCodecs.VAR_INT.encode(out, frame.enemies);
             ByteBufCodecs.VAR_INT.encode(out, frame.restTicks + 1);
             for (var card : frame.cards) card.write(out);
@@ -103,11 +114,12 @@ final class ChallengeHud {
             if (size > MAX_MEMBERS) throw new IllegalArgumentException("challenge roster too large");
             String mode = MODE.decode(in);
             int wave = ByteBufCodecs.VAR_INT.decode(in);
+            int totalWaves = ByteBufCodecs.VAR_INT.decode(in);
             int enemies = ByteBufCodecs.VAR_INT.decode(in);
             int remaining = ByteBufCodecs.VAR_INT.decode(in) - 1;
             var cards = new ArrayList<Member>(size);
             for (int i = 0; i < size; i++) cards.add(Member.read(in));
-            return new Frame(mode, wave, enemies, remaining, cards);
+            return new Frame(mode, wave, totalWaves, enemies, remaining, cards);
         }
 
         String readiness() {
@@ -143,6 +155,21 @@ final class ChallengeHud {
             };
         }
 
+        String waveLabel() {
+            return totalWaves > 0 ? wave + "/" + totalWaves + "波" : wave + "波";
+        }
+
+        int remainingWaves() {
+            if (totalWaves <= 0) return -1;
+            return Math.max(0, totalWaves - wave + (restTicks >= 0 ? 1 : 0));
+        }
+
+        String waveDetail() {
+            if (totalWaves <= 0) return "无尽 · 第 " + wave + " 波";
+            int rem = remainingWaves();
+            return (restTicks >= 0 ? "准备第 " : "第 ") + wave + "/" + totalWaves + " 波 · 余 " + rem + " 波";
+        }
+
         String progress(int elapsed) {
             if (restTicks >= 0) return "休整 " + seconds(restTicks, elapsed) + "s   准备 " + readiness();
             return switch (baseMode()) {
@@ -168,6 +195,7 @@ final class ChallengeHud {
     boolean changed(int now, Frame next) {
         int age = now - sentAt;
         boolean send = last == null || age < 0 || age >= HEARTBEAT || last.wave != next.wave
+                || last.totalWaves != next.totalWaves
                 || !last.mode.equals(next.mode) || last.cards.size() != next.cards.size()
                 || (last.restTicks < 0) != (next.restTicks < 0)
                 || next.restTicks >= 0 && last.restTicks - age != next.restTicks;
@@ -182,16 +210,50 @@ final class ChallengeHud {
         return true;
     }
 
-    void update(List<ServerPlayer> online, int now, String mode, int wave, int enemies,
-                int restTicks, List<Member> cards) {
-        var frame = new Frame(mode, wave, enemies, restTicks, cards);
-        if (!changed(now, frame)) return;
-        for (var player : online) send(player, frame);
+    void update(MinecraftServer server, List<ServerPlayer> recipients, int now, String mode, int wave, int totalWaves,
+                int enemies, int restTicks, List<Member> cards) {
+        var frame = new Frame(mode, wave, totalWaves, enemies, restTicks, cards);
+        boolean broadcast = changed(now, frame);
+        var currentIds = new HashSet<UUID>(recipients.size());
+        for (var player : recipients) {
+            UUID id = player.getUUID();
+            currentIds.add(id);
+            boolean joined = audience.add(id);
+            if (broadcast || joined) send(player, frame);
+        }
+        if (server != null) {
+            var it = audience.iterator();
+            while (it.hasNext()) {
+                UUID id = it.next();
+                if (!currentIds.contains(id)) {
+                    it.remove();
+                    var departed = server.getPlayerList().getPlayer(id);
+                    if (departed != null) clear(departed);
+                }
+            }
+        } else {
+            audience.retainAll(currentIds);
+        }
+    }
+
+    void reset(MinecraftServer server, List<ServerPlayer> online) {
+        var toClear = new HashSet<UUID>(audience);
+        audience.clear();
+        last = null;
+        for (var player : online) {
+            toClear.remove(player.getUUID());
+            clear(player);
+        }
+        if (server != null) {
+            for (UUID id : toClear) {
+                var viewer = server.getPlayerList().getPlayer(id);
+                if (viewer != null) clear(viewer);
+            }
+        }
     }
 
     void reset(List<ServerPlayer> online) {
-        last = null;
-        for (var player : online) clear(player);
+        reset(null, online);
     }
 
     static void clear(ServerPlayer player) { send(player, Frame.CLEAR); }

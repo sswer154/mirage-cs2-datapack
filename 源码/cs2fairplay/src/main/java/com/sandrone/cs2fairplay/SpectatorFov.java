@@ -138,7 +138,7 @@ final class SpectatorFov {
                 ByteBufCodecs.VAR_INT, Motion::millis, ByteBufCodecs.VAR_INT, Motion::sequence, Motion::new);
         static final Motion IDLE = new Motion(0, "", 0, 0);
         private static final java.util.regex.Pattern CLIP =
-                java.util.regex.Pattern.compile("(?:bolt|draw|reload)(?:_[a-z0-9_]+)?");
+                java.util.regex.Pattern.compile("(?:[a-z0-9_]+_)?(?:bolt|draw|reload|put_away|pump|lever|chamber|melee)(?:_[a-z0-9_]+)?");
 
         static boolean supported(String name) {
             return name != null && name.length() <= 48 && CLIP.matcher(name).matches();

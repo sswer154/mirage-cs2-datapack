@@ -30,6 +30,11 @@ final class ChallengeHudClient {
 
     static boolean canCast(String name) { return VIEW.canCast(name); }
 
+    static String waveSummary() {
+        var frame = VIEW.visible();
+        return frame == null ? "" : frame.waveDetail();
+    }
+
     static void tick() { VIEW.tick(); }
 
     static void clear() { VIEW.accept(Frame.CLEAR); }
@@ -57,7 +62,7 @@ final class ChallengeHudClient {
             g.fill(0, 0, 2, Layout.HEADER - 1, headerAccent);
             var progress = frame.progress(VIEW.age());
             int right = width - 5 - font.width(progress);
-            var title = frame.modeLabel() + " " + frame.wave() + "波";
+            var title = frame.modeLabel() + " " + frame.waveLabel();
             g.drawString(font, font.plainSubstrByWidth(title, Math.max(0, right - 9)), 6, 4, WHITE, false);
             g.drawString(font, progress, right, 4, frame.restTicks() >= 0 ? AMBER : MINT, false);
             int y = Layout.HEADER;
@@ -65,6 +70,12 @@ final class ChallengeHudClient {
                 boolean self = mc.player.getScoreboardName().equals(member.name());
                 card(g, font, member, frame.restTicks() >= 0, self, y, width);
                 y += Layout.CARD;
+            }
+            if (frame.totalWaves() > 0 || "ENDLESS".equals(frame.baseMode())) {
+                g.fill(0, y, width, y + 12, 0xC5112733);
+                g.fill(0, y, 2, y + 12, headerAccent);
+                String detail = frame.waveDetail();
+                g.drawString(font, font.plainSubstrByWidth(detail, Math.max(0, width - 10)), 6, y + 2, AMBER, false);
             }
         } finally {
             pose.popPose();
