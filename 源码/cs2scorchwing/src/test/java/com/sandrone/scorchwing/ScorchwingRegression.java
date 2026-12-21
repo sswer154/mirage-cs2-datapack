@@ -152,6 +152,8 @@ public final class ScorchwingRegression {
             throw new AssertionError("inactive atmosphere packet");
         if(!"cs2_rainport_down".equals(CampaignTeam.DOWN_TAG)||"cs2_raid_down".equals(CampaignTeam.DOWN_TAG))
             throw new AssertionError("rainport down tag must be distinct");
+        if(!"cs2_rainport_member".equals(CampaignTeam.MEMBER_TAG)||"cs2_raid_member".equals(CampaignTeam.MEMBER_TAG))
+            throw new AssertionError("rainport member tag must be distinct");
         System.out.println("Scorchwing regression OK, "+checks+" checks plus 500 falloff intervals");
         PortRegression.run();
         WaveRegression.run();

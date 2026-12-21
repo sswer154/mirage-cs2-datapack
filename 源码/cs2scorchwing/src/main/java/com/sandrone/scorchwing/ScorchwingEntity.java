@@ -100,8 +100,12 @@ public final class ScorchwingEntity extends PortActor {
             encounter.tick(l);
             if(isRemoved()) return;
             if(tickCount%5==1) {
+                var campaign=Rainport.current(l);
                 for(ServerPlayer p:l.players()) {
-                    if(Arena.participant(p))bar.addPlayer(p);else bar.removePlayer(p);
+                    boolean showBar=Arena.participant(p)
+                            ||(campaign!=null&&campaign.onRoof()&&campaign.member(p))
+                            ||(p.isSpectator()&&p.getCamera() instanceof ServerPlayer watched&&Arena.participant(watched));
+                    if(showBar)bar.addPlayer(p);else bar.removePlayer(p);
                 }
                 bar.setProgress(Math.clamp(remaining/capacity,0f,1f));
                 var hints=PortHints.forLevel(l);
