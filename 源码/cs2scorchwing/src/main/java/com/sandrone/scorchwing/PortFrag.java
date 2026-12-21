@@ -1,13 +1,18 @@
 package com.sandrone.scorchwing;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
@@ -99,24 +104,71 @@ final class PortFrag {
             else if(f.age>=20 && f.age%4==0)new Signals(l).ring(f.at,1.3,Signals.FIRE,10,0,false);
         }
     }
+    private static DamageSource blastSource(ServerLevel l,ServerPlayer owner,Vec3 at){
+        var type=l.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE)
+                .getHolderOrThrow(DamageTypes.PLAYER_EXPLOSION);
+        return new DamageSource(type,null,owner){
+            @Override public Vec3 getSourcePosition(){return at;}
+        };
+    }
+    static Vec3 blastOrigin(ServerLevel l,ServerPlayer owner,Vec3 at){
+        Vec3 raised=at.add(0,.35,0);
+        var hit=l.clip(new ClipContext(at,raised,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,owner));
+        return hit.getType()==HitResult.Type.MISS ? raised : at.lerp(hit.getLocation(),.5);
+    }
+    static double boxDistance(Vec3 at,AABB box){
+        double x=Math.clamp(at.x,box.minX,box.maxX);
+        double y=Math.clamp(at.y,box.minY,box.maxY);
+        double z=Math.clamp(at.z,box.minZ,box.maxZ);
+        double dx=at.x-x,dy=at.y-y,dz=at.z-z;
+        return Math.sqrt(dx*dx+dy*dy+dz*dz);
+    }
+    private static boolean hasLineOfSight(ServerLevel l,ServerPlayer owner,Vec3 origin,AABB box){
+        double cx=(box.minX+box.maxX)*.5;
+        double cz=(box.minZ+box.maxZ)*.5;
+        double h=box.maxY-box.minY;
+        for(double f:new double[]{.20,.50,.85}){
+            Vec3 target=new Vec3(cx,box.minY+h*f,cz);
+            if(l.clip(new ClipContext(origin,target,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,owner))
+                    .getType()==HitResult.Type.MISS)return true;
+        }
+        return false;
+    }
     static void detonate(ServerLevel l,ServerPlayer owner,Vec3 at){
         new Signals(l).burst(at);
-        var damage=l.damageSources().explosion(owner,owner);
-        for(var m:l.getEntitiesOfClass(Mob.class,new AABB(at,at).inflate(5),
-                v->v.isAlive() && (v.getTags().contains("rainport_unit")||v instanceof ScorchwingEntity))){
-            Vec3 nearest=m.getBoundingBox().getCenter();
+        Vec3 origin=blastOrigin(l,owner,at);
+        DamageSource damage=blastSource(l,owner,at);
+        var candidates=new LinkedHashSet<Mob>();
+        candidates.addAll(l.getEntitiesOfClass(Mob.class,new AABB(at,at).inflate(5.5),
+                v->v.isAlive() && v.getTags().contains("rainport_unit")));
+        candidates.addAll(l.getEntitiesOfClass(ScorchwingEntity.class,new AABB(at,at).inflate(14),
+                v->v.isAlive() && !v.flyby && !v.encounter.executing()));
+        int hits=0;
+        for(var m:candidates){
             if(m instanceof ScorchwingEntity boss){
-                if(boss.flyby||boss.encounter.executing())continue;
-                for(var part:boss.getParts()){
-                    var center=part.getBoundingBox().getCenter();
-                    if(center.distanceToSqr(at)<nearest.distanceToSqr(at))nearest=center;
+                var parts=boss.getParts();
+                double bestDist=Double.POSITIVE_INFINITY;
+                if(parts.length==0){
+                    var box=boss.getBoundingBox();
+                    if(hasLineOfSight(l,owner,origin,box))bestDist=boxDistance(at,box);
+                }else{
+                    for(var part:parts){
+                        var box=part.getBoundingBox();
+                        double dist=boxDistance(at,box);
+                        if(dist<bestDist && hasLineOfSight(l,owner,origin,box))bestDist=dist;
+                    }
                 }
+                if(!Double.isFinite(bestDist))continue;
+                float amount=PortPrices.frag(bestDist);
+                if(amount>0 && boss.hitPart("body",damage,amount))hits++;
+                continue;
             }
-            float amount=PortPrices.frag(at.distanceTo(nearest));
-            if(amount<=0||l.clip(new ClipContext(at,nearest,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,owner))
-                .getType()!=HitResult.Type.MISS)continue;
-            if(m instanceof ScorchwingEntity boss)boss.hitPart("body",damage,amount);
-            else m.hurt(damage,amount);
+            var box=m.getBoundingBox();
+            float amount=PortPrices.frag(boxDistance(at,box));
+            if(amount<=0 || !hasLineOfSight(l,owner,origin,box))continue;
+            m.invulnerableTime=0;
+            if(m.hurt(damage,amount))hits++;
         }
+        if(hits>0)owner.playNotifySound(SoundEvents.ARROW_HIT_PLAYER,SoundSource.PLAYERS,.45f,1.15f);
     }
 }

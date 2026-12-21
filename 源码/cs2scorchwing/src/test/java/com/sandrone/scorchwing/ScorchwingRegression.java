@@ -99,6 +99,12 @@ public final class ScorchwingRegression {
                 }
             }
         }
+        eq(PortPrices.frag(0),60); eq(PortPrices.frag(2),60);
+        eq(PortPrices.frag(3.5),30); eq(PortPrices.frag(5),0); eq(PortPrices.frag(6),0);
+        var box=new net.minecraft.world.phys.AABB(0,0,0,2,2,2);
+        eq(PortFrag.boxDistance(new net.minecraft.world.phys.Vec3(1,1,1),box),0);
+        eq(PortFrag.boxDistance(new net.minecraft.world.phys.Vec3(3,1,1),box),1);
+        eq(PortFrag.boxDistance(new net.minecraft.world.phys.Vec3(5,6,2),box),5);
         System.out.println("Scorchwing regression OK, "+checks+" checks plus 500 falloff intervals");
         PortRegression.run();
         WaveRegression.run();

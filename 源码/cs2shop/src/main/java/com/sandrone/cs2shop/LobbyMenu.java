@@ -234,6 +234,10 @@ final class LobbyMenu {
         return players == null ? null : players.get(player.getUUID());
     }
 
+    private static boolean rainportActive(MinecraftServer server) {
+        return RainportLobby.selected(server) && RainportLobby.active(server);
+    }
+
     private static int side(ServerPlayer player) {
         if (RaidSeat.active(player)) return 0;
         String team = teamName(player);
@@ -247,6 +251,7 @@ final class LobbyMenu {
             return color == 0 ? 1 : color;
         }
         if (phase == 9) return score(player, "cs2_pve") == 1 ? 1 : 0;
+        if (rainportActive(server)) return RainportLobby.inCampaign(player) ? 1 : 0;
         if (!idle(server) || mode == Mode.BOMB) {
             if (!idle(server) && score(player, "cs2_inmatch") != 1) return score(player, "cs2_queued_team");
             return switch (team) {
@@ -326,7 +331,8 @@ final class LobbyMenu {
     private static int rosterSide(ServerPlayer player) {
         int side = side(player);
         var seat = seat(player);
-        return seat == null || !idle(player.server) ? side : LobbyAdmission.rosterSide(mode(player.server), side, seat.side);
+        return seat == null || !idle(player.server) || rainportActive(player.server)
+                ? side : LobbyAdmission.rosterSide(mode(player.server), side, seat.side);
     }
 
     private static List<ServerPlayer> roster(MinecraftServer server) {
@@ -518,8 +524,11 @@ final class LobbyMenu {
                 teamColumn(entries, t, bots, mode, 1, page);
                 teamColumn(entries, ct, bots, mode, 2, page);
                 if (rainport) {
-                    entries.add(icon(50, Items.LODESTONE, "雨夜临港 · " + roster.size() + "/4", "",
-                            "加入队伍后返回首页准备", "全员准备后由管理员右键开赛"));
+                    boolean running = RainportLobby.active(server);
+                    entries.add(icon(50, Items.LODESTONE,
+                            (running ? "雨夜临港 · 战役进行中 · " : "雨夜临港 · ") + roster.size() + "/4", "",
+                            running ? "当前展示本局参战队员" : "加入队伍后返回首页准备",
+                            running ? "请等待本局结束后再组队" : "全员准备后由管理员右键开赛"));
                 } else {
                     entries.add(icon(47, Items.CARVED_PUMPKIN, "添加 T Bot", "bot add 1", "加入 T 阵营 · 点击添加"));
                     entries.add(icon(51, Items.CARVED_PUMPKIN, "添加 CT Bot", "bot add 2", "加入 CT 阵营 · 点击添加"));
@@ -575,11 +584,11 @@ final class LobbyMenu {
                 entries.add(head(10, viewer, "我的战绩", "history", sideName(viewer), rosterStatus(viewer)));
                 String pveDiff = mode == Mode.PVE && !"expedition".equals(selection.submode())
                         ? effectiveChallengeDifficulty(selection.submode(), challengeDifficulty(server)) : "";
+                boolean inPort = rainport && RainportLobby.active(server);
                 entries.add(icon(12, mode.icon(), mode.name, "page modes",
                         submodeName(selection.submode()) + (pveDiff.isEmpty() ? "" : " · " + difficultyName(pveDiff)),
-                        rainport ? "大厅候场 · " + roster(server).size() + "/4 人"
+                        rainport ? (inPort ? "战役进行中 · " : "大厅候场 · ") + roster(server).size() + "/4 人"
                                 : "已加入 · " + (roster(server).size() + LobbyBots.list(server).size()) + " 人"));
-                boolean inPort = rainport && RainportLobby.active(server);
                 entries.add(icon(14, rainport ? Items.LODESTONE : Items.MAP,
                         currentMap == null ? "选择地图" : currentMap.name(), "page maps",
                         mode.name + " · " + submodeName(selection.submode()),
@@ -679,6 +688,9 @@ final class LobbyMenu {
     }
 
     private static String rosterStatus(ServerPlayer player) {
+        if (rainportActive(player.server)) {
+            return RainportLobby.inCampaign(player) ? "正在比赛" : sideName(player);
+        }
         int phase = state(player.server);
         if (idle(player.server) && mode(player.server) != Mode.BOMB && rosterSide(player) > 0) {
             if (player.isSpectator()) return "未准备 · 请先退出观战";
@@ -1018,7 +1030,7 @@ final class LobbyMenu {
                     : participants(server).stream().anyMatch(p -> p.getScoreboardName().equals(arg))
                             ? run(source.withPermission(2), "cs2history player " + arg) : 0;
             case "ready" -> {
-                if (!idle(server)) yield LobbyMaps.reply(source, "比赛进行中", 0);
+                if (!idle(server) || rainportActive(server)) yield LobbyMaps.reply(source, "比赛进行中", 0);
                 var current = seat(player);
                 if (current != null && current.ready) {
                     seats(server).put(player.getUUID(), new Seat(current.side, false));
@@ -1303,6 +1315,8 @@ final class LobbyMenu {
         boolean inLobby = idle(server);
         int phase = state(server);
         if (side < 0 || side > (mode.hasSides() || mode == Mode.SOLO_DM ? 2 : 1)) return 0;
+        if (inLobby && side != 0 && rainportActive(server))
+            return LobbyMaps.reply(source, "雨港战役进行中，请等待本局结束", 0);
         if (inLobby && side != 0 && RainportLobby.selected(server)) {
             // Reject before dropping another seat or taking the player out of spectator mode.
             String problem = RainportLobby.clientProblem(player);
@@ -1475,7 +1489,7 @@ final class LobbyMenu {
 
     private static int checkSeats(CommandSourceStack source) {
         var server = source.getServer();
-        if (!idle(server)) return LobbyMaps.reply(source, "请先结束当前比赛", 0);
+        if (!idle(server) || rainportActive(server)) return LobbyMaps.reply(source, "请先结束当前比赛", 0);
         var players = roster(server);
         var mode = mode(server);
         if (players.isEmpty() && (mode == Mode.PVE || LobbyBots.list(server).isEmpty() && LobbyRules.botCount(server) == 0)) {

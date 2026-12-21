@@ -47,25 +47,21 @@ final class PortVisualRegression {
             }
         }
         png("item/port_frag", 16);
-        try (var in = asset("minecraft/models/item/slime_ball.json")) {
-            var rules = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8))
-                    .getAsJsonObject().getAsJsonArray("overrides");
-            if (rules.size() != 2) throw new AssertionError("Grenade override needs a vanilla fallback");
-            for (int i = 0; i < 2; i++) {
-                var rule = rules.get(i).getAsJsonObject();
-                String item = i == 0 ? "port_frag" : "slime_ball_base";
-                if (rule.getAsJsonObject("predicate").get("custom_model_data").getAsInt() != 729301 + i
-                        || !rule.get("model").getAsString().equals("cs2scorchwing:item/" + item))
-                    throw new AssertionError("Grenade model selection " + item);
-                try (var model = asset("cs2scorchwing/models/item/" + item + ".json")) {
-                    String texture = JsonParser.parseReader(new InputStreamReader(model, StandardCharsets.UTF_8))
-                            .getAsJsonObject().getAsJsonObject("textures").get("layer0").getAsString();
-                    if (!texture.equals(i == 0 ? "cs2scorchwing:item/port_frag" : "minecraft:item/slime_ball"))
-                        throw new AssertionError("Grenade texture path " + texture);
-                }
+        png("item/port_kit", 16);
+        for (String item : new String[]{"port_frag", "port_kit"}) {
+            try (var model = asset("cs2scorchwing/models/item/" + item + ".json")) {
+                String texture = JsonParser.parseReader(new InputStreamReader(model, StandardCharsets.UTF_8))
+                        .getAsJsonObject().getAsJsonObject("textures").get("layer0").getAsString();
+                if (!texture.equals("cs2scorchwing:item/" + item))
+                    throw new AssertionError("Consumable texture path " + texture);
             }
         }
-        System.out.println("Rainport visual assets verified (7 uniforms, 8 animated actors, grenade and fallback)");
+        // Vanilla item overrides must stay absent from this mod's resources so Blood N' Particles and other packs cannot collide.
+        for (String vanilla : new String[]{"slime_ball.json", "red_dye.json"}) {
+            if (java.nio.file.Files.exists(java.nio.file.Path.of("src/main/resources/assets/minecraft/models/item", vanilla)))
+                throw new AssertionError("Must not override vanilla item model " + vanilla);
+        }
+        System.out.println("Rainport visual assets verified (7 uniforms, 8 animated actors, grenade and medkit)");
     }
 
     private PortVisualRegression() {}
