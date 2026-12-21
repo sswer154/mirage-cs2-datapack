@@ -105,6 +105,51 @@ public final class ScorchwingRegression {
         eq(PortFrag.boxDistance(new net.minecraft.world.phys.Vec3(1,1,1),box),0);
         eq(PortFrag.boxDistance(new net.minecraft.world.phys.Vec3(3,1,1),box),1);
         eq(PortFrag.boxDistance(new net.minecraft.world.phys.Vec3(5,6,2),box),5);
+        // PortHints defaults & JSON override checks (#1196)
+        if(!PortHints.defaults(0).phaseText()||!PortHints.defaults(0).attackText()
+                ||!PortHints.defaults(0).chargeGuides()||!PortHints.defaults(0).otherAttackRings()
+                ||!PortHints.defaults(0).missileRings()||!PortHints.defaults(0).hunterPounceRing())
+            throw new AssertionError("normal hints default");
+        if(PortHints.defaults(1).phaseText()||!PortHints.defaults(1).attackText()
+                ||!PortHints.defaults(1).chargeGuides()||!PortHints.defaults(1).hunterPounceRing())
+            throw new AssertionError("hard hints default");
+        if(PortHints.defaults(2).phaseText()||PortHints.defaults(2).attackText()
+                ||PortHints.defaults(2).chargeGuides()||PortHints.defaults(2).otherAttackRings()
+                ||PortHints.defaults(2).hunterPounceRing()||!PortHints.defaults(2).missileRings())
+            throw new AssertionError("hell hints default");
+        var customHell=PortHints.parse("{\"hell\":{\"attackText\":true,\"missileRings\":false}}",2);
+        if(!customHell.attackText()||customHell.missileRings()||customHell.phaseText())
+            throw new AssertionError("hints JSON override");
+        if(!PortHints.parse("{bad-json",2).equals(PortHints.HELL))
+            throw new AssertionError("hints bad JSON fallback");
+        // Hell one-way region lock geometry checks (#1196)
+        var testMap=new PortMap(34,65,283);
+        eq(testMap.sector(testMap.SPAWN),0);
+        eq(testMap.sector(testMap.YARD),1);
+        eq(testMap.sector(testMap.OUTPOST),2);
+        eq(testMap.sector(testMap.GANTRY),3);
+        eq(testMap.sector(testMap.DEPOT),5);
+        eq(testMap.sector(testMap.PLATFORM),11);
+        for(int s=0;s<=11;s++){
+            if(testMap.sector(testMap.sectorAnchor(s))<s)throw new AssertionError("anchor behind sector "+s);
+            checks++;
+        }
+        eq(testMap.approachingOneWay(testMap.at(52,65,245),0,0),-1);
+        eq(testMap.approachingOneWay(testMap.at(52,65,245),0,1),0);
+        eq(testMap.approachingOneWay(testMap.at(40,65,245),0,1),-1);
+        eq(testMap.approachingOneWay(testMap.at(58,65,245),0,1),-1);
+        // PortAtmosphere packet & checkpoint transitions (#1198)
+        var midnight=PortAtmosphere.timePacket(PortAtmosphere.Phase.MIDNIGHT_DRY,100L,0L);
+        eq(midnight.getDayTime(),-18000L);
+        var sunrise=PortAtmosphere.timePacket(PortAtmosphere.Phase.SUNRISE_CLEAR,120L,100L);
+        eq(sunrise.getDayTime(),PortAtmosphere.SUNRISE_START+120L);
+        if(PortAtmosphere.nextForCheckpoint(1)!=PortAtmosphere.Phase.MIDNIGHT_DRY
+                ||PortAtmosphere.nextForCheckpoint(2)!=PortAtmosphere.Phase.MIDNIGHT_DRY
+                ||PortAtmosphere.nextForCheckpoint(3)!=PortAtmosphere.Phase.MIDNIGHT_RAIN
+                ||PortAtmosphere.nextForCheckpoint(5)!=PortAtmosphere.Phase.MIDNIGHT_RAIN)
+            throw new AssertionError("atmosphere checkpoint mapping");
+        if(PortAtmosphere.timePacket(PortAtmosphere.Phase.INACTIVE,100L,0L)!=null)
+            throw new AssertionError("inactive atmosphere packet");
         System.out.println("Scorchwing regression OK, "+checks+" checks plus 500 falloff intervals");
         PortRegression.run();
         WaveRegression.run();

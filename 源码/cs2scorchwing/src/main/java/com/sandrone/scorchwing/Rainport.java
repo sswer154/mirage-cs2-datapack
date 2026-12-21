@@ -35,11 +35,17 @@ final class Rainport {
         bus.addListener(Rainport::login);
         bus.addListener(Rainport::logout);
         bus.addListener(PortAdmission::command);
-        bus.addListener((PlayerEvent.PlayerChangedDimensionEvent e)->unqueue(e.getEntity().getUUID()));
+        bus.addListener((PlayerEvent.PlayerChangedDimensionEvent e)->{
+            var id=e.getEntity().getUUID();
+            unqueue(id);
+            PortAtmosphere.cancelHold(id);
+        });
         bus.addListener((net.neoforged.neoforge.event.server.ServerStartedEvent e)->PortLocation.get(e.getServer().overworld()));
         bus.addListener((net.neoforged.neoforge.event.server.ServerStoppingEvent e)->{
-            var c=current(e.getServer().overworld());
+            var l=e.getServer().overworld();
+            var c=current(l);
             if(c!=null)c.close("停服，已中止战役");
+            PortAtmosphere.clearLevel(l);
         });
     }
     static Campaign current(ServerLevel l){return ACTIVE.get(l);}
@@ -231,12 +237,13 @@ final class Rainport {
     }
     private static void tick(LevelTickEvent.Post event){
         if(event.getLevel() instanceof ServerLevel l){
+            PortAtmosphere.tickPending(l);
             var c=current(l);
             if(c!=null){c.tick();PortScenery.tick(c);}
         }
     }
     private static void unload(LevelEvent.Unload event){
-        if(event.getLevel() instanceof ServerLevel l){LOBBY.remove(l);end(l);PortLocation.unload(l);}
+        if(event.getLevel() instanceof ServerLevel l){LOBBY.remove(l);end(l);PortAtmosphere.clearLevel(l);PortLocation.unload(l);}
     }
     private static void damage(LivingIncomingDamageEvent event){
         if(!(event.getEntity().level() instanceof ServerLevel l))return;
@@ -271,6 +278,7 @@ final class Rainport {
         if(event.getEntity() instanceof ServerPlayer p){
             var l=p.serverLevel();
             unqueue(p.getUUID());
+            PortAtmosphere.cancelHold(p.getUUID());
             var c=current(l);
             if(c!=null){PortScenery.hide(c,p);c.disconnected(p);}
         }

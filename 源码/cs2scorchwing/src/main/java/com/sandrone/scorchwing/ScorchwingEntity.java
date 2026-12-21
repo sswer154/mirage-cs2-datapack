@@ -104,8 +104,14 @@ public final class ScorchwingEntity extends PortActor {
                     if(Arena.participant(p))bar.addPlayer(p);else bar.removePlayer(p);
                 }
                 bar.setProgress(Math.clamp(remaining/capacity,0f,1f));
-                bar.setName(Component.literal("灼翼  ·  P"+encounter.phase+"  "+encounter.label()+"  |  "+(int)Math.ceil(remaining)+" / "+capacity));
-                bar.setColor(encounter.phase==3 ? BossEvent.BossBarColor.PURPLE : BossEvent.BossBarColor.RED);
+                var hints=PortHints.forLevel(l);
+                StringBuilder title=new StringBuilder("灼翼");
+                if(hints.phaseText()||hints.attackText())title.append("  ·");
+                if(hints.phaseText())title.append("  P").append(encounter.phase);
+                if(hints.attackText())title.append("  ").append(encounter.label());
+                title.append("  |  ").append((int)Math.ceil(remaining)).append(" / ").append(capacity);
+                bar.setName(Component.literal(title.toString()));
+                bar.setColor(hints.phaseText()&&encounter.phase==3 ? BossEvent.BossBarColor.PURPLE : BossEvent.BossBarColor.RED);
             }
         }
         parts.update();

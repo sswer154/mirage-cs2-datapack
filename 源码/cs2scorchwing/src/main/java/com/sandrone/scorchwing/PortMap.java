@@ -194,12 +194,10 @@ final class PortMap extends PortOffset {
             default -> p.y>96?107:p.y>=70?71:p.y>=66.5?67:65;
         };
     }
-    boolean allowed(Vec3 world,int cleared) {
-        Vec3 p=local(world);
+    private static int neededCleared(Vec3 p) {
         int zone=templateZone(p);
-        if(zone==0)return false;
-        if(cleared<0)return true;
-        int needed=switch(zone){
+        if(zone==0)return -1;
+        return switch(zone){
             case 1 -> 0;
             case 2 -> p.x<55?0:p.x<98?1:4;
             case 3 -> 4;
@@ -215,7 +213,60 @@ final class PortMap extends PortOffset {
             case 13 -> p.y>72.5?16:15;
             default -> 16;
         };
-        return cleared>=needed;
+    }
+    boolean allowed(Vec3 world,int cleared) {
+        int needed=neededCleared(local(world));
+        if(needed<0)return false;
+        return cleared<0 || cleared>=needed;
+    }
+    int sector(Vec3 world) {
+        return switch(neededCleared(local(world))){
+            case 0 -> 0;
+            case 1 -> 1;
+            case 4 -> 2;
+            case 5 -> 3;
+            case 7 -> 4;
+            case 8 -> 5;
+            case 9 -> 6;
+            case 10 -> 7;
+            case 12 -> 8;
+            case 13 -> 9;
+            case 15 -> 10;
+            case 16 -> 11;
+            default -> -1;
+        };
+    }
+    Vec3 sectorAnchor(int sector) {
+        return switch(Math.clamp(sector,0,11)){
+            case 0 -> SPAWN;
+            case 1 -> YARD;
+            case 2 -> OUTPOST;
+            case 3 -> GANTRY;
+            case 4 -> LOADING;
+            case 5 -> DEPOT;
+            case 6 -> TANKS;
+            case 7 -> SORTING;
+            case 8 -> TRAILER;
+            case 9 -> PLAZA;
+            case 10 -> LIFT;
+            default -> PLATFORM;
+        };
+    }
+    /** Return the current sector index when a Hell player approaches an opened one-way gate from the supply side. */
+    int approachingOneWay(Vec3 world,int currentSector,int cleared) {
+        if(currentSector<0||currentSector>=GATES.size())return -1;
+        Gate gate=GATES.get(currentSector);
+        if(cleared<gate.opens||sector(world)!=currentSector)return -1;
+        Vec3 p=local(world);
+        double distance;
+        if(gate.axis>0){
+            double clampedZ=Math.clamp(p.z,gate.first,gate.last);
+            distance=Math.hypot(p.x-gate.axis,p.z-clampedZ);
+        }else{
+            double clampedX=Math.clamp(p.x,gate.first,gate.last);
+            distance=Math.hypot(p.x-clampedX,p.z-(-gate.axis));
+        }
+        return distance<=6.5?currentSector:-1;
     }
 
     /** Verify both ends and an intermediate marker before changing any gate blocks. */

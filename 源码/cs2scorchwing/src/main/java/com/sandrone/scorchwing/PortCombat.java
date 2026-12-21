@@ -172,7 +172,7 @@ final class PortCombat {
                 fx.line(mob.position().add(0,kind==WINCH?1.12:1.74,0),target.getEyePosition(),kind==WINCH?Signals.CYAN:Signals.RED,.55);
                 if(kind==WINCH&&age%9==0)fx.sound(mob.position(),SoundEvents.CHAIN_HIT,.8f);
             }
-        }else if(kind==HUNTER && age%4==0){
+        }else if(kind==HUNTER && age%4==0 && PortHints.forLevel(l).hunterPounceRing()){
             fx.ring(mark.add(0,.08,0),1.1,Signals.CYAN,10,age*.1,false);
         }else if(kind==BREAKER && age%3==0){
             fx.ring(mob.position().add(0,.09,0),3.6,Signals.FIRE,22,age*.03,true);
