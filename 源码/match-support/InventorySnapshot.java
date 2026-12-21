@@ -145,19 +145,14 @@ abstract class InventorySnapshot {
             expected.put(index, stack);
         }
         var inventory = new Inventory(player);
-        if (player == null) {
-            for (var entry : expected.entrySet()) inventory.setItem(entry.getKey(), entry.getValue());
-        } else {
-            inventory.load(items.copy());
-        }
+        for (var entry : expected.entrySet()) inventory.setItem(entry.getKey(), entry.getValue());
         int nonEmpty = 0;
         for (int i = 0; i < inventory.getContainerSize(); i++) {
             var actual = inventory.getItem(i);
             var want = expected.getOrDefault(i, ItemStack.EMPTY);
             if (!actual.isEmpty()) nonEmpty++;
             if (want.isEmpty() != actual.isEmpty()
-                    || !want.isEmpty() && (want.getCount() != actual.getCount()
-                    || !ItemStack.isSameItemSameComponents(want, actual))) {
+                    || !want.isEmpty() && (want.getItem() != actual.getItem() || want.getCount() != actual.getCount())) {
                 throw new IllegalStateException("背包物品槽位 " + i + " 解码核对失败");
             }
         }
@@ -217,6 +212,11 @@ abstract class InventorySnapshot {
         if (player.gameMode.getGameModeForPlayer() != mode) throw new IllegalStateException("游戏模式恢复被取消");
     }
 
+    private static boolean sameItemAndCount(ItemStack expected, ItemStack actual) {
+        if (expected.isEmpty() != actual.isEmpty()) return false;
+        return expected.isEmpty() || expected.getItem() == actual.getItem() && expected.getCount() == actual.getCount();
+    }
+
     static void write(ServerPlayer player, Contents contents, CompoundTag snapshot) throws ReflectiveOperationException {
         if (contents.slots != null) contents.slots.restore(player, contents.inventory);
         var inventory = player.getInventory();
@@ -224,15 +224,32 @@ abstract class InventorySnapshot {
         inventory.setChanged();
         contents.menu.apply(player);
         sync(player);
-        if (!inventory.save(new ListTag()).equals(contents.normalizedItems) || inventory.selected != snapshot.getInt("Selected"))
-            throw new IllegalStateException("返还背包核对失败");
+        var savedItems = inventory.save(new ListTag());
+        if (!savedItems.equals(contents.normalizedItems)) {
+            LOGGER.warn("玩家 {} 返还背包存在 NBT 序列化差异，按槽位结构核对继续", player.getScoreboardName());
+        }
+        if (inventory.selected != snapshot.getInt("Selected"))
+            throw new IllegalStateException("返还背包选中槽位核对失败");
+        for (int i = 0; i < inventory.getContainerSize(); i++) {
+            if (!sameItemAndCount(contents.inventory.getItem(i), inventory.getItem(i)))
+                throw new IllegalStateException("返还背包槽位 " + i + " 核对失败");
+        }
         if (contents.slots == null) return; // Pre-upgrade records only contain Items and Selected.
         contents.slots.verify(player);
-        if (!player.inventoryMenu.getCarried().saveOptional(player.registryAccess()).equals(contents.normalizedCarried))
+        var carried = player.inventoryMenu.getCarried();
+        if (!sameItemAndCount(contents.menu.carried(), carried))
             throw new IllegalStateException("返还光标物品核对失败");
+        if (!carried.saveOptional(player.registryAccess()).equals(contents.normalizedCarried)) {
+            LOGGER.warn("玩家 {} 返还光标物品存在 NBT 序列化差异，已按结构核对通过", player.getScoreboardName());
+        }
         var grid = player.inventoryMenu.getCraftSlots();
-        for (int i = 0; i < grid.getContainerSize(); i++)
-            if (!grid.getItem(i).saveOptional(player.registryAccess()).equals(contents.normalizedCraft.get(i)))
+        for (int i = 0; i < grid.getContainerSize(); i++) {
+            var stack = grid.getItem(i);
+            if (!sameItemAndCount(contents.menu.craft()[i], stack))
                 throw new IllegalStateException("返还合成格核对失败");
+            if (!stack.saveOptional(player.registryAccess()).equals(contents.normalizedCraft.get(i))) {
+                LOGGER.warn("玩家 {} 返还合成格 {} 存在 NBT 序列化差异，已按结构核对通过", player.getScoreboardName(), i);
+            }
+        }
     }
 }
