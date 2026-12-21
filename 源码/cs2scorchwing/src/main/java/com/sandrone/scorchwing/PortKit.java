@@ -21,7 +21,7 @@ import net.minecraft.world.item.component.CustomModelData;
 import net.minecraft.world.item.enchantment.Enchantments;
 
 /** One isolated vanilla inventory per participant. The entry copy is durable across disconnects. */
-final class PortKit {
+public final class PortKit {
     private static final String ENTRY="cs2scorchwing:entry_inventory";
     private static final String KIND="cs2scorchwing:slot";
     private static final Item[][] ARMOR={
@@ -199,11 +199,28 @@ final class PortKit {
         clear(p.getInventory(),"armor");
         armor(p,tier);
     }
-    // Both the held stack and the flight display use our own model, without cs2_util.
+    public static final int FRAG_MODEL=729301;
+    public static final int KIT_MODEL=729303;
+    // Both the held stack and the flight display resolve our standalone models via PortItemModels.
     static ItemStack grenade(int count){
         var stack=new ItemStack(Items.SLIME_BALL,count);
-        stack.set(DataComponents.CUSTOM_MODEL_DATA,new CustomModelData(729301));
+        stack.set(DataComponents.CUSTOM_MODEL_DATA,new CustomModelData(FRAG_MODEL));
         return stack;
+    }
+    static ItemStack medkit(int count){
+        var stack=new ItemStack(Items.RED_DYE,count);
+        stack.set(DataComponents.CUSTOM_MODEL_DATA,new CustomModelData(KIT_MODEL));
+        return stack;
+    }
+    public static boolean isFragModel(ItemStack stack){
+        if(!stack.is(Items.SLIME_BALL))return false;
+        var cmd=stack.get(DataComponents.CUSTOM_MODEL_DATA);
+        return cmd!=null && cmd.value()==FRAG_MODEL || "grenade".equals(role(stack));
+    }
+    public static boolean isKitModel(ItemStack stack){
+        if(!stack.is(Items.RED_DYE))return false;
+        var cmd=stack.get(DataComponents.CUSTOM_MODEL_DATA);
+        return cmd!=null && cmd.value()==KIT_MODEL || "kit".equals(role(stack));
     }
     static void consumables(ServerPlayer p,CampaignTeam.Seat s){
         var inv=p.getInventory();
@@ -216,7 +233,7 @@ final class PortKit {
             }
             if(count==0)continue;
             var item=switch(key){
-                case "kit"->new ItemStack(Items.RED_DYE,count);
+                case "kit"->medkit(count);
                 case "grenade"->grenade(count);
                 default->new ItemStack(Items.PAPER,count);
             };

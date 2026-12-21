@@ -83,6 +83,11 @@ final class Rainport {
         }));
         root.then(Commands.literal("lobby_active").requires(s->s.hasPermission(2))
             .executes(ctx->current(ctx.getSource().getServer().overworld())==null?0:1));
+        root.then(Commands.literal("lobby_member").requires(s->s.hasPermission(2)).executes(ctx->{
+            var p=ctx.getSource().getPlayerOrException();
+            var c=current(ctx.getSource().getServer().overworld());
+            return c!=null && c.member(p) ? 1 : 0;
+        }));
         root.then(Commands.literal("lobby_start").requires(s->s.hasPermission(2))
             .then(Commands.argument("difficulty",StringArgumentType.word())
                 .suggests((ctx,b)->SharedSuggestionProvider.suggest(DIFFICULTIES,b))

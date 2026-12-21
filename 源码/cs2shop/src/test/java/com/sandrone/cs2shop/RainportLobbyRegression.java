@@ -22,11 +22,29 @@ final class RainportLobbyRegression {
         if (!pass) throw new AssertionError(label);
     }
 
+    public static void main(String[] args) throws CommandSyntaxException {
+        verify();
+    }
+
     static void verify() throws CommandSyntaxException {
         choices();
         compatibility();
         dispatch();
-        System.out.println("Rainport lobby regression passed (campaign card, compatibility and difficulty routing)");
+        roster();
+        System.out.println("Rainport lobby regression passed (campaign card, compatibility, roster and difficulty routing)");
+    }
+
+    private static void roster() {
+        var oldDispatcher = new CommandDispatcher<String>();
+        oldDispatcher.register(literal("rainport").then(literal("lobby_active").executes(ctx -> 1)));
+        check(!RainportLobby.inCampaign(oldDispatcher, "op", false, true), "0.9.4 inactive ignores stale inventory");
+        check(!RainportLobby.inCampaign(oldDispatcher, "op", true, false), "0.9.4 bystander excluded");
+        check(RainportLobby.inCampaign(oldDispatcher, "op", true, true), "0.9.4 fallback uses active + entry inventory");
+
+        var newDispatcher = new CommandDispatcher<String>();
+        newDispatcher.register(literal("rainport").then(literal("lobby_member").executes(ctx -> "member".equals(ctx.getSource()) ? 1 : 0)));
+        check(RainportLobby.inCampaign(newDispatcher, "member", true, false), "0.9.5 lobby_member takes precedence (true)");
+        check(!RainportLobby.inCampaign(newDispatcher, "bystander", true, true), "0.9.5 lobby_member takes precedence (false)");
     }
 
     private static void choices() {

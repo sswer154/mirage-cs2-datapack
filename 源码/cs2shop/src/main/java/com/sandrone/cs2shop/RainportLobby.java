@@ -76,6 +76,24 @@ final class RainportLobby {
         return player.getPersistentData().contains("cs2scorchwing:entry_inventory");
     }
 
+    static <S> boolean inCampaign(CommandDispatcher<S> dispatcher, S source, boolean active, boolean ownsInventory) {
+        var root = dispatcher.getRoot().getChild("rainport");
+        if (root instanceof LiteralCommandNode<?> && root.getChild("lobby_member") instanceof LiteralCommandNode<?>) {
+            try {
+                return dispatcher.execute("rainport lobby_member", source) == 1;
+            } catch (CommandSyntaxException ignored) {
+                return false;
+            }
+        }
+        return active && ownsInventory;
+    }
+
+    static boolean inCampaign(ServerPlayer player) {
+        return inCampaign(player.server.getCommands().getDispatcher(),
+                player.createCommandSourceStack().withPermission(2).withSuppressedOutput(),
+                active(player.server), ownsInventory(player));
+    }
+
     static String clientProblem(ServerPlayer p) {
         return check(p, "check_client");
     }
