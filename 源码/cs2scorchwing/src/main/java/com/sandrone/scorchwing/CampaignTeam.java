@@ -5,12 +5,21 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.phys.Vec3;
 
 /** Seats, downed players and checkpoint wallets belong to one run, never to a scoreboard team. */
 abstract class CampaignTeam {
     private static final String ORIGINAL="cs2scorchwing:campaign_mode";
+    static final String MEMBER_TAG="cs2_rainport_member";
+    static final String DOWN_TAG="cs2_rainport_down";
+
+    static void applyDownedPose(ServerPlayer p,Pose pose){
+        p.setForcedPose(pose);
+        if(pose!=null)p.setPose(pose);
+        else if(!p.isInWater())p.setPose(Pose.STANDING);
+    }
     static final class Seat {
         boolean quit,down,out,ticket,ready,freeUsed,rescueGrace;
         int ticketsUsed;
@@ -93,6 +102,10 @@ abstract class CampaignTeam {
             p.sendSystemMessage(Component.literal("§e尚未确认返回入场地点，请检查当前位置。"));
     }
     static void restoreMode(ServerPlayer p){
+        if(p.getCamera()!=p)p.setCamera(null);
+        p.removeTag(DOWN_TAG);
+        p.removeTag(MEMBER_TAG);
+        applyDownedPose(p,null);
         var n=p.getPersistentData();
         if(!PortKit.leave(p)||!n.contains(ORIGINAL))return;
         p.setGameMode(GameType.byId(n.getInt(ORIGINAL)));n.remove(ORIGINAL);
@@ -103,6 +116,7 @@ abstract class CampaignTeam {
     void deploy(ServerPlayer p,Vec3 at){
         var tag=p.getPersistentData();
         if(!tag.contains(ORIGINAL))tag.putInt(ORIGINAL,p.gameMode.getGameModeForPlayer().getId());
+        p.addTag(MEMBER_TAG);
         move(p,at);revive(p,p.getMaxHealth());
     }
     static void stopRescue(Seat s){
@@ -110,6 +124,8 @@ abstract class CampaignTeam {
     }
     void revive(ServerPlayer p,float hp){
         var s=seat(p);s.down=s.out=false;s.immune=now()+60;s.healAt=0;stopRescue(s);
+        if(p.getCamera()!=p)p.setCamera(null);
+        p.removeTag(DOWN_TAG);applyDownedPose(p,null);
         p.setGameMode(GameType.ADVENTURE);p.setHealth(hp);p.setAirSupply(p.getMaxAirSupply());
         p.clearFire();p.removeEffect(MobEffects.MOVEMENT_SLOWDOWN);p.removeEffect(MobEffects.BLINDNESS);
         p.removeEffect(MobEffects.HUNGER);p.getFoodData().setFoodLevel(20);
@@ -120,7 +136,8 @@ abstract class CampaignTeam {
         if(s.down||s.out)return;
         stopRescue(s);s.rescueGrace=false;
         s.down=true;s.downs++;s.healAt=0;s.downSince=now();s.bleed=now()+600-difficulty*100;
-        s.fallen=p.position();p.clearFire();p.stopRiding();
+        s.fallen=p.position();p.clearFire();p.stopRiding();p.setSprinting(false);p.stopUsingItem();
+        p.addTag(DOWN_TAG);applyDownedPose(p,Pose.SWIMMING);
         tell(p.getScoreboardName()+" 倒地，靠近后连续潜行 4 秒救援。"+(s.ticket?"持券可用 /rainport revive":""));
     }
     boolean reviveSelf(ServerPlayer p){
@@ -179,6 +196,8 @@ abstract class CampaignTeam {
             var s=seat(p);
             if(s.out)continue;
             if(s.down){
+                if(!p.getTags().contains(DOWN_TAG))p.addTag(DOWN_TAG);
+                if(p.getForcedPose()!=Pose.SWIMMING||p.getPose()!=Pose.SWIMMING)applyDownedPose(p,Pose.SWIMMING);
                 if(p.distanceToSqr(s.fallen)>.12)move(p,s.fallen);
                 continue;
             }
@@ -196,7 +215,8 @@ abstract class CampaignTeam {
             var s=seat(p);
             if(!s.down)continue;
             if(now()>=s.bleed){
-                s.down=false;s.out=true;p.setGameMode(GameType.SPECTATOR);tell(p.getScoreboardName()+" 阵亡，过幕后归队。");
+                s.down=false;s.out=true;p.removeTag(DOWN_TAG);applyDownedPose(p,null);
+                p.setGameMode(GameType.SPECTATOR);tell(p.getScoreboardName()+" 阵亡，过幕后归队。");
             }else{
                 canRecover|=s.ticket;
                 if(now()%10==0)hint(p,"§c等待救援 "+((s.bleed-now()+19)/20)+" 秒"+(s.ticket?" · /rainport revive":""));

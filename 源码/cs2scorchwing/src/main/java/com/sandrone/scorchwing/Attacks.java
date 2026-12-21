@@ -100,30 +100,32 @@ final class Attacks {
         var available=targets(l,action.equals("salvo"));
         if(!available.isEmpty())focus=available.getFirst().getUUID();
         facing=Arena.planar(aim(l).subtract(boss.position()));
+        var hints=PortHints.forLevel(l);
         switch(action){
             case "charge" -> {
                 collision="none";
                 fx.sound(boss.position(),SoundEvents.ENDER_DRAGON_GROWL,.83f);
-                fx.announce("冲撞蓄力 · 将直线引向黑黄粗柱");
+                if(hints.attackText())fx.announce("冲撞蓄力 · 将直线引向黑黄粗柱");
             }
             case "dive" -> {
                 facing=Arena.planar(diveAim(l).subtract(fight.arena.CENTER));
                 fx.sound(boss.position(),SoundEvents.BLAZE_SHOOT,.7f);
-                fx.announce("俯冲喷吐 · 横移离开扇区或躲到柱后，低空时瞄准头部");
+                if(hints.attackText())fx.announce("俯冲喷吐 · 横移离开扇区或躲到柱后，低空时瞄准头部");
             }
             case "breath" -> {
                 fx.sound(boss.position(),SoundEvents.BLAZE_SHOOT,.55f);
-                fx.announce("龙息 · 退至粗柱背面");
+                if(hints.attackText())fx.announce("龙息 · 退至粗柱背面");
             }
             case "blackflash" -> {
                 fx.sound(boss.position(),SoundEvents.RESPAWN_ANCHOR_CHARGE,1.6f);
-                fx.announce("黑闪 · 背向灼翼或寻找遮挡");
+                if(hints.attackText())fx.announce("黑闪 · 背向灼翼或寻找遮挡");
             }
             case "salvo" -> {
                 int count=fight.phase>=3?available.size():Math.min(2,available.size());
                 for(int i=0;i<count;i++){
                     ServerPlayer p=available.get(i);tracks.put(p.getUUID(),onDeck(p.position()));
-                    p.displayClientMessage(Component.literal("§6猎火齐射  §f虚线跟随，锁定后离圈！"),true);
+                    if(hints.attackText())
+                        p.displayClientMessage(Component.literal("§6猎火齐射  §f虚线跟随，锁定后离圈！"),true);
                 }
                 if(available.isEmpty() && Rainport.current(l)==null)
                     tracks.put(new UUID(0,0),onDeck(fight.arena.CENTER.add(0,0,17)));
@@ -166,7 +168,7 @@ final class Attacks {
         int endTick=diving?58:78;
         Vec3 mouth=boss.part("head");
         boolean active=age>=28 && age<endTick;
-        if(age<=28 && age%4==0){
+        if(age<=28 && age%4==0 && PortHints.forLevel(l).otherAttackRings()){
             for(int sign:new int[]{-1,1}){
                 Vec3 dir=facing.yRot((float)Math.toRadians(27.5*sign));
                 fx.line(onDeck(mouth),onDeck(edge(l,mouth,dir)),FIRE,.9);
@@ -221,7 +223,7 @@ final class Attacks {
     }
     void flash(ServerLevel l,Signals fx,int age){
         Vec3 at=boss.part("core");
-        if(age<20&&age%4==0)fx.ring(onDeck(at),22,VIOLET,54,age*.03,true);
+        if(age<20&&age%4==0&&PortHints.forLevel(l).otherAttackRings())fx.ring(onDeck(at),22,VIOLET,54,age*.03,true);
         if(age!=20)return;
         flashes++;
         fx.sound(at,SoundEvents.WARDEN_SONIC_BOOM,1.55f);
@@ -250,14 +252,17 @@ final class Attacks {
             if(age==BossRules.LOCK && !tracks.isEmpty()){
                 locks++;
                 for(Vec3 p:tracks.values())fx.sound(p,SoundEvents.ANVIL_LAND,1.8f);
-                fx.announce("落点已固定 · 立刻离开实线圈");
+                if(PortHints.forLevel(l).attackText())fx.announce("落点已固定 · 立刻离开实线圈");
             }
         }
         if(age%3==0&&age<BossRules.IMPACT){
             boolean moving=age<BossRules.LOCK;
+            boolean showRings=PortHints.forLevel(l).missileRings();
             for(Vec3 p:tracks.values()){
-                fx.ring(p,BossRules.RADIUS,moving?FIRE:RED,42,moving?age*.09:0,moving);
-                fx.line(p,p.add(0,1,0),moving?FIRE:WHITE,.35);
+                if(showRings){
+                    fx.ring(p,BossRules.RADIUS,moving?FIRE:RED,42,moving?age*.09:0,moving);
+                    fx.line(p,p.add(0,1,0),moving?FIRE:WHITE,.35);
+                }
                 if(!moving){
                     double u=(age-BossRules.LOCK)/30d;
                     Vec3 tracer=boss.part("engine_l").lerp(p,u).add(0,11*4*u*(1-u),0);
@@ -291,7 +296,7 @@ final class Attacks {
         if(age<=BossRules.WINDUP){
             facing=Arena.planar(aim(l).subtract(origin));
             boss.place(origin.lerp(new Vec3(origin.x,fight.arena.Y+1.6,origin.z),age/(double)BossRules.WINDUP),facing);
-            if(age%3==0){
+            if(age%3==0 && PortHints.forLevel(l).chargeGuides()){
                 Vec3 start=onDeck(boss.position());
                 Vec3 end=fight.arena.limit(start.add(facing.scale(80)),Arena.RADIUS);
                 fx.line(start,end,RED,.6);

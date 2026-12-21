@@ -85,14 +85,19 @@ final class Encounter {
     boolean executing(){return action.equals("execute");}
     void finish(){
         attacks.cancel();automatic=false;enter("death","death",53,false);
-        new Signals((ServerLevel)boss.level()).announce("最后一击 · 炉芯崩解");
+        var level=(ServerLevel)boss.level();
+        var campaign=Rainport.current(level);
+        if(campaign!=null)campaign.onBossSlain(boss);
+        new Signals(level).announce("最后一击 · 炉芯崩解");
     }
     void crossThreshold(){
         attacks.cancel();sequence=majors=0;
         if(phase<3){
             phase++;
             enter("phase","phase",60,false);
-            new Signals((ServerLevel)boss.level()).announce(phase==2?"P2 · 冲撞后将进行首次齐射":"P3 · 每两次大招后炉芯过热");
+            var level=(ServerLevel)boss.level();
+            if(PortHints.forLevel(level).phaseText())
+                new Signals(level).announce(phase==2?"P2 · 冲撞后将进行首次齐射":"P3 · 每两次大招后炉芯过热");
         } else crash();
     }
     private void crash(){
@@ -115,7 +120,8 @@ final class Encounter {
         var level=(ServerLevel)boss.level();var fx=new Signals(level);
         attacks.prepare(level,fx,next);
         if(next.equals("overheat")){
-            fx.announce("炉芯过热 · 瞄准胸口下半部");fx.sound(boss.position(),SoundEvents.BEACON_ACTIVATE,.65f);
+            if(PortHints.forLevel(level).attackText())fx.announce("炉芯过热 · 瞄准胸口下半部");
+            fx.sound(boss.position(),SoundEvents.BEACON_ACTIVATE,.65f);
         }
         if(next.equals("dive")){
             heading=Arena.planar(attacks.diveAim(level).subtract(arena.CENTER));
@@ -211,7 +217,7 @@ final class Encounter {
                 move(age/12d,new Vec3(origin.x,arena.Y,origin.z),heading);
                 if(age>=duration) {
                     if(action.equals("impact")){
-                        fx.announce("撞柱失衡 · 4 秒弱点窗口");
+                        if(PortHints.forLevel(level).attackText())fx.announce("撞柱失衡 · 4 秒弱点窗口");
                         enter("stun","stun",BossRules.STUN,false);
                     } else afterAttack();
                 }
@@ -239,7 +245,8 @@ final class Encounter {
                 move(age/18d,arena.limit(new Vec3(origin.x,arena.Y+.65,origin.z),25),heading);
                 if(age%3==0){
                     Vec3 core=boss.part("core");
-                    fx.ring(core,.85,Signals.CYAN,12,age*.12,false);
+                    if(PortHints.forLevel(level).otherAttackRings())
+                        fx.ring(core,.85,Signals.CYAN,12,age*.12,false);
                     level.sendParticles(ParticleTypes.CLOUD,core.x,core.y,core.z,4,.4,.35,.4,.03);
                 }
                 if(age>=duration)recover();
@@ -254,7 +261,10 @@ final class Encounter {
                 if(age>=duration)afterAttack();
             }
             case "rage" -> {
-                if(age==1){fx.announce("最终狂暴 · 炉芯持续暴露");fx.sound(boss.position(),SoundEvents.ENDER_DRAGON_GROWL,1);}
+                if(age==1){
+                    if(PortHints.forLevel(level).phaseText())fx.announce("最终狂暴 · 炉芯持续暴露");
+                    fx.sound(boss.position(),SoundEvents.ENDER_DRAGON_GROWL,1);
+                }
                 if(age>=duration)nextCast();
             }
             case "crash" -> {

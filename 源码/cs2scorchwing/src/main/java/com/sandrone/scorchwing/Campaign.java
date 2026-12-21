@@ -15,6 +15,7 @@ final class Campaign extends CampaignTeam {
     enum Step { LOADOUT, APPROACH, FIGHT, ALARM, VALVE, CRANE, BREATH, RELAYS, BEACON, BARRAGE, LIFT, STAGING, FINAL }
     final CampaignExchange exchange=new CampaignExchange(this);
     final PortFrag fragments=new PortFrag();
+    final PortAtmosphere atmosphere=new PortAtmosphere();
     final CampaignVote votes=new CampaignVote(this);
     final CampaignStats stats;
     final PortBalance balance;
@@ -28,6 +29,8 @@ final class Campaign extends CampaignTeam {
     private final Signals signals;
     private final Map<UUID,Integer> route=new HashMap<>();
     private final Map<UUID,Vec3> breadcrumbs=new HashMap<>();
+    private final Map<UUID,Integer> lockedSector=new HashMap<>();
+    private final Map<UUID,Integer> warnedSector=new HashMap<>();
     private final Map<UUID,Hold> holds=new HashMap<>();
     private final Map<UUID,Long> ammoWait=new HashMap<>();
     private record Hold(Vec3 station,Vec3 from,int ticks,long last){}
@@ -79,12 +82,15 @@ final class Campaign extends CampaignTeam {
         tell("请选择主副武器并确认。可用 /rainport loadout 重开，所有人确认后出发。");
         change(Step.LOADOUT);setCleared(0);
         for(var p:online()){
+            PortAtmosphere.cancelHold(p.getUUID());
             deploy(p,map.SPAWN);
             exchange.open(p);
         }
     }
     void disconnected(ServerPlayer p){
         if(!member(p))return;
+        if(p.getCamera()!=p)p.setCamera(null);
+        p.removeTag(DOWN_TAG);p.removeTag(MEMBER_TAG);applyDownedPose(p,null);
         fragments.cancel(p);
         var s=seat(p);
         votes.changed();stopRescue(s);exchange.seal(p);
@@ -95,7 +101,7 @@ final class Campaign extends CampaignTeam {
     private void waiting(){
         long ready=online().stream().filter(p->seat(p).ready).count();
         if(ready==online().size()){
-            began=now();save(1);approach(1);return;
+            began=now();save(1);atmosphere.startCombat(online());approach(1);return;
         }
         if(age++%20==0)for(var p:online()){
             if(p.distanceToSqr(map.SPAWN)>25)move(p,map.SPAWN);
@@ -108,7 +114,19 @@ final class Campaign extends CampaignTeam {
         if(s.offline!=null){s.offline.apply(p);s.offline=null;}
         if(s.out)p.setGameMode(GameType.SPECTATOR);
         else p.setGameMode(GameType.ADVENTURE);
-        move(p,s.down?s.fallen:regroup());
+        Vec3 dest=s.down?s.fallen:regroup();
+        if(difficulty==2&&!onRoof()&&state!=Step.LOADOUT&&state!=Step.STAGING){
+            int minSec=lockedSector.getOrDefault(p.getUUID(),0);
+            if(map.sector(dest)<minSec){
+                var safe=breadcrumbs.get(p.getUUID());
+                dest=safe!=null&&map.sector(safe)>=minSec?safe:map.sectorAnchor(minSec);
+            }
+        }
+        move(p,dest);
+        p.addTag(MEMBER_TAG);
+        if(s.down&&!s.out){p.addTag(DOWN_TAG);applyDownedPose(p,net.minecraft.world.entity.Pose.SWIMMING);}
+        else{p.removeTag(DOWN_TAG);applyDownedPose(p,null);}
+        if(state!=Step.LOADOUT)atmosphere.syncPlayer(p);
         if(s.deferredRevive&&!s.down&&!s.out)revive(p,p.getMaxHealth());
         if(s.deferredService)PortKit.service(p,s.armor);
         s.deferredService=s.deferredRevive=false;
@@ -116,8 +134,12 @@ final class Campaign extends CampaignTeam {
     }
     boolean leave(ServerPlayer p){
         if(!member(p))return false;
+        if(p.getCamera()!=p)p.setCamera(null);
+        p.removeTag(DOWN_TAG);p.removeTag(MEMBER_TAG);applyDownedPose(p,null);
         fragments.cancel(p);
         votes.changed();exchange.seal(p);seat(p).quit=true;bar.removePlayer(p);
+        lockedSector.remove(p.getUUID());warnedSector.remove(p.getUUID());
+        PortAtmosphere.restore(p);
         returnToPort(p);restoreMode(p);
         if(seats.values().stream().allMatch(s->s.quit))close("队员已全部退出");
         return true;
@@ -156,6 +178,7 @@ final class Campaign extends CampaignTeam {
     }
     private void approach(int n){
         wave=n;change(Step.APPROACH);
+        if(n==9 && atmosphere.beginRain(online()))tell("§7海雾压低，港区开始降雨。");
         if(n==1||n==5||n==9||n==14)tell("§6第 "+WavePlan.act(n)+" 幕 · "+ACT[WavePlan.act(n)]+" §f全员前往青色信标");
     }
     private void begin(){
@@ -173,6 +196,7 @@ final class Campaign extends CampaignTeam {
         votes.reset();exchange.sealAll();fragments.clear();director.clear();scene.clear();PortHazards.clear(level);
         if(boss!=null){boss.discard();boss=null;}
         holds.clear();breadcrumbs.clear();route.clear();ammoWait.clear();
+        lockedSector.clear();warnedSector.clear();
     }
     void close(String why){finish("abort",why);}
     private void finish(String outcome,String why){
@@ -181,9 +205,12 @@ final class Campaign extends CampaignTeam {
         var team=online();
         clean();map.gates(level,-1);bar.removeAllPlayers();
         tell(why+" · "+completed+" 名 · "+(now()-began)/20+" 秒 · 重试已用 "+(2-difficulty-retries)+" 次 · "+bonuses());
+        if("win".equals(outcome))PortAtmosphere.holdSunrise(level,team,atmosphere.sunriseStart(level));
+        else for(var p:team)PortAtmosphere.restore(p);
         Rainport.end(level);
         for(var p:team){
             var s=seat(p);
+            if(p.getCamera()!=p)p.setCamera(null);
             p.sendSystemMessage(Component.literal("个人收入 "+(s.spent+s.balance())+" · 消费 "+s.spent+" · 结余 "+s.balance()
                     +" · 救援 "+s.rescues+" · 倒地 "+s.downs));
             returnToPort(p);restoreMode(p);
@@ -204,6 +231,7 @@ final class Campaign extends CampaignTeam {
             stopRescue(s);s.healAt=s.medReady=s.throwReady=s.busyUntil=0;
         }
         wave=FIRST[checkpoint];setCleared(checkpoint==5?16:wave-1);
+        atmosphere.syncForCheckpoint(checkpoint,online());
         for(var p:online()){
             var s=seat(p);
             if(s.offline!=null){s.offline.apply(p);s.offline=null;}
@@ -241,7 +269,7 @@ final class Campaign extends CampaignTeam {
         approach(wave+1);
     }
     private void elevator(){
-        setCleared(16);change(Step.STAGING);breadcrumbs.clear();
+        setCleared(16);change(Step.STAGING);breadcrumbs.clear();lockedSector.clear();warnedSector.clear();
         for(var p:online()){
             var s=seat(p);move(p,map.PLATFORM);
             if(s.down)s.fallen=map.PLATFORM;
@@ -281,6 +309,9 @@ final class Campaign extends CampaignTeam {
         used=true;seat(p).busyUntil=now()+60;pin();tell("吊机牵制 4 秒 · 全队集火");return true;
     }
     boolean divertSalvo(){return (flags&CACHE)!=0 && ++volleys%2==0;}
+    void onBossSlain(ScorchwingEntity entity){
+        if(entity==boss)atmosphere.beginSunrise(level,online());
+    }
     void defeated(ScorchwingEntity entity){if(entity==boss)finalBlow=true;}
     private void finale(List<ServerPlayer> alive){
         if(finalBlow){finish("win",flags==7?"§6港区守护者 · 全部支援完成，灼翼已击败":"§a战役胜利 · 灼翼已击败");return;}
@@ -464,8 +495,39 @@ final class Campaign extends CampaignTeam {
         if(!ok){
             var safe=breadcrumbs.get(id);
             if(safe==null||onRoof()&&!map.arena.inside(safe)||state==Step.BREATH) safe=regroup();
+            if(difficulty==2&&!onRoof()&&state!=Step.LOADOUT&&state!=Step.STAGING){
+                int minSec=lockedSector.getOrDefault(id,0);
+                if(map.sector(safe)<minSec)safe=map.sectorAnchor(minSec);
+            }
             move(p,safe);hint(p,"§e该区域尚未开放");
-        }else if(p.onGround()&&now()%8==0)breadcrumbs.put(id,p.position());
+            return;
+        }
+        if(difficulty==2&&!onRoof()&&state!=Step.LOADOUT&&state!=Step.STAGING){
+            int sec=map.sector(p.position());
+            int minSec=lockedSector.getOrDefault(id,0);
+            if(sec>=0&&sec<minSec){
+                var safe=breadcrumbs.get(id);
+                if(safe==null||map.sector(safe)<minSec){
+                    var fall=regroup();
+                    safe=map.sector(fall)>=minSec?fall:map.sectorAnchor(minSec);
+                }
+                move(p,safe);hint(p,"§c地狱难度已封锁已通过区域，无法返回");
+                return;
+            }
+            if(sec>minSec){
+                lockedSector.put(id,sec);
+                breadcrumbs.put(id,p.position());
+            }
+            int warnSec=map.approachingOneWay(p.position(),Math.max(sec,minSec),cleared);
+            if(warnSec>=0&&warnedSector.getOrDefault(id,-1)<warnSec){
+                warnedSector.put(id,warnSec);
+                String msg="§c前方为单向入口，进入后无法返回。请先补充弹药、购买物资，再进入下一区域。";
+                p.sendSystemMessage(Component.literal("§c[地狱单向入口] "+msg));
+                hint(p,msg);
+                signals.sound(p.position(),SoundEvents.NOTE_BLOCK_BASS.value(),.9f);
+            }
+        }
+        if(p.onGround()&&now()%8==0)breadcrumbs.put(id,p.position());
     }
     void tick(){
         if(closed)return;
@@ -477,6 +539,7 @@ final class Campaign extends CampaignTeam {
         votes.tick();
         if(closed)return;
         if(state==Step.LOADOUT){waiting();return;}
+        atmosphere.tick(online);
         exchange.tick();
         if(onRoof()&&boss!=null&&boss.remaining()<=1){
             if(director.wave()!=0)director.clear();
