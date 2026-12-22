@@ -124,6 +124,25 @@ public final class ScorchwingRegression {
             throw new AssertionError("hints bad JSON fallback");
         // Hell one-way region lock geometry checks (#1196)
         var testMap=new PortMap(34,65,283);
+        for(var arena:List.of(testMap.arena,new PortMap(-1100,31,1520).arena)){
+            var mouth=arena.CENTER.add(-18,3,0);
+            var east=new net.minecraft.world.phys.Vec3(1,0,0);
+            eq(arena.sprayRange(arena.CENTER,east,true),38);
+            eq(arena.sprayRange(mouth,east,true),56);
+            eq(arena.sprayRange(mouth,east.reverse(),true),20);
+            eq(arena.sprayRange(mouth,east,false),24);
+            eq(arena.sprayRange(arena.CENTER.add(39,2,0),east,true),0);
+            for(int i=0;i<360;i+=5){
+                var ray=Arena.planar(east.yRot((float)Math.toRadians(i)));
+                eq(arena.distance(mouth.add(ray.scale(arena.sprayRange(mouth,ray,true)))),38);
+            }
+            var rim=arena.CENTER.add(38,0,0);
+            if(!arena.inSpray(mouth,east,rim,true)||arena.inSpray(mouth,east,rim,false)
+                    ||arena.inSpray(mouth,east,rim.add(.01,0,0),true)
+                    ||arena.inSpray(mouth,east,arena.CENTER.add(0,0,20),true))
+                throw new AssertionError("breath sector or edge");
+            checks++;
+        }
         eq(testMap.sector(testMap.SPAWN),0);
         eq(testMap.sector(testMap.YARD),1);
         eq(testMap.sector(testMap.OUTPOST),2);

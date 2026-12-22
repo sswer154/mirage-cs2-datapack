@@ -160,7 +160,7 @@ public final class PortKit {
             return false;
         }
     }
-    private static ItemStack tag(ItemStack stack,String key){
+    static ItemStack tag(ItemStack stack,String key){
         CustomData.update(DataComponents.CUSTOM_DATA,stack,n->n.putString(KIND,key));return stack;
     }
     static String role(ItemStack stack){

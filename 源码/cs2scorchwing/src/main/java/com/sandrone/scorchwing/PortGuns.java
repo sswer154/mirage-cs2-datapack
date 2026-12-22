@@ -78,12 +78,35 @@ final class PortGuns {
         return ModList.get() != null && ModList.get().isLoaded("tacz");
     }
 
+    static ItemStack loose(Gun kit,int count) {
+        try {
+            var item=BuiltInRegistries.ITEM.getOptional(ResourceLocation.parse("tacz:ammo")).orElseThrow();
+            var stack=new ItemStack(item,count);
+            var api=Class.forName("com.tacz.guns.api.item.IAmmo");
+            api.getMethod("setAmmoId",ItemStack.class,ResourceLocation.class).invoke(item,stack,kit.ammo());
+            if(count<1 || count>stack.getMaxStackSize() || !(boolean)api.getMethod("isAmmoOfGun",
+                    ItemStack.class,ItemStack.class).invoke(item,kit.gun(),stack))
+                throw new IllegalStateException("隐藏弹药口径或数量不符 " + kit.ammo());
+            return PortKit.tag(stack,"loose");
+        } catch (ReflectiveOperationException | LinkageError failure) {
+            throw new IllegalStateException("无法装配散装弹药",failure);
+        }
+    }
+
     static Info info(ServerPlayer player, String template, int tier) {
         Gun kit = make(player, template, tier);
         return new Info(kit.ammo.toString(), kit.magazine, kit.reserve);
     }
 
     static Gun make(ServerPlayer player, String template, int tier) {
+        return make(player,template,tier,null);
+    }
+
+    static Gun hidden(ServerPlayer player, PortArsenal.Weapon weapon) {
+        return make(player,weapon.key,0,weapon);
+    }
+
+    private static Gun make(ServerPlayer player, String template, int tier, PortArsenal.Weapon hidden) {
         if (!present()) throw new IllegalStateException("未安装 TaCZ");
         if (tier < 0 || tier > 2) throw new IllegalStateException("弹药盒等级无效");
         if (Bridge.API == null) throw new IllegalStateException("TaCZ 接口不可用");
@@ -95,7 +118,7 @@ final class PortGuns {
             var stack = new ItemInput(item.item(), item.components()).createItemStack(1, false);
             var id = gunId(stack);
             if (reader.canRead() || id == null) throw new IllegalStateException("无效的港区武器预设");
-            var kit = Bridge.API.build(stack, id, tier);
+            var kit = Bridge.API.build(stack, id, tier, hidden);
             Bridge.ISSUED.put(template, id);
             return kit;
         } catch (IllegalStateException problem) {
@@ -185,7 +208,7 @@ final class PortGuns {
             }
         }
 
-        private Gun build(ItemStack stack, ResourceLocation id, int tier) throws ReflectiveOperationException {
+        private Gun build(ItemStack stack, ResourceLocation id, int tier, PortArsenal.Weapon hidden) throws ReflectiveOperationException {
             var entry = index(gunIndex, id);
             var spec = entry.getClass().getMethod("getGunData").invoke(entry);
             var tag = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
@@ -214,6 +237,11 @@ final class PortGuns {
             if (ammo == null || ammo.equals(empty)) throw new IllegalStateException("缺少口径 " + id);
             var bullets = index(ammoIndex, ammo);
             int size = (int) bullets.getClass().getMethod("getStackSize").invoke(bullets);
+            if (hidden != null) {
+                if (magazine != hidden.loaded || !ammo.toString().equals(hidden.ammo) || size <= 0)
+                    throw new IllegalStateException("隐藏军械容量或口径不符 " + id);
+                return new Gun(PortKit.tag(stack,"hidden"),ItemStack.EMPTY,ammo,magazine,0);
+            }
             int count = (int) groups.get();
             if (size <= 0 || count <= 0) throw new IllegalStateException("备弹容量无效 " + ammo);
             int reserve = Math.multiplyExact(tier + 1, Math.multiplyExact(count, size));

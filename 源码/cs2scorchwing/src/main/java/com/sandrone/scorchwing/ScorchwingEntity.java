@@ -176,7 +176,7 @@ public final class ScorchwingEntity extends PortActor {
         if(blast){
             long now=level().getGameTime();
             if(now>=blastWindow){blastWindow=now+20;blastSpent=0;}
-            amount=Math.min(amount,Math.min(capacity*.005f,capacity*.02f-blastSpent));
+            amount=Math.min(amount,PortArsenal.blastLimit(capacity,blastSpent,source instanceof PortFrag.DirectRocket));
             if(amount<=0)return false;
             blastSpent+=amount;
         }
