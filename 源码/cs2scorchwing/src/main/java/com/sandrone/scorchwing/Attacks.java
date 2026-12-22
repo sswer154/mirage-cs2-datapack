@@ -33,7 +33,7 @@ final class Attacks {
     private final List<Bomb> bombs=new ArrayList<>();
     private final List<Bolt> bolts=new ArrayList<>();
     private final List<RingBurn> ringBurns=new ArrayList<>();
-    private record Patch(Vec3 origin,Vec3 direction,long expiry) {}
+    private record Patch(Vec3 origin,Vec3 direction,long expiry,boolean toRim) {}
     private record RingBurn(Vec3 center,double radius,long expiry) {}
     private record Bomb(Vec3 target,int spawned,int impact) {}
     private static final class Bolt {
@@ -190,13 +190,8 @@ final class Attacks {
         if(m instanceof PortMob unit)unit.hazardHit(amount,blast);
         if(m instanceof WaveSoldier soldier)soldier.hazardHit(amount,blast);
     }
-    private static boolean inCone(Vec3 from,Vec3 axis,Vec3 feet) {
-        Vec3 v=feet.subtract(from);
-        return v.horizontalDistanceSqr()<=24*24 && (v.horizontalDistanceSqr()<.01 ||
-            Arena.planar(v).dot(axis)>=Math.cos(Math.toRadians(27.5)));
-    }
-    private Vec3 edge(ServerLevel l,Vec3 from,Vec3 axis){
-        Vec3 end=onDeck(from.add(axis.scale(24)));
+    private Vec3 edge(ServerLevel l,Vec3 from,Vec3 axis,boolean toRim){
+        Vec3 end=onDeck(from.add(Arena.planar(axis).scale(fight.arena.sprayRange(from,axis,toRim))));
         HitResult hit=l.clip(new ClipContext(from,end,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,boss));
         return hit.getLocation();
     }
@@ -218,7 +213,7 @@ final class Attacks {
         if(age<=28 && age%4==0 && PortHints.forLevel(l).otherAttackRings()){
             for(int sign:new int[]{-1,1}){
                 Vec3 dir=facing.yRot((float)Math.toRadians(27.5*sign));
-                fx.line(onDeck(mouth),onDeck(edge(l,mouth,dir)),FIRE,.9);
+                fx.line(onDeck(mouth),onDeck(edge(l,mouth,dir,!diving)),FIRE,.9);
             }
         }
         if(age==28)fx.sound(mouth,SoundEvents.ENDER_DRAGON_SHOOT,.65f);
@@ -229,23 +224,23 @@ final class Attacks {
             for(int i=0;i<5;i++){
                 double theta=-27.5+((age-28)*.7+i*13.75)%55;
                 Vec3 d=facing.yRot((float)Math.toRadians(theta));
-                Vec3 end=edge(l,mouth,d);
+                Vec3 end=edge(l,mouth,d,!diving);
                 fx.line(mouth,end,i==2?RED:FIRE,1.08);
                 l.sendParticles(ParticleTypes.FLAME,end.x,end.y,end.z,5,.4,.21,.4,.025);
             }
         }
         if((age-28)%10==0){
             lastDirect=l.getGameTime();direct.clear();
-            for(var m:reinforcements(l))if(inCone(mouth,facing,m.position())&&visible(l,mouth,m.getEyePosition())){
+            for(var m:reinforcements(l))if(fight.arena.inSpray(mouth,facing,m.position(),!diving)&&visible(l,mouth,m.getEyePosition())){
                 friendly(m,6,false);m.igniteForSeconds(2);
             }
             for(ServerPlayer p:Arena.players(l)){
-                if(inCone(mouth,facing,p.position()) && visible(l,mouth,p.getEyePosition())){
+                if(fight.arena.inSpray(mouth,facing,p.position(),!diving) && visible(l,mouth,p.getEyePosition())){
                     harm(p,2f);direct.add(p.getUUID());
                 }
             }
         }
-        if(age==endTick-1)patches.add(new Patch(flameOrigin,facing,l.getGameTime()+60));
+        if(age==endTick-1)patches.add(new Patch(flameOrigin,facing,l.getGameTime()+60,!diving));
     }
     void residue(ServerLevel l,Signals fx){
         long now=l.getGameTime();
@@ -256,8 +251,11 @@ final class Attacks {
         for(Patch f:patches){
             if((f.expiry-now)%5==0){
                 for(int i=0;i<28;i++){
-                    Vec3 at=onDeck(f.origin.add(f.direction.yRot((l.random.nextFloat()-.5F)*.95F)
-                        .scale(2+l.random.nextDouble()*22)));
+                    Vec3 d=Arena.planar(f.direction.yRot((l.random.nextFloat()-.5F)*.95F));
+                    double range=fight.arena.sprayRange(f.origin,d,f.toRim);
+                    if(range<=0)continue;
+                    double start=Math.min(2,range);
+                    Vec3 at=onDeck(f.origin.add(d.scale(start+l.random.nextDouble()*(range-start))));
                     if(fight.arena.inside(at)&&visible(l,f.origin,at))
                         l.sendParticles(ParticleTypes.FLAME,at.x,at.y,at.z,2,.21,.12,.21,.012);
                 }
@@ -265,7 +263,7 @@ final class Attacks {
             if((f.expiry-now)%20!=0 || f.expiry-now==60)continue;
             for(ServerPlayer p:Arena.players(l)){
                 if(now==lastDirect&&direct.contains(p.getUUID()))continue;
-                if(p.getY()<=fight.arena.Y+1.3 && inCone(f.origin,f.direction,p.position())
+                if(p.getY()<=fight.arena.Y+1.3 && fight.arena.inSpray(f.origin,f.direction,p.position(),f.toRim)
                     &&visible(l,f.origin,onDeck(p.position()))&&touched.add(p.getUUID()))harm(p,1f);
             }
         }
@@ -581,23 +579,23 @@ final class Attacks {
             if((age-18)%2==0){
                 for(int i=-1;i<=1;i++){
                     Vec3 d=inward.yRot((float)Math.toRadians(i*9));
-                    Vec3 end=edge(l,mouth,d);
+                    Vec3 end=edge(l,mouth,d,false);
                     fx.line(mouth,end,i==0?RED:FIRE,.95);
                     l.sendParticles(ParticleTypes.FLAME,end.x,end.y,end.z,4,.35,.2,.35,.02);
                 }
             }
             if((age-18)%6==0){
                 for(ServerPlayer p:Arena.players(l)){
-                    if(inCone(mouth,inward,p.position()) && visible(l,mouth,p.getEyePosition()))harm(p,2.5f);
+                    if(fight.arena.inSpray(mouth,inward,p.position(),false) && visible(l,mouth,p.getEyePosition()))harm(p,2.5f);
                 }
                 for(var m:reinforcements(l)){
-                    if(inCone(mouth,inward,m.position()) && visible(l,mouth,m.getEyePosition())){
+                    if(fight.arena.inSpray(mouth,inward,m.position(),false) && visible(l,mouth,m.getEyePosition())){
                         friendly(m,5f,false);m.igniteForSeconds(2);
                     }
                 }
             }
             if((age-18)%16==0){
-                patches.add(new Patch(mouth,inward,l.getGameTime()+45));
+                patches.add(new Patch(mouth,inward,l.getGameTime()+45,false));
             }
         }
     }

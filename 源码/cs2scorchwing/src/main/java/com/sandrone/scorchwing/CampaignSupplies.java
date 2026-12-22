@@ -80,7 +80,7 @@ final class CampaignSupplies {
             for(int i=0;i<inv.getContainerSize();i++){
                 ItemStack source=inv.getItem(i);
                 Item item=source.getItem();
-                if(source.isEmpty() || source.getCount()!=1 || !API.box.isInstance(item))continue;
+                if(PortGuns.boundAmmo(source)==null || source.isEmpty() || source.getCount()!=1 || !API.box.isInstance(item))continue;
                 try{
                     if((boolean)API.creative.invoke(item,source)||(boolean)API.infinite.invoke(item,source))continue;
                     int tier=(int)API.level.invoke(item,source);

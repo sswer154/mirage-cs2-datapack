@@ -14,6 +14,7 @@ import net.minecraft.world.phys.Vec3;
 final class Campaign extends CampaignTeam {
     enum Step { LOADOUT, APPROACH, FIGHT, ALARM, VALVE, CRANE, BREATH, RELAYS, BEACON, BARRAGE, LIFT, STAGING, FINAL }
     final CampaignExchange exchange=new CampaignExchange(this);
+    final PortCaches caches=new PortCaches(this);
     final PortFrag fragments=new PortFrag();
     final PortAtmosphere atmosphere=new PortAtmosphere();
     final CampaignVote votes=new CampaignVote(this);
@@ -80,6 +81,7 @@ final class Campaign extends CampaignTeam {
         tell("四幕战役 · "+players+" 人 · "+new String[]{"普通","困难","地狱"}[difficulty]+" · 共享重试 "+retries+" 次");
         if(!balance.standard())tell("§e"+balance.label()+" · 本局不更新最佳纪录");
         tell("请选择主副武器并确认。可用 /rainport loadout 重开，所有人确认后出发。");
+        caches.roll(online().getFirst());
         change(Step.LOADOUT);setCleared(0);
         for(var p:online()){
             PortAtmosphere.cancelHold(p.getUUID());
@@ -91,7 +93,7 @@ final class Campaign extends CampaignTeam {
         if(!member(p))return;
         if(p.getCamera()!=p)p.setCamera(null);
         p.removeTag(DOWN_TAG);p.removeTag(MEMBER_TAG);applyDownedPose(p,null);
-        fragments.cancel(p);
+        caches.hide(p);fragments.cancel(p);
         var s=seat(p);
         votes.changed();stopRescue(s);exchange.seal(p);
         s.offline=PortKit.Bag.read(p);
@@ -136,7 +138,7 @@ final class Campaign extends CampaignTeam {
         if(!member(p))return false;
         if(p.getCamera()!=p)p.setCamera(null);
         p.removeTag(DOWN_TAG);p.removeTag(MEMBER_TAG);applyDownedPose(p,null);
-        fragments.cancel(p);
+        caches.hide(p);fragments.cancel(p);
         votes.changed();exchange.seal(p);seat(p).quit=true;bar.removePlayer(p);
         lockedSector.remove(p.getUUID());warnedSector.remove(p.getUUID());
         PortAtmosphere.restore(p);
@@ -155,7 +157,7 @@ final class Campaign extends CampaignTeam {
     }
     private void save(int index){
         exchange.sealAll();
-        checkpoint=index;savedFlags=flags;savedCount=completed;stats.save();
+        checkpoint=index;savedFlags=flags;savedCount=completed;stats.save();caches.save();
         for(var p:online()){
             var s=seat(p);
             s.checkpoint=s.capture(PortKit.Bag.read(p));
@@ -193,7 +195,7 @@ final class Campaign extends CampaignTeam {
         });
     }
     private void clean(){
-        votes.reset();exchange.sealAll();fragments.clear();director.clear();scene.clear();PortHazards.clear(level);
+        votes.reset();exchange.sealAll();caches.clear();fragments.clear();director.clear();scene.clear();PortHazards.clear(level);
         if(boss!=null){boss.discard();boss=null;}
         holds.clear();breadcrumbs.clear();route.clear();ammoWait.clear();
         lockedSector.clear();warnedSector.clear();
@@ -223,7 +225,7 @@ final class Campaign extends CampaignTeam {
     }
     private void retry(){
         if(retries<=0){finish("loss","团灭，重试额度用尽");return;}
-        retries--;stats.retry();clean();flags=savedFlags;completed=savedCount;used=loaded=valve=finalBlow=false;relays=volleys=0;
+        retries--;stats.retry();clean();caches.restore();flags=savedFlags;completed=savedCount;used=loaded=valve=finalBlow=false;relays=volleys=0;
         for(var s:seats.values()){
             if(s.quit||s.checkpoint==null)continue;
             s.restore(s.checkpoint);s.offline=s.checkpoint.bag();s.out=s.down=false;
@@ -570,10 +572,11 @@ final class Campaign extends CampaignTeam {
         if(onRoof()&&boss!=null&&boss.encounter.label().equals("death")&&!boss.isRemoved())return;
         if(!partyTick(online)){retry();return;}
         var team=fighters();
-        if(team.isEmpty())return;
+        if(team.isEmpty()){caches.tick(team);return;}
         age++;
         holds.entrySet().removeIf(e->e.getValue().last<now()-1);
         for(var p:team){enforce(p);if(!exchange.browsing(p))optional(p);}
+        caches.tick(team);
         switch(state){
             case APPROACH -> approachTick(team);
             case VALVE -> valveTick(team);

@@ -77,11 +77,22 @@ final class PortPictograms {
                 for(int i=22;i<30;i+=2)r(g,i,7,1,2,DARK);
                 r(g,37,4,1,1,SAND);r(g,14,6,4,1,BLACK);
             }
-            case "sks" -> {
+            case "spas12" -> {
+                stock(g,1,9,DARK);action(g,10,10,STEEL);barrel(g,20,18);
+                r(g,19,7,15,3,DARK);r(g,10,4,22,2,STEEL);r(g,37,4,1,2,LIT);
+                for(int i=21;i<32;i+=3)r(g,i,5,2,1,BLACK);
+                mag(g,12,9,3,5,DARK);
+            }
+            case "mk14" -> {
+                stock(g,1,10,DARK);action(g,11,17,STEEL);barrel(g,27,12);
+                r(g,19,6,10,3,OLIVE);mag(g,15,9,5,6,DARK);scope(g,11,11);
+                r(g,11,10,2,4,BLACK);r(g,35,5,1,2,LIT);
+            }
+            case "rsc1917" -> {
                 stock(g,0,11,OAK);
                 r(g,10,6,19,4,OAK);r(g,11,5,10,2,STEEL);
                 r(g,20,5,11,1,SAND);r(g,22,6,8,2,DARK);barrel(g,29,10);
-                mag(g,16,10,5,4,STEEL);r(g,13,4,7,1,DARK);scope(g,10,12);
+                mag(g,16,10,6,2,STEEL);r(g,13,4,3,1,DARK);
                 r(g,34,5,1,2,LIT);r(g,11,10,4,1,DARK);
             }
             case "awm" -> {

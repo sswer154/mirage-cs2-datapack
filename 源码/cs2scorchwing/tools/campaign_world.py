@@ -84,7 +84,11 @@ class Region:
     def set(self, pt, name):
         key, idx = self.address(pt)
         block, indices = self.sections[key]
+        name, _, properties = name.partition('[')
         state = n.Compound({'Name': n.String('minecraft:'+name)})
+        if properties:
+            state['Properties'] = n.Compound({k:n.String(v) for k,v in
+                    (part.split('=') for part in properties.rstrip(']').split(','))})
         if name.endswith('froglight'):
             state['Properties'] = n.Compound({'axis': n.String('y')})
         palette = block['palette']
@@ -155,6 +159,14 @@ def pack(dest):
         tell(dict(text='点击按钮填入命令，按回车确认。重开菜单  /function rainport:help', color='gray'))]))
 
 
+def cache_scenery(terrain):
+    """R2 block delta in template coordinates, including air in the reverse-facing entrances."""
+    changes = json.loads(Path(__file__).with_name('cache_scenery.json').read_text('utf8'))
+    for state, positions in changes.items():
+        for pt in positions:
+            terrain.set(pt, state)
+
+
 def build(src, parent):
     out = parent / WORLD
     assert src != out and not out.exists() and not out.with_suffix('.zip').exists()
@@ -184,6 +196,7 @@ def build(src, parent):
                 edge = x+dx,y-1,z
                 assert terrain.get(edge) in ('polished_andesite', 'smooth_stone')
                 terrain.set(edge, 'dark_prismarine')
+    cache_scenery(terrain)
     out.mkdir(parents=True)
     buf = io.BytesIO()
     level.write(buf)
@@ -293,6 +306,15 @@ def check(world):
                     queue.append(dest)
         return distances
 
+    arsenal = JAVA.with_name('PortArsenal.java').read_text('utf8')
+    sites = [tuple(map(int, xyz.split(','))) for xyz in re.findall(r'new Site\(([0-9,]+)\)', arsenal)]
+    assert len(set(sites)) == len(sites) == 8
+    for x,y,z in sites:
+        assert layer.get((x,y,z)) == 'air' and layer.get((x,y-1,z)) != 'air', (x,y,z)
+    # Players reach the last two beds from the open rear. Check headroom and paths to the main lane.
+    for dest, origin in zip(sites[:6]+[(216,71,139),(245,71,126)],
+                            ['OUTPOST','LOADING','DEPOT','SORTING','TRAILER','PLAZA','PLAZA','PLAZA']):
+        assert dest in flood(POINTS[origin],surfaces), (dest,origin)
     targets = {
         0: ('SPAWN','PIER'), 1: ('YARD','VALVE','SHOP1','AMMO1'), 4: ('DOCK','OUTPOST'),
         5: ('GANTRY','CRANE','AUX'), 7: ('LOADING','SHOP2','AMMO2'), 8: ('BEND','DEPOT'),

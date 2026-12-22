@@ -63,6 +63,20 @@ final class Arena {
     static Vec3 planar(Vec3 v) {
         return v.horizontalDistanceSqr()<1e-8 ? new Vec3(0,0,1) : new Vec3(v.x,0,v.z).normalize();
     }
+    // Horizontal distance to the far intersection. The head can be off-centre or over the rim.
+    double sprayRange(Vec3 from,Vec3 direction,boolean toRim){
+        if(!toRim)return 24;
+        Vec3 d=planar(direction);
+        double x=from.x-X,z=from.z-Z;
+        double along=x*d.x+z*d.z;
+        double discriminant=along*along+RADIUS*RADIUS-x*x-z*z;
+        return discriminant<0?0:Math.max(0,Math.sqrt(discriminant)-along);
+    }
+    boolean inSpray(Vec3 from,Vec3 axis,Vec3 feet,boolean toRim){
+        Vec3 offset=feet.subtract(from);
+        if(toRim?distance(feet)>RADIUS:offset.horizontalDistanceSqr()>24*24)return false;
+        return offset.horizontalDistanceSqr()<.01||planar(offset).dot(axis)>=Math.cos(Math.toRadians(27.5));
+    }
     Vec3 limit(Vec3 p,double r) {
         Vec3 d = p.subtract(CENTER);
         return distance(p)<=r ? p : CENTER.add(planar(d).scale(r)).with(net.minecraft.core.Direction.Axis.Y,p.y);

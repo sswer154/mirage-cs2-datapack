@@ -48,7 +48,8 @@ final class PortActions {
             e.setCanceled(true);
             var stack=e.getEntity().getItem().copy();
             // Do not call drop here: it would post the same event recursively.
-            p.getInventory().add(stack);
+            var c=Rainport.current(p.serverLevel());
+            if(c==null||!c.caches.toss(p,stack))p.getInventory().add(stack);
             PortKit.sync(p);
         });
         bus.addListener((ItemEntityPickupEvent.Pre e)->{

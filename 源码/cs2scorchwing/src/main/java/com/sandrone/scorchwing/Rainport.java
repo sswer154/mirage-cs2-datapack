@@ -27,6 +27,7 @@ final class Rainport {
         var bus=NeoForge.EVENT_BUS;
         bus.addListener(Rainport::commands);
         PortActions.register();
+        PortBallistics.register(bus);
         bus.addListener(Rainport::tick);
         bus.addListener(Rainport::damage);
         bus.addListener(Rainport::death);

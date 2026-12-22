@@ -7,7 +7,8 @@ final class EconomyRegression {
         if(!Double.isFinite(a)||Math.abs(a-b)>.0001)throw new AssertionError(a+" != "+b);
     }
     static void run(){
-        eq(PortCatalog.keys(false).size(),12);eq(PortCatalog.keys(true).size(),3);
+        eq(PortCatalog.keys(false).size(),14);eq(PortCatalog.keys(true).size(),3);
+        arsenal();
         var unique=new HashSet<String>();
         for(var entry:PortCatalog.ALL)if(!entry.stars().matches("[1-5]{5}")||!unique.add(entry.id()))throw new AssertionError(entry.id());
         for(int n=1;n<=4;n++)for(int d=0;d<=2;d++){
@@ -33,6 +34,49 @@ final class EconomyRegression {
         eq(PortPrices.cost("swap",0,true),0);eq(PortPrices.cost("swap",0,false),160);
         eq(PortPrices.frag(0),60);eq(PortPrices.frag(2),60);eq(PortPrices.frag(3.5),30);eq(PortPrices.frag(5),0);
         eq(PortPrices.bullet(100,4),120);eq(PortPrices.bullet(100,8),120);
-        System.out.println("Economy regression OK: 12 income profiles, 15 presets, price trees, grenade falloff");
+        System.out.println("Economy regression OK: 12 income profiles, 17 presets, price trees, grenade falloff");
+    }
+
+    private static void arsenal(){
+        var primary=PortCatalog.keys(false);
+        if(primary.contains("sks")||!primary.containsAll(List.of("mk14","rsc1917","spas12")))
+            throw new AssertionError("campaign pool");
+        var rng=new Random(12191220L);
+        for(int players=1;players<=4;players++){
+            eq(PortArsenal.awm(players),new double[]{0,2,2,2.2,2.4}[players]);
+            var m95=new HashSet<Integer>();
+            var counts=new HashSet<Integer>();
+            var kinds=EnumSet.noneOf(PortArsenal.Weapon.class);
+            for(int i=0;i<4096;i++){
+                var picks=PortArsenal.roll(players,rng);
+                counts.add(picks.size());
+                var sites=new HashSet<Integer>();
+                var ammo=new HashSet<String>();
+                for(var pick:picks){
+                    var gun=pick.gun();
+                    kinds.add(gun);
+                    if(!sites.add(pick.site())||!ammo.add(gun.ammo)||primary.contains(gun.key))
+                        throw new AssertionError(picks);
+                    if(pick.reserve()>0){
+                        if(pick.reserveSite()<=pick.site()||!sites.add(pick.reserveSite()))throw new AssertionError(picks);
+                    }else eq(pick.reserveSite(),-1);
+                    int total=gun.loaded+gun.spare+pick.reserve();
+                    switch(gun){
+                        case M95 -> {eq(gun.loaded,5);eq(gun.spare,0);m95.add(pick.reserve());}
+                        case M107 -> {eq(gun.loaded,10);eq(gun.spare,0);eq(total,players==1?15:20);}
+                        case RPG -> {eq(gun.loaded,1);eq(total,2);}
+                        case M320 -> {eq(gun.loaded,1);eq(total,4);}
+                    }
+                }
+            }
+            eq(kinds.size(),4);
+            if(!counts.equals(players<3?Set.of(0,1):Set.of(0,1,2))||!m95.equals(Set.of(0,1,2,3,4,5)))
+                throw new AssertionError("roll coverage");
+        }
+        eq(PortArsenal.Weapon.RPG.damage(0),220);eq(PortArsenal.Weapon.RPG.damage(4),0);
+        eq(PortArsenal.Weapon.M320.damage(3),55);eq(PortArsenal.Weapon.M320.damage(6),0);
+        eq(PortArsenal.blastLimit(10000,0,false),50);eq(PortArsenal.blastLimit(10000,0,true),200);
+        eq(PortArsenal.blastLimit(10000,170,true),30);eq(PortArsenal.blastLimit(10000,200,false),0);
+        System.out.println("Arsenal regression OK: 16384 rolls, AWM tiers, blast limits");
     }
 }
