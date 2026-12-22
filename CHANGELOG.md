@@ -1,3 +1,6 @@
+- 2026-12-22 `cs2scorchwing 0.10.0` 雨夜临港 AWM 对非精英敌人的爆头倍率随开局人数调整，MK14 EBR 替换 SKS，新增 SPAS-12 和 RSC 1917 (refs #1219)
+- 2026-12-22 `cs2scorchwing 0.10.0` 雨夜临港 R2 地图加入八处候选点，支持四款限量军械、异地备弹、队内丢拾和检查点恢复 (refs #1220)
+- 2026-12-22 `cs2scorchwing 0.10.0` 灼翼常规龙息及残火延伸至天台战斗区边缘，保留掩体遮挡和其他招式射程 (refs #1221)
 - 2026-12-22 `cs2scorchwing 0.9.7`：雨夜临港 `xm1014`（`tacz:m1014`）加装 2 级霰弹扩容弹匣（`tacz:shotgun_extended_mag_2`，弹容 6 → 10 发）并同步商店描述（#1213）。
 - 2026-12-22 `cs2scorchwing 0.9.7`：灼翼按难度分级招式轮转并降低冲撞概率（普通不变；困难新增高空饱和导弹雨 3 波与远程音爆连射；地狱导弹雨升至 5 波并再新增灼柱爆燃、战吼召援与掠地火线，冲撞频率压低至 ~9–10%）。高空轰炸期间全身 75% 减伤、双翼引擎 25% 减伤且打满阈值可提前击落，战吼召援打头可打断，兼容 `PortHints` 提示分级、吊机牵制与断供减波（#1213）。
 - 2026-12-21 `cs2fairplay 0.7.12`：修复观战切视角向未协商 `observed_view_v2` 通道的客户端发包导致的崩服；补全 `SpectatorFov.update` / `sendAction`、`SpectatorFlash.update` 的通道校验并在 `MatchFairPlay.watch` 增加 `Cs2FairPlay.ready(viewer)` 保护（#1203）。
