@@ -115,6 +115,10 @@ public final class SpectatorHands {
         return player != null && player == proxy;
     }
 
+    public static boolean isRendering() {
+        return rendering != null;
+    }
+
     public static boolean isWatchedAttacker(Object attacker) {
         if (attacker == null) return false;
         var watched = FairPlayClient.watchedPlayer(Minecraft.getInstance());

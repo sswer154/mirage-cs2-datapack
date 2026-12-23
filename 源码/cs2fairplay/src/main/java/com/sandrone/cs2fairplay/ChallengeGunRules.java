@@ -106,4 +106,17 @@ public record ChallengeGunRules(int damage, int piercing, int rate, int reload) 
     public float rateScale() {
         return rate == 0 ? 1f : (100 + Perk.RPM.value(rate)) / 100f;
     }
+
+    public static boolean isReloadAnimation(String name) {
+        return name != null && name.toLowerCase(java.util.Locale.ROOT).contains("reload");
+    }
+
+    public static long scaleAnimationDelta(long deltaNs, float scale) {
+        if (deltaNs <= 0L || !Float.isFinite(scale) || scale <= 1.0001f) return deltaNs;
+        return Math.max(1L, Math.round(deltaNs * (double) scale));
+    }
+
+    public static long extraAnimationDelta(long deltaNs, float scale) {
+        return Math.max(0L, scaleAnimationDelta(deltaNs, scale) - deltaNs);
+    }
 }

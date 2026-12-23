@@ -87,6 +87,50 @@ final class SpectatorRegression {
         check(Math.abs(SpectatorPlayback.sampleTime(330, 50_000_000L, 2) - .38f) < .001
                 && Math.abs(SpectatorPlayback.sampleTime(330, 50_000_000L, 2, 1.5f) - .405f) < .001
                 && SpectatorPlayback.sampleTime(2100, 80_000_000L, 2) == 2, "clip time, speed and clamp");
+        // Reload animation speed helper (#1227)
+        check(ChallengeGunRules.isReloadAnimation("reload_empty")
+                && ChallengeGunRules.isReloadAnimation("RELOAD_TACTICAL")
+                && !ChallengeGunRules.isReloadAnimation("draw")
+                && !ChallengeGunRules.isReloadAnimation(null), "reload animation detection");
+        check(ChallengeGunRules.scaleAnimationDelta(10_000_000L, 1f) == 10_000_000L
+                && ChallengeGunRules.extraAnimationDelta(10_000_000L, 1f) == 0L
+                && ChallengeGunRules.scaleAnimationDelta(10_000_000L, 1.48f) == 14_800_000L
+                && ChallengeGunRules.extraAnimationDelta(10_000_000L, 1.48f) == 4_800_000L
+                && ChallengeGunRules.scaleAnimationDelta(-5L, 1.48f) == -5L, "reload delta scaling");
+        // Multi-frame actionStartNanos + elapsedActionSeconds must stay linear (no exponential runaway).
+        long frameNow = 1_000_000_000L;
+        float speed = 1.5f;
+        float seconds = 0.2f;
+        long startNanos = SpectatorPlayback.actionStartNanos(frameNow, seconds, speed);
+        for (int i = 0; i < 10; i++) {
+            frameNow += 20_000_000L;
+            seconds = SpectatorPlayback.elapsedActionSeconds(frameNow, startNanos, speed);
+            startNanos = SpectatorPlayback.actionStartNanos(frameNow, seconds, speed);
+        }
+        check(Math.abs(seconds - 0.5f) < 0.01f, "action clock scales linearly across frames: " + seconds);
+        // Track priority (#1228)
+        check(SpectatorPlayback.clipPriority("reload_empty") > SpectatorPlayback.clipPriority("draw")
+                && SpectatorPlayback.clipPriority("draw") > SpectatorPlayback.clipPriority("bolt")
+                && SpectatorPlayback.clipPriority("put_away") == SpectatorPlayback.clipPriority("draw")
+                && SpectatorPlayback.clipPriority("bolt") > SpectatorPlayback.clipPriority(""), "clip priority ordering");
+        // ClipCatchup (#1228)
+        var catchup = new SpectatorPlayback.ClipCatchup();
+        long t0 = 2_000_000_000L;
+        catchup.start(0.35f, true, t0);
+        check(catchup.isCatchingUp() && catchup.advance(0.35f, 2.0f, 1.0f, t0) == 0f, "catchup starts from 0");
+        float midCatch = catchup.advance(0.35f, 2.0f, 1.0f, t0 + 100_000_000L);
+        check(midCatch > 0.1f && midCatch < 0.35f && catchup.isCatchingUp(), "catchup advances smoothly: " + midCatch);
+        float doneCatch = midCatch;
+        for (int i = 2; i <= 8; i++) {
+            doneCatch = catchup.advance(0.35f + i * 0.05f, 2.0f, 1.0f, t0 + i * 100_000_000L);
+        }
+        check(!catchup.isCatchingUp() && Math.abs(doneCatch - 0.75f) < 0.02f, "catchup converges to live time: " + doneCatch);
+        catchup.start(1.5f, true, t0);
+        check(!catchup.isCatchingUp() && Math.abs(catchup.advance(1.5f, 2.0f, 1.0f, t0) - 1.5f) < 0.001f,
+                "late target switch jumps straight to live time");
+        catchup.start(0.35f, false, t0);
+        check(!catchup.isCatchingUp() && Math.abs(catchup.advance(0.35f, 2.0f, 1.0f, t0) - 0.35f) < 0.001f,
+                "catchup disabled jumps straight to live time");
         check(SpectatorFov.Observed.TYPE.id().toString().equals("cs2fairplay:observed_view_v2")
                 && SpectatorFov.Action.TYPE.id().toString().equals("cs2fairplay:observed_action_v1"),
                 "optional spectator payload ids");
