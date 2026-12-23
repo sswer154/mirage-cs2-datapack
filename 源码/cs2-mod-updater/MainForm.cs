@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -15,6 +16,8 @@ namespace CS2ModUpdater
     {
         public Color BorderColor { get; set; }
         public bool DrawBorder { get; set; }
+        public int TopBorderGapStart { get; set; }
+        public int TopBorderGapWidth { get; set; }
 
         public BufferedPanel()
         {
@@ -32,8 +35,122 @@ namespace CS2ModUpdater
             {
                 using (Pen pen = new Pen(BorderColor, 1f))
                 {
-                    e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+                    if (TopBorderGapWidth > 0)
+                    {
+                        int right = Width - 1;
+                        int bottom = Height - 1;
+                        int gapStart = Math.Max(0, Math.Min(right, TopBorderGapStart));
+                        int gapEnd = Math.Max(gapStart, Math.Min(right, TopBorderGapStart + TopBorderGapWidth));
+                        if (gapStart > 0) e.Graphics.DrawLine(pen, 0, 0, gapStart, 0);
+                        if (gapEnd < right) e.Graphics.DrawLine(pen, gapEnd, 0, right, 0);
+                        e.Graphics.DrawLine(pen, 0, 0, 0, bottom);
+                        e.Graphics.DrawLine(pen, right, 0, right, bottom);
+                        e.Graphics.DrawLine(pen, 0, bottom, right, bottom);
+                    }
+                    else
+                    {
+                        e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+                    }
                 }
+            }
+        }
+    }
+
+    public sealed class DarkTabButton : Control
+    {
+        private bool active;
+        private bool hovered;
+
+        public Color ActiveBack { get; set; }
+        public Color InactiveBack { get; set; }
+        public Color HoverBack { get; set; }
+        public Color ActiveFore { get; set; }
+        public Color InactiveFore { get; set; }
+        public Color BorderLineColor { get; set; }
+        public Color AccentColor { get; set; }
+        public int AccentHeight { get; set; }
+
+        public bool Active
+        {
+            get { return active; }
+            set
+            {
+                if (active != value)
+                {
+                    active = value;
+                    Invalidate();
+                }
+            }
+        }
+
+        public DarkTabButton()
+        {
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint
+                | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            Cursor = Cursors.Hand;
+            ActiveBack = Color.FromArgb(14, 17, 22);
+            InactiveBack = Color.FromArgb(26, 32, 42);
+            HoverBack = Color.FromArgb(35, 43, 56);
+            ActiveFore = Color.FromArgb(240, 244, 250);
+            InactiveFore = Color.FromArgb(148, 162, 180);
+            BorderLineColor = Color.FromArgb(56, 68, 86);
+            AccentColor = Color.FromArgb(232, 155, 45);
+            AccentHeight = 3;
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            hovered = true;
+            Invalidate();
+            base.OnMouseEnter(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            hovered = false;
+            Invalidate();
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Color bg = active ? ActiveBack : (hovered ? HoverBack : InactiveBack);
+            Color fg = active ? ActiveFore : (hovered ? Color.FromArgb(214, 224, 236) : InactiveFore);
+            using (SolidBrush brush = new SolidBrush(bg))
+            {
+                e.Graphics.FillRectangle(brush, ClientRectangle);
+            }
+            if (active && AccentHeight > 0)
+            {
+                using (SolidBrush ab = new SolidBrush(AccentColor))
+                {
+                    e.Graphics.FillRectangle(ab, 0, 0, Width, AccentHeight);
+                }
+            }
+            using (Pen pen = new Pen(BorderLineColor, 1f))
+            {
+                e.Graphics.DrawLine(pen, 0, 0, 0, Height - 1);
+                e.Graphics.DrawLine(pen, Width - 1, 0, Width - 1, Height - 1);
+                if (!active)
+                {
+                    e.Graphics.DrawLine(pen, 0, 0, Width - 1, 0);
+                    e.Graphics.DrawLine(pen, 0, Height - 1, Width - 1, Height - 1);
+                }
+            }
+            Font drawFont = active ? new Font(Font, FontStyle.Bold) : Font;
+            try
+            {
+                TextRenderer.DrawText(
+                    e.Graphics,
+                    Text,
+                    drawFont,
+                    new Rectangle(0, active ? Math.Max(1, AccentHeight / 2) : 0, Width, Height),
+                    fg,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            }
+            finally
+            {
+                if (active) drawFont.Dispose();
             }
         }
     }
@@ -356,6 +473,11 @@ namespace CS2ModUpdater
         private static readonly Color OkGreen = Color.FromArgb(88, 204, 130);
         private static readonly Color ErrRed = Color.FromArgb(238, 102, 102);
 
+        private const int WM_SETREDRAW = 0x000B;
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
         private readonly UpdaterConfig config;
         private float dpiScale = 1f;
         private TextBox txtGameDir;
@@ -372,9 +494,26 @@ namespace CS2ModUpdater
         private DarkButton btnBrowse;
         private DarkProgressBar progressBar;
         private Label lblStatus;
+        private DarkTabButton tabAnnouncement;
+        private DarkTabButton tabLog;
+        private Label lblAnnMeta;
+        private DarkButton btnRefreshAnn;
+        private BufferedPanel contentWrap;
+        private RichTextBox rtbAnnouncement;
         private TextBox txtLog;
+        private Font fontAnnH1;
+        private Font fontAnnH2;
+        private Font fontAnnH3;
+        private Font fontAnnBody;
+        private Font fontAnnBold;
+        private Font fontAnnItalic;
+        private Font fontAnnBlank;
         private CancellationTokenSource cts;
+        private CancellationTokenSource annCts;
         private bool busy;
+        private bool annLoading;
+        private bool annLoadedOnce;
+        private bool showingAnnouncement = true;
 
         public MainForm()
         {
@@ -383,6 +522,14 @@ namespace CS2ModUpdater
                 dpiScale = Math.Max(1f, g.DpiX / 96f);
             }
 
+            fontAnnH1 = new Font("Microsoft YaHei UI", 13.5f, FontStyle.Bold);
+            fontAnnH2 = new Font("Microsoft YaHei UI", 11.5f, FontStyle.Bold);
+            fontAnnH3 = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold);
+            fontAnnBody = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Regular);
+            fontAnnBold = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold);
+            fontAnnItalic = new Font("Microsoft YaHei UI", 10f, FontStyle.Italic);
+            fontAnnBlank = new Font("Microsoft YaHei UI", 4.5f, FontStyle.Regular);
+
             config = UpdaterConfig.Load();
             string detected = PathResolver.AutoDetectGameDir(config.GameDir);
             if (!string.IsNullOrEmpty(detected)) config.GameDir = detected;
@@ -390,7 +537,30 @@ namespace CS2ModUpdater
             InitializeUi();
             UpdateResolvedHint();
             UpdateMirrorInputVisibility();
+            SwitchTab(true);
             AppendLog("就绪，点击「检查并更新」即可同步。");
+            Shown += async delegate { await LoadAnnouncementAsync(); };
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                if (annCts != null)
+                {
+                    annCts.Cancel();
+                    annCts.Dispose();
+                    annCts = null;
+                }
+                if (fontAnnH1 != null) { fontAnnH1.Dispose(); fontAnnH1 = null; }
+                if (fontAnnH2 != null) { fontAnnH2.Dispose(); fontAnnH2 = null; }
+                if (fontAnnH3 != null) { fontAnnH3.Dispose(); fontAnnH3 = null; }
+                if (fontAnnBody != null) { fontAnnBody.Dispose(); fontAnnBody = null; }
+                if (fontAnnBold != null) { fontAnnBold.Dispose(); fontAnnBold = null; }
+                if (fontAnnItalic != null) { fontAnnItalic.Dispose(); fontAnnItalic = null; }
+                if (fontAnnBlank != null) { fontAnnBlank.Dispose(); fontAnnBlank = null; }
+            }
+            base.Dispose(disposing);
         }
 
         private int D(int px)
@@ -398,16 +568,61 @@ namespace CS2ModUpdater
             return (int)Math.Round(px * dpiScale);
         }
 
-        public void CaptureScreenshot(string outputPath)
+        public void CaptureScreenshot(string outputPath, string tabMode)
         {
+            bool wantLog = string.Equals(tabMode, "log", StringComparison.OrdinalIgnoreCase);
             Show();
             PerformLayout();
             Application.DoEvents();
+
+            if (wantLog)
+            {
+                SwitchTab(false);
+                Application.DoEvents();
+            }
+            else
+            {
+                SwitchTab(true);
+                DateTime deadline = DateTime.UtcNow.AddSeconds(18);
+                while (!annLoadedOnce && DateTime.UtcNow < deadline)
+                {
+                    Application.DoEvents();
+                    Thread.Sleep(40);
+                }
+                Application.DoEvents();
+            }
+
+            UpdateTabGap();
             Refresh();
+            Application.DoEvents();
+            Thread.Sleep(150);
             Application.DoEvents();
             using (Bitmap bmp = new Bitmap(Width, Height))
             {
-                DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
+                bool captured = false;
+                if (!wantLog && IsHandleCreated)
+                {
+                    try
+                    {
+                        TopMost = true;
+                        Activate();
+                        Refresh();
+                        Application.DoEvents();
+                        using (Graphics g = Graphics.FromImage(bmp))
+                        {
+                            g.CopyFromScreen(Left, Top, 0, 0, Size);
+                        }
+                        captured = true;
+                    }
+                    catch
+                    {
+                        captured = false;
+                    }
+                }
+                if (!captured)
+                {
+                    DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
+                }
                 string dir = Path.GetDirectoryName(outputPath);
                 if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
                 bmp.Save(outputPath, ImageFormat.Png);
@@ -427,10 +642,10 @@ namespace CS2ModUpdater
             MaximizeBox = true;
 
             Rectangle workArea = Screen.PrimaryScreen.WorkingArea;
-            int targetW = Math.Min(D(880), (int)(workArea.Width * 0.92));
-            int targetH = Math.Min(D(620), (int)(workArea.Height * 0.92));
+            int targetW = Math.Min(D(920), (int)(workArea.Width * 0.92));
+            int targetH = Math.Min(D(780), (int)(workArea.Height * 0.92));
             ClientSize = new Size(targetW, targetH);
-            MinimumSize = new Size(Math.Min(D(740), workArea.Width), Math.Min(D(540), workArea.Height));
+            MinimumSize = new Size(Math.Min(D(760), workArea.Width), Math.Min(D(600), workArea.Height));
 
             TableLayoutPanel root = new TableLayoutPanel();
             root.Dock = DockStyle.Fill;
@@ -500,26 +715,26 @@ namespace CS2ModUpdater
             body.Dock = DockStyle.Fill;
             body.ColumnCount = 1;
             body.RowCount = 4;
-            body.Padding = new Padding(D(24), D(20), D(24), D(22));
+            body.Padding = new Padding(D(24), D(16), D(24), D(18));
             body.Margin = new Padding(0);
             body.BackColor = BgDark;
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             body.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Settings card
             body.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Buttons
             body.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Status + Progress
-            body.RowStyles.Add(new RowStyle(SizeType.Percent, 100f)); // Log
+            body.RowStyles.Add(new RowStyle(SizeType.Percent, 100f)); // Tabbed panel
             root.Controls.Add(body, 0, 2);
 
             // Settings Card
             BufferedPanel card = new BufferedPanel();
             card.Dock = DockStyle.Top;
             card.AutoSize = false;
-            card.Height = D(190);
+            card.Height = D(176);
             card.BackColor = CardBg;
             card.BorderColor = BorderColor;
             card.DrawBorder = true;
-            card.Padding = new Padding(D(20), D(16), D(20), D(14));
-            card.Margin = new Padding(0, 0, 0, D(16));
+            card.Padding = new Padding(D(20), D(14), D(20), D(12));
+            card.Margin = new Padding(0, 0, 0, D(14));
 
             TableLayoutPanel cardLayout = new TableLayoutPanel();
             cardLayout.Dock = DockStyle.Fill;
@@ -765,14 +980,109 @@ namespace CS2ModUpdater
 
             body.Controls.Add(progressBlock, 0, 2);
 
-            // Log Box
-            BufferedPanel logWrap = new BufferedPanel();
-            logWrap.Dock = DockStyle.Fill;
-            logWrap.BackColor = LogBg;
-            logWrap.BorderColor = BorderColor;
-            logWrap.DrawBorder = true;
-            logWrap.Padding = new Padding(D(12), D(10), D(8), D(10));
-            logWrap.Margin = new Padding(0);
+            // Tabbed Announcement / Log Panel
+            TableLayoutPanel bottomLayout = new TableLayoutPanel();
+            bottomLayout.Dock = DockStyle.Fill;
+            bottomLayout.ColumnCount = 1;
+            bottomLayout.RowCount = 2;
+            bottomLayout.BackColor = BgDark;
+            bottomLayout.Margin = new Padding(0);
+            bottomLayout.Padding = new Padding(0);
+            bottomLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            bottomLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, D(38)));
+            bottomLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            TableLayoutPanel tabBar = new TableLayoutPanel();
+            tabBar.Dock = DockStyle.Fill;
+            tabBar.ColumnCount = 2;
+            tabBar.RowCount = 1;
+            tabBar.BackColor = BgDark;
+            tabBar.Margin = new Padding(0);
+            tabBar.Padding = new Padding(0);
+            tabBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            tabBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            tabBar.RowStyles.Add(new RowStyle(SizeType.Absolute, D(38)));
+
+            FlowLayoutPanel tabButtons = new FlowLayoutPanel();
+            tabButtons.Dock = DockStyle.Fill;
+            tabButtons.AutoSize = true;
+            tabButtons.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            tabButtons.FlowDirection = FlowDirection.LeftToRight;
+            tabButtons.WrapContents = false;
+            tabButtons.BackColor = BgDark;
+            tabButtons.Margin = new Padding(0);
+            tabButtons.Padding = new Padding(0);
+
+            tabAnnouncement = new DarkTabButton();
+            tabAnnouncement.Text = "更新公告";
+            tabAnnouncement.Font = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Regular);
+            tabAnnouncement.Size = new Size(D(124), D(38));
+            tabAnnouncement.AccentHeight = Math.Max(2, D(3));
+            tabAnnouncement.Margin = new Padding(0);
+            tabAnnouncement.Click += delegate { SwitchTab(true); };
+            tabButtons.Controls.Add(tabAnnouncement);
+
+            tabLog = new DarkTabButton();
+            tabLog.Text = "运行日志";
+            tabLog.Font = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Regular);
+            tabLog.Size = new Size(D(124), D(38));
+            tabLog.AccentHeight = Math.Max(2, D(3));
+            tabLog.Margin = new Padding(D(6), 0, 0, 0);
+            tabLog.Click += delegate { SwitchTab(false); };
+            tabButtons.Controls.Add(tabLog);
+
+            tabBar.Controls.Add(tabButtons, 0, 0);
+
+            FlowLayoutPanel tabRight = new FlowLayoutPanel();
+            tabRight.Dock = DockStyle.Fill;
+            tabRight.FlowDirection = FlowDirection.RightToLeft;
+            tabRight.WrapContents = false;
+            tabRight.BackColor = BgDark;
+            tabRight.Margin = new Padding(0);
+            tabRight.Padding = new Padding(0, D(2), 0, 0);
+
+            btnRefreshAnn = new DarkButton();
+            btnRefreshAnn.Text = "刷新公告";
+            btnRefreshAnn.Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Regular);
+            btnRefreshAnn.Size = new Size(D(96), D(32));
+            btnRefreshAnn.Margin = new Padding(D(10), 0, 0, 0);
+            btnRefreshAnn.Click += async delegate { await LoadAnnouncementAsync(); };
+            tabRight.Controls.Add(btnRefreshAnn);
+
+            lblAnnMeta = new Label();
+            lblAnnMeta.Text = "正在拉取...";
+            lblAnnMeta.Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Regular);
+            lblAnnMeta.ForeColor = TextMuted;
+            lblAnnMeta.AutoSize = true;
+            lblAnnMeta.Margin = new Padding(0, D(7), 0, 0);
+            tabRight.Controls.Add(lblAnnMeta);
+
+            tabBar.Controls.Add(tabRight, 1, 0);
+            bottomLayout.Controls.Add(tabBar, 0, 0);
+
+            contentWrap = new BufferedPanel();
+            contentWrap.Dock = DockStyle.Fill;
+            contentWrap.BackColor = LogBg;
+            contentWrap.BorderColor = BorderColor;
+            contentWrap.DrawBorder = true;
+            contentWrap.Padding = new Padding(D(14), D(12), D(8), D(12));
+            contentWrap.Margin = new Padding(0);
+            contentWrap.Resize += delegate { UpdateTabGap(); };
+
+            rtbAnnouncement = new RichTextBox();
+            rtbAnnouncement.Dock = DockStyle.Fill;
+            rtbAnnouncement.ReadOnly = true;
+            rtbAnnouncement.BorderStyle = BorderStyle.None;
+            rtbAnnouncement.BackColor = LogBg;
+            rtbAnnouncement.ForeColor = Color.FromArgb(212, 222, 234);
+            rtbAnnouncement.Font = fontAnnBody;
+            rtbAnnouncement.ScrollBars = RichTextBoxScrollBars.Vertical;
+            rtbAnnouncement.WordWrap = true;
+            rtbAnnouncement.DetectUrls = true;
+            rtbAnnouncement.TabStop = false;
+            rtbAnnouncement.Text = "正在拉取最新更新公告...";
+            rtbAnnouncement.LinkClicked += RtbAnnouncement_LinkClicked;
+            contentWrap.Controls.Add(rtbAnnouncement);
 
             txtLog = new TextBox();
             txtLog.Dock = DockStyle.Fill;
@@ -783,11 +1093,212 @@ namespace CS2ModUpdater
             txtLog.BackColor = LogBg;
             txtLog.ForeColor = Color.FromArgb(204, 214, 226);
             txtLog.Font = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Regular);
-            logWrap.Controls.Add(txtLog);
+            txtLog.Visible = false;
+            contentWrap.Controls.Add(txtLog);
 
-            body.Controls.Add(logWrap, 0, 3);
+            bottomLayout.Controls.Add(contentWrap, 0, 1);
+            body.Controls.Add(bottomLayout, 0, 3);
 
             FormClosing += MainForm_FormClosing;
+        }
+
+        private void SwitchTab(bool showAnnouncement)
+        {
+            showingAnnouncement = showAnnouncement;
+            tabAnnouncement.Active = showAnnouncement;
+            tabLog.Active = !showAnnouncement;
+            rtbAnnouncement.Visible = showAnnouncement;
+            txtLog.Visible = !showAnnouncement;
+            lblAnnMeta.Visible = showAnnouncement;
+            btnRefreshAnn.Visible = showAnnouncement;
+            UpdateTabGap();
+        }
+
+        private void UpdateTabGap()
+        {
+            if (contentWrap == null || tabAnnouncement == null || tabLog == null) return;
+            DarkTabButton activeTab = showingAnnouncement ? tabAnnouncement : tabLog;
+            contentWrap.TopBorderGapStart = activeTab.Left + 1;
+            contentWrap.TopBorderGapWidth = Math.Max(0, activeTab.Width - 2);
+            contentWrap.Invalidate();
+        }
+
+        private void RtbAnnouncement_LinkClicked(object sender, LinkClickedEventArgs e)
+        {
+            if (string.IsNullOrEmpty(e.LinkText)) return;
+            Uri uri;
+            if (!Uri.TryCreate(e.LinkText, UriKind.Absolute, out uri)) return;
+            if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return;
+            try
+            {
+                Process.Start(uri.AbsoluteUri);
+            }
+            catch
+            {
+            }
+        }
+
+        private async Task LoadAnnouncementAsync()
+        {
+            if (annLoading) return;
+            annLoading = true;
+            btnRefreshAnn.Enabled = false;
+            lblAnnMeta.ForeColor = TextMuted;
+            lblAnnMeta.Text = "正在拉取...";
+
+            if (annCts != null)
+            {
+                annCts.Cancel();
+                annCts.Dispose();
+            }
+            annCts = new CancellationTokenSource();
+            int mirrorMode = cmbMirror.SelectedIndex;
+            string customPrefix = txtCustomMirror.Text.Trim();
+
+            try
+            {
+                AnnouncementResult res = await GitHubSyncEngine.FetchAnnouncementAsync(mirrorMode, customPrefix, annCts.Token);
+                if (IsDisposed) return;
+                RenderAnnouncement(res.Content);
+                lblAnnMeta.ForeColor = res.IsLocalFallback ? AccentGold : OkGreen;
+                lblAnnMeta.Text = "来源：" + res.SourceLabel;
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                if (IsDisposed) return;
+                lblAnnMeta.ForeColor = ErrRed;
+                lblAnnMeta.Text = "加载失败";
+                RenderAnnouncementError(ex.Message);
+            }
+            finally
+            {
+                annLoading = false;
+                annLoadedOnce = true;
+                if (!IsDisposed && btnRefreshAnn != null) btnRefreshAnn.Enabled = true;
+            }
+        }
+
+        private void RenderAnnouncementError(string message)
+        {
+            if (rtbAnnouncement.IsHandleCreated) SendMessage(rtbAnnouncement.Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
+            try
+            {
+                rtbAnnouncement.Clear();
+                AppendRich("暂时无法拉取更新公告", fontAnnH2, ErrRed);
+                AppendRich("\r\n\r\n" + message, fontAnnBody, TextMuted);
+                AppendRich("\r\n\r\n可以在上方「下载线路」切换镜像加速或检查代理后，点击右上角「刷新公告」重试。", fontAnnBody, Color.FromArgb(204, 214, 226));
+                rtbAnnouncement.Select(0, 0);
+                rtbAnnouncement.ScrollToCaret();
+            }
+            finally
+            {
+                if (rtbAnnouncement.IsHandleCreated)
+                {
+                    SendMessage(rtbAnnouncement.Handle, WM_SETREDRAW, new IntPtr(1), IntPtr.Zero);
+                    rtbAnnouncement.Refresh();
+                }
+            }
+        }
+
+        private void RenderAnnouncement(string markdown)
+        {
+            List<AnnouncementLine> lines = AnnouncementParser.Parse(markdown);
+            Color bodyColor = Color.FromArgb(212, 222, 234);
+            Color boldColor = Color.FromArgb(244, 248, 255);
+            Color codeColor = Color.FromArgb(245, 202, 120);
+            Color h2Color = Color.FromArgb(124, 198, 255);
+            Color dividerColor = Color.FromArgb(58, 70, 88);
+
+            if (rtbAnnouncement.IsHandleCreated) SendMessage(rtbAnnouncement.Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
+            try
+            {
+                rtbAnnouncement.Clear();
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    AnnouncementLine line = lines[i];
+                    if (i > 0)
+                    {
+                        bool prevBlank = lines[i - 1].Kind == AnnouncementLineKind.Blank;
+                        AppendRich("\r\n", prevBlank ? fontAnnBlank : fontAnnBody, bodyColor);
+                    }
+
+                    switch (line.Kind)
+                    {
+                        case AnnouncementLineKind.Blank:
+                            AppendRich(" ", fontAnnBlank, bodyColor);
+                            break;
+                        case AnnouncementLineKind.Divider:
+                            AppendRich("────────────────────────────────────────", fontAnnBody, dividerColor);
+                            break;
+                        case AnnouncementLineKind.Heading1:
+                            AppendSpans(line.Spans, fontAnnH1, fontAnnH1, fontAnnH1, fontAnnH1, AccentGold, AccentGold, codeColor);
+                            break;
+                        case AnnouncementLineKind.Heading2:
+                            AppendRich("◆ ", fontAnnH2, AccentGold);
+                            AppendSpans(line.Spans, fontAnnH2, fontAnnH2, fontAnnH2, fontAnnH2, h2Color, h2Color, codeColor);
+                            break;
+                        case AnnouncementLineKind.Heading3:
+                            AppendSpans(line.Spans, fontAnnH3, fontAnnH3, fontAnnH3, fontAnnH3, TextMain, boldColor, codeColor);
+                            break;
+                        case AnnouncementLineKind.Bullet:
+                            AppendRich("• ", fontAnnBody, AccentGold);
+                            AppendSpans(line.Spans, fontAnnBody, fontAnnBold, fontAnnBody, fontAnnItalic, bodyColor, boldColor, codeColor);
+                            break;
+                        case AnnouncementLineKind.SubBullet:
+                            AppendRich("    ◦ ", fontAnnBody, TextMuted);
+                            AppendSpans(line.Spans, fontAnnBody, fontAnnBold, fontAnnBody, fontAnnItalic, Color.FromArgb(190, 202, 218), boldColor, codeColor);
+                            break;
+                        case AnnouncementLineKind.ItalicNote:
+                            AppendSpans(line.Spans, fontAnnItalic, fontAnnBold, fontAnnBody, fontAnnItalic, TextMuted, boldColor, codeColor);
+                            break;
+                        default:
+                            AppendSpans(line.Spans, fontAnnBody, fontAnnBold, fontAnnBody, fontAnnItalic, bodyColor, boldColor, codeColor);
+                            break;
+                    }
+                }
+                rtbAnnouncement.Select(0, 0);
+                rtbAnnouncement.ScrollToCaret();
+            }
+            finally
+            {
+                if (rtbAnnouncement.IsHandleCreated)
+                {
+                    SendMessage(rtbAnnouncement.Handle, WM_SETREDRAW, new IntPtr(1), IntPtr.Zero);
+                    rtbAnnouncement.Refresh();
+                }
+            }
+        }
+
+        private void AppendSpans(
+            List<InlineSpan> spans,
+            Font normalFont,
+            Font boldFont,
+            Font codeFont,
+            Font italicFont,
+            Color normalColor,
+            Color boldColor,
+            Color codeColor)
+        {
+            for (int i = 0; i < spans.Count; i++)
+            {
+                InlineSpan span = spans[i];
+                if (span.Kind == InlineKind.Bold) AppendRich(span.Text, boldFont, boldColor);
+                else if (span.Kind == InlineKind.Code) AppendRich(span.Text, codeFont, codeColor);
+                else if (span.Kind == InlineKind.Italic) AppendRich(span.Text, italicFont, TextMuted);
+                else AppendRich(span.Text, normalFont, normalColor);
+            }
+        }
+
+        private void AppendRich(string text, Font font, Color color)
+        {
+            rtbAnnouncement.SelectionStart = rtbAnnouncement.TextLength;
+            rtbAnnouncement.SelectionLength = 0;
+            rtbAnnouncement.SelectionFont = font;
+            rtbAnnouncement.SelectionColor = color;
+            rtbAnnouncement.AppendText(text);
         }
 
         private void UpdateMirrorInputVisibility()
@@ -907,6 +1418,7 @@ namespace CS2ModUpdater
             int mirrorMode = cmbMirror.SelectedIndex;
             string customPrefix = txtCustomMirror.Text.Trim();
 
+            SwitchTab(false);
             SetBusy(true);
             cts = new CancellationTokenSource();
             SetProgress(5, checkOnly ? "正在检查远端清单..." : "正在获取远端清单...");

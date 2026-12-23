@@ -52,6 +52,8 @@ namespace CS2ModUpdater
         public const string Branch = "master";
         public const string RemoteClientMods = "模组/mods/客户端模组";
         public const string RemoteResourcePacks = "资源包";
+        public const string RemoteAnnouncementPath = "更新公告.md";
+        public const string FallbackAnnouncementPath = "README.md";
         public const string ModsManifestName = ".sync-manifest.txt";
         public const string ResourcePackManifestName = ".sync-manifest-rp.txt";
 
@@ -89,6 +91,173 @@ namespace CS2ModUpdater
             if (string.IsNullOrEmpty(prefix)) return rawUrl;
             if (!prefix.EndsWith("/")) prefix = prefix + "/";
             return prefix + rawUrl;
+        }
+
+        public static string BuildRawFileUrl(string repoPath, int mirrorMode, string customPrefix, bool cacheBust)
+        {
+            string rawUrl = "https://raw.githubusercontent.com/" + RepoOwner + "/" + RepoName + "/"
+                + Branch + "/" + EncodeRepoPath(repoPath);
+            if (cacheBust)
+            {
+                long ts = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+                rawUrl = rawUrl + "?t=" + ts.ToString();
+            }
+            return BuildDownloadUrl(rawUrl, mirrorMode, customPrefix);
+        }
+
+        public static string TryReadLocalAnnouncement(string baseDir)
+        {
+            if (string.IsNullOrWhiteSpace(baseDir)) return null;
+            try
+            {
+                string dir = Path.GetFullPath(baseDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string[] candidates = new string[]
+                {
+                    Path.Combine(dir, RemoteAnnouncementPath),
+                    string.IsNullOrEmpty(Path.GetDirectoryName(dir)) ? null : Path.Combine(Path.GetDirectoryName(dir), RemoteAnnouncementPath)
+                };
+                for (int i = 0; i < candidates.Length; i++)
+                {
+                    string path = candidates[i];
+                    if (string.IsNullOrEmpty(path) || !File.Exists(path)) continue;
+                    string text = File.ReadAllText(path, Encoding.UTF8);
+                    if (text != null && text.Length > 0 && text[0] == '\uFEFF') text = text.Substring(1);
+                    if (!string.IsNullOrWhiteSpace(text)) return text;
+                }
+            }
+            catch
+            {
+            }
+            return null;
+        }
+
+        public static async Task<AnnouncementResult> FetchAnnouncementAsync(
+            int mirrorMode,
+            string customMirrorPrefix,
+            CancellationToken ct)
+        {
+            using (CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
+                CancellationToken token = timeoutCts.Token;
+
+                bool primaryNotFound = false;
+                string primaryErr = null;
+                AnnouncementResult primary = await TryFetchRawTextAsync(
+                    RemoteAnnouncementPath, mirrorMode, customMirrorPrefix, token,
+                    delegate(bool notFound, string err)
+                    {
+                        primaryNotFound = notFound;
+                        primaryErr = err;
+                    });
+                if (primary != null) return primary;
+
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                string localText = TryReadLocalAnnouncement(baseDir);
+                if (primaryNotFound && localText != null)
+                {
+                    return new AnnouncementResult
+                    {
+                        Content = localText,
+                        SourceLabel = "本地预览",
+                        IsLocalFallback = true
+                    };
+                }
+
+                if (primaryNotFound)
+                {
+                    string fbErr = null;
+                    AnnouncementResult fallback = await TryFetchRawTextAsync(
+                        FallbackAnnouncementPath, mirrorMode, customMirrorPrefix, token,
+                        delegate(bool notFound, string err) { fbErr = err; });
+                    if (fallback != null)
+                    {
+                        fallback.SourceLabel = fallback.SourceLabel + "（README）";
+                        return fallback;
+                    }
+                    if (!string.IsNullOrEmpty(fbErr)) primaryErr = fbErr;
+                }
+
+                if (localText != null)
+                {
+                    return new AnnouncementResult
+                    {
+                        Content = localText,
+                        SourceLabel = "本地缓存",
+                        IsLocalFallback = true
+                    };
+                }
+
+                throw new IOException("无法拉取更新公告：" + (string.IsNullOrEmpty(primaryErr) ? "网络连接失败" : primaryErr));
+            }
+        }
+
+        private static async Task<AnnouncementResult> TryFetchRawTextAsync(
+            string repoPath,
+            int mirrorMode,
+            string customMirrorPrefix,
+            CancellationToken ct,
+            Action<bool, string> reportFailure)
+        {
+            List<int> modes = new List<int>();
+            modes.Add(mirrorMode);
+            if (mirrorMode != 0) modes.Add(0);
+
+            bool sawNotFound = false;
+            string lastErr = null;
+
+            for (int i = 0; i < modes.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                int mode = modes[i];
+                string url = BuildRawFileUrl(repoPath, mode, customMirrorPrefix, true);
+                try
+                {
+                    using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, url))
+                    {
+                        req.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
+                        using (HttpResponseMessage resp = await Client.SendAsync(req, ct))
+                        {
+                            if (resp.StatusCode == HttpStatusCode.NotFound)
+                            {
+                                sawNotFound = true;
+                                lastErr = "远端文件不存在（HTTP 404）";
+                                continue;
+                            }
+                            resp.EnsureSuccessStatusCode();
+                            byte[] bytes = await resp.Content.ReadAsByteArrayAsync();
+                            string text = Encoding.UTF8.GetString(bytes);
+                            if (text.Length > 0 && text[0] == '\uFEFF') text = text.Substring(1);
+                            if (!string.IsNullOrWhiteSpace(text))
+                            {
+                                return new AnnouncementResult
+                                {
+                                    Content = text,
+                                    SourceLabel = MirrorLabel(mode),
+                                    IsLocalFallback = false
+                                };
+                            }
+                            lastErr = "远端公告内容为空";
+                        }
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    if (ct.IsCancellationRequested)
+                    {
+                        lastErr = "请求超时";
+                        break;
+                    }
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    lastErr = ex.Message;
+                }
+            }
+
+            if (reportFailure != null) reportFailure(sawNotFound, lastErr);
+            return null;
         }
 
         public static string EncodeRepoPath(string repoPath)
@@ -604,6 +773,233 @@ namespace CS2ModUpdater
             if (bytes >= 1024 * 1024) return (bytes / 1048576.0).ToString("0.00") + " MB";
             if (bytes >= 1024) return (bytes / 1024.0).ToString("0.0") + " KB";
             return bytes.ToString() + " B";
+        }
+    }
+
+    public sealed class AnnouncementResult
+    {
+        public string Content { get; set; }
+        public string SourceLabel { get; set; }
+        public bool IsLocalFallback { get; set; }
+    }
+
+    public enum AnnouncementLineKind
+    {
+        Blank,
+        Heading1,
+        Heading2,
+        Heading3,
+        Divider,
+        Bullet,
+        SubBullet,
+        ItalicNote,
+        Paragraph
+    }
+
+    public enum InlineKind
+    {
+        Normal,
+        Bold,
+        Code,
+        Italic
+    }
+
+    public sealed class InlineSpan
+    {
+        public string Text { get; set; }
+        public InlineKind Kind { get; set; }
+
+        public InlineSpan(string text, InlineKind kind)
+        {
+            Text = text;
+            Kind = kind;
+        }
+    }
+
+    public sealed class AnnouncementLine
+    {
+        public AnnouncementLineKind Kind { get; set; }
+        public List<InlineSpan> Spans { get; set; }
+
+        public AnnouncementLine(AnnouncementLineKind kind)
+        {
+            Kind = kind;
+            Spans = new List<InlineSpan>();
+        }
+    }
+
+    public static class AnnouncementParser
+    {
+        public static List<AnnouncementLine> Parse(string markdown)
+        {
+            List<AnnouncementLine> result = new List<AnnouncementLine>();
+            if (string.IsNullOrEmpty(markdown)) return result;
+
+            string normalized = markdown.Replace("\r\n", "\n").Replace("\r", "\n");
+            if (normalized.Length > 0 && normalized[0] == '\uFEFF') normalized = normalized.Substring(1);
+            string[] lines = normalized.Split('\n');
+
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string raw = lines[i];
+                string trimmed = raw.Trim();
+
+                if (trimmed.Length == 0)
+                {
+                    if (result.Count > 0 && result[result.Count - 1].Kind != AnnouncementLineKind.Blank)
+                    {
+                        result.Add(new AnnouncementLine(AnnouncementLineKind.Blank));
+                    }
+                    continue;
+                }
+
+                if (trimmed == "---" || trimmed == "***" || trimmed == "___")
+                {
+                    result.Add(new AnnouncementLine(AnnouncementLineKind.Divider));
+                    continue;
+                }
+
+                if (trimmed.StartsWith("### "))
+                {
+                    AnnouncementLine line = new AnnouncementLine(AnnouncementLineKind.Heading3);
+                    line.Spans = ParseInline(trimmed.Substring(4).Trim());
+                    result.Add(line);
+                    continue;
+                }
+
+                if (trimmed.StartsWith("## "))
+                {
+                    AnnouncementLine line = new AnnouncementLine(AnnouncementLineKind.Heading2);
+                    line.Spans = ParseInline(trimmed.Substring(3).Trim());
+                    result.Add(line);
+                    continue;
+                }
+
+                if (trimmed.StartsWith("# "))
+                {
+                    AnnouncementLine line = new AnnouncementLine(AnnouncementLineKind.Heading1);
+                    line.Spans = ParseInline(trimmed.Substring(2).Trim());
+                    result.Add(line);
+                    continue;
+                }
+
+                int leadingSpaces = 0;
+                while (leadingSpaces < raw.Length && (raw[leadingSpaces] == ' ' || raw[leadingSpaces] == '\t'))
+                {
+                    leadingSpaces++;
+                }
+
+                if (trimmed.StartsWith("- ") || trimmed.StartsWith("* "))
+                {
+                    AnnouncementLine line = new AnnouncementLine(
+                        leadingSpaces >= 2 || (leadingSpaces >= 1 && raw[0] == '\t')
+                            ? AnnouncementLineKind.SubBullet
+                            : AnnouncementLineKind.Bullet);
+                    line.Spans = ParseInline(trimmed.Substring(2).Trim());
+                    result.Add(line);
+                    continue;
+                }
+
+                if (trimmed.Length >= 2 && trimmed[0] == '*' && trimmed[trimmed.Length - 1] == '*'
+                    && !trimmed.StartsWith("**") && !trimmed.EndsWith("**"))
+                {
+                    AnnouncementLine line = new AnnouncementLine(AnnouncementLineKind.ItalicNote);
+                    line.Spans = ParseInline(trimmed.Substring(1, trimmed.Length - 2).Trim(), InlineKind.Italic);
+                    result.Add(line);
+                    continue;
+                }
+
+                AnnouncementLine para = new AnnouncementLine(AnnouncementLineKind.Paragraph);
+                para.Spans = ParseInline(trimmed);
+                result.Add(para);
+            }
+
+            while (result.Count > 0 && result[result.Count - 1].Kind == AnnouncementLineKind.Blank)
+            {
+                result.RemoveAt(result.Count - 1);
+            }
+            return result;
+        }
+
+        public static List<InlineSpan> ParseInline(string text)
+        {
+            return ParseInline(text, InlineKind.Normal);
+        }
+
+        private static List<InlineSpan> ParseInline(string text, InlineKind baseKind)
+        {
+            List<InlineSpan> spans = new List<InlineSpan>();
+            if (string.IsNullOrEmpty(text)) return spans;
+
+            StringBuilder buf = new StringBuilder();
+            int i = 0;
+            while (i < text.Length)
+            {
+                if (i + 1 < text.Length && text[i] == '*' && text[i + 1] == '*')
+                {
+                    int close = text.IndexOf("**", i + 2, StringComparison.Ordinal);
+                    if (close > i + 2)
+                    {
+                        FlushSpan(spans, buf, baseKind);
+                        spans.Add(new InlineSpan(text.Substring(i + 2, close - i - 2), InlineKind.Bold));
+                        i = close + 2;
+                        continue;
+                    }
+                }
+
+                if (text[i] == '`')
+                {
+                    int close = text.IndexOf('`', i + 1);
+                    if (close > i + 1)
+                    {
+                        FlushSpan(spans, buf, baseKind);
+                        spans.Add(new InlineSpan(text.Substring(i + 1, close - i - 1), InlineKind.Code));
+                        i = close + 1;
+                        continue;
+                    }
+                }
+
+                if (text[i] == '*' && (i + 1 >= text.Length || text[i + 1] != '*'))
+                {
+                    int close = FindSingleAsterisk(text, i + 1);
+                    if (close > i + 1)
+                    {
+                        FlushSpan(spans, buf, baseKind);
+                        spans.Add(new InlineSpan(text.Substring(i + 1, close - i - 1), InlineKind.Italic));
+                        i = close + 1;
+                        continue;
+                    }
+                }
+
+                buf.Append(text[i]);
+                i++;
+            }
+
+            FlushSpan(spans, buf, baseKind);
+            return spans;
+        }
+
+        private static int FindSingleAsterisk(string text, int start)
+        {
+            for (int j = start; j < text.Length; j++)
+            {
+                if (text[j] == '*')
+                {
+                    bool prevStar = j > 0 && text[j - 1] == '*';
+                    bool nextStar = j + 1 < text.Length && text[j + 1] == '*';
+                    if (!prevStar && !nextStar) return j;
+                }
+            }
+            return -1;
+        }
+
+        private static void FlushSpan(List<InlineSpan> spans, StringBuilder buf, InlineKind kind)
+        {
+            if (buf.Length > 0)
+            {
+                spans.Add(new InlineSpan(buf.ToString(), kind));
+                buf.Length = 0;
+            }
         }
     }
 }

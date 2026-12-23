@@ -18,7 +18,7 @@ $sources = @(
 
 $manifest = Join-Path $scriptDir 'app.manifest'
 
-& $csc /nologo /target:winexe /optimize+ /platform:anycpu /utf8output `
+& $csc /nologo /target:winexe /optimize+ /platform:anycpu /utf8output /codepage:65001 `
     "/out:$outExe" `
     "/win32manifest:$manifest" `
     /r:System.dll `

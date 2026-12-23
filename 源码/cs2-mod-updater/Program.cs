@@ -42,8 +42,9 @@ namespace CS2ModUpdater
                     try { SetProcessDPIAware(); } catch { }
                     Application.EnableVisualStyles();
                     Application.SetCompatibleTextRenderingDefault(false);
+                    string tabMode = args.Length >= 3 ? args[2] : "announcement";
                     MainForm form = new MainForm();
-                    form.CaptureScreenshot(args[1]);
+                    form.CaptureScreenshot(args[1], tabMode);
                     return 0;
                 }
             }
@@ -131,7 +132,45 @@ namespace CS2ModUpdater
                 string encoded = GitHubSyncEngine.EncodeRepoPath(GitHubSyncEngine.RemoteClientMods);
                 Assert(!encoded.Contains("模组") && encoded.Contains("/mods/"), "Encoded Chinese path: " + encoded);
 
-                Console.WriteLine("SELF_TEST_PASSED (SHA-1, MirrorURL, TOML modId, PathResolver, Cleanup, Encoding)");
+                // 7. Announcement raw URL builder (Chinese path + 4 mirror modes)
+                string annDirect = GitHubSyncEngine.BuildRawFileUrl(GitHubSyncEngine.RemoteAnnouncementPath, 0, "", false);
+                Assert(annDirect.StartsWith("https://raw.githubusercontent.com/sswer154/mirage-cs2-datapack/master/")
+                    && !annDirect.Contains("更新公告"), "Announcement direct URL: " + annDirect);
+                string annGhfast = GitHubSyncEngine.BuildRawFileUrl(GitHubSyncEngine.RemoteAnnouncementPath, 1, "", true);
+                Assert(annGhfast.StartsWith("https://ghfast.top/https://raw.githubusercontent.com/") && annGhfast.Contains("?t="),
+                    "Announcement ghfast URL: " + annGhfast);
+                string annGhproxy = GitHubSyncEngine.BuildRawFileUrl(GitHubSyncEngine.RemoteAnnouncementPath, 2, "", false);
+                Assert(annGhproxy.StartsWith("https://gh-proxy.com/https://raw.githubusercontent.com/"),
+                    "Announcement gh-proxy URL: " + annGhproxy);
+                string annCustom = GitHubSyncEngine.BuildRawFileUrl(GitHubSyncEngine.RemoteAnnouncementPath, 3, "https://m.example", false);
+                Assert(annCustom.StartsWith("https://m.example/https://raw.githubusercontent.com/"),
+                    "Announcement custom URL: " + annCustom);
+
+                // 8. Local announcement fallback (current dir & parent dir + BOM strip)
+                string subDir = Path.Combine(tempRoot, "bin");
+                Directory.CreateDirectory(subDir);
+                string localAnnPath = Path.Combine(tempRoot, GitHubSyncEngine.RemoteAnnouncementPath);
+                File.WriteAllBytes(localAnnPath, Encoding.UTF8.GetBytes("\uFEFF# 测试公告\n- 条目"));
+                string readFromSelf = GitHubSyncEngine.TryReadLocalAnnouncement(tempRoot);
+                Assert(readFromSelf != null && readFromSelf.StartsWith("# 测试公告"), "Local announcement self dir");
+                string readFromChild = GitHubSyncEngine.TryReadLocalAnnouncement(subDir);
+                Assert(readFromChild != null && readFromChild.StartsWith("# 测试公告"), "Local announcement parent dir");
+
+                // 9. Markdown parser
+                string sampleMd = "# 标题\n\n---\n\n## 章节\n- **重点** 与 `cs2ai-0.5.16.jar`\n  - *提示*\n普通段落";
+                List<AnnouncementLine> parsed = AnnouncementParser.Parse(sampleMd);
+                Assert(parsed.Count == 8, "Expected 8 parsed lines, got " + parsed.Count);
+                Assert(parsed[0].Kind == AnnouncementLineKind.Heading1 && parsed[0].Spans[0].Text == "标题", "Parse H1");
+                Assert(parsed[2].Kind == AnnouncementLineKind.Divider, "Parse Divider");
+                Assert(parsed[4].Kind == AnnouncementLineKind.Heading2 && parsed[4].Spans[0].Text == "章节", "Parse H2");
+                Assert(parsed[5].Kind == AnnouncementLineKind.Bullet
+                    && parsed[5].Spans[0].Kind == InlineKind.Bold && parsed[5].Spans[0].Text == "重点"
+                    && parsed[5].Spans[2].Kind == InlineKind.Code && parsed[5].Spans[2].Text == "cs2ai-0.5.16.jar",
+                    "Parse Bullet inline spans");
+                Assert(parsed[6].Kind == AnnouncementLineKind.SubBullet && parsed[6].Spans[0].Kind == InlineKind.Italic, "Parse SubBullet italic");
+                Assert(parsed[7].Kind == AnnouncementLineKind.Paragraph, "Parse Paragraph");
+
+                Console.WriteLine("SELF_TEST_PASSED (SHA-1, MirrorURL, TOML modId, PathResolver, Cleanup, Encoding, AnnouncementURL, LocalFallback, MarkdownParser)");
                 return 0;
             }
             catch (Exception ex)

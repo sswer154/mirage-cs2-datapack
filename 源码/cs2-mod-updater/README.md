@@ -5,6 +5,7 @@
 ## 功能特点
 
 - 直接读取 `sswer154/mirage-cs2-datapack`（`master` 分支）的 `模组/mods/客户端模组` 与 `资源包`（可选）
+- 打开时异步拉取并排版显示仓库根目录 `更新公告.md`（走当前所选镜像线路，支持手动刷新）
 - 基于 Git Blob SHA-1 进行真增量同步：未变动文件直接跳过
 - 先下载至 `.downloading` 临时文件并校验字节数与哈希，再原子替换
 - 保留 `.sync-manifest.txt` / `.sync-manifest-rp.txt`，绝不误删玩家第三方模组或资源包
