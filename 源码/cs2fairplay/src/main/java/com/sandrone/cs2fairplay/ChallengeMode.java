@@ -1112,7 +1112,6 @@ final class ChallengeMode {
         int firstRestTicks = difficulty.firstRestTicks(rules.firstRestTicks());
         nextWave = expedition ? -1 : server.getTickCount() + firstRestTicks;
         setScore(server, STATE, "cs2_state", PHASE);
-        RoundBloodDecals.endPve(server, RoundBloodDecals.Bucket.CHALLENGE);
         if (expedition) pause.expedition(server, false, reconnect);
         int previous = score(server, SHOP_SESSION, "cs2_pve");
         shopSession = previous > 0 && previous < Integer.MAX_VALUE ? previous + 1 : 1;
@@ -1121,6 +1120,7 @@ final class ChallengeMode {
         try {
             for (var player : ready) enter(player, snapshots.get(player));
             for (var player : ready) runCommand(player, "function cs2:challenge/equip");
+            RoundBloodDecals.boundary(server, "CHALLENGE", ready);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
             Cs2FairPlay.LOGGER.error("Cannot equip challenge team", failure);
             end(server, "挑战入场失败，正在返还背包。", Result.ABORTED);
@@ -1884,6 +1884,7 @@ final class ChallengeMode {
     }
 
     private void rest(MinecraftServer server, List<ServerPlayer> online, int now) {
+        RoundBloodDecals.boundary(server, "CHALLENGE", online);
         sporeZones.clear();
         cloakedUntil.clear();
         supplyTicks.clear();
@@ -2689,7 +2690,7 @@ final class ChallengeMode {
 
     private void end(MinecraftServer server, String reason, Result result, boolean stopping) {
         gates = null;
-        RoundBloodDecals.endPve(server, RoundBloodDecals.Bucket.CHALLENGE);
+        RoundBloodDecals.boundary(server, "CHALLENGE", online(server));
         if (!GateSnapshots.restoreAll(server)) announce(server, "§c门禁还原未完成，请联系管理员检查快照。");
         ready.clear();
         hud.reset(server, online(server));

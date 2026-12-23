@@ -255,7 +255,7 @@ public final class KillFeedHandler {
         return null;
     }
 
-    private static MutableComponent gunName(ResourceLocation gunId) {
+    static MutableComponent gunName(ResourceLocation gunId) {
         // The common index carries the translation key on a dedicated server.
         // Keep TaCZ optional and show the known ID when its index cannot supply a name.
         try {

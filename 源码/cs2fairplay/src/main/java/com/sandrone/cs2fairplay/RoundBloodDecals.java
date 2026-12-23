@@ -125,18 +125,120 @@ public final class RoundBloodDecals {
 
     private static byte[] originalForNextMark(Mark previous, byte[] before) {
         if (Arrays.equals(previous.applied, before)) return previous.original;
-        if (!previous.bucket.timed() || before == null) return before;
+        if (before == null) return before;
         // Keep any edits made to the face between hits while carrying the prior blood baseline forward.
         return restorePixels(before, previous.applied, previous.original);
     }
 
     static void clean(MinecraftServer server) {
-        ROUND.entrySet().removeIf(entry -> {
-            Face face = entry.getKey();
-            if (face.level.getServer() != server) return false;
-            restoreWhenLoaded(entry.getValue());
-            return true;
-        });
+        boundary(server, "ROUND", server.getPlayerList().getPlayers().stream()
+                .filter(MatchFairPlay::participant).toList());
+    }
+
+    /** Also called by the optional raid and campaign modules, on the server thread. */
+    public static void boundary(MinecraftServer server, String mode, java.util.Collection<ServerPlayer> players) {
+        Bucket bucket = Bucket.valueOf(mode);
+        Map<Face, Mark> marks;
+        if (bucket == Bucket.ROUND) marks = ROUND;
+        else if (bucket == Bucket.DEATHMATCH) marks = DEATHMATCH.remove(server);
+        else {
+            var groups = PVE.get(server);
+            marks = groups == null ? null : groups.remove(bucket);
+        }
+        var scan = new Scan();
+        if (marks != null) {
+            marks.entrySet().removeIf(entry -> {
+                Face face = entry.getKey();
+                if (face.level.getServer() != server) return false;
+                restoreWhenLoaded(entry.getValue());
+                scan.add(face.level, new ChunkPos(face.pos), 0);
+                return true;
+            });
+        }
+        for (var player : players) {
+            if (player != null && player.getServer() == server && !player.hasDisconnected())
+                scan.add(player.serverLevel(), player.chunkPosition(), 6);
+        }
+        scan.run();
+    }
+
+    static int nearby(ServerLevel level, BlockPos pos) {
+        var scan = new Scan();
+        scan.add(level, new ChunkPos(pos), 6);
+        return scan.run();
+    }
+
+    private static final class Scan {
+        private final Map<ServerLevel, java.util.Set<ChunkPos>> areas = new HashMap<>();
+
+        void add(ServerLevel level, ChunkPos center, int radius) {
+            if (Access.INSTANCE == null) return;
+            var positions = areas.computeIfAbsent(level, k -> new java.util.HashSet<>());
+            for (int dx = -radius; dx <= radius; dx++)
+                for (int dz = -radius; dz <= radius; dz++)
+                    if (dx * dx + dz * dz <= radius * radius)
+                        positions.add(new ChunkPos(center.x + dx, center.z + dz));
+        }
+
+        int run() {
+            int removed = 0;
+            if (areas.isEmpty()) return 0;
+            Access access = Access.INSTANCE;
+            try {
+                // Resolve the current texture set after resource reloads, without linking cMagic.
+                var manager = Class.forName(CMAGIC + "data.render.decal.StaticDecalManager");
+                var types = Class.forName(manager.getName() + "$BloodTextures");
+                var id = types.getMethod("getId");
+                var image = manager.getMethod("getStaticImageBytes", ResourceLocation.class);
+                var samples = new java.util.ArrayList<byte[]>();
+                for (Object type : types.getEnumConstants()) {
+                    var bytes = (byte[]) image.invoke(null, id.invoke(type));
+                    if (bytes != null) samples.add(bytes);
+                }
+                var pos = access.face.getDeclaringClass().getMethod("pos");
+                var side = access.face.getDeclaringClass().getMethod("face");
+                for (var area : areas.entrySet()) {
+                    var level = area.getKey();
+                    for (var chunkPos : area.getValue()) {
+                        var chunk = level.getChunkSource().getChunkNow(chunkPos.x, chunkPos.z);
+                        var holder = access.holder(chunk);
+                        if (holder == null) continue;
+                        // popLayerAt may remove its key and emits the client update itself.
+                        var faces = (Map<?, ?>) access.backing.get(holder);
+                        for (var key : faces.keySet().toArray()) {
+                            if (side.invoke(key) != Direction.UP) continue;
+                            var face = new Face(level, (BlockPos) pos.invoke(key));
+                            for (int i = 0; i < 8; i++) {
+                                var stack = access.layers(holder, face.pos);
+                                if (stack == null || stack.isEmpty()) break;
+                                var pixels = (byte[]) access.meta.invoke(stack.peekLast());
+                                if (!blood(pixels, samples)) break;
+                                int size = stack.size();
+                                access.pop(holder, face);
+                                if (stack.size() >= size && faces.containsKey(key)) break;
+                                removed++;
+                            }
+                        }
+                    }
+                }
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                Access.warn(e);
+            }
+            return removed;
+        }
+    }
+
+    static boolean blood(byte[] pixels, java.util.List<byte[]> samples) {
+        if (pixels == null || pixels.length != 16 * 16 * 4) return false;
+        for (byte[] sample : samples) if (Arrays.equals(pixels, sample)) return true;
+        int visible = 0, red = 0;
+        for (int i = 0; i < pixels.length; i += 4) {
+            if (pixels[i + 3] == 0) continue;
+            visible++;
+            int r = pixels[i] & 255, g = pixels[i + 1] & 255, b = pixels[i + 2] & 255;
+            if (r >= 32 && r >= 2 * Math.max(g, b)) red++;
+        }
+        return visible >= 16 && red * 100 >= visible * 78;
     }
 
     static void tickDeathmatch(MinecraftServer server) {
@@ -157,9 +259,8 @@ public final class RoundBloodDecals {
     }
 
     static void endDeathmatch(MinecraftServer server) {
-        var marks = DEATHMATCH.get(server);
-        if (marks == null) return;
-        marks.replaceAll((face, mark) -> new Mark(face, mark.original, mark.applied, mark.recordedAt, Bucket.DEATHMATCH, true));
+        boundary(server, "DEATHMATCH", server.getPlayerList().getPlayers().stream()
+                .filter(Deathmatch::hasParticipant).toList());
     }
 
     static void tickPve(MinecraftServer server) {
@@ -244,7 +345,15 @@ public final class RoundBloodDecals {
             } else {
                 // If another effect changed this face, only undo pixels that still match the blood snapshot.
                 byte[] restored = unchanged ? mark.original
-                        : mark.bucket.timed() ? restorePixels(pixels, mark.applied, mark.original) : pixels;
+                        : restorePixels(pixels, mark.applied, mark.original);
+                boolean empty = true;
+                for (int i = 3; i < restored.length; i += 4) {
+                    if (restored[i] != 0) { empty = false; break; }
+                }
+                if (empty) {
+                    access.pop(holder, mark.face);
+                    return;
+                }
                 if (Arrays.equals(restored, pixels)) return;
                 System.arraycopy(restored, 0, pixels, 0, pixels.length);
                 chunk.setUnsaved(true);
@@ -288,6 +397,7 @@ public final class RoundBloodDecals {
         @SuppressWarnings("unchecked")
         static Access load() {
             try {
+                if (!net.neoforged.fml.ModList.get().isLoaded("cmagic")) return null;
                 var attachments = Class.forName(CMAGIC + "world.data.CMagicAttachments");
                 var attachment = (Supplier<AttachmentType<Object>>) attachments.getField("DECAL_LAYER_HOLDER").get(null);
                 var holder = Class.forName(CMAGIC + "data.render.decal.DecalLayerHolder");

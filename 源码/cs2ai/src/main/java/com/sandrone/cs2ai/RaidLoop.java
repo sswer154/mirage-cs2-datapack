@@ -368,7 +368,7 @@ final class RaidLoop {
 
     static void lowArmor(ServerPlayer player) {
         var m = member(player);
-        if (m != null) m.notice("§c护甲耐久不足 25%，建议使用维修套件或搜刮敌人护甲更换");
+        if (m != null) m.notice("§c护甲耐久低于 25%，请维修或换甲");
     }
 
     private static int score(ScoreHolder holder, String name) {
@@ -551,7 +551,7 @@ final class RaidLoop {
                 syncRaidTime(player, true);
                 player.sendSystemMessage(Component.literal("§b破冰船 · ")
                         .append(Component.keybind("key.cs2ai.raid.vote"))
-                        .append(" 发起放弃投票 · /cs2raid status 查看任务 · /cs2raid leave 个人离队"));
+                        .append(" 放弃投票 · /cs2raid status 任务 · /cs2raid leave 离队"));
                 RaidKit.equip(player, t.cart);
                 var v = spawn.getAsJsonArray("party").get(i++).getAsJsonArray();
                 player.teleportTo(level, v.get(0).getAsDouble(), v.get(1).getAsDouble(), v.get(2).getAsDouble(),
@@ -561,7 +561,7 @@ final class RaidLoop {
                 if (RaidKit.mask(t.cart)) player.sendSystemMessage(button("[切换防毒面具]", "mask"));
             }
             stage(1);
-            announce("B1 轮机舱东入口旁有弹药补给柜 · 每人免费一次 · /cs2raid status 查看方向");
+            announce("B1 轮机舱东入口有弹药柜，每人免费一次");
             RaidRecap.begin(run, level, squad.values());
         } catch (Exception error) {
             LogUtils.getLogger().warn("[cs2raid] rejected start", error);
@@ -824,7 +824,21 @@ final class RaidLoop {
         };
     }
 
+    private static void cleanBlood() {
+        if (level == null) return;
+        try {
+            Class.forName("com.sandrone.cs2fairplay.RoundBloodDecals")
+                    .getMethod("boundary", net.minecraft.server.MinecraftServer.class, String.class, java.util.Collection.class)
+                    .invoke(null, level.getServer(), "RAID", squad.values().stream().map(m -> m.player).filter(java.util.Objects::nonNull).toList());
+        } catch (ClassNotFoundException | NoSuchMethodException ignored) {
+            // Optional older fairplay installations do not expose the boundary hook.
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            com.mojang.logging.LogUtils.getLogger().warn("Could not clean RAID decals", failure);
+        }
+    }
+
     private static void stage(int n) {
+        cleanBlood();
         for (int s : stagesToSpawn(n)) zones.spawn(s);
         run.stage = n;
         zones.activateStage(n);
@@ -1049,7 +1063,9 @@ final class RaidLoop {
     }
 
     private static void tick() {
-        for (var m : squad.values()) syncRaidTime(m.player, true);
+        if (level.getServer().getTickCount() % 20 == 0) {
+            for (var m : squad.values()) syncRaidTime(m.player, true);
+        }
         expire(level.getServer().getTickCount());
         if (run == null) return;
         if (reconnect.paused()) {
@@ -1322,7 +1338,7 @@ final class RaidLoop {
         syncRaidTime(p, true);
         announce(m.name + " 已重连，继续突袭。");
         if (!m.dead && m.downs >= RaidRules.MAX_DOWNS && m.bleed == 0)
-            m.tell("§e本局救援机会已用完，再次受致命伤将直接阵亡。");
+            m.tell("§e救援已用完，下次致命伤将直接阵亡。");
         m.tell(status(m));
     }
 
@@ -1375,6 +1391,7 @@ final class RaidLoop {
                 LogUtils.getLogger().info("[cs2raid] {} | stage={} points={}", result, run == null ? 0 : run.stage,
                         run == null ? 0 : run.points);
                 announce(result);
+                cleanBlood();
                 RaidRecap.finish(run, level, squad.values(), result, success);
                 for (var m : squad.values()) {
                     if (m.player == null) continue;

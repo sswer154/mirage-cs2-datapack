@@ -1274,7 +1274,7 @@ public final class GrenadeManager {
         zone.lastPlaceTick = startTick;
         if (zone.nodes.isEmpty()) {
             if (g.thrower instanceof ServerPlayer player) {
-                player.displayClientMessage(net.minecraft.network.chat.Component.literal("燃烧弹落点没有可蔓延的支撑面。"), true);
+                player.displayClientMessage(net.minecraft.network.chat.Component.literal("落点无法起火。"), true);
             }
             level.sendParticles(ParticleTypes.SMOKE, pos.x, pos.y, pos.z, 8, 0.25, 0.15, 0.25, 0.03);
         } else {
@@ -1861,7 +1861,14 @@ public final class GrenadeManager {
             int elapsed = now - z.startTick;
             int remaining = z.lifeTicks - elapsed;
             if (remaining <= 0) {
-                z.level.getServer().getCommands().performPrefixedCommand(z.level.getServer().createCommandSourceStack().withPermission(4).withSuppressedOutput(), "kill @e[tag=cs2_smoke_" + z.volumeId + "]");
+                if (z.cards.isEmpty()) {
+                    z.level.getServer().getCommands().performPrefixedCommand(z.level.getServer().createCommandSourceStack().withPermission(4).withSuppressedOutput(), "kill @e[tag=cs2_smoke_" + z.volumeId + "]");
+                } else {
+                    for (SmokeCard card : z.cards) {
+                        PERSIST_DISPLAYS.remove(card.entityId);
+                        if (z.level.getEntity(card.entityId) instanceof Display.ItemDisplay display) display.discard();
+                    }
+                }
                 if (z.display != null) {
                     PERSIST_DISPLAYS.remove(z.display.getUUID());
                     z.display.discard();

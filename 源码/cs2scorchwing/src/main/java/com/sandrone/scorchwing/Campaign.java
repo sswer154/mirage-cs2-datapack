@@ -80,7 +80,7 @@ final class Campaign extends CampaignTeam {
     void start(){
         tell("四幕战役 · "+players+" 人 · "+new String[]{"普通","困难","地狱"}[difficulty]+" · 共享重试 "+retries+" 次");
         if(!balance.standard())tell("§e"+balance.label()+" · 本局不更新最佳纪录");
-        tell("请选择主副武器并确认。可用 /rainport loadout 重开，所有人确认后出发。");
+        tell("全员确认主副武器后出发。/rainport loadout 重选");
         caches.roll(online().getFirst());
         change(Step.LOADOUT);setCleared(0);
         for(var p:online()){
@@ -155,7 +155,21 @@ final class Campaign extends CampaignTeam {
         if(state==Step.BREATH)return map.refuge(map.CRANE);
         return map.wave(wave);
     }
+    private void cleanBlood() {
+        if (level == null) return;
+        try {
+            Class.forName("com.sandrone.cs2fairplay.RoundBloodDecals")
+                    .getMethod("boundary", net.minecraft.server.MinecraftServer.class, String.class, java.util.Collection.class)
+                    .invoke(null, level.getServer(), "RAINPORT", online());
+        } catch (ClassNotFoundException | NoSuchMethodException ignored) {
+            // Optional older fairplay installations do not expose the boundary hook.
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            com.mojang.logging.LogUtils.getLogger().warn("Could not clean RAINPORT decals", failure);
+        }
+    }
+
     private void save(int index){
+        cleanBlood();
         exchange.sealAll();
         checkpoint=index;savedFlags=flags;savedCount=completed;stats.save();caches.save();
         for(var p:online()){
@@ -205,6 +219,7 @@ final class Campaign extends CampaignTeam {
         if(closed)return;
         closed=true;
         var team=online();
+        cleanBlood();
         clean();map.gates(level,-1);bar.removeAllPlayers();
         tell(why+" · "+completed+" 名 · "+(now()-began)/20+" 秒 · 重试已用 "+(2-difficulty-retries)+" 次 · "+bonuses());
         if("win".equals(outcome))PortAtmosphere.holdSunrise(level,team,atmosphere.sunriseStart(level));
@@ -225,6 +240,7 @@ final class Campaign extends CampaignTeam {
     }
     private void retry(){
         if(retries<=0){finish("loss","团灭，重试额度用尽");return;}
+        cleanBlood();
         retries--;stats.retry();clean();caches.restore();flags=savedFlags;completed=savedCount;used=loaded=valve=finalBlow=false;relays=volleys=0;
         for(var s:seats.values()){
             if(s.quit||s.checkpoint==null)continue;
@@ -244,6 +260,7 @@ final class Campaign extends CampaignTeam {
         if(checkpoint==5)change(Step.STAGING);else approach(wave);
     }
     private void afterWave(){
+        cleanBlood();
         stats.cleared(wave,reward(wave,director.credits()));completed+=director.total();
         fragments.clear();PortHazards.clear(level);
         tell("第 "+wave+" 波清空 · 已消灭 "+completed+" 名");
@@ -534,7 +551,7 @@ final class Campaign extends CampaignTeam {
             int warnSec=map.approachingOneWay(p.position(),Math.max(sec,minSec),cleared);
             if(warnSec>=0&&warnedSector.getOrDefault(id,-1)<warnSec){
                 warnedSector.put(id,warnSec);
-                String msg="§c前方为单向入口，进入后无法返回。请先补充弹药、购买物资，再进入下一区域。";
+                String msg="§c前方单向通行，进入后无法返回。请先补给！";
                 p.sendSystemMessage(Component.literal("§c[地狱单向入口] "+msg));
                 hint(p,msg);
                 signals.sound(p.position(),SoundEvents.NOTE_BLOCK_BASS.value(),.9f);

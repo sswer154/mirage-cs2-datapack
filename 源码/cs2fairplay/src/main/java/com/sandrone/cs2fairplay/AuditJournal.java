@@ -2,6 +2,8 @@ package com.sandrone.cs2fairplay;
 
 import com.mojang.logging.LogUtils;
 
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -13,7 +15,43 @@ final class AuditJournal implements AutoCloseable {
     private final BufferedWriter writer;
     private final long limit;
     private long size;
-    private boolean full;
+    private volatile boolean full;
+    private boolean closed;
+
+    // One ordered spool for all journals. Backpressure on saturation avoids losing evidence.
+    private static final ArrayBlockingQueue<Runnable> IO = new ArrayBlockingQueue<>(8192);
+    static {
+        Thread.ofPlatform().daemon().name("cs2-audit-writer").start(() -> {
+            for (;;) {
+                try {
+                    IO.take().run();
+                } catch (InterruptedException ignored) {
+                    // Daemon lifetime follows the JVM. close() drains each journal.
+                } catch (RuntimeException e) {
+                    LogUtils.getLogger().warn("CS2 audit spool failure", e);
+                }
+            }
+        });
+    }
+
+    private static void submit(Runnable task) {
+        boolean interrupted = false;
+        for (;;) {
+            try { IO.put(task); break; }
+            catch (InterruptedException e) { interrupted = true; }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
+    }
+
+    private void append(String row) {
+        submit(() -> {
+            try { writer.write(row); }
+            catch (IOException e) {
+                full = true;
+                LogUtils.getLogger().warn("CS2 input audit write failed", e);
+            }
+        });
+    }
 
     AuditJournal(Path path) throws IOException {
         this(path, AuditWire.MAX_FILE);
@@ -29,38 +67,40 @@ final class AuditJournal implements AutoCloseable {
     }
 
     void write(int tick, int round, String kind, String data) {
-        if (full) return;
+        if (closed || full) return;
         String row = tick + "\t" + round + "\t" + kind + "\t" + data + "\n";
         int bytes = row.getBytes(StandardCharsets.UTF_8).length;
-        try {
-            if (size + bytes > limit - 64) {
-                writer.write(tick + "\t" + round + "\tlimit\tcap\n");
-                full = true;
-                return;
-            }
-            writer.write(row);
-            size += bytes;
-        } catch (IOException e) {
+        if (size + bytes > limit - 64) {
+            append(tick + "\t" + round + "\tlimit\tcap\n");
             full = true;
-            LogUtils.getLogger().warn("CS2 input audit write failed", e);
+            return;
         }
+        append(row);
+        size += bytes;
     }
 
     void flush() {
-        try {
-            writer.flush();
-        } catch (IOException e) {
-            full = true;
-            LogUtils.getLogger().warn("CS2 input audit flush failed", e);
-        }
+        if (closed) return;
+        submit(() -> {
+            try { writer.flush(); }
+            catch (IOException e) {
+                full = true;
+                LogUtils.getLogger().warn("CS2 input audit flush failed", e);
+            }
+        });
     }
 
     @Override
     public void close() {
-        try {
-            writer.close();
-        } catch (IOException e) {
-            LogUtils.getLogger().warn("CS2 input audit close failed", e);
-        }
+        if (closed) return;
+        closed = true;
+        // Upload, compare and integrity checks can read the file immediately on return.
+        var drained = new CompletableFuture<Void>();
+        submit(() -> {
+            try { writer.close(); }
+            catch (IOException e) { LogUtils.getLogger().warn("CS2 input audit close failed", e); }
+            finally { drained.complete(null); }
+        });
+        drained.join();
     }
 }

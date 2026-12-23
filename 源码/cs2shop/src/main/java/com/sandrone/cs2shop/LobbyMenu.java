@@ -165,13 +165,13 @@ final class LobbyMenu {
     private static String[] difficultyDesc(String id) {
         return switch (normalizeDifficulty(id)) {
             case "hard" -> new String[]{
-                    "10 波进阶 · 血量 ×1.25 · 伤害 ×1.35 · 赏金 ×1.10",
-                    "特感提前登场 · 8 波精英突袭 · 新增「皮肤硬化」事件",
-                    "含削弱版同步终端防守(10s)、撤离伏击、孢子区与群隐"
+                    "10 波 · 血量 ×1.25 · 伤害 ×1.35 · 赏金 ×1.10",
+                    "特感提前 · 第 8 波精英突袭 · 皮肤硬化",
+                    "终端防守 10 秒 · 撤离伏击 · 孢子区 · 群隐"
             };
             case "hell" -> new String[]{
-                    "15 波高难 · 血量 ×1.25 · 伤害 ×1.75 · 赏金 ×1.20",
-                    "全员抗性 +1 级 · 同步终端 20s 无限刷怪(离开不中断)",
+                    "15 波 · 血量 ×1.25 · 伤害 ×1.75 · 赏金 ×1.20",
+                    "抗性 +1 · 终端 20 秒持续刷怪，离开不停",
                     "撤离点伏击+无限追兵 · 孢子区扣血 · 隐匿者群体隐身"
             };
             default -> new String[]{
@@ -394,7 +394,7 @@ final class LobbyMenu {
                         "全员在配装页确认准备后出击。",
                         "靠近倒地队友，右键救援 20 秒。",
                         "第三阶段起，带绿色信号棒去 H 区撤离。",
-                        "悬停阅读不会入队 · /cs2raid guide 回看"));
+                        "/cs2raid guide 回看"));
             }
             case "submodes" -> {
                 title = "选择子模式";
@@ -1060,7 +1060,7 @@ final class LobbyMenu {
         var raid = dispatcher.getRoot().getChild("cs2raid");
         if (raid == null) return "破冰船暂未开放，请联系管理员检查 cs2ai 模组。";
         if (raid.getChild("lobby") == null || raid.getChild("lobby").getCommand() == null)
-            return "当前版本不支持破冰船小队大厅，请升级 cs2ai 模组。";
+            return "破冰船大厅需要升级 cs2ai。";
         return null;
     }
 
@@ -1434,7 +1434,7 @@ final class LobbyMenu {
             var roster = participants(source.getServer());
             if (roster.stream().noneMatch(player -> side(player) == 1)
                     || roster.stream().noneMatch(player -> side(player) == 2)) {
-                return LobbyMaps.reply(source, "标准爆破需要 T、CT 各一名玩家，单边练习请在大厅选择训练", 0);
+                return LobbyMaps.reply(source, "爆破双方各需 1 人，单边练习请选择训练", 0);
             }
             return 1;
         }

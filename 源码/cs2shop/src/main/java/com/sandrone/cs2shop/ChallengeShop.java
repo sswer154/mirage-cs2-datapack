@@ -89,9 +89,9 @@ final class ChallengeShop {
             if (matches.size() == 1) products.add(matches.getFirst());
             else Cs2Shop.LOGGER.warn("挑战商品 {} 无法唯一匹配死斗分类页，暂停销售", offer.sku());
         }
-        products.add(new Product(24, "armor", 280, 1, icon(Items.IRON_CHESTPLATE, "护甲补给"), "补齐或修复全套护甲 · 随领取人当前等级提供铁甲或合金甲", null));
+        products.add(new Product(24, "armor", 280, 1, icon(Items.IRON_CHESTPLATE, "护甲补给"), "按当前等级补齐或修复铁甲、合金甲", null));
         products.add(new Product(25, "heal", 180, 1, icon(Items.GLISTERING_MELON_SLICE, "医疗补给"), "回满生命 · 下波临时护盾 +4（上限 24）", null));
-        products.add(new Product(23, "upgrade", 500, 1, icon(Items.NETHERITE_CHESTPLATE, "护甲升级"), "仅本人 · 本局一次 · 全套铁甲升级为下界合金", null));
+        products.add(new Product(23, "upgrade", 500, 1, icon(Items.NETHERITE_CHESTPLATE, "护甲升级"), "仅本人 · 每局一次 · 铁甲升级为下界合金", null));
         products.add(new Product(26, "reroll", 300, 3, icon(Items.AMETHYST_SHARD, "强化重抽"), "仅本人 · 每组候选可重抽一次 · 每周禁用", null));
         products.add(new Product(41, "extra", 1200, 3, icon(Items.ENCHANTED_BOOK, "额外强化抽选"), "仅本人 · 每次休整一次 · 购买后立即选择", null));
         stock = new Stock(List.copyOf(products));

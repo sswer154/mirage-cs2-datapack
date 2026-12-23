@@ -115,6 +115,7 @@ public final class ServerFootsteps {
     // Rebuild the policy after ChallengeMode has applied this tick's freezes, cloaking and exits.
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void tick(ServerTickEvent.Post event) {
+        if ((event.getServer().getTickCount() & 1) != 0) return;
         var players = event.getServer().getPlayerList();
         SENT.keySet().removeIf(player -> players.getPlayer(player.getUUID()) != player);
         ALLOWED.removeIf(id -> players.getPlayer(id) == null);

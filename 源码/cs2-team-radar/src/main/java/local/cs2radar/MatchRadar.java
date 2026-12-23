@@ -183,23 +183,39 @@ final class MatchRadar {
         return immutable;
     }
 
-    private static WorldBomb locateWorldBomb(ServerLevel level, int bombState) {
-        if (bombState == 3) {
-            ctSpottedDrop = false;
-            for (Entity entity : level.getAllEntities()) {
-                if (entity instanceof Marker && entity.getTags().contains("cs2_bomb")) {
-                    return new WorldBomb(new TeamRadar.Bomb(2, q(entity.getX()), q(entity.getY()), q(entity.getZ())), null);
-                }
+    private record BombCache(int state, boolean carried, long tick, Entity entity) {}
+    private record Bots(long tick, List<LivingEntity> entities) {}
+    private static final Map<ServerLevel, BombCache> bombs = new HashMap<>();
+    private static final Map<ServerLevel, Bots> botCache = new HashMap<>();
+
+    private static boolean matchesBomb(Entity e, int state) {
+        if (!e.isAlive()) return false;
+        return state == 3 ? e instanceof Marker && e.getTags().contains("cs2_bomb")
+                : e instanceof ItemEntity item && isBombItem(item.getItem());
+    }
+
+    private static WorldBomb locateWorldBomb(ServerLevel level, int state, boolean carried, long now) {
+        var cache = bombs.get(level);
+        Entity entity = cache == null ? null : cache.entity;
+        if (cache == null || state != cache.state || carried != cache.carried || now - cache.tick >= 10
+                || entity != null && (entity.level() != level || !matchesBomb(entity, state))) {
+            Entity previous = entity;
+            entity = null;
+            for (Entity e : level.getAllEntities()) {
+                if (matchesBomb(e, state)) { entity = e; break; }
             }
-            return new WorldBomb(TeamRadar.Bomb.NONE, null);
+            if (entity != previous || entity == null || state == 3) ctSpottedDrop = false;
+            bombs.put(level, new BombCache(state, carried, now, entity));
         }
-        for (Entity entity : level.getAllEntities()) {
-            if (entity instanceof ItemEntity item && item.isAlive() && isBombItem(item.getItem())) {
-                return new WorldBomb(new TeamRadar.Bomb(1, q(item.getX()), q(item.getY()), q(item.getZ())), item);
-            }
-        }
-        ctSpottedDrop = false;
-        return new WorldBomb(TeamRadar.Bomb.NONE, null);
+        if (entity == null) return new WorldBomb(TeamRadar.Bomb.NONE, null);
+        return new WorldBomb(new TeamRadar.Bomb(state == 3 ? 2 : 1,
+                q(entity.getX()), q(entity.getY()), q(entity.getZ())), entity instanceof ItemEntity item ? item : null);
+    }
+
+    private static boolean activeBot(LivingEntity bot, ServerLevel level) {
+        if (!bot.isAlive() || bot.level() != level || bot.getTags().contains("cs2_icebreaker")) return false;
+        var t = bot.getTeam();
+        return t != null && (t.getName().startsWith("cs2dm_t_") || t.getName().startsWith("cs2dm_ct_"));
     }
 
     private static SpotGroup spotGroupKey(Member m) {
@@ -235,15 +251,17 @@ final class MatchRadar {
             for (var m : members) {
                 var lvl = m.player.serverLevel();
                 if (dmBots.containsKey(lvl)) continue;
-                var bots = new ArrayList<LivingEntity>();
-                for (Entity e : lvl.getAllEntities()) {
-                    if (e instanceof Vindicator bot && bot.isAlive() && !bot.getTags().contains("cs2_icebreaker")) {
-                        var t = bot.getTeam();
-                        if (t != null && (t.getName().startsWith("cs2dm_t_") || t.getName().startsWith("cs2dm_ct_"))) {
-                            bots.add(bot);
-                        }
+                Bots cached = botCache.get(lvl);
+                if (cached == null || now - cached.tick >= 10) {
+                    var found = new ArrayList<LivingEntity>();
+                    for (Entity e : lvl.getAllEntities()) {
+                        if (e instanceof Vindicator bot && activeBot(bot, lvl)) found.add(bot);
                     }
+                    cached = new Bots(now, found);
+                    botCache.put(lvl, cached);
                 }
+                var bots = cached.entities;
+                bots.removeIf(bot -> !activeBot(bot, lvl));
                 dmBots.put(lvl, bots);
             }
         }
@@ -371,6 +389,8 @@ final class MatchRadar {
     }
 
     private static void resetRoundMemory() {
+        bombs.clear();
+        botCache.clear();
         spotted.clear();
         lastSpotTick = -100;
         deaths.clear();
@@ -412,7 +432,7 @@ final class MatchRadar {
             }
         }
         if (members.isEmpty()) {
-            spotted.clear();
+            resetRoundMemory();
             return;
         }
 
@@ -421,13 +441,15 @@ final class MatchRadar {
         for (var m : members) {
             if (!m.bombMode) continue;
             var lvl = m.player.serverLevel();
-            worldBombs.computeIfAbsent(lvl, l -> locateWorldBomb(l, bombState));
+            worldBombs.computeIfAbsent(lvl, l -> locateWorldBomb(l, bombState,
+                    members.stream().anyMatch(v -> v.player.serverLevel() == l && v.hasBomb), now));
             sitesByLevel.computeIfAbsent(lvl, l -> sitesFor(l, now));
         }
 
         trackDeaths(members, now);
         updateSpotting(members, phase, now, worldBombs);
 
+        if (now % 3 != 0) return;
         for (var viewer : members) {
             if (!supportsRadar(viewer.player)) {
                 lastFrame.remove(viewer.player.getUUID());

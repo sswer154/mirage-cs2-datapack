@@ -30,8 +30,10 @@ final class SpectatorRegression {
         check(!SpectatorRules.rainport(true, true, true).watching(), "downed rainport member");
         check(SpectatorRules.rainport(true, false, true).watching(), "eliminated rainport member");
         check(SpectatorRules.rainport(true, false, false).standing(), "living rainport member");
-        check(SpectatorRules.enterCaster(false, true, false) && !SpectatorRules.enterCaster(false, false, false)
-                && SpectatorRules.enterCaster(true, false, false), "deathmatch honors caster mode changes");
+        check(SpectatorRules.enterCaster(true, false), "new caster enters spectator");
+        check(!SpectatorRules.enterCaster(true, true), "already spectating on entry");
+        check(!SpectatorRules.enterCaster(false, false), "respect manual mode in bomb and deathmatch");
+        check(!SpectatorRules.enterCaster(false, true), "no reinitialization when returning to spectator");
 
         var wire = Unpooled.buffer();
         try {

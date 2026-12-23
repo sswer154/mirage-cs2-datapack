@@ -99,7 +99,7 @@ final class CampaignVote {
     }
     private long seconds(long until){return Math.max(0,Math.ceilDiv(until-c.now(),20));}
     private int review(ServerPlayer p){
-        if(rally==null&&abandon==null)return error(p,"暂无投票。/rainport rally 集合 · /rainport abandon 全队放弃");
+        if(rally==null&&abandon==null)return error(p,"无投票 · /rainport rally 集合 · /rainport abandon 放弃");
         if(rally!=null)prompt(p,rally);
         if(abandon!=null)prompt(p,abandon);
         return 1;
@@ -187,7 +187,7 @@ final class CampaignVote {
         }else{
             b.counting=true;b.deadline=c.now()+COUNTDOWN;
             for(var q:team)if(eligible(q,b.route))b.waiting.put(q.getUUID(),q.position());
-            c.tell("§b集合通过 · 15 秒后转移上一安全区的空闲队员。移动或操作可留在原地。");
+            c.tell("§b集合通过 · 15 秒后转移上一区空闲队员，移动或操作可留在原地。");
         }
         return 1;
     }

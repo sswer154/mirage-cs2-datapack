@@ -156,7 +156,7 @@ final class PortHazards {
                 if (at.distanceToSqr(player.position()) <= 100) player.displayClientMessage(message, true);
             }
         }
-        if (left <= 20) {
+        if (left <= 20 && left % 2 == 0) {
             double y = at.y + left * .8;
             level.sendParticles(ParticleTypes.FLAME, at.x,y,at.z,6,.10,.20,.10,.025);
             level.sendParticles(ParticleTypes.SMOKE, at.x,y+.65,at.z,4,.13,.35,.13,.015);

@@ -22,6 +22,6 @@ execute if score #state cs2_state matches 2 if score #solo cs2_counts matches 1.
 execute if score #state cs2_state matches 2..4 if score #solo cs2_counts matches 1..2 run tellraw @s [{"text":"[召唤训练敌人]","color":"red","clickEvent":{"action":"run_command","value":"/trigger cs2_train_spawn"},"hoverEvent":{"action":"show_text","value":{"text":"召唤无 AI、全套无附魔下界合金甲僵尸"}}}]
 execute if score #state cs2_state matches 2..4 if score #solo cs2_counts matches 1..2 if entity @s[gamemode=!spectator,scores={cs2_inmatch=1,cs2_alive=1,cs2_team=1..2}] run tellraw @s [{"text":"[重投上一枚道具]","color":"aqua","clickEvent":{"action":"run_command","value":"/cs2grenade replay"},"hoverEvent":{"action":"show_text","value":{"text":"从原位置重投，不消耗道具"}}}]
 execute if score #state cs2_state matches 1..6 if score #solo cs2_counts matches 1..2 run tellraw @s [{"text":"[退出训练]","color":"red","clickEvent":{"action":"run_command","value":"/trigger cs2_practice_leave"},"hoverEvent":{"action":"show_text","value":{"text":"结束当前练习战局并离队"}}}]
-execute if score #state cs2_state matches 2..4 run tellraw @s [{"text":"重开/结束需要所有参赛者同意；解说可直接暂停，参赛者暂停需要双方各一人同意；练习模式可退出训练，不能重开或结束。","color":"dark_gray"}]
-execute unless score #state cs2_state matches 2..4 run tellraw @s [{"text":"其他战术操作仅在准备阶段或回合进行中可用。","color":"red"}]
+execute if score #state cs2_state matches 2..4 run tellraw @s [{"text":"重开或结束需全员同意。暂停需双方各 1 人同意，解说可直接暂停。练习仅可退出训练。","color":"dark_gray"}]
+execute unless score #state cs2_state matches 2..4 run tellraw @s [{"text":"准备或对战时可用其他战术操作。","color":"red"}]
 tellraw @s [{"text":"[关闭]","color":"red","clickEvent":{"action":"run_command","value":"/trigger cs2_panel set 99"}}]

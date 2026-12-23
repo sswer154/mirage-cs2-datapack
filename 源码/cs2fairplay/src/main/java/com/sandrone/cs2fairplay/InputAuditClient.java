@@ -29,6 +29,7 @@ public final class InputAuditClient {
     private static AuditJournal journal;
     private static AuditWire.Clock clock;
     private static int localTick;
+    private static int nextUpload;
     private static int syncTick;
     private static int selected = -1;
     private static Upload sending;
@@ -86,6 +87,10 @@ public final class InputAuditClient {
             file = auditDirectory().resolve(event.name() + "-" + event.match() + ".client.tsv");
         }
         if (event.upload() && Files.isRegularFile(file) && AUTHORIZED.putIfAbsent(event.match(), file) == null) {
+            if (sending == null && QUEUE.isEmpty()) {
+                var id = Minecraft.getInstance().getUser().getProfileId();
+                nextUpload = localTick + 20 + Math.floorMod(id.hashCode(), 61);
+            }
             QUEUE.addLast(event.match());
         }
     }
@@ -129,6 +134,7 @@ public final class InputAuditClient {
     }
 
     private static void sendNext() {
+        if (localTick - nextUpload < 0) return;
         if (sending == null && !QUEUE.isEmpty()) {
             UUID id = QUEUE.removeFirst();
             try {
@@ -140,11 +146,12 @@ public final class InputAuditClient {
             }
         }
         if (sending == null) return;
-        int end = Math.min(sending.offset + AuditWire.CHUNK, sending.data.length);
+        int end = Math.min(sending.offset + 4096, sending.data.length);
         if (end != sending.offset) {
             PacketDistributor.sendToServer(new AuditWire.Part(sending.match, sending.offset, sending.data.length,
                     Arrays.copyOfRange(sending.data, sending.offset, end)));
         }
+        nextUpload = localTick + 4;
         sending.offset = end;
         if (end == sending.data.length) sending = null;
     }

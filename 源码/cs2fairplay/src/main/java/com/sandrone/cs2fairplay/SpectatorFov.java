@@ -15,7 +15,7 @@ import java.util.Map;
 import java.util.List;
 
 final class SpectatorFov {
-    static final int UPDATE_INTERVAL = 1;
+    static final int UPDATE_INTERVAL = 2;
     static final byte ACTION_FIRE = 1;
     static final byte ACTION_RELOAD = 2;
     static final byte ACTION_DRAW = 3;
@@ -25,7 +25,7 @@ final class SpectatorFov {
 
     private static final float IMMEDIATE_CHANGE = 8f;
     private static final float FOV_EPSILON = 0.05f;
-    private static final float ROT_EPSILON = 0.05f;
+    private static final float ROT_EPSILON = 0.25f;
     private static final float AIM_EPSILON = 0.01f;
     private static final Map<ServerPlayer, Sample> SAMPLES = new IdentityHashMap<>();
     private static final Map<ServerPlayer, Delivery> SENT = new IdentityHashMap<>();

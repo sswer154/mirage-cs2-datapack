@@ -80,11 +80,15 @@ final class PortAtmosphere {
     void tick(List<ServerPlayer> team) {
         if (phase == Phase.INACTIVE || team.isEmpty()) return;
         boolean sendWeatherNow = weatherTick++ % 40 == 0;
+        // Follow the vanilla clock broadcast, including the first tick after a phase change.
+        int interval = phase == Phase.SUNRISE_CLEAR ? 2 : 20;
         boolean rain = phase == Phase.MIDNIGHT_RAIN;
         for (var p : team) {
             if (p == null || p.connection == null || p.hasDisconnected()) continue;
-            var pkt = timePacket(phase, p.serverLevel().getGameTime(), sunriseStartTick);
-            if (pkt != null) p.connection.send(pkt);
+            if (p.server.getTickCount() % interval == 0) {
+                var pkt = timePacket(phase, p.serverLevel().getGameTime(), sunriseStartTick);
+                if (pkt != null) p.connection.send(pkt);
+            }
             if (sendWeatherNow) sendWeather(p, rain);
         }
     }
@@ -125,7 +129,7 @@ final class PortAtmosphere {
             if (now >= hold.expiresAt) {
                 it.remove();
                 sendRealWorld(level, p);
-            } else {
+            } else if (level.getServer().getTickCount() % 2 == 0) {
                 p.connection.send(timePacket(Phase.SUNRISE_CLEAR, now, hold.sunriseStartTick));
             }
         }
