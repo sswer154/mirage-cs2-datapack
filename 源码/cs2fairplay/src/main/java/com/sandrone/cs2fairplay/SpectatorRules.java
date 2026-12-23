@@ -23,7 +23,7 @@ final class SpectatorRules {
         return member ? new Seat(Arena.RAINPORT, spectator && !down, down, spectator) : Seat.NONE;
     }
 
-    static boolean enterCaster(boolean bomb, boolean firstTick, boolean spectator) {
-        return !spectator && (bomb || firstTick);
+    static boolean enterCaster(boolean firstTick, boolean spectator) {
+        return firstTick && !spectator;
     }
 }

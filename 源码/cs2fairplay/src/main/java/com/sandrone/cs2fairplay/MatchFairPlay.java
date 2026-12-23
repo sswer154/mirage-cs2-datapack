@@ -530,8 +530,8 @@ public final class MatchFairPlay {
                 sendToLobby(player);
             }
             if (!castSeat) CAST_SEATS.remove(player);
-            // Initialize once on entry. A deathmatch commentator can subsequently change game mode.
-            else if (player.isAlive() && SpectatorRules.enterCaster(bombActive, CAST_SEATS.add(player), player.isSpectator())
+            // Record the seat even if already spectating. Manual changes last until the caster leaves.
+            else if (player.isAlive() && SpectatorRules.enterCaster(CAST_SEATS.add(player), player.isSpectator())
                     && (!pveOnly || player.gameMode.getGameModeForPlayer() == GameType.ADVENTURE)) {
                 player.setGameMode(GameType.SPECTATOR);
                 if (pveOnly && player.isSpectator()) PVE_CAST.add(player);
@@ -959,9 +959,19 @@ public final class MatchFairPlay {
     }
 
     static void exitFollow(ServerPlayer viewer) {
-        if (!isCaster(viewer) || !CAST_SESSIONS.containsKey(viewer)) return;
+        var session = CAST_SESSIONS.get(viewer);
+        if (session == null || !isCaster(viewer)) return;
+        // The server-side spectator can lag the moving camera by one tick.
+        // Only an explicit seat exit or match end should return a caster to the lobby.
+        var target = session.target;
+        boolean detachHere = Deathmatch.inProgress(viewer.getServer()) && target != null
+                && viewer.getCamera() == target && target.serverLevel() == viewer.serverLevel()
+                && !target.isRemoved() && !target.hasDisconnected();
         stopCast(viewer);
-        if (Deathmatch.inProgress(viewer.getServer())) sendToLobby(viewer);
+        if (detachHere) {
+            viewer.teleportTo(target.serverLevel(), target.getX(), target.getY(), target.getZ(),
+                    target.getYRot(), target.getXRot());
+        }
     }
 
     public static boolean handleCasterTeleport(ServerPlayer viewer, ServerboundTeleportToEntityPacket packet) {
