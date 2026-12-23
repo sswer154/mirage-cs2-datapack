@@ -46,7 +46,9 @@ final class ModAdmission {
             new Entry("nearbyradar", "2.1.0",
                     "ce54e74c289f67a4e40fd071137293ea462114cccf1d7ef5a2bfbea61f6dfca6"),
             new Entry("nearbyradar", "2.1.1",
-                    "4453bdb8585222dd1ea0b805b44440e1afdd76a9790e8cd89087d98415530d6e"));
+                    "4453bdb8585222dd1ea0b805b44440e1afdd76a9790e8cd89087d98415530d6e"),
+            new Entry("nearbyradar", "2.1.2",
+                    "b17ee4320fd071b8844e04a1f610e36c8764b2709555bde307167e43c7c56455"));
     private static final Set<String> KNOWN_CHEAT_SHA256 = Set.of(
             "513fd2a026a8c8a5f5cbbad9c13f3d4d21023938660871c479915ab93e7aab08",
             "7cc94b4504dcc08b00bba7d130e8b0f7af02e7135327f8839d141484e77b03f7");

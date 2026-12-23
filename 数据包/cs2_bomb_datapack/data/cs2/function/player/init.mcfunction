@@ -41,5 +41,5 @@ scoreboard players enable @s cs2_hud_toggle
 scoreboard players enable @s cs2_stats
 function cs2:panel/enable_triggers
 function cs2:player/tag
-tellraw @s {"text":"欢迎！按加入按钮，或用 /trigger cs2_join_t / cs2_join_ct 加入比赛；解说用 /trigger cs2_join_cast。","color":"gold"}
+tellraw @s {"text":"欢迎！请在大厅选择模式和队伍。","color":"gold"}
 function cs2:player/on_join

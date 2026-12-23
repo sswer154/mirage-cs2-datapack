@@ -65,7 +65,7 @@ final class Rainport {
     }
     private static void commands(RegisterCommandsEvent e){
         var root=Commands.literal("rainport");
-        root.executes(c->say(c.getSource(),"join 入队 · leave 离队 · start [normal|hard|hell] 开战 · status 进度 · support 吊机 · vote 投票 · result 战报 · balance 平衡 · stop 清场"));
+        root.executes(c->say(c.getSource(),"join 入队 · leave 离队 · status 进度 · support 吊机 · vote 投票 · result 战报"));
         root.then(Commands.literal("anchor").requires(src->src.hasPermission(2)).executes(ctx->{
             var s=ctx.getSource();var l=s.getLevel();
             var error=PortLocation.problem(l);
@@ -146,7 +146,7 @@ final class Rainport {
         }));
         root.then(Commands.literal("support").executes(ctx->{
             var s=ctx.getSource();var c=current(s.getLevel());
-            if(c==null||!c.support(s.getPlayerOrException()))return fail(s,"需要已保全吊机，且灼翼处于可牵制阶段。每次终战可用一次。");
+            if(c==null||!c.support(s.getPlayerOrException()))return fail(s,"需保全吊机并等待灼翼可被牵制，终战限一次。");
             return say(s,"吊机牵制成功。");
         }));
         root.then(Commands.literal("stop").requires(s->s.hasPermission(2)).executes(ctx->{

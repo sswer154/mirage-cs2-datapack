@@ -1788,6 +1788,12 @@ final class Deathmatch {
         return player.hasData(RETURN_STATE);
     }
 
+    static int boardSide(ServerPlayer player) {
+        var match = GAMES.get(player.getServer());
+        var entry = match == null ? null : match.participant(player);
+        return entry == null || match.teams == null ? 0 : entry.side == Side.T ? 1 : 2;
+    }
+
     static boolean hasParticipant(ServerPlayer player) {
         var match = GAMES.get(player.getServer());
         return match != null && match.participant(player) != null;
@@ -1961,8 +1967,8 @@ final class Deathmatch {
             InputAuditServer.finish(server);
             writeReview(server);
         }
-        running = false;
         RoundBloodDecals.endDeathmatch(server);
+        running = false;
         for (var bot : bots) {
             if (bot.entity != null) {
                 removeBotTeam(bot.entity);

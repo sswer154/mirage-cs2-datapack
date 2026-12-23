@@ -68,6 +68,13 @@ public final class MatchFairPlay {
     public static void register(RegisterCommandsEvent event) {
         var root = Commands.literal("cs2fairplay").requires(source -> source.hasPermission(2))
                 .then(ModAdmission.command())
+                .then(Commands.literal("clean_blood").executes(ctx -> {
+                    var source = ctx.getSource();
+                    int cleared = RoundBloodDecals.nearby(source.getLevel(),
+                            net.minecraft.core.BlockPos.containing(source.getPosition()));
+                    source.sendSuccess(() -> Component.literal("附近已清除 " + cleared + " 层血迹。"), true);
+                    return 1;
+                }))
                 .then(Commands.literal("ready").executes(context -> require(context.getSource().getPlayerOrException())))
                 .then(Commands.literal("check_start").executes(context -> checkStart(context.getSource())))
         .then(Commands.literal("footsteps_all")
@@ -121,6 +128,11 @@ public final class MatchFairPlay {
             if (seat.member() && (requested == SpectatorRules.Arena.NONE || seat.arena() == requested)) return true;
         }
         return false;
+    }
+
+    static boolean boardCaster(ServerPlayer player) {
+        return team(player).equals("cs2_cast") && isCaster(player)
+                && score(player.server, player, "cs2_inmatch") != 1 && score(player.server, player, "cs2_dm") != 1;
     }
 
     private static boolean isCaster(ServerPlayer player) {
@@ -180,9 +192,10 @@ public final class MatchFairPlay {
                 .toList();
     }
 
+    private static final java.util.Set<ServerPlayer> OBSERVED = new java.util.HashSet<>();
+
     static boolean publishesSpectatorFov(ServerPlayer player) {
-        // livingCastParticipant already requires a current match or an active PvE seat.
-        return livingCastParticipant(player);
+        return OBSERVED.contains(player) && livingCastParticipant(player);
     }
 
     private static int startCast(ServerPlayer viewer, ServerPlayer target) {
@@ -494,6 +507,15 @@ public final class MatchFairPlay {
         boolean dmActive = Deathmatch.inProgress(server);
         ModAdmission.syncMatchState(server, bombActive || dmActive);
         boolean pveActive = pveRunning(server, SpectatorRules.Arena.NONE);
+        OBSERVED.clear();
+        for (var viewer : playerList.getPlayers()) {
+            if (viewer.isSpectator() && Cs2FairPlay.ready(viewer)
+                    && viewer.getCamera() instanceof ServerPlayer target && viewer != target
+                    && (CAST_SESSIONS.containsKey(viewer) && canFollow(viewer, target)
+                        || (isTeamViewer(viewer) || pveSeat(viewer).watching()) && validTarget(viewer, target))) {
+                OBSERVED.add(target);
+            }
+        }
         for (var player : playerList.getPlayers()) {
             boolean caster = team(player).equals("cs2_cast") && !pveSeat(player).member()
                     && !participant(player) && !Deathmatch.hasParticipant(player);
@@ -607,6 +629,7 @@ public final class MatchFairPlay {
                 updateOwnFlash(player);
             }
         }
+        CastBoard.tick(server);
     }
 
     private static void updateOwnFlash(ServerPlayer player) {
@@ -845,6 +868,8 @@ public final class MatchFairPlay {
         LAST_PHASE.remove(event.getServer());
         ModAdmission.stopped(event.getServer());
         BombSpectator.stop();
+        OBSERVED.clear();
+        CastBoard.stop();
         SpectatorFov.stop();
         SpectatorFlash.stop();
         ChallengeGuns.stopServer();

@@ -121,6 +121,7 @@ public final class ChallengeRegression {
     }
 
     public static void main(String[] args) throws Exception {
+        RefreshRegression.run();
         var raid = java.util.Set.of("cs2_icebreaker");
         var staging = java.util.Set.of("cs2_raid_member");
         var down = java.util.Set.of("cs2_icebreaker", "cs2_raid_down");

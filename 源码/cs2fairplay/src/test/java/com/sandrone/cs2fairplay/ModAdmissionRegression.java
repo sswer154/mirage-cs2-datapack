@@ -35,6 +35,12 @@ public final class ModAdmissionRegression {
         var d211 = ModAdmission.decision(strict, new ModAdmission.Manifest("reported", List.of(fpEntry, radar211)));
         check("accepted".equals(d211.code()) && d211.unapproved() == 0, "2.1.1 accepted strictly: " + d211);
 
+        var radar212 = new ModAdmission.Entry("nearbyradar", "2.1.2",
+                "b17ee4320fd071b8844e04a1f610e36c8764b2709555bde307167e43c7c56455");
+        check(ModAdmission.isOfficialTeamRadar(radar212), "2.1.2 is official radar");
+        var d212 = ModAdmission.decision(strict, new ModAdmission.Manifest("reported", List.of(fpEntry, radar212)));
+        check("accepted".equals(d212.code()) && d212.unapproved() == 0, "2.1.2 accepted strictly: " + d212);
+
         // 4. Forged/tampered nearbyradar 2.1.0 and 2.1.1 with wrong SHA-256 must be denied!
         var forged = new ModAdmission.Entry("nearbyradar", "2.1.0", "f".repeat(64));
         check(!ModAdmission.isOfficialTeamRadar(forged), "forged 2.1.0 rejected");
@@ -44,6 +50,10 @@ public final class ModAdmissionRegression {
         check(!ModAdmission.isOfficialTeamRadar(forged211), "forged 2.1.1 rejected");
         var dForged211 = ModAdmission.decision(normal, new ModAdmission.Manifest("reported", List.of(fpEntry, forged211)));
         check("denied".equals(dForged211.code()) && forged211.equals(dForged211.entry()), "forged 2.1.1 denied: " + dForged211);
+        var forged212 = new ModAdmission.Entry("nearbyradar", "2.1.2", "e".repeat(64));
+        check(!ModAdmission.isOfficialTeamRadar(forged212), "forged 2.1.2 rejected");
+        var dForged212 = ModAdmission.decision(normal, new ModAdmission.Manifest("reported", List.of(fpEntry, forged212)));
+        check("denied".equals(dForged212.code()) && forged212.equals(dForged212.entry()), "forged 2.1.2 denied: " + dForged212);
 
         // 5. Third-party minimaps still denied.
         var xaero = new ModAdmission.Entry("xaerominimap", "24.0.0", "b".repeat(64));
@@ -94,6 +104,6 @@ public final class ModAdmissionRegression {
         check(bypass.state() == ModAdmission.NextMatchBypass.State.OFF, "cancelled ACTIVE -> OFF");
         check(!bypass.bypassed(true), "cancelled ACTIVE stops bypassing immediately");
 
-        System.out.println("ModAdmissionRegression passed (official 2.0.1/2.1.0/2.1.1 accepted, forged/3rd-party denied, NextMatchBypass ok)");
+        System.out.println("ModAdmissionRegression passed (official 2.0.1/2.1.0/2.1.1/2.1.2 accepted, forged/3rd-party denied, NextMatchBypass ok)");
     }
 }

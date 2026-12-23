@@ -97,7 +97,9 @@ public final class FairPlayClient {
             WATCH_CONTEXT, InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_SHIFT, WATCH_KEYS);
     private static final KeyMapping CAST_HIGHLIGHT = new KeyMapping("key.cs2fairplay.cast_highlight",
             CASTER_CONTEXT, InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_H, WATCH_KEYS);
-    private static final List<KeyMapping> WATCH_BINDINGS = List.of(WATCH_PREVIOUS, WATCH_NEXT, WATCH_EXIT, CAST_HIGHLIGHT);
+    private static final KeyMapping CAST_BOARD = new KeyMapping("key.cs2fairplay.cast_board",
+            CASTER_CONTEXT, InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_K, WATCH_KEYS);
+    private static final List<KeyMapping> WATCH_BINDINGS = List.of(WATCH_PREVIOUS, WATCH_NEXT, WATCH_EXIT, CAST_HIGHLIGHT, CAST_BOARD);
 
     private FairPlayClient() {}
 
@@ -464,6 +466,11 @@ public final class FairPlayClient {
         int button = event.getButton();
         if (event.getAction() != GLFW.GLFW_PRESS) return;
         var key = InputConstants.Type.MOUSE.getOrCreate(button);
+        if (CAST_BOARD.isActiveAndMatches(key)) {
+            CastBoardClient.toggle();
+            event.setCanceled(true);
+            return;
+        }
         if (toggleCasterHighlight(mc, key)) {
             event.setCanceled(true);
             return;
@@ -483,6 +490,11 @@ public final class FairPlayClient {
     public static void key(InputEvent.Key event) {
         var mc = Minecraft.getInstance();
         var key = InputConstants.getKey(event.getKey(), event.getScanCode());
+        if (CAST_BOARD.isActiveAndMatches(key)) {
+            CAST_BOARD.consumeClick();
+            if (event.getAction() == GLFW.GLFW_PRESS) CastBoardClient.toggle();
+            return;
+        }
         if (casterHighlightContextActive(mc) && CAST_HIGHLIGHT.isActiveAndMatches(key)) {
             CAST_HIGHLIGHT.consumeClick();
             if (event.getAction() == GLFW.GLFW_PRESS) {
@@ -602,6 +614,7 @@ public final class FairPlayClient {
         var mc = Minecraft.getInstance();
         if (mc.player == null || !mc.player.isSpectator() || mc.options.hideGui
                 || mc.screen instanceof ChatScreen) return;
+        if (isCasterClient(mc.player) && !watchingTeam) CastBoardClient.render(graphics);
         if (!followingPlayer()) {
             if (castHighlight && isCasterClient(mc.player)) {
                 var badge = Component.translatable("hud.cs2fairplay.cast_highlight_badge",
@@ -818,6 +831,7 @@ public final class FairPlayClient {
 
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
+        CastBoardClient.accept(CastBoard.CLEAR);
         ChallengeHudClient.clear();
         ChallengeGuns.clearObservedClient();
         ChallengeGuns.forget(event.getPlayer());

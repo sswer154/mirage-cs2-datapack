@@ -22,7 +22,7 @@ final class RainportLobby {
     // Local map IDs cannot contain ':'. A local map named "rainport" remains a regular editable map.
     static final String KEY = "rainport:campaign";
     static final String NAME = "雨夜临港";
-    private static final String MISSING = "请在服务端安装支持大厅的 cs2scorchwing 0.9.4 或更新版本。";
+    private static final String MISSING = "服务端需安装支持大厅的 cs2scorchwing。";
     private static final List<String> INTERFACE = List.of("check_client", "check_join", "lobby_ready", "lobby_active", "lobby_start");
     private record Launch(String difficulty, Set<UUID> players) {}
     private static final Map<MinecraftServer, Launch> STARTING = new WeakHashMap<>();

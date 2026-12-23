@@ -128,7 +128,7 @@ final class RaidSupplies {
         if (used) return title + " · §7你本局已使用";
         if (run.stage < station.stage()) return title + " · §7阶段 " + station.stage() + " 开放";
         return title + " · §e" + direction(BlockPos.containing(from), pos)
-                + " §f· 每人每局免费 1 次，补至五组 · 靠近右键或 /cs2raid use";
+                + " §f· 每人每局免费 1 次，补至五组 · 右键或 /cs2raid use";
     }
 
     static boolean showArmoryHint(int ticksLeft, double distanceSquared, boolean interacting) {
@@ -160,7 +160,7 @@ final class RaidSupplies {
                 var station = run.stations.get(hit.getBlockPos());
                 if (hit.getType() == HitResult.Type.BLOCK && station != null && station.id().equals("armory")
                         && p.position().distanceToSqr(Vec3.atCenterOf(hit.getBlockPos())) <= reach * reach)
-                    return "§a弹药补给柜 · 右键或 /cs2raid use · 每人每局免费 1 次";
+                    return "§a弹药柜 · 右键补给 · 每局免费一次";
             }
         }
         return showArmoryHint(run.left, d, false) ? "§a弹药补给柜 · " + direction(p.blockPosition(), pos) : "";
@@ -208,7 +208,7 @@ final class RaidSupplies {
                             p.serverLevel().sendParticles(p, ParticleTypes.END_ROD, false,
                                     v.x, v.y, v.z, 3, .09, .09, .09, .005);
                         }
-                        if (close) return "§a" + title + " · 右键领取或 /cs2raid use";
+                        if (close) return "§a" + title + " · 右键领取";
                     } else if (close) return title + " · 阶段 " + s.stage() + " 开放";
                 }
             }

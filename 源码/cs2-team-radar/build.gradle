@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'local.cs2radar'
-version = '2.1.1'
+version = '2.1.2'
 base { archivesName = 'cs2-team-radar-1.21.1-neoforge' }
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
