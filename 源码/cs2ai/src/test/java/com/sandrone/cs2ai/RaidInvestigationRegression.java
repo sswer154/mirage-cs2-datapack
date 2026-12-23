@@ -46,6 +46,13 @@ final class RaidInvestigationRegression {
         }
         check(!RaidInvestigation.sameGroup(LOSS, WEDGE, BLACK_DIV, null, null, "A", "A", "a", "a"), "legacy foxes");
         check(RaidInvestigation.sameGroup(LOSS, ROGUE, KNIGHT, null, null, "A", "A", "a", "a"), "legacy loss");
+        var rally = new RaidInvestigation();
+        check(rally.offer(REPORT, REPORTER, 0) && rally.offer(RALLY, KNIGHT_FEET, 0),
+                "knight rally after same-tick report");
+        check(!rally.offer(REPORT, REPORTER, 5) && !rally.offer(FIGHT, REPORTER, 10), "protect rally");
+        check(KNIGHT_FEET.equals(rally.next(REPORTER, 1, 20, INSIDE, OPEN)), "rally destination");
+        check(rally.offer(LOSS, REPORTER, 22) && !rally.offer(RALLY, KNIGHT_FEET, 23), "loss priority");
+        check(rally.offer(RALLY, KNIGHT_FEET, 103), "rally after casualty cooldown");
         var search = new RaidInvestigation();
         check(search.next(KNIGHT_FEET, 1, 0, INSIDE, OPEN) == null, "idle before entry");
         check(search.offer(ENTER, REPORTER, 10), "activate");

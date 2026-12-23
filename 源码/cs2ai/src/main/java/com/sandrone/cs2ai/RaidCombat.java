@@ -275,35 +275,40 @@ final class RaidCombat {
     }
 
     private boolean scan(int now) {
-        if (bot.raidMatch != null && role.blackFox()) {
-            var focus = bot.raidMatch.orders(zoneId).focus(now);
-            if (focus != null && (target == null || !target.getUUID().equals(focus))) {
-                var player = level.getServer().getPlayerList().getPlayer(focus);
-                if (player != null && inRange(player) && sees(player)) {
-                    acquire(player);
-                    return true;
-                }
-            }
+        // Report every personal sighting before ranking targets. A focus order never grants LOS.
+        var board = bot.raidMatch == null ? null : bot.raidMatch.orders(zoneId);
+        var visible = new java.util.ArrayList<ServerPlayer>(4);
+        for (var player : level.players()) {
+            if (!inRange(player) || !sees(player)) continue;
+            visible.add(player);
+            if (board != null) board.report(player.getUUID(), player.position(), now);
         }
-        if (target != null && inRange(target) && sees(target)) {
-            if (!sighted) acquire(target);
-            return true;
-        }
+        UUID focus = board != null && role.blackFox() ? board.focus(now) : null;
         ServerPlayer best = null;
         double distance = Double.POSITIVE_INFINITY;
-        for (var player : level.players()) {
-            if (player == target || !inRange(player)) continue;
-            double d = bot.distanceToSqr(player);
-            if (bot.raidMatch != null && role == BotRole.ROGUE
-                    && bot.raidMatch.orders(zoneId).clustered(player.getUUID(), now)) d *= 1.6;
-            if (d <= distance && sees(player)) {
+        for (var player : visible) {
+            if (player.getUUID().equals(focus)) {
+                best = player;
+                break;
+            }
+            double d = player == target ? -1 : bot.distanceToSqr(player);
+            if (d >= 0 && board != null && role == BotRole.ROGUE && board.clustered(player.getUUID(), now))
+                d *= 1.6;
+            if (d < distance) {
                 best = player;
                 distance = d;
             }
         }
         if (best == null) return false;
-        acquire(best);
+        if (best != target || !sighted) acquire(best);
         return true;
+    }
+
+    boolean canCover(UUID threat, int now) {
+        return target != null && target.getUUID().equals(threat) && sighted
+                && bot.isAlive() && !blinded() && bot.holdingAim(now)
+                && !bot.emptyMagazine() && !bot.lowAmmo()
+                && tactics.onPost(bot, now) && inRange(target) && sees(target);
     }
 
     private void share(List<TrainingBot> peers, int now) {
@@ -350,6 +355,7 @@ final class RaidCombat {
         if ((now & 63) == 0) spent.keySet().removeIf(key -> now - key.tick > 200);
         boolean blind = blinded();
         if ((now & 63) == 0) retaliation.values().removeIf(until -> now >= until);
+        if (bot.raidMatch != null && role.blackFox()) bot.raidMatch.repairPairs(zoneId);
         var duty = duty();
         boolean fox = bot.raidMatch != null && role.blackFox();
         boolean roaming = bot.raidMatch != null && (role == BotRole.ROGUE || awake);
@@ -365,11 +371,8 @@ final class RaidCombat {
         boolean visible = observed || nearby != null && bot.raidMatch == null;
         if (contact) {
             if (fox || role == BotRole.KNIGHT) wake();
-            if (bot.raidMatch != null && observed) {
-                var board = bot.raidMatch.orders(zoneId);
-                board.report(target.getUUID(), target.position(), now);
-                if (role == BotRole.WEDGE) board.command(bot.getUUID(), target.getUUID(), now);
-            }
+            if (fox && observed && role == BotRole.WEDGE)
+                bot.raidMatch.orders(zoneId).command(bot.getUUID(), target.getUUID(), now);
             investigation.clear();
             lastSeen = target.position();
             lastContactAt = now;
@@ -414,7 +417,7 @@ final class RaidCombat {
             for (var peer : peers) {
                 if (!peer.isAlive() || !sameZone(peer) || peer.raid.role != BotRole.ROGUE
                         || peer.raid.target != null || peer.distanceToSqr(bot) > 18 * 18) continue;
-                if (peer.raid.investigation.offer(RaidInvestigation.Event.REPORT, rally, now)
+                if (peer.raid.investigation.offer(RaidInvestigation.Event.RALLY, rally, now)
                         && ++followers >= 2) break;
             }
         }

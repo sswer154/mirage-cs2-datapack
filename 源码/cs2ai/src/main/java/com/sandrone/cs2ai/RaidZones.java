@@ -152,14 +152,26 @@ final class RaidZones {
             if (zone.stage != stage) continue;
             pairs.form(zone.id, added.stream().filter(bot -> zone.id.equals(bot.raid.zoneId))
                     .map(bot -> new RaidPairs.Member(bot.getUUID(), bot.raid.role, bot.position())).toList(),
-                    (a, b) -> supportCost(deployed.get(a.id()), deployed.get(b.id())));
+                    (a, b) -> supportCost(deployed.get(a.id()), deployed.get(b.id()), false));
         }
     }
 
-    // One bounded matching pass at spawn. Never run a new path query in a combat tick.
-    private static double supportCost(TrainingBot a, TrainingBot b) {
-        var path = a.getNavigation().createPath(b.blockPosition(), 1);
-        if (path == null || !path.canReach()) return 2000 + a.distanceTo(b);
+    void repairPairs(String zone) {
+        if (!pairs.needsRepair(zone)) return;
+        var active = new java.util.HashMap<java.util.UUID, TrainingBot>();
+        var survivors = new ArrayList<RaidPairs.Member>();
+        for (var bot : units) {
+            if (!bot.isAlive() || !zone.equals(bot.raid.zoneId)) continue;
+            active.put(bot.getUUID(), bot);
+            survivors.add(new RaidPairs.Member(bot.getUUID(), bot.raid.role, bot.position()));
+        }
+        pairs.repair(zone, survivors, (a, b) -> supportCost(active.get(a.id()), active.get(b.id()), true));
+    }
+
+    // Never overwrite a survivor's current navigation target to measure a route.
+    private static double supportCost(TrainingBot a, TrainingBot b, boolean repair) {
+        var path = BotNavigation.Ground.supportPath(a, b.blockPosition());
+        if (path == null || !path.canReach()) return repair ? Double.POSITIVE_INFINITY : 2000 + a.distanceTo(b);
         return path.getNodeCount() + (a.brain.blocksClear(a.getEyePosition(), b.getEyePosition()) ? 0 : 100);
     }
 

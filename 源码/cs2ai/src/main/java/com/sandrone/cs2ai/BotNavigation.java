@@ -65,8 +65,27 @@ final class BotNavigation {
     static final class Ground extends GroundPathNavigation {
         private boolean lowClearance;
 
+        private final boolean measuring;
+
         Ground(Mob mob, Level level) {
+            this(mob, level, false);
+        }
+
+        private Ground(Mob mob, Level level, boolean measuring) {
             super(mob, level);
+            this.measuring = measuring;
+        }
+
+        static Path supportPath(Mob from, BlockPos destination) {
+            var probe = new Ground(from, from.level(), true);
+            probe.setCanOpenDoors(true);
+            return probe.createPath(destination, 1);
+        }
+
+        @Override
+        protected boolean canUpdatePath() {
+            // Newly placed bots have not had a physics tick to set onGround yet.
+            return super.canUpdatePath() || (measuring && hasFooting(level, mob.position()));
         }
 
         @Override

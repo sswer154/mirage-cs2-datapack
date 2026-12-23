@@ -46,6 +46,18 @@ final class RaidTactics {
     boolean canPatrol(int now) { return state == Phase.IDLE && now >= forcedHideUntil; }
     String phase() { return state.name(); }
 
+    boolean onPost(TrainingBot bot, int now) {
+        return state == Phase.PEEK && duty == RaidPairs.Duty.HOLD && !defending
+                && post != null && cycle.mayFire(now) && bot.distanceToSqr(post.peek()) <= .25
+                && bot.getNavigation().isDone() && bot.getDeltaMovement().horizontalDistanceSqr() < .0025;
+    }
+
+    private boolean handoff(TrainingBot bot, int now) {
+        return bot.raidMatch.pairs.handoff(member, now, id ->
+                bot.level() instanceof ServerLevel level && level.getEntity(id) instanceof TrainingBot guard
+                        && bot.raid.sameZone(guard) && guard.raid.canCover(targetId, now));
+    }
+
     void release() {
         if (squad != null) {
             squad.leave(member);
@@ -179,8 +191,6 @@ final class RaidTactics {
         if (orders != null) {
             var pairs = bot.raidMatch.pairs;
             lane = pairs.team(member);
-            if (duty == RaidPairs.Duty.HOLD && !bot.isReloading() && !bot.committedTreatment())
-                pairs.support(member, now);
             if (boss && state != Phase.HEAL && bot.getHealth() <= bot.getMaxHealth() * .48f
                     && now >= nextRetreat) {
                 plan(bot, lastSeen, now, true);
@@ -219,7 +229,7 @@ final class RaidTactics {
                 state = Phase.PRESS;
                 advanceOrigin = null;
                 squad.reserve(member, bot.position());
-                if (los && pairs.handoff(member, now)) return false;
+                if (los && handoff(bot, now)) return false;
             }
         }
         if (patrolShot && los && now >= forcedHideUntil && (state == Phase.IDLE || state == Phase.PRESS)
@@ -323,7 +333,7 @@ final class RaidTactics {
             }
         }
         if (stalled || gained && visible && lastFired >= advanceStarted) {
-            if (bot.raidMatch.pairs.handoff(member, now)) {
+            if (handoff(bot, now)) {
                 bot.brain.stop();
                 bot.brain.trace(now, "raid_relay", zone, bot.position());
                 return false;
@@ -384,7 +394,7 @@ final class RaidTactics {
             }
             if (state == Phase.RETURN) {
                 boolean healthy = bot.getHealth() > bot.getMaxHealth() * .48f && !bot.lowAmmo();
-                if (healthy && !boss && duty != RaidPairs.Duty.HOLD && squad.mayFlank(now)) {
+                if (healthy && !boss && !defending && duty != RaidPairs.Duty.HOLD && squad.mayFlank(now)) {
                     flank = RaidMovement.flank(bot, squad, threat);
                     if (flank != null && squad.beginFlank(member, now)) {
                         state = Phase.FLANK;

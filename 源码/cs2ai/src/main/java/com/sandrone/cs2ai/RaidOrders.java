@@ -2,6 +2,7 @@ package com.sandrone.cs2ai;
 
 import java.util.ArrayDeque;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.world.phys.Vec3;
@@ -10,10 +11,14 @@ import net.minecraft.world.phys.Vec3;
 final class RaidOrders {
     private final Map<UUID, RaidSquad> lanes = new HashMap<>();
     private final ArrayDeque<Integer> shots = new ArrayDeque<>();
+    private final LinkedHashMap<UUID, Integer> queue = new LinkedHashMap<>();
+    private int nextShot;
+    private boolean longGap;
     private final Map<UUID, Contact> contacts = new HashMap<>();
     private final Map<UUID, Volley> volleys = new HashMap<>();
     private record Contact(Vec3 point, int tick) {}
-    private record Volley(Vec3 point, int first, int last, int count) {}
+    // The last three distinct sounds suffice to detect three shots in a sliding window.
+    private record Volley(Vec3 point, int oldest, int middle, int last) {}
     private UUID leader, focus, front;
     private int frontUntil;
 
@@ -30,28 +35,38 @@ final class RaidOrders {
     // Keep cooldowns independent of the bot's current target or cover reservation.
     boolean permit(UUID lane, UUID member, int now, boolean wedge) {
         while (!shots.isEmpty() && now - shots.getFirst() >= 20) shots.removeFirst();
-        if (!wedge && shots.size() >= 8) return false;
-        return lanes.computeIfAbsent(lane, ignored -> new RaidSquad()).permit(member, now);
+        if (!lanes.computeIfAbsent(lane, ignored -> new RaidSquad()).permit(member, now)) return false;
+        if (wedge) return true;
+        queue.entrySet().removeIf(e -> now - e.getValue() > 1);
+        queue.put(lane, now);
+        if (now < nextShot || shots.size() >= 8 || !queue.firstEntry().getKey().equals(lane)) return false;
+        // Rotate on permission, but spend the zone slot only on an actual TaCZ shot.
+        queue.remove(lane);
+        return true;
     }
 
     void fired(UUID lane, UUID member, int now, int gap, boolean wedge) {
         lanes.get(lane).fired(member, now, gap);
-        if (!wedge) shots.addLast(now);
+        if (!wedge) {
+            shots.addLast(now);
+            nextShot = now + (longGap ? 3 : 2);
+            longGap = !longGap;
+        }
     }
 
     void heardShot(UUID player, Vec3 point, int now) {
         var old = volleys.get(player);
         if (old != null && now <= old.last) return;
-        if (old == null || now - old.first > 100 || old.point.distanceToSqr(point) > 6.25) {
-            volleys.put(player, new Volley(point, now, now, 1));
+        if (old == null || now - old.last > 100 || old.point.distanceToSqr(point) > 6.25) {
+            volleys.put(player, new Volley(point, -1, -1, now));
         } else if (now - old.last >= 5) {
-            volleys.put(player, new Volley(old.point, old.first, now, old.count + 1));
+            volleys.put(player, new Volley(old.point, old.middle, old.last, now));
         }
     }
 
     boolean fortified(UUID id, Vec3 point, int now) {
         var v = volleys.get(id);
-        return v != null && v.count >= 3 && now - v.last < 60 && v.point.distanceToSqr(point) <= 9;
+        return v != null && v.oldest >= 0 && now - v.oldest <= 100 && now - v.last < 60 && v.point.distanceToSqr(point) <= 9;
     }
 
     void report(UUID player, Vec3 position, int now) {

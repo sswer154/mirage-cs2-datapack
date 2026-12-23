@@ -184,19 +184,34 @@ public final class RaidTacticsRegression {
     private static void icebreakerOrders() {
         UUID a = new UUID(0, 1), b = new UUID(0, 2), c = new UUID(0, 3), d = new UUID(0, 4);
         var board = new RaidOrders();
-        for (int now : new int[]{0, 4, 8, 12}) {
-            check(board.permit(a, a, now, false), "pair A");
-            board.fired(a, a, now, 4, false);
-            check(!board.permit(a, b, now, false), "partner shares cooldown");
-            check(board.permit(c, c, now, false), "independent pair B");
-            board.fired(c, c, now, 4, false);
+        var lanes = new UUID[]{a, b, c, d};
+        var counts = new int[4];
+        var times = new java.util.ArrayDeque<Integer>();
+        int last = -10;
+        for (int now = 0; now < 400; now++) {
+            for (int i = 0; i < 4; i++) {
+                if (!board.permit(lanes[i], lanes[i], now, false)) continue;
+                board.fired(lanes[i], lanes[i], now, 5, false);
+                check(now - last >= 2, "no simultaneous shots");
+                last = now;
+                counts[i]++;
+                while (!times.isEmpty() && now - times.getFirst() >= 20) times.removeFirst();
+                times.addLast(now);
+                check(times.size() <= 8, "rolling cap");
+            }
         }
-        check(!board.permit(c, c, 19, false), "rolling cap");
-        check(board.permit(d, d, 19, true), "Wedge separate");
-        board.fired(d, d, 19, 3, true);
-        check(!board.permit(d, d, 20, true), "Wedge cooldown");
-        check(board.permit(a, b, 20, false), "oldest shots expire");
-        check(new RaidOrders().permit(a, b, 13, false), "another zone");
+        for (int count : counts) check(count >= 35, "no lane starvation");
+        var fire = new RaidOrders();
+        check(fire.permit(a,a,0,false), "trigger rejected by weapon");
+        check(fire.permit(b,b,0,false), "failed attempt does not spend slot");
+        fire.fired(b,b,0,5,false);
+        check(!fire.permit(b,c,2,false), "partners still share gap");
+        check(fire.permit(a,a,2,false), "next group");
+        fire.fired(a,a,2,5,false);
+        check(fire.permit(d,d,2,true), "Wedge separate");
+        fire.fired(d,d,2,3,true);
+        check(!fire.permit(d,d,3,true), "Wedge cooldown");
+        check(new RaidOrders().permit(a,b,1,false), "other zone");
         board.report(a, Vec3.ZERO, 50);
         board.report(b, new Vec3(1, 0, 1), 50);
         board.report(c, new Vec3(10, 0, 0), 50);
@@ -216,6 +231,14 @@ public final class RaidTacticsRegression {
         board.heardShot(a, Vec3.ZERO, 20);
         check(board.fortified(a, Vec3.ZERO, 20) && !board.fortified(a, Vec3.ZERO, 80), "firing position memory");
         check(!board.fortified(a, new Vec3(10, 0, 0), 22), "memory location");
+        for (int tick : new int[]{100,185,196,202}) board.heardShot(b, Vec3.ZERO, tick);
+        check(board.fortified(b, Vec3.ZERO, 202), "fourth shot retains the last three");
+        for (int tick = 207; tick < 605; tick += 5) {
+            board.heardShot(b, Vec3.ZERO, tick);
+            check(board.fortified(b, Vec3.ZERO, tick), "continuous fire across windows");
+        }
+        board.heardShot(b, new Vec3(10,0,0), 620);
+        check(!board.fortified(b, new Vec3(10,0,0), 620), "moved to a new position");
         var area = new net.minecraft.world.phys.AABB(0, 0, 0, 10, 6, 10);
         var edge = RaidCombat.edge(area, new Vec3(2, 1, 2), new Vec3(-4, 13, 20));
         check(area.contains(edge) && edge.equals(new Vec3(.5, 1, 9.5)), "pursuit stays inside");
