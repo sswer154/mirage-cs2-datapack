@@ -41,6 +41,9 @@ final class RaidTactics {
     private int advanceStarted, lastFired;
     private Vec3 advanceOrigin;
     private boolean defending, routedFlank;
+    private int nextHandoff;
+
+    void flashed(Vec3 point, int now) { dodge.flashed(point, now); }
 
     boolean evading() { return state == Phase.EVADE; }
     boolean canPatrol(int now) { return state == Phase.IDLE && now >= forcedHideUntil; }
@@ -129,12 +132,24 @@ final class RaidTactics {
                  boolean los, int now, RaidPairs.Duty assignment, Vec3 expectedExit, boolean crossing, boolean patrolShot) {
         bot.updateMagazine(now);
         bot.updatePosture(now);
-        if (role.blackFox() && dodge.tick(bot, zoneId, now)) {
+        boolean ice = bot.raidMatch != null;
+        if (ice && state != Phase.EVADE) dodge.rememberShelter(post == null ? null : post.hide());
+        if ((role.blackFox() || ice) && dodge.tick(bot, zoneId, now)) {
             if (state != Phase.EVADE) release();
             state = Phase.EVADE;
             return false;
         }
         bot.sprint(false, now);
+        if (ice && bot.hasEffect(net.minecraft.world.effect.MobEffects.BLINDNESS)) {
+            if (state != Phase.EVADE) {
+                bot.cancelMedical(now);
+                bot.cancelBackpackUse();
+                release();
+            }
+            state = Phase.EVADE;
+            dodge.blinded(bot, lastSeen, now);
+            return false;
+        }
         // Returning to the reserved post must outlive the downed target. A new
         // contact during this time may be tracked without abandoning the return.
         if (now < forcedHideUntil && post != null) {
@@ -193,8 +208,9 @@ final class RaidTactics {
             lane = pairs.team(member);
             if (boss && state != Phase.HEAL && bot.getHealth() <= bot.getMaxHealth() * .48f
                     && now >= nextRetreat) {
-                plan(bot, lastSeen, now, true);
-                if (post.covered()) {
+                var retreat = RaidMovement.post(bot, squad, lastSeen, true);
+                if (retreat.covered()) {
+                    reservePost(bot, retreat, now);
                     orders.withdraw(now);
                     nextRetreat = now + 160;
                     beginReturn(now, true);
@@ -203,6 +219,9 @@ final class RaidTactics {
                 }
                 nextRetreat = now + 40;
             }
+            if (!los && state != Phase.HEAL && !bot.isReloading() && now >= nextThrow
+                    && bot.raid.throwing.fresh(targetId, now) && orders.fortified(targetId, lastSeen, now)
+                    && toss(bot, lastSeen, boss, now)) return false;
             if (boss && los && orders.clustered(targetId, now) && state != Phase.HEAL
                     && !bot.isReloading() && now >= nextThrow) {
                 if (toss(bot, lastSeen, true, now)) return false;
@@ -332,7 +351,8 @@ final class RaidTactics {
                 }
             }
         }
-        if (stalled || gained && visible && lastFired >= advanceStarted) {
+        if (now >= nextHandoff && (stalled || gained && visible && lastFired >= advanceStarted)) {
+            nextHandoff = now + 12;
             if (handoff(bot, now)) {
                 bot.brain.stop();
                 bot.brain.trace(now, "raid_relay", zone, bot.position());
@@ -353,7 +373,7 @@ final class RaidTactics {
             goal = sweep.next(bot.position(), bot.getId(), now, bot.brain::inArea,
                     p -> bot.brain.wasRejected(p, now));
         }
-        if (goal != null && bot.brain.inArea(goal)) {
+        if (goal != null && bot.brain.inArea(goal) && !bot.raid.dangerous(goal, now)) {
             bot.brain.moveRaid(goal, now);
             bot.getNavigation().setSpeedModifier(1.1 * bot.postureMovement(now));
         } else bot.brain.stop();
@@ -370,7 +390,11 @@ final class RaidTactics {
     }
 
     private void plan(TrainingBot bot, Vec3 threat, int now, boolean rotate) {
-        post = RaidMovement.post(bot, squad, threat, rotate);
+        reservePost(bot, RaidMovement.post(bot, squad, threat, rotate), now);
+    }
+
+    private void reservePost(TrainingBot bot, RaidMovement.Post candidate, int now) {
+        post = candidate;
         squad.reserve(member, post.hide());
         state = Phase.TAKE_COVER;
         motionDeadline = now + 45;
@@ -463,9 +487,17 @@ final class RaidTactics {
         // TrainingBot.grenade can return a fallback. Validate the actual stack.
         if (id == null || !RaidSquad.permittedUtility(id.getNamespace(), id.getPath())) return false;
         var grenade = new BotGrenades.Throw(id.getPath(), false, item);
-        var aim = BotGrenades.aim(bot, threat, grenade, 0);
-        if (aim == null) return false;
-        aim.apply(bot);
+        if (orders != null) {
+            nextThrow = now + 12;
+            var solution = bot.raid.throwing.aim(bot, grenade, targetId, now);
+            if (solution == null) return false;
+            solution.rotation().apply(bot);
+            grenade = solution.grenade();
+        } else {
+            var aim = BotGrenades.aim(bot, threat, grenade, 0);
+            if (aim == null) return false;
+            aim.apply(bot);
+        }
         if (!BotGrenades.release(bot, grenade, 0)) return false;
         squad.threw(now);
         nextThrow = now + 85;

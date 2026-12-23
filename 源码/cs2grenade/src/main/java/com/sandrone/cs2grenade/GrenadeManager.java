@@ -562,16 +562,56 @@ public final class GrenadeManager {
     public record BotThreat(UUID id, Vec3 position, int ticks, boolean flash,
                             Vec3 projectile, double radius, boolean audible) {}
 
-    /** Server thread, dimension-local snapshot. Only delayed raid HE, never impact, flash or gas. */
+    private static Vec3 bouncedVelocity(Vec3 velocity, Vec3 normal, double vn, GrenadeType type) {
+        Vec3 normalPart = normal.scale(vn);
+        Vec3 tangentPart = velocity.subtract(normalPart);
+        boolean floorHit = normal.y > 0.7;
+        double restitution = floorHit ? type.bounce() : type.bounceWall();
+        double friction = floorHit ? BOUNCE_FRICTION_GROUND : BOUNCE_FRICTION_WALL;
+        Vec3 bounced = tangentPart.scale(friction).subtract(normalPart.scale(restitution));
+        // 反弹后竖直速度已经很小就直接压实，避免贴在地面上每 tick 抖一下
+        if (floorHit && Math.abs(bounced.y) < BOUNCE_MIN_VERTICAL) {
+            bounced = new Vec3(bounced.x, 0.0, bounced.z);
+        }
+        return bounced;
+    }
+
+    /** Predict a delayed raid throw without spawning entities, sounds or loading chunks. */
+    public static Vec3 raidDetonation(ServerLevel level, LivingEntity thrower, GrenadeType type,
+                                      Vec3 pos, Vec3 velocity, int fuse) {
+        if (fuse <= 0 || fuse > 120) return null;
+        for (int i = 0; i < fuse; i++) {
+            velocity = velocity.add(0, -type.gravity(), 0).scale(type.drag());
+            var next = pos.add(velocity);
+            if (!level.hasChunkAt(BlockPos.containing(next))) return null;
+            var hit = level.clip(new ClipContext(pos, next, ClipContext.Block.COLLIDER,
+                    ClipContext.Fluid.NONE, thrower));
+            if (hit.getType() == HitResult.Type.BLOCK) {
+                var normal = Vec3.atLowerCornerOf(hit.getDirection().getNormal());
+                velocity = bouncedVelocity(velocity, normal, velocity.dot(normal), type);
+                next = hit.getLocation().add(normal.scale(.02));
+            }
+            pos = next;
+            if (Math.abs(velocity.y) < BOUNCE_MIN_VERTICAL && hasSupportBelow(level, pos, false)) {
+                velocity = velocity.multiply(GROUND_ROLL_FRICTION, 1, GROUND_ROLL_FRICTION);
+                if (velocity.lengthSqr() < 1e-7) break;
+            }
+        }
+        return pos;
+    }
+
+    /** Dimension-local delayed HE and flash warnings. Impact and gas have no evade cue. */
     public static List<BotThreat> raidThreats(ServerLevel level) {
         if (ACTIVE.isEmpty()) return List.of();
         var result = new ArrayList<BotThreat>();
         for (var grenade : ACTIVE) {
             if (!grenade.raid || grenade.level != level || grenade.fuse <= 0
-                    || grenade.display.isRemoved() || !"he".equals(grenade.type.effect())) continue;
+                    || grenade.display.isRemoved()) continue;
+            boolean flash = "flash".equals(grenade.type.effect());
+            if (!flash && !"he".equals(grenade.type.effect())) continue;
             if (!RaidGrenadeRules.warn(grenade.thrower instanceof Player, grenade.age, grenade.bounces)) continue;
             result.add(new BotThreat(grenade.display.getUUID(), botImpactPoint(grenade), grenade.fuse,
-                    false, grenade.lastPos, RaidGrenadeRules.WARNING_RADIUS,
+                    flash, grenade.lastPos, flash ? Math.clamp(grenade.type.radius(), 6, 14) : RaidGrenadeRules.WARNING_RADIUS,
                     level.getServer().getTickCount() - grenade.lastSoundTick <= 12));
         }
         return List.copyOf(result);
@@ -624,6 +664,11 @@ public final class GrenadeManager {
         if (grenade.botImpactTick == now) return grenade.botImpact;
         var position = grenade.raid ? grenade.lastPos : grenade.display.position();
         var velocity = grenade.vel;
+        if (grenade.raid && "flash".equals(grenade.type.effect())) {
+            var flash = raidDetonation(grenade.level, grenade.thrower, grenade.type, position, velocity, grenade.fuse);
+            grenade.botImpactTick = now;
+            return grenade.botImpact = flash == null ? position : flash;
+        }
         if (grenade.raid) velocity = velocity.add(0, -grenade.type.gravity(), 0).scale(grenade.type.drag());
         for (int ticks = 0; ticks < Math.min(grenade.fuse, 16); ticks++) {
             if (velocity.lengthSqr() < .0025) break;
@@ -1042,17 +1087,7 @@ public final class GrenadeManager {
             Vec3 normal = Vec3.atLowerCornerOf((Vec3i)hit.getDirection().getNormal());
             // 只对法向做反弹、切向按摩擦保留：以前整条速度一起乘 bounce，落地一脚就趴下
             double vn = g.vel.dot(normal);
-            Vec3 normalPart = normal.scale(vn);
-            Vec3 tangentPart = g.vel.subtract(normalPart);
-            boolean floorHit = normal.y > 0.7;
-            double restitution = floorHit ? g.type.bounce() : g.type.bounceWall();
-            double friction = floorHit ? BOUNCE_FRICTION_GROUND : BOUNCE_FRICTION_WALL;
-            Vec3 bounced = tangentPart.scale(friction).subtract(normalPart.scale(restitution));
-            // 反弹后竖直速度已经很小就直接压实，避免贴在地面上每 tick 抖一下
-            if (floorHit && Math.abs(bounced.y) < BOUNCE_MIN_VERTICAL) {
-                bounced = new Vec3(bounced.x, 0.0, bounced.z);
-            }
-            g.vel = bounced;
+            g.vel = bouncedVelocity(g.vel, normal, vn, g.type);
             to = hit.getLocation().add(normal.scale(0.02));
             ++g.bounces;
             if ("fire".equals(g.type.effect()) && isWater(g.level, hit.getBlockPos())) {

@@ -20,17 +20,50 @@ final class RaidOrders {
     // The last three distinct sounds suffice to detect three shots in a sliding window.
     private record Volley(Vec3 point, int oldest, int middle, int last) {}
     private UUID leader, focus, front;
-    private int frontUntil;
+    private int frontUntil, orderUntil, coverUntil, nextOrder;
+    private final Map<UUID, Integer> attackers = new HashMap<>();
+    private final ArrayDeque<Contact> losses = new ArrayDeque<>();
+    private final ArrayDeque<Contact> hazards = new ArrayDeque<>();
+
+    void attacked(UUID attacker, int now) { attackers.put(attacker, now + 100); }
+
+    boolean retaliate(UUID attacker, int now) {
+        return now < attackers.getOrDefault(attacker, 0);
+    }
+
+    boolean loss(Vec3 origin, int now) {
+        while (!losses.isEmpty() && now - losses.getFirst().tick >= 200) losses.removeFirst();
+        boolean repeated = losses.stream().anyMatch(c -> origin.distanceToSqr(c.point) <= 36);
+        var incident = new Contact(origin, now);
+        if (repeated) {
+            for (var old : losses) if (old.point.distanceToSqr(origin) <= 36) hazards.add(new Contact(old.point, now));
+            hazards.add(incident);
+        }
+        losses.add(incident);
+        return repeated;
+    }
+
+    boolean dangerous(Vec3 point, int now) {
+        while (!hazards.isEmpty() && now - hazards.getFirst().tick >= 200) hazards.removeFirst();
+        for (var c : hazards) if (point.distanceToSqr(c.point) <= 36) return true;
+        return false;
+    }
+
+    void disband(UUID lane) {
+        lanes.remove(lane);
+        queue.remove(lane);
+        if (lane.equals(front)) front = null;
+    }
 
     // One engaged pair pins the reported target. The other searchers may circle it.
     boolean pin(UUID lane, UUID target, int now) {
+        if (leader != null && lane.equals(front) && now < frontUntil && !target.equals(focus(now))) return true;
         if (!target.equals(focus(now))) return false;
         if (front == null || now >= frontUntil) front = lane;
         if (!front.equals(lane)) return false;
         frontUntil = now + 15;
         return true;
     }
-    private int orderUntil, coverUntil, nextOrder;
 
     // Keep cooldowns independent of the bot's current target or cover reservation.
     boolean permit(UUID lane, UUID member, int now, boolean wedge) {
@@ -46,7 +79,9 @@ final class RaidOrders {
     }
 
     void fired(UUID lane, UUID member, int now, int gap, boolean wedge) {
-        lanes.get(lane).fired(member, now, gap);
+        // A death during TaCZ callbacks can dissolve the pair before success is reported.
+        var group = lanes.get(lane);
+        if (group != null) group.fired(member, now, gap);
         if (!wedge) {
             shots.addLast(now);
             nextShot = now + (longGap ? 3 : 2);
@@ -86,20 +121,30 @@ final class RaidOrders {
         return contact != null && now - contact.tick <= 25 && grouped(id, contact.point, now);
     }
 
-    void command(UUID commander, UUID seen, int now) {
+    void command(UUID commander, UUID seen, Vec3 commanderPos, int now) {
         leader = commander;
         orderUntil = now + 60;
         if (now < nextOrder && focus != null && contacts.containsKey(focus)
                 && now - contacts.get(focus).tick <= 25) return;
         nextOrder = now + 20;
         focus = seen;
-        if (!clustered(seen, now)) return;
+        // Prefer fresh, isolated sightings. UUID only breaks exact ties.
+        UUID best = null;
+        int newest = Integer.MIN_VALUE;
+        double nearest = Double.POSITIVE_INFINITY;
         for (var e : contacts.entrySet()) {
-            if (now - e.getValue().tick <= 25 && !clustered(e.getKey(), now)) {
-                focus = e.getKey();
-                break;
+            var id = e.getKey();
+            var c = e.getValue();
+            if (now - c.tick > 25 || clustered(id, now)) continue;
+            double distance = c.point.distanceToSqr(commanderPos);
+            if (best == null || c.tick > newest || c.tick == newest && (distance < nearest
+                    || distance == nearest && id.compareTo(best) < 0)) {
+                best = id;
+                newest = c.tick;
+                nearest = distance;
             }
         }
+        if (best != null) focus = best;
     }
 
     UUID focus(int now) {
@@ -115,6 +160,7 @@ final class RaidOrders {
             orderUntil = coverUntil = nextOrder = 0;
             focus = null;
         }
+        attackers.remove(id);
         contacts.remove(id);
         volleys.remove(id);
         if (id.equals(focus)) focus = null;

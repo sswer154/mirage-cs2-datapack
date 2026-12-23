@@ -215,10 +215,51 @@ public final class RaidTacticsRegression {
         board.report(a, Vec3.ZERO, 50);
         board.report(b, new Vec3(1, 0, 1), 50);
         board.report(c, new Vec3(10, 0, 0), 50);
-        board.command(d, a, 50);
+        board.command(d, a, Vec3.ZERO, 50);
         check(board.clustered(a, 50) && board.focus(50).equals(c), "focus isolated contact");
         check(board.pin(a, c, 50) && !board.pin(b, c, 50), "pin and circle");
+        check(board.pin(a, b, 64), "brief focus mismatch preserves pin");
         check(board.pin(b, c, 65), "replace lost front");
+        var safer = new RaidOrders();
+        safer.attacked(a, 100);
+        check(safer.retaliate(a, 199) && !safer.retaliate(a, 200)
+                && !safer.retaliate(b, 100) && !board.retaliate(a, 100), "bounded zone retaliation");
+        safer.forget(a);
+        check(!safer.retaliate(a, 101), "down clears shared retaliation");
+        check(!safer.loss(Vec3.ZERO, 1) && safer.loss(new Vec3(6, 0, 0), 200), "repeat casualty");
+        check(safer.dangerous(Vec3.ZERO, 399) && !safer.dangerous(Vec3.ZERO, 400), "danger expires");
+        check(!safer.loss(Vec3.ZERO, 400), "old loss does not retrigger");
+        safer.report(a, Vec3.ZERO, 30);
+        safer.report(b, new Vec3(1, 0, 0), 31);
+        safer.report(c, new Vec3(15, 0, 0), 33);
+        safer.report(d, new Vec3(25, 0, 0), 32);
+        safer.command(b, a, new Vec3(24, 0, 0), 33);
+        check(safer.focus(33).equals(c), "newest isolated first");
+        safer.report(c, new Vec3(15, 0, 0), 53);
+        safer.report(d, new Vec3(25, 0, 0), 53);
+        safer.command(b, a, new Vec3(24, 0, 0), 53);
+        check(safer.focus(53).equals(d), "nearest isolated tie");
+        check(safer.permit(a, a, 70, false), "paired before shot");
+        safer.disband(a);
+        safer.fired(a, a, 70, 5, false);
+        check(!safer.permit(b, b, 71, false) && safer.permit(b, b, 72, false), "late shot still counts");
+        safer.disband(b);
+        var throwing = new RaidThrow();
+        throwing.observe(a, Vec3.ZERO, new Vec3(0,0,1), 1.62, 10);
+        throwing.observe(a, new Vec3(.25,0,0), new Vec3(0,0,1), 1.62, 11);
+        check(throwing.fresh(a,31) && !throwing.fresh(a,32) && !throwing.fresh(b,11), "throw sight expiry");
+        check(throwing.lead(11, 20, p -> true).x == 5.25 && throwing.lead(11, 80, p -> true).x == 6.25
+                && throwing.lead(11, 80, p -> p.x <= 2).x == 2, "fuse, max lead, blocked passage");
+        var bend = new net.minecraft.world.phys.AABB(100, 36, -134, 151, 40, -86);
+        for (int side : new int[]{-1, 1}) {
+            int entry = RaidZones.bendStep(bend, new Vec3(125 + side * 16, 36, -92), 0);
+            int cross = RaidZones.bendStep(bend, new Vec3(125, 36, -116), entry);
+            check(entry == side && cross == 2 * side, "translated B1 crossing");
+            check(RaidZones.bendStep(bend, new Vec3(125, 44, -116), entry) == entry, "helipad excluded");
+            check(RaidZones.bendStep(bend, new Vec3(125 - side * 16, 40, -87), entry) == 0, "shortcut rejected");
+            check(RaidZones.bendStep(bend, new Vec3(125 + side * 16, 40, -87), cross) == 0, "turn back");
+            check(RaidZones.bendStep(bend, new Vec3(125 - side * 16, 40, -87), cross) == 3, "opposite exit");
+        }
         board.withdraw(66);
         check(board.covering(67) && !board.covering(106), "withdrawal cover");
         check(!board.clustered(a, 76) && board.focus(110) == null, "orders expire");

@@ -24,7 +24,7 @@ final class RaidMovement {
                 && !BotNavigation.fireDanger((ServerLevel) bot.level(), point);
     }
 
-    private static boolean lane(TrainingBot bot, Vec3 start, Vec3 end) {
+    static boolean lane(TrainingBot bot, Vec3 start, Vec3 end) {
         if (Math.abs(start.y - end.y) > .05) return false;
         int n = (int) Math.ceil(start.distanceTo(end) / .3);
         for (int i = 1; i <= n; i++) {
@@ -37,6 +37,31 @@ final class RaidMovement {
         var eye = threat.add(0, 1.5, 0);
         return !bot.brain.blocksClear(eye, feet.add(0, bot.getEyeHeight(), 0))
                 && !bot.brain.blocksClear(eye, feet.add(0, .9, 0));
+    }
+
+    // Approach only from the survivor's side. A straight, checked lane avoids
+    // letting navigation route through the casualty to reach a distant observation post.
+    static Vec3 watchLoss(TrainingBot bot, Vec3 loss, RaidOrders board, int now) {
+        Vec3 start = bot.position();
+        if (!sameFloor(start, loss)) return null;
+        Vec3 away = horizontal(start.subtract(loss));
+        Vec3 choice = null;
+        double best = Double.POSITIVE_INFINITY;
+        for (int offset : new int[]{0, 1, -1, 2, -2}) {
+            Vec3 direction = away.yRot((float) (offset * .35));
+            for (int radius : new int[]{8, 10, 7}) {
+                Vec3 point = loss.add(direction.scale(radius));
+                double cost = start.distanceToSqr(point);
+                if (cost > 18 * 18 || board.dangerous(point, now)
+                        || !clear(bot, point) || !lane(bot, start, point)) continue;
+                if (!concealed(bot, point, loss)) cost += 400;
+                if (cost < best) {
+                    best = cost;
+                    choice = point;
+                }
+            }
+        }
+        return choice;
     }
 
     static Post post(TrainingBot bot, RaidSquad squad, Vec3 threat, boolean rotate) {

@@ -690,8 +690,12 @@ final class TrainingBot extends Vindicator {
         releaseEditorChunk();
         releasePvpChunk();
         if (raidMatch != null) {
+            if (raid != null) {
+                var board = raidMatch.orders(raid.zoneId);
+                board.disband(raidMatch.pairs.team(getUUID()));
+                board.forget(getUUID());
+            }
             raidMatch.pairs.leave(getUUID());
-            if (raid != null) raidMatch.orders(raid.zoneId).forget(getUUID());
         }
         if (raid != null) raid.tactics.release();
         brain.release();

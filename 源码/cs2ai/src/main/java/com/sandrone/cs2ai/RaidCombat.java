@@ -21,6 +21,7 @@ final class RaidCombat {
     final String zoneId;
     final RaidDamage damage;
     final AimEscalation aim = new AimEscalation();
+    final RaidThrow throwing = new RaidThrow();
     final RaidTactics tactics = new RaidTactics();
     private final TrainingBot bot;
     private final ServerLevel level;
@@ -39,7 +40,23 @@ final class RaidCombat {
     private final RaidPatrol patrol = new RaidPatrol();
     private boolean awake;
     private final Map<UUID, Integer> retaliation = new HashMap<>();
-    private int nextEscort;
+    private int nextEscort, watchUntil;
+    private Vec3 watchPost, casualty;
+
+    private void watchLoss(Vec3 origin, RaidOrders board, boolean repeated, int now) {
+        if (target != null) return;
+        investigation.clear();
+        stopRoaming();
+        bot.brain.stop();
+        casualty = origin;
+        watchUntil = now + (repeated ? 200 : 80);
+        watchPost = repeated ? null : RaidMovement.watchLoss(bot, origin, board, now);
+        bot.brain.trace(now, "raid_watch", repeated ? "danger" : "loss", watchPost == null ? bot.position() : watchPost);
+    }
+
+    boolean dangerous(Vec3 point, int now) {
+        return bot.raidMatch != null && role.blackFox() && bot.raidMatch.orders(zoneId).dangerous(point, now);
+    }
 
     private boolean crossingShot;
     private int delay;
@@ -59,11 +76,20 @@ final class RaidCombat {
         rangeSquared = range * range;
     }
 
+    private boolean dormant() {
+        return bot.raidMatch != null && bot.raidMatch.waitingForBend(zoneId);
+    }
+
     void attackedBy(ServerPlayer player, int now) {
+        if (dormant()) return;
         wake();
         if (!inside(player)) {
-            retaliation.put(player.getUUID(), now + 100);
-            investigation.offer(RaidInvestigation.Event.FIGHT, pursuit(player.position()), now);
+            if (role.blackFox() && bot.raidMatch != null) {
+                bot.raidMatch.orders(zoneId).attacked(player.getUUID(), now);
+            } else {
+                retaliation.put(player.getUUID(), now + 100);
+                investigation.offer(RaidInvestigation.Event.FIGHT, pursuit(player.position()), now);
+            }
         }
         alert(player, player.position());
     }
@@ -98,13 +124,14 @@ final class RaidCombat {
     }
 
     boolean accepts(LivingEntity actor) {
-        return actor instanceof ServerPlayer player && actor.level() == level && !actor.isRemoved()
+        return !dormant() && actor instanceof ServerPlayer player && actor.level() == level && !actor.isRemoved()
                 && !player.getTags().contains("cs2_raid_down")
                 && (bot.raidMatch == null ? ExpeditionRun.inPhase(level.getServer()) && ExpeditionRun.participating(player)
                         : bot.raidMatch.participating(player)) && !player.isCreative()
                 && (player.getTags().contains("cs2_icebreaker") || player.getTags().contains("cs2_exploration"))
-                && (inside(player) || bot.raidMatch != null && canRetaliate(retaliation.get(player.getUUID()),
-                        level.getServer().getTickCount()) && RaidHitEligibility.accepts(bot, player));
+                && (inside(player) || bot.raidMatch != null && RaidHitEligibility.accepts(bot, player)
+                        && (role.blackFox() ? bot.raidMatch.orders(zoneId).retaliate(player.getUUID(), level.getServer().getTickCount())
+                                : canRetaliate(retaliation.get(player.getUUID()), level.getServer().getTickCount())));
     }
 
     static boolean canRetaliate(Integer until, int now) {
@@ -132,15 +159,18 @@ final class RaidCombat {
     }
 
     void wake() {
-        if (bot.raidMatch != null) awake = true;
+        if (bot.raidMatch != null && !dormant()) awake = true;
     }
 
     void reportLoss(List<TrainingBot> peers, int now) {
+        if (dormant()) return;
         if (bot.raidMatch != null || !role.blackFox()) broadcast(peers, now, RaidInvestigation.Event.LOSS);
     }
 
     private void broadcast(List<TrainingBot> peers, int now, RaidInvestigation.Event event) {
         var origin = bot.position();
+        var board = event == RaidInvestigation.Event.LOSS && bot.raidMatch != null ? bot.raidMatch.orders(zoneId) : null;
+        boolean repeated = board != null && board.loss(origin, now);
         for (var peer : peers) {
             if (!peer.isAlive() || peer.level() != level || peer.raid == null
                     || peer == bot && event != RaidInvestigation.Event.ENTER
@@ -148,6 +178,10 @@ final class RaidCombat {
                     zoneId, peer.raid.zoneId, bot.expeditionGroup, peer.expeditionGroup)) continue;
             // Even a death just outside the bounds wakes the squad. Only investigate legal points.
             if (event == RaidInvestigation.Event.LOSS || peer.raid.role == BotRole.KNIGHT) peer.raid.wake();
+            if (board != null && peer.raid.role.blackFox()) {
+                peer.raid.watchLoss(origin, board, repeated, now);
+                continue;
+            }
             if (peer.brain.inArea(origin) && peer.raid.investigation.offer(event, origin, now))
                 peer.brain.trace(now, "raid_investigate", event.name(), origin);
         }
@@ -186,6 +220,7 @@ final class RaidCombat {
 
     void interrupt() {
         patrol.clearAim();
+        throwing.reset();
         prediction.clear();
         aim.reset();
         sighted = false;
@@ -210,6 +245,7 @@ final class RaidCombat {
     void forget(LivingEntity actor) {
         if (target != actor) return;
         patrol.reset();
+        throwing.reset();
         prediction.clear();
         boolean down = !actor.isAlive() || actor.getTags().contains("cs2_raid_down");
         boolean close = actor.level() == level && bot.distanceToSqr(actor) <= rangeSquared;
@@ -286,10 +322,14 @@ final class RaidCombat {
         UUID focus = board != null && role.blackFox() ? board.focus(now) : null;
         ServerPlayer best = null;
         double distance = Double.POSITIVE_INFINITY;
+        ServerPlayer ordered = null;
+        ServerPlayer close = null;
+        double nearest = 7 * 7;
         for (var player : visible) {
-            if (player.getUUID().equals(focus)) {
-                best = player;
-                break;
+            if (player.getUUID().equals(focus)) ordered = player;
+            if (focus != null && bot.distanceToSqr(player) <= nearest) {
+                nearest = bot.distanceToSqr(player);
+                close = player;
             }
             double d = player == target ? -1 : bot.distanceToSqr(player);
             if (d >= 0 && board != null && role == BotRole.ROGUE && board.clustered(player.getUUID(), now))
@@ -299,6 +339,7 @@ final class RaidCombat {
                 distance = d;
             }
         }
+        if (ordered != null) best = close != null && bot.distanceToSqr(ordered) > 49 ? close : ordered;
         if (best == null) return false;
         if (best != target || !sighted) acquire(best);
         return true;
@@ -352,6 +393,7 @@ final class RaidCombat {
 
     void tick(int now, List<TrainingBot> peers) {
         authorizedAt = -1;
+        if (dormant()) return;
         if ((now & 63) == 0) spent.keySet().removeIf(key -> now - key.tick > 200);
         boolean blind = blinded();
         if ((now & 63) == 0) retaliation.values().removeIf(until -> now >= until);
@@ -371,8 +413,10 @@ final class RaidCombat {
         boolean visible = observed || nearby != null && bot.raidMatch == null;
         if (contact) {
             if (fox || role == BotRole.KNIGHT) wake();
+            if (fox && observed)
+                throwing.observe(target.getUUID(), target.position(), target.getLookAngle(), target.getEyeHeight(), now);
             if (fox && observed && role == BotRole.WEDGE)
-                bot.raidMatch.orders(zoneId).command(bot.getUUID(), target.getUUID(), now);
+                bot.raidMatch.orders(zoneId).command(bot.getUUID(), target.getUUID(), bot.position(), now);
             investigation.clear();
             lastSeen = target.position();
             lastContactAt = now;
@@ -408,15 +452,18 @@ final class RaidCombat {
             investigation.clear();
             bot.brain.stop();
         }
-        boolean idle = roaming && searching && clue == null && target == null;
+        boolean watching = fox && now < watchUntil && target == null && searching;
+        boolean idle = roaming && searching && clue == null && target == null && !watching;
         if (bot.raidMatch != null && role == BotRole.KNIGHT && searching && now >= nextEscort
                 && (observed || clue != null)) {
             nextEscort = now + 60;
             Vec3 rally = observed ? pursuit(lastSeen) : clue;
             int followers = 0;
-            for (var peer : peers) {
-                if (!peer.isAlive() || !sameZone(peer) || peer.raid.role != BotRole.ROGUE
-                        || peer.raid.target != null || peer.distanceToSqr(bot) > 18 * 18) continue;
+            var nearbyRogues = peers.stream().filter(peer -> peer.isAlive() && sameZone(peer)
+                    && peer.raid.role == BotRole.ROGUE && peer.raid.target == null && peer.distanceToSqr(bot) <= 18 * 18)
+                    .sorted(java.util.Comparator.comparingDouble((TrainingBot peer) -> peer.distanceToSqr(bot))
+                            .thenComparing(TrainingBot::getUUID)).toList();
+            for (var peer : nearbyRogues) {
                 if (peer.raid.investigation.offer(RaidInvestigation.Event.RALLY, rally, now)
                         && ++followers >= 2) break;
             }
@@ -429,6 +476,19 @@ final class RaidCombat {
             // Grenade evasion owns the new path. Do not stop it or replace it with a patrol leg.
             roam.reset();
             bot.aimWeapon(false, now);
+            return;
+        }
+        if (watching && tactics.canPatrol(now)) {
+            if (watchPost != null && !dangerous(watchPost, now)
+                    && RaidMovement.approach(bot, watchPost, .22, now) == RaidMovement.Move.MOVING) {
+                bot.aimWeapon(true, now);
+            } else {
+                watchPost = null;
+                RaidMovement.brake(bot);
+                bot.brain.turnToward(casualty.add(0, 1.2, 0));
+                bot.reloadIfNeeded(now, true);
+                bot.aimWeapon(!bot.isReloading() && !bot.emptyMagazine(), now);
+            }
             return;
         }
         if (clue != null || target == null) {

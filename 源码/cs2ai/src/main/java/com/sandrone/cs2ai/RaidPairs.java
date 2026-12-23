@@ -19,27 +19,36 @@ final class RaidPairs {
     private final java.util.Set<String> pending = new java.util.HashSet<>();
     private final Map<UUID, Integer> switchAfter = new HashMap<>();
 
+    static boolean eligible(BotRole role) {
+        return role == BotRole.BLACK_DIV || role == BotRole.BLACK_DIV_ELITE;
+    }
+
     void form(String zone, List<Member> roster) {
         form(zone, roster, (a, b) -> a.home.distanceTo(b.home));
     }
 
     void form(String zone, List<Member> roster, ToDoubleBiFunction<Member, Member> route) {
-        match(zone, roster, route, false);
+        match(zone, roster, route, false, ignored -> {});
     }
 
     boolean needsRepair(String zone) { return pending.contains(zone); }
 
     void repair(String zone, List<Member> survivors, ToDoubleBiFunction<Member, Member> route) {
-        if (pending.remove(zone)) match(zone, survivors, route, true);
+        repair(zone, survivors, route, ignored -> {});
     }
 
-    private void match(String zone, List<Member> roster, ToDoubleBiFunction<Member, Member> route, boolean repair) {
+    void repair(String zone, List<Member> survivors, ToDoubleBiFunction<Member, Member> route,
+                java.util.function.Consumer<UUID> disband) {
+        if (pending.remove(zone)) match(zone, survivors, route, true, disband);
+    }
+
+    private void match(String zone, List<Member> roster, ToDoubleBiFunction<Member, Member> route,
+                       boolean repair, java.util.function.Consumer<UUID> disband) {
         var waiting = new ArrayList<Member>();
         for (var member : roster) {
             var old = assignments.get(member.id);
             if (repair && (old == null || !old.zone.equals(zone) || old.partner != null)) continue;
-            if (member.role == BotRole.BLACK_DIV || member.role == BotRole.BLACK_DIV_ELITE)
-                waiting.add(member);
+            if (eligible(member.role)) waiting.add(member);
         }
         while (!waiting.isEmpty()) {
             var first = waiting.removeFirst();
@@ -47,20 +56,30 @@ final class RaidPairs {
                 solo(zone, first.id);
                 return;
             }
-            int nearest = -1;
+            var shortlist = waiting.stream().sorted(java.util.Comparator
+                    .comparing((Member m) -> !RaidMovement.sameFloor(first.home, m.home))
+                    .thenComparingDouble(m -> first.home.distanceToSqr(m.home))).limit(3).toList();
+            Member nearest = null;
             double best = Double.POSITIVE_INFINITY;
-            for (int i = 0; i < waiting.size(); i++) {
-                var candidate = waiting.get(i);
+            for (var candidate : shortlist) {
                 double deck = RaidMovement.sameFloor(first.home, candidate.home) ? 0 : 1000;
                 if (deck >= best || repair && deck != 0) continue;
                 double cost = deck + route.applyAsDouble(first, candidate);
                 if (cost < best) {
-                    nearest = i;
+                    nearest = candidate;
                     best = cost;
                 }
             }
-            if (nearest < 0) solo(zone, first.id);
-            else pair(zone, first.id, waiting.remove(nearest).id);
+            if (nearest == null) solo(zone, first.id);
+            else {
+                waiting.remove(nearest);
+                UUID other = nearest.id;
+                if (repair) {
+                    disband.accept(first.id);
+                    disband.accept(other);
+                }
+                pair(zone, first.id, other);
+            }
         }
     }
 

@@ -48,6 +48,12 @@ final class RaidPairsRegression {
         team.leave(f.id());
         for (int id = 1; id <= 6; id++) check(team.duty(new UUID(1, id)) == NONE, "cleanup");
         check(new RaidPairs().duty(a.id()) == NONE, "separate raid");
+        var budget = new int[1];
+        new RaidPairs().form("zone", roster, (x, y) -> {
+            if (x == a) budget[0]++;
+            return 1 + x.home().distanceToSqr(y.home());
+        });
+        check(budget[0] == 3, "only three nearby routes probed for the first member");
         var deck = new RaidPairs();
         var above = new RaidPairs.Member(e.id(), BLACK_DIV, a.home().add(0, 4, 0));
         deck.form("hall", List.of(a, above, b, c), (x, y) -> y == c ? 125 : 15);
@@ -60,7 +66,11 @@ final class RaidPairsRegression {
                 "cooldown and live readiness");
         check(deck.handoff(b.id(), 81, a.id()::equals), "relay again");
         var survivors = new RaidPairs();
-        survivors.form("ship", List.of(a,f,b,c,d,e), (x,y) -> 1);
+        // Seed three explicit teams. With equal route scores distance may leave c/e intact.
+        survivors.form("ship", List.of(a,f,b,c,d,e), (x,y) ->
+                x == a && y == f || x == b && y == c || x == d && y == e ? 1 : 2);
+        check(survivors.partners(a.id(), f.id()) && survivors.partners(b.id(), c.id())
+                && survivors.partners(d.id(), e.id()), "three independent casualties");
         survivors.leave(a.id());
         survivors.leave(b.id());
         survivors.leave(d.id());

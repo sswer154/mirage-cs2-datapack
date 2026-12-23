@@ -29,6 +29,9 @@ final class RaidZones {
     private final ServerLevel level;
     private final int partySize;
     private final List<Zone> zones;
+    private static final String CHAIN = "BotZoneChain";
+    private final java.util.Map<java.util.UUID, Integer> bendProgress = new java.util.HashMap<>();
+    private boolean bendPassed;
     private final Set<Integer> spawned = new HashSet<>();
     private final List<TrainingBot> units = new ArrayList<>();
     private final Set<ServerPlayer> players = new HashSet<>();
@@ -161,11 +164,12 @@ final class RaidZones {
         var active = new java.util.HashMap<java.util.UUID, TrainingBot>();
         var survivors = new ArrayList<RaidPairs.Member>();
         for (var bot : units) {
-            if (!bot.isAlive() || !zone.equals(bot.raid.zoneId)) continue;
+            if (!bot.isAlive() || !RaidPairs.eligible(bot.raid.role) || !zone.equals(bot.raid.zoneId)) continue;
             active.put(bot.getUUID(), bot);
             survivors.add(new RaidPairs.Member(bot.getUUID(), bot.raid.role, bot.position()));
         }
-        pairs.repair(zone, survivors, (a, b) -> supportCost(active.get(a.id()), active.get(b.id()), true));
+        pairs.repair(zone, survivors, (a, b) -> supportCost(active.get(a.id()), active.get(b.id()), true),
+                orders(zone)::disband);
     }
 
     // Never overwrite a survivor's current navigation target to measure a route.
@@ -182,6 +186,43 @@ final class RaidZones {
             case 5 -> id.equals("BotZoneWedge");
             default -> false;
         };
+    }
+
+    boolean waitingForBend(String zone) {
+        return CHAIN.equals(zone) && !bendPassed;
+    }
+
+    // Both B1 stairs can be used. Track the entry side, the far cross-passage and the
+    // opposite stair for one participant. Progress survives a revive, never a new raid.
+    static int bendStep(AABB bend, Vec3 feet, int progress) {
+        double x = feet.x - bend.getCenter().x;
+        int side = x > 0 ? 1 : -1;
+        if (bend.contains(feet)) {
+            if (feet.z < bend.getCenter().z && Math.abs(x) <= bend.getXsize() * .16)
+                return progress == 0 ? 0 : Integer.signum(progress) * 2;
+            if (Math.abs(x) > bend.getXsize() * .2 && progress == 0) return side;
+        }
+        boolean exit = Math.abs(x) > bend.getXsize() * .2 && Math.abs(x) < bend.getXsize() * .5 + 2
+                && feet.z > bend.getCenter().z && feet.z < bend.maxZ + 6
+                && feet.y >= bend.minY && feet.y < bend.maxY + 4
+                && (feet.z >= bend.maxZ || feet.y >= bend.maxY);
+        return !exit ? progress : progress == -2 * side ? 3 : 0;
+    }
+
+    private void checkBend(ServerPlayer player) {
+        if (bendPassed || !spawned.contains(4)) return;
+        for (var zone : zones) {
+            if (!zone.id.equals("BotZoneKorr_t2")) continue;
+            var id = player.getUUID();
+            int step = bendStep(zone.bounds, player.position(), bendProgress.getOrDefault(id, 0));
+            bendProgress.put(id, step);
+            if (step == 3) {
+                bendPassed = true;
+                for (var guard : units)
+                    if (guard.isAlive() && CHAIN.equals(guard.raid.zoneId)) guard.raid.wake();
+            }
+            break;
+        }
     }
 
     void activateStage(int stage) {
@@ -213,6 +254,7 @@ final class RaidZones {
         players.add(player);
         String current = "";
         if (player.level() == level && standing(player)) {
+            checkBend(player);
             for (var zone : zones) {
                 if (spawned.contains(zone.stage) && zone.bounds.contains(player.position())) {
                     current = RaidCombat.PREFIX + zone.id;
@@ -231,6 +273,10 @@ final class RaidZones {
         }
     }
 
+    List<TrainingBot> allies(TrainingBot bot) {
+        return units.stream().filter(peer -> peer != bot && peer.isAlive()).toList();
+    }
+
     boolean wedgeDead() {
         return units.stream().anyMatch(bot -> bot.raid.role == BotRole.WEDGE && bot.confirmedDeath());
     }
@@ -241,6 +287,8 @@ final class RaidZones {
     }
 
     void clear() {
+        bendProgress.clear();
+        bendPassed = false;
         players.clear();
         units.forEach(bot -> { if (!bot.isRemoved()) bot.discard(); });
         units.clear();
