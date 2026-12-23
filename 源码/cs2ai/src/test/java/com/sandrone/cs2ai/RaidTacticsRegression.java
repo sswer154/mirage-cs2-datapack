@@ -181,7 +181,50 @@ public final class RaidTacticsRegression {
         check(!RaidSquad.permittedUtility("other", "he"), "unrecognized custom item");
     }
 
+    private static void icebreakerOrders() {
+        UUID a = new UUID(0, 1), b = new UUID(0, 2), c = new UUID(0, 3), d = new UUID(0, 4);
+        var board = new RaidOrders();
+        for (int now : new int[]{0, 4, 8, 12}) {
+            check(board.permit(a, a, now, false), "pair A");
+            board.fired(a, a, now, 4, false);
+            check(!board.permit(a, b, now, false), "partner shares cooldown");
+            check(board.permit(c, c, now, false), "independent pair B");
+            board.fired(c, c, now, 4, false);
+        }
+        check(!board.permit(c, c, 19, false), "rolling cap");
+        check(board.permit(d, d, 19, true), "Wedge separate");
+        board.fired(d, d, 19, 3, true);
+        check(!board.permit(d, d, 20, true), "Wedge cooldown");
+        check(board.permit(a, b, 20, false), "oldest shots expire");
+        check(new RaidOrders().permit(a, b, 13, false), "another zone");
+        board.report(a, Vec3.ZERO, 50);
+        board.report(b, new Vec3(1, 0, 1), 50);
+        board.report(c, new Vec3(10, 0, 0), 50);
+        board.command(d, a, 50);
+        check(board.clustered(a, 50) && board.focus(50).equals(c), "focus isolated contact");
+        check(board.pin(a, c, 50) && !board.pin(b, c, 50), "pin and circle");
+        check(board.pin(b, c, 65), "replace lost front");
+        board.withdraw(66);
+        check(board.covering(67) && !board.covering(106), "withdrawal cover");
+        check(!board.clustered(a, 76) && board.focus(110) == null, "orders expire");
+        board.forget(d);
+        check(!board.covering(70) && board.focus(70) == null, "commander removed");
+        board.heardShot(a, Vec3.ZERO, 10);
+        board.heardShot(a, Vec3.ZERO, 10);
+        board.heardShot(a, Vec3.ZERO, 15);
+        check(!board.fortified(a, Vec3.ZERO, 15), "same volley deduplicated");
+        board.heardShot(a, Vec3.ZERO, 20);
+        check(board.fortified(a, Vec3.ZERO, 20) && !board.fortified(a, Vec3.ZERO, 80), "firing position memory");
+        check(!board.fortified(a, new Vec3(10, 0, 0), 22), "memory location");
+        var area = new net.minecraft.world.phys.AABB(0, 0, 0, 10, 6, 10);
+        var edge = RaidCombat.edge(area, new Vec3(2, 1, 2), new Vec3(-4, 13, 20));
+        check(area.contains(edge) && edge.equals(new Vec3(.5, 1, 9.5)), "pursuit stays inside");
+        check(!RaidCombat.canRetaliate(null, 1) && RaidCombat.canRetaliate(120, 119)
+                && !RaidCombat.canRetaliate(120, 120), "only current aggressors");
+    }
+
     public static void main(String[] args) {
+        icebreakerOrders();
         RaidInvestigationRegression.verify();
         RaidPairsRegression.verify();
         RaidViewpointRegression.verify();

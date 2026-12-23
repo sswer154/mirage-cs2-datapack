@@ -94,6 +94,21 @@ final class RaidMovement {
         return null;
     }
 
+    // A blocked direct strafe may still have a route around a partition. Probe
+    // at most two endpoints; walkable shares the normal pathfinding budget.
+    static Vec3 detour(TrainingBot bot, RaidSquad squad, Vec3 threat, int now) {
+        var start = bot.position();
+        var forward = horizontal(threat.subtract(start));
+        var lateral = side(forward).scale(bot.getRandom().nextBoolean() ? 5 : -5);
+        for (int sign : new int[]{1, -1}) {
+            var end = start.add(lateral.scale(sign)).add(forward.scale(2));
+            if (end.distanceToSqr(threat) <= 16 || squad.occupied(bot.getUUID(), end)
+                    || bot.brain.wasRejected(end, now) || !clear(bot, end)) continue;
+            if (bot.brain.walkable(end)) return end;
+        }
+        return null;
+    }
+
     static void brake(TrainingBot bot) {
         bot.brain.stop();
         bot.setXxa(0);

@@ -895,6 +895,11 @@ public final class Cs2Ai {
         var attacker = source.getEntity();
         if (attacker == null) attacker = source.getDirectEntity();
         if (attacker instanceof Projectile projectile) attacker = projectile.getOwner();
+        if (bot.raidMatch != null && attacker instanceof ServerPlayer player
+                && RaidHitEligibility.accepts(bot, player)) {
+            bot.raid.attackedBy(player, level.getServer().getTickCount());
+            return;
+        }
         if (!(attacker instanceof LivingEntity enemy) || !validTarget(bot, enemy, level)) return;
         if (bot.raid != null) {
             bot.raid.alert(enemy, enemy.position());

@@ -33,6 +33,11 @@ final class RaidZones {
     private final List<TrainingBot> units = new ArrayList<>();
     private final Set<ServerPlayer> players = new HashSet<>();
     final RaidPairs pairs = new RaidPairs();
+    private final java.util.Map<String, RaidOrders> orders = new java.util.HashMap<>();
+
+    RaidOrders orders(String zone) {
+        return orders.computeIfAbsent(zone, ignored -> new RaidOrders());
+    }
     final java.util.Map<String, RaidSquad> squads = new java.util.HashMap<>();
 
     record Placement(BotRole role, Vec3 pos, float yaw) {}
@@ -131,17 +136,31 @@ final class RaidZones {
                     bot.addTag("cs2_role." + point.role.name());
                 }
             }
+            pairStage(stage, added);
         } catch (RuntimeException failure) {
             added.forEach(Entity::discard);
             throw failure;
         }
-        for (var zone : zones) {
-            if (zone.stage == stage) pairs.form(zone.id, added.stream()
-                    .filter(bot -> zone.id.equals(bot.raid.zoneId))
-                    .map(bot -> new RaidPairs.Member(bot.getUUID(), bot.raid.role, bot.position())).toList());
-        }
         units.addAll(added);
         spawned.add(stage);
+    }
+
+    private void pairStage(int stage, List<TrainingBot> added) {
+        var deployed = new java.util.HashMap<java.util.UUID, TrainingBot>();
+        for (var bot : added) deployed.put(bot.getUUID(), bot);
+        for (var zone : zones) {
+            if (zone.stage != stage) continue;
+            pairs.form(zone.id, added.stream().filter(bot -> zone.id.equals(bot.raid.zoneId))
+                    .map(bot -> new RaidPairs.Member(bot.getUUID(), bot.raid.role, bot.position())).toList(),
+                    (a, b) -> supportCost(deployed.get(a.id()), deployed.get(b.id())));
+        }
+    }
+
+    // One bounded matching pass at spawn. Never run a new path query in a combat tick.
+    private static double supportCost(TrainingBot a, TrainingBot b) {
+        var path = a.getNavigation().createPath(b.blockPosition(), 1);
+        if (path == null || !path.canReach()) return 2000 + a.distanceTo(b);
+        return path.getNodeCount() + (a.brain.blocksClear(a.getEyePosition(), b.getEyePosition()) ? 0 : 100);
     }
 
     // Stage 4 is pre-spawned at the landing. Its chain guards do not share the bend's alarm.
@@ -169,7 +188,8 @@ final class RaidZones {
     }
 
     void onDown(ServerPlayer player) {
-        for (var bot : units) if (bot.isAlive()) bot.raid.forget(player);
+        for (var board : orders.values()) board.forget(player.getUUID());
+        for (var bot : units) if (bot.isAlive()) bot.raid.removeContact(player);
     }
 
     void disconnect(ServerPlayer player) {
@@ -212,6 +232,7 @@ final class RaidZones {
         players.clear();
         units.forEach(bot -> { if (!bot.isRemoved()) bot.discard(); });
         units.clear();
+        orders.clear();
         spawned.clear();
         for (var zone : zones) CorpseLoot.clear(level, zone.id);
         recover(level);

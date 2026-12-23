@@ -45,6 +45,19 @@ final class RaidPairsRegression {
         team.leave(f.id());
         for (int id = 1; id <= 6; id++) check(team.duty(new UUID(1, id)) == NONE, "cleanup");
         check(new RaidPairs().duty(a.id()) == NONE, "separate raid");
+        var deck = new RaidPairs();
+        var above = new RaidPairs.Member(e.id(), BLACK_DIV, a.home().add(0, 4, 0));
+        deck.form("hall", List.of(a, above, b, c), (x, y) -> y == c ? 125 : 15);
+        check(deck.partners(a.id(), b.id()), "same deck and supporting lane first");
+        check(!deck.handoff(a.id(), 5), "no handoff to absent guard");
+        deck.support(b.id(), 7);
+        check(deck.handoff(a.id(), 8) && deck.duty(a.id()) == HOLD && deck.duty(b.id()) == SEARCH,
+                "exchange roles");
+        check(deck.team(a.id()).equals(deck.team(b.id())), "stable pair queue");
+        deck.support(a.id(), 9);
+        check(!deck.handoff(b.id(), 10) && !deck.handoff(b.id(), 70), "cooldown and stale guard");
+        deck.support(a.id(), 80);
+        check(deck.handoff(b.id(), 81), "relay again");
         System.out.println("Raid pairs regression passed (nearest, odd, loss, regroup, isolation)");
     }
 }

@@ -510,7 +510,7 @@ final class BotBrain {
     void hear(Vec3 origin, double range, Cs2Ai.NoiseKind kind, LivingEntity source, int now,
               int emitted, Vec3 eye, double distance, double facing) {
         if (bot.raid != null) {
-            bot.raid.heard(source, origin, kind, now);
+            bot.raid.heard(source, origin, kind, now, emitted);
             return;
         }
         if (alreadySeen(source, emitted)) return;

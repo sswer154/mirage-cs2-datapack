@@ -38,6 +38,9 @@ final class RaidCombat {
     private final RaidRoam roam = new RaidRoam();
     private final RaidPatrol patrol = new RaidPatrol();
     private boolean awake;
+    private final Map<UUID, Integer> retaliation = new HashMap<>();
+    private int nextEscort;
+
     private boolean crossingShot;
     private int delay;
     private int side;
@@ -54,6 +57,32 @@ final class RaidCombat {
         damage = RaidDamage.read(config, role);
         int range = config.contains("aggroRange", 99) ? Math.clamp(config.getInt("aggroRange"), 6, 96) : 42;
         rangeSquared = range * range;
+    }
+
+    void attackedBy(ServerPlayer player, int now) {
+        wake();
+        if (!inside(player)) {
+            retaliation.put(player.getUUID(), now + 100);
+            investigation.offer(RaidInvestigation.Event.FIGHT, pursuit(player.position()), now);
+        }
+        alert(player, player.position());
+    }
+
+    private boolean inside(ServerPlayer player) {
+        return inZone(player.getTags(), zoneId) && bot.brain.withinExpeditionBounds(player.position());
+    }
+
+    // Limit pursuit to legal feet positions. The firing ray still aims at the actual observation.
+    Vec3 pursuit(Vec3 point) {
+        var area = bot.brain.expeditionBounds();
+        if (bot.raidMatch == null || point == null || area == null || area.contains(point)) return point;
+        return edge(area, bot.position(), point);
+    }
+
+    static Vec3 edge(net.minecraft.world.phys.AABB area, Vec3 feet, Vec3 point) {
+        return new Vec3(Mth.clamp(point.x, area.minX + .5, area.maxX - .5),
+                Mth.clamp(feet.y, area.minY, area.maxY - 1),
+                Mth.clamp(point.z, area.minZ + .5, area.maxZ - .5));
     }
 
     static boolean validZone(String zone) { return zone.matches("[a-zA-Z0-9_.-]{1,64}"); }
@@ -74,7 +103,12 @@ final class RaidCombat {
                 && (bot.raidMatch == null ? ExpeditionRun.inPhase(level.getServer()) && ExpeditionRun.participating(player)
                         : bot.raidMatch.participating(player)) && !player.isCreative()
                 && (player.getTags().contains("cs2_icebreaker") || player.getTags().contains("cs2_exploration"))
-                && inZone(player.getTags(), zoneId) && bot.brain.withinExpeditionBounds(player.position());
+                && (inside(player) || bot.raidMatch != null && canRetaliate(retaliation.get(player.getUUID()),
+                        level.getServer().getTickCount()) && RaidHitEligibility.accepts(bot, player));
+    }
+
+    static boolean canRetaliate(Integer until, int now) {
+        return until != null && now < until;
     }
 
     boolean sameZone(TrainingBot peer) {
@@ -113,7 +147,7 @@ final class RaidCombat {
                     || !RaidInvestigation.sameGroup(event, role, peer.raid.role, bot.raidMatch, peer.raidMatch,
                     zoneId, peer.raid.zoneId, bot.expeditionGroup, peer.expeditionGroup)) continue;
             // Even a death just outside the bounds wakes the squad. Only investigate legal points.
-            if (event == RaidInvestigation.Event.LOSS) peer.raid.wake();
+            if (event == RaidInvestigation.Event.LOSS || peer.raid.role == BotRole.KNIGHT) peer.raid.wake();
             if (peer.brain.inArea(origin) && peer.raid.investigation.offer(event, origin, now))
                 peer.brain.trace(now, "raid_investigate", event.name(), origin);
         }
@@ -134,7 +168,7 @@ final class RaidCombat {
         // A previously sighted opponent may be behind cover again. Refresh the
         // last known position without granting visual aim credit to the recipient.
         if (sighted && lastContactAt == now) return;
-        if (role.blackFox()) wake();
+        if (role.blackFox() || role == BotRole.KNIGHT) wake();
         target = (ServerPlayer) actor;
         lastSeen = origin;
         lastContactAt = now;
@@ -147,7 +181,7 @@ final class RaidCombat {
         if (roam.goal() != null && !blinded() && !RaidLoop.paused()) return roam.goal();
         if (target == null || !target.isAlive() || tactics.evading() || now - lastContactAt >= 120
                 || bot.committedTreatment() || blinded()) return null;
-        return lastSeen;
+        return pursuit(lastSeen);
     }
 
     void interrupt() {
@@ -166,6 +200,11 @@ final class RaidCombat {
         target = null;
         lastSeen = null;
         tactics.release();
+    }
+
+    void removeContact(ServerPlayer player) {
+        retaliation.remove(player.getUUID());
+        forget(player);
     }
 
     void forget(LivingEntity actor) {
@@ -235,16 +274,28 @@ final class RaidCombat {
         return best;
     }
 
-    private boolean scan() {
+    private boolean scan(int now) {
+        if (bot.raidMatch != null && role.blackFox()) {
+            var focus = bot.raidMatch.orders(zoneId).focus(now);
+            if (focus != null && (target == null || !target.getUUID().equals(focus))) {
+                var player = level.getServer().getPlayerList().getPlayer(focus);
+                if (player != null && inRange(player) && sees(player)) {
+                    acquire(player);
+                    return true;
+                }
+            }
+        }
         if (target != null && inRange(target) && sees(target)) {
             if (!sighted) acquire(target);
             return true;
         }
         ServerPlayer best = null;
-        double distance = rangeSquared;
+        double distance = Double.POSITIVE_INFINITY;
         for (var player : level.players()) {
             if (player == target || !inRange(player)) continue;
             double d = bot.distanceToSqr(player);
+            if (bot.raidMatch != null && role == BotRole.ROGUE
+                    && bot.raidMatch.orders(zoneId).clustered(player.getUUID(), now)) d *= 1.6;
             if (d <= distance && sees(player)) {
                 best = player;
                 distance = d;
@@ -282,18 +333,23 @@ final class RaidCombat {
                 && bot.distanceToSqr(point) <= 24 * 24;
     }
 
-    void heard(LivingEntity source, Vec3 point, Cs2Ai.NoiseKind kind, int now) {
+    void heard(LivingEntity source, Vec3 point, Cs2Ai.NoiseKind kind, int now, int emitted) {
         if (hearsFight(source, point, kind)) {
             investigation.offer(RaidInvestigation.Event.FIGHT, point, now);
             stopRoaming();
         }
-        if (kind == Cs2Ai.NoiseKind.SHOT && source != null) alert(source, point);
+        if (kind == Cs2Ai.NoiseKind.SHOT && source != null) {
+            if (bot.raidMatch != null && role.blackFox() && accepts(source))
+                bot.raidMatch.orders(zoneId).heardShot(source.getUUID(), point, emitted);
+            alert(source, point);
+        }
     }
 
     void tick(int now, List<TrainingBot> peers) {
         authorizedAt = -1;
         if ((now & 63) == 0) spent.keySet().removeIf(key -> now - key.tick > 200);
         boolean blind = blinded();
+        if ((now & 63) == 0) retaliation.values().removeIf(until -> now >= until);
         var duty = duty();
         boolean fox = bot.raidMatch != null && role.blackFox();
         boolean roaming = bot.raidMatch != null && (role == BotRole.ROGUE || awake);
@@ -303,12 +359,17 @@ final class RaidCombat {
         boolean searching = !blind && !tactics.evading();
         var nearby = searching ? senseNearby(peers) : null;
         // An elite's short-range sense behind cover must not mask a visible player.
-        boolean observed = searching && (fox || nearby == null) && scan();
+        boolean observed = searching && (fox || nearby == null) && scan(now);
         if (!observed && nearby != null && (nearby != target || !sighted)) acquire(nearby);
         boolean contact = observed || nearby != null;
         boolean visible = observed || nearby != null && bot.raidMatch == null;
         if (contact) {
-            if (fox) wake();
+            if (fox || role == BotRole.KNIGHT) wake();
+            if (bot.raidMatch != null && observed) {
+                var board = bot.raidMatch.orders(zoneId);
+                board.report(target.getUUID(), target.position(), now);
+                if (role == BotRole.WEDGE) board.command(bot.getUUID(), target.getUUID(), now);
+            }
             investigation.clear();
             lastSeen = target.position();
             lastContactAt = now;
@@ -345,6 +406,18 @@ final class RaidCombat {
             bot.brain.stop();
         }
         boolean idle = roaming && searching && clue == null && target == null;
+        if (bot.raidMatch != null && role == BotRole.KNIGHT && searching && now >= nextEscort
+                && (observed || clue != null)) {
+            nextEscort = now + 60;
+            Vec3 rally = observed ? pursuit(lastSeen) : clue;
+            int followers = 0;
+            for (var peer : peers) {
+                if (!peer.isAlive() || !sameZone(peer) || peer.raid.role != BotRole.ROGUE
+                        || peer.raid.target != null || peer.distanceToSqr(bot) > 18 * 18) continue;
+                if (peer.raid.investigation.offer(RaidInvestigation.Event.REPORT, rally, now)
+                        && ++followers >= 2) break;
+            }
+        }
         if (!idle && roam.goal() != null) stopRoaming();
         boolean permit = tactics.tick(bot, role, zoneId, blind || clue != null ? null : target,
                 lastSeen, visible, now, duty, exit, early != null, patrolShot);

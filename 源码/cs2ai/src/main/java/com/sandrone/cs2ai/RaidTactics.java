@@ -34,6 +34,13 @@ final class RaidTactics {
     private int gap;
     private int peeks;
     private int forcedHideUntil;
+    private RaidOrders orders;
+    private UUID lane;
+    private boolean commander;
+    private int nextRetreat, nextFlankProbe, nextRotate, seekUntil;
+    private int advanceStarted, lastFired;
+    private Vec3 advanceOrigin;
+    private boolean defending, routedFlank;
 
     boolean evading() { return state == Phase.EVADE; }
     boolean canPatrol(int now) { return state == Phase.IDLE && now >= forcedHideUntil; }
@@ -45,6 +52,11 @@ final class RaidTactics {
             if (squad.empty()) dimension.remove(zone, squad);
         }
         squad = null;
+        orders = null;
+        lane = null;
+        advanceOrigin = null;
+        defending = false;
+        seekUntil = 0;
         dimension = null;
         targetId = null;
         duty = RaidPairs.Duty.NONE;
@@ -61,7 +73,13 @@ final class RaidTactics {
     void fired(int now) {
         if (squad == null) return;
         if (state == Phase.PEEK) cycle.fired();
-        squad.fired(member, now, gap);
+        lastFired = now;
+        if (orders == null) squad.fired(member, now, gap);
+        else orders.fired(lane, member, now, gap, commander);
+    }
+
+    private boolean permit(int now) {
+        return orders == null ? squad.permit(member, now) : orders.permit(lane, member, now, commander);
     }
 
     void retreatAfterDown(TrainingBot bot, int now) {
@@ -135,6 +153,9 @@ final class RaidTactics {
             zone = zoneId;
             if (role.blackFox()) {
                 member = bot.getUUID();
+                commander = role == BotRole.WEDGE;
+                if (bot.raidMatch != null) orders = bot.raidMatch.orders(zoneId);
+                nextRotate = now + 50;
                 dimension = bot.raidMatch != null ? bot.raidMatch.squads
                         : ZONES.computeIfAbsent((ServerLevel) bot.level(), ignored -> new HashMap<>());
                 squad = dimension.computeIfAbsent(zone, ignored -> new RaidSquad());
@@ -142,6 +163,7 @@ final class RaidTactics {
             }
         }
         if (!role.blackFox()) {
+            lastSeen = bot.raid.pursuit(lastSeen);
             state = Phase.PRESS;
             if ((!RaidMovement.sameFloor(bot.position(), lastSeen) || bot.distanceToSqr(lastSeen) > 4)
                     && bot.brain.inArea(lastSeen)) {
@@ -154,16 +176,65 @@ final class RaidTactics {
             return los && !bot.isReloading();
         }
         boolean boss = role == BotRole.WEDGE;
+        if (orders != null) {
+            var pairs = bot.raidMatch.pairs;
+            lane = pairs.team(member);
+            if (duty == RaidPairs.Duty.HOLD && !bot.isReloading() && !bot.committedTreatment())
+                pairs.support(member, now);
+            if (boss && state != Phase.HEAL && bot.getHealth() <= bot.getMaxHealth() * .48f
+                    && now >= nextRetreat) {
+                plan(bot, lastSeen, now, true);
+                if (post.covered()) {
+                    orders.withdraw(now);
+                    nextRetreat = now + 160;
+                    beginReturn(now, true);
+                    bot.brain.trace(now, "raid_withdraw", zone, post.hide());
+                    return false;
+                }
+                nextRetreat = now + 40;
+            }
+            if (boss && los && orders.clustered(targetId, now) && state != Phase.HEAL
+                    && !bot.isReloading() && now >= nextThrow) {
+                if (toss(bot, lastSeen, true, now)) return false;
+                nextThrow = now + 10;
+            }
+            // During withdrawal all engaged escorts cover. Otherwise only the front pair pins.
+            boolean cover = !boss && (orders.covering(now) || orders.pin(lane, targetId, now));
+            if (cover != defending) {
+                if (state == Phase.FLANK) {
+                    squad.endFlank(member);
+                    bot.brain.stop();
+                }
+                defending = cover;
+                if (state != Phase.HEAL) plan(bot, lastSeen, now, true);
+            }
+            if (state == Phase.FLANK && duty == RaidPairs.Duty.SEARCH) {
+                if (squad.ownsFlank(member, now) && !bot.emptyMagazine() && !bot.isReloading()
+                        && movingToFlank(bot, now)) {
+                    gap = 3 + bot.getRandom().nextInt(5);
+                    return los && permit(now);
+                }
+                squad.endFlank(member);
+                if (routedFlank) bot.brain.stop();
+                state = Phase.PRESS;
+                advanceOrigin = null;
+                squad.reserve(member, bot.position());
+                if (los && pairs.handoff(member, now)) return false;
+            }
+        }
         if (patrolShot && los && now >= forcedHideUntil && (state == Phase.IDLE || state == Phase.PRESS)
                 && !bot.isReloading() && !bot.emptyMagazine() && !bot.committedTreatment()) {
-            // Take the first shot before choosing a post. Still share the zone's fire queue.
+            // Take the first shot before choosing a post, subject to the same cadence.
             state = Phase.PRESS;
             gap = boss ? 3 : 3 + bot.getRandom().nextInt(5);
-            return squad.permit(member, now);
+            return permit(now);
         }
+        if (los) seekUntil = 0;
         if (expectedExit != null && state != Phase.HEAL && now >= forcedHideUntil) {
             if (boss && post == null) plan(bot, lastSeen, now, false);
-            var look = viewpoint.next(bot, squad, expectedExit, now, duty == RaidPairs.Duty.HOLD);
+            if (seekUntil == 0) seekUntil = now + 25;
+            var look = duty == RaidPairs.Duty.SEARCH && now >= seekUntil ? null
+                    : viewpoint.next(bot, squad, expectedExit, now, defending || duty == RaidPairs.Duty.HOLD);
             if (look != null) {
                 state = Phase.SEEK;
                 squad.reserve(member, look);
@@ -173,14 +244,14 @@ final class RaidTactics {
             }
             if (crossing && !bot.isReloading() && !bot.emptyMagazine()) {
                 gap = boss ? 3 : 3 + bot.getRandom().nextInt(5);
-                return squad.permit(member, now);
+                return permit(now);
             }
             if (look != null) return false;
         }
         if (state == Phase.SEEK) {
             bot.brain.stop();
             squad.reserve(member, bot.position());
-            if (duty != RaidPairs.Duty.SEARCH) {
+            if (duty != RaidPairs.Duty.SEARCH || defending) {
                 if (los) {
                     // Keep the view just gained. Returning to cover before looking creates a seek loop.
                     Vec3 here = bot.position();
@@ -191,14 +262,26 @@ final class RaidTactics {
                 } else plan(bot, lastSeen, now, false);
             }
         }
-        if (duty == RaidPairs.Duty.SEARCH) return advance(bot, role, lastSeen, los, now);
+        if (duty == RaidPairs.Duty.SEARCH && !defending) return advance(bot, role, lastSeen, los, now);
+        if (orders != null && duty == RaidPairs.Duty.HOLD && now >= nextRotate
+                && state != Phase.HEAL && !bot.isReloading() && now - lastFired >= 50) {
+            plan(bot, lastSeen, now, true);
+            nextRotate = now + 60;
+        }
         if (post == null) plan(bot, lastSeen, now, false);
         boolean ready = maneuver(bot, lastSeen, los, now, role);
         if (state == Phase.HEAL) return false;
         if (state == Phase.HIDE || bot.emptyMagazine() && !post.covered()) reloadInCover(bot, role, now);
         if (!ready || !los || bot.isReloading()) return false;
         gap = boss ? 3 : 3 + bot.getRandom().nextInt(5);
-        return squad.permit(member, now);
+        return permit(now);
+    }
+
+    private boolean movingToFlank(TrainingBot bot, int now) {
+        if (!routedFlank) return RaidMovement.approach(bot, flank, .22, now) == RaidMovement.Move.MOVING;
+        if (RaidInvestigation.arrived(bot.position(), flank) || bot.brain.wasRejected(flank, now)) return false;
+        bot.brain.moveRaid(flank, now);
+        return true;
     }
 
     /** The searcher follows observations, never the hidden player's current position. */
@@ -213,6 +296,40 @@ final class RaidTactics {
         }
         if (state == Phase.HEAL) bot.cancelMedical(now);
         state = Phase.PRESS;
+        if (advanceOrigin == null) {
+            advanceOrigin = bot.position();
+            advanceStarted = now;
+        }
+        boolean gained = bot.position().distanceToSqr(advanceOrigin) >= 16;
+        boolean stalled = !gained && now - advanceStarted >= 40;
+        boolean entrenched = orders.fortified(targetId, observation, now);
+        boolean directed = targetId.equals(orders.focus(now));
+        if (now >= nextFlankProbe && !bot.emptyMagazine() && !bot.isReloading()
+                && bot.getHealth() > bot.getMaxHealth() * .48f) {
+            nextFlankProbe = now + 15;
+            if (visible && entrenched && toss(bot, observation, false, now)) return false;
+            if (squad.mayFlank(now) && (visible || stalled || directed || entrenched)) {
+                flank = RaidMovement.flank(bot, squad, observation);
+                routedFlank = flank == null && (stalled || directed || entrenched);
+                if (routedFlank) flank = RaidMovement.detour(bot, squad, observation, now);
+                if (flank != null && squad.beginFlank(member, now)) {
+                    state = Phase.FLANK;
+                    squad.reserve(member, flank);
+                    bot.brain.stop();
+                    BotVoice.emit(bot, zone, BotVoice.Cue.FLANK);
+                    bot.brain.trace(now, "raid_flank", directed ? "Wedge" : zone, flank);
+                    return false;
+                }
+            }
+        }
+        if (stalled || gained && visible && lastFired >= advanceStarted) {
+            if (bot.raidMatch.pairs.handoff(member, now)) {
+                bot.brain.stop();
+                bot.brain.trace(now, "raid_relay", zone, bot.position());
+                return false;
+            }
+        }
+        observation = bot.raid.pursuit(observation);
         Vec3 goal;
         if (visible) {
             sweep.clear();
@@ -233,7 +350,7 @@ final class RaidTactics {
         if (!visible || bot.emptyMagazine()) reloadInCover(bot, role, now);
         if (!visible || bot.isReloading()) return false;
         gap = 3 + bot.getRandom().nextInt(5);
-        return squad.permit(member, now);
+        return permit(now);
     }
 
     private void reloadInCover(TrainingBot bot, BotRole role, int now) {
@@ -326,25 +443,26 @@ final class RaidTactics {
         return false;
     }
 
-    private void toss(TrainingBot bot, Vec3 threat, boolean boss, int now) {
+    private boolean toss(TrainingBot bot, Vec3 threat, boolean boss, int now) {
         if (now < nextThrow || !squad.mayThrow(now) || bot.distanceToSqr(threat) < 36
-                || bot.distanceToSqr(threat) > 36 * 36) return;
+                || bot.distanceToSqr(threat) > 36 * 36) return false;
         String preferred = boss ? "teargas" : peeks % 2 == 1 ? "he" : "flash";
         var item = bot.grenade(preferred);
-        if (item.isEmpty()) return;
+        if (item.isEmpty()) return false;
         var id = GrenadeManager.utilityGrenadeId(item);
         // TrainingBot.grenade can return a fallback. Validate the actual stack.
-        if (id == null || !RaidSquad.permittedUtility(id.getNamespace(), id.getPath())) return;
+        if (id == null || !RaidSquad.permittedUtility(id.getNamespace(), id.getPath())) return false;
         var grenade = new BotGrenades.Throw(id.getPath(), false, item);
         var aim = BotGrenades.aim(bot, threat, grenade, 0);
-        if (aim == null) return;
+        if (aim == null) return false;
         aim.apply(bot);
-        if (!BotGrenades.release(bot, grenade, 0)) return;
+        if (!BotGrenades.release(bot, grenade, 0)) return false;
         squad.threw(now);
         nextThrow = now + 85;
         bot.swing(InteractionHand.MAIN_HAND, true);
         if (bot.raid != null) BotVoice.emit(bot, zone, BotVoice.grenadeThrowCue(bot.raid.role, grenade.kind().equals("teargas")));
         bot.brain.trace(now, "raid_throw", grenade.kind(), threat);
+        return true;
     }
 
 }
