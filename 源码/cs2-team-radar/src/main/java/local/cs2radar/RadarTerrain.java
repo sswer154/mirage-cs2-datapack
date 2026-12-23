@@ -72,7 +72,7 @@ final class RadarTerrain {
         double r2Ring = (radius - 1.25) * (radius - 1.25);
         double r2InnerRing = (radius - 2.2) * (radius - 2.2);
         double fovMaxR2 = (radius * 0.72) * (radius * 0.72);
-        double fovCosHalf = Math.cos(Math.toRadians(36.0)); // 72-degree visual FOV cone
+        double fovCosHalf = RadarSight.MIN_LOOK_DOT; // same half-angle as server spotting
 
         for (int py = 0; py < size; py++) {
             double dyScreen = radius - py; // positive = UP (forward)

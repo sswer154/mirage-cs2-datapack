@@ -2,6 +2,8 @@ package local.cs2radar;
 
 import io.netty.buffer.Unpooled;
 import java.util.List;
+import java.util.UUID;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.util.Mth;
 
 public final class RadarRegression {
@@ -33,6 +35,34 @@ public final class RadarRegression {
         check(MatchRadar.isOppositeTeam("cs2dm_t_a", "cs2dm_ct_b"), "dm rivals");
         check(!MatchRadar.isOppositeTeam("cs2dm_t_a", "cs2dm_t_b"), "dm same side");
         check(MatchRadar.isOppositeTeam("", "anything"), "FFA everyone is enemy");
+
+        // Enemy positions come only from a personal or team sighting, never mere proximity.
+        Vec3 forward = new Vec3(0, 0, 1);
+        check(RadarSight.inView(forward, forward.scale(72)), "front at range limit");
+        check(!RadarSight.inView(forward, forward.scale(72.1)), "outside range");
+        check(!RadarSight.inView(forward, forward.reverse()), "behind at footstep range");
+        check(!RadarSight.inView(forward, Vec3.ZERO), "coincident sample has no bearing");
+        for (int sign : new int[]{-1, 1}) {
+            check(RadarSight.inView(forward, forward.yRot((float)Math.toRadians(35 * sign))), "inside HUD cone");
+            check(!RadarSight.inView(forward, forward.yRot((float)Math.toRadians(37 * sign))), "outside HUD cone");
+            check(!RadarSight.inView(forward, new Vec3(0, 3 * sign, 2)), "outside vertical cone");
+        }
+        var a = new UUID(0, 1);
+        var b = new UUID(0, 2);
+        var ct = MatchRadar.SpotGroup.of("world", "cs2_ct", a);
+        check(ct.equals(MatchRadar.SpotGroup.of("world", "cs2_ct", b)), "share with same-side observer");
+        check(!ct.equals(MatchRadar.SpotGroup.of("world", "cs2_t", b)), "opponents never share");
+        check(!ct.equals(MatchRadar.SpotGroup.of("other", "cs2_ct", b)), "no cross-dimension spotting");
+        check(!MatchRadar.SpotGroup.of("world", "", a).equals(MatchRadar.SpotGroup.of("world", "", b)),
+                "free-for-all spots are private");
+        var spot = new MatchRadar.Spot(4, 64, 7, 100);
+        check(spot.marker(104).live(), "last sighting grace");
+        for (int tick = 105; tick <= 154; tick++) {
+            var faded = spot.marker(tick);
+            check(faded != null && !faded.live(), "old sighting fades");
+            check(faded.x() == 4 && faded.y() == 64 && faded.z() == 7, "lost target cannot move its marker");
+        }
+        check(spot.marker(155) == null, "lost sighting expires without renewal");
 
         // 3. Heading-up rotation projection math (forward always maps to -screenY, right to +screenX).
         // Yaw=0 faces South (+Z), right is West (-X).
@@ -88,6 +118,6 @@ public final class RadarRegression {
         check(frame.equals(decoded), "Frame codec round-trip");
         check(buf.readableBytes() == 0, "Frame codec exact byte consumption");
 
-        System.out.println("RadarRegression passed (all PvP/PvE, rotation, terrain, and packet checks)");
+        System.out.println("RadarRegression passed (sight, sharing, expiry, PvP/PvE, rotation, terrain, packets)");
     }
 }

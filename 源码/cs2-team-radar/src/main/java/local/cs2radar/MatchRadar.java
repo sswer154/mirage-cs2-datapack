@@ -44,7 +44,7 @@ final class MatchRadar {
 
     private static final Map<UUID, TeamRadar.Frame> lastFrame = new HashMap<>();
     private static final Map<UUID, Boolean> lastAlive = new HashMap<>();
-    private static final Map<String, Map<UUID, Spot>> spotted = new HashMap<>();
+    private static final Map<SpotGroup, Map<UUID, Spot>> spotted = new HashMap<>();
     private static final Map<String, List<Death>> deaths = new HashMap<>();
     private static final Map<UUID, Integer> slotColors = new HashMap<>();
     private static final Map<String, CachedSites> siteCache = new HashMap<>();
@@ -55,7 +55,20 @@ final class MatchRadar {
     private static long lastSpotTick = -100;
 
     private record Member(ServerPlayer player, String side, boolean bombMode, boolean visible, boolean hasBomb) {}
-    private record Spot(double x, double y, double z, long seenTick) {}
+    record SpotGroup(String dimension, String side, UUID individual) {
+        static SpotGroup of(String dimension, String side, UUID viewer) {
+            return new SpotGroup(dimension, side, side.isEmpty() ? viewer : null);
+        }
+    }
+    record Spot(double x, double y, double z, long seenTick) {
+        TeamRadar.Enemy marker(long now) {
+            long age = now - seenTick;
+            if (age < 0 || age > SPOT_LIVE_GRACE + SPOT_FADE_TICKS) return null;
+            if (age <= SPOT_LIVE_GRACE) return new TeamRadar.Enemy(x, y, z, true, 1.0f);
+            float fade = Math.max(0.05f, 1.0f - (float) (age - SPOT_LIVE_GRACE) / SPOT_FADE_TICKS);
+            return new TeamRadar.Enemy(x, y, z, false, Math.round(fade * 10.0f) / 10.0f);
+        }
+    }
     private record Death(double x, double z, long diedTick) {}
     private record CachedSites(long tick, List<TeamRadar.Site> sites) {}
     private record WorldBomb(TeamRadar.Bomb bomb, ItemEntity droppedEntity) {}
@@ -189,8 +202,21 @@ final class MatchRadar {
         return new WorldBomb(TeamRadar.Bomb.NONE, null);
     }
 
-    private static String spotGroupKey(Member m) {
-        return m.side.isEmpty() ? m.player.getUUID().toString() : m.side;
+    private static SpotGroup spotGroupKey(Member m) {
+        return SpotGroup.of(m.player.level().dimension().location().toString(), m.side, m.player.getUUID());
+    }
+
+    // Tracking an entity (including for positional audio) alone never grants a spot.
+    // Only a fresh visual observation can write coordinates or refresh seenTick.
+    private static void observe(ServerPlayer observer, LivingEntity target, long now, Map<UUID, Spot> spots,
+                                Map<LivingEntity, Set<ServerPlayer>> tracking) {
+        Spot previous = spots.get(target.getUUID());
+        if (previous != null && previous.seenTick == now) return;
+        if (!tracking.computeIfAbsent(target, entity -> Set.copyOf(
+                observer.serverLevel().getChunkSource().chunkMap.getPlayersWatching(entity))).contains(observer)) return;
+        if (RadarSight.canSpotEntity(observer, target)) {
+            spots.put(target.getUUID(), new Spot(q(target.getX()), q(target.getY()), q(target.getZ()), now));
+        }
     }
 
     private static void updateSpotting(List<Member> members, int phase, long now, Map<ServerLevel, WorldBomb> worldBombs) {
@@ -227,20 +253,18 @@ final class MatchRadar {
         for (var m : members) if (m.visible) aliveIds.add(m.player.getUUID());
         for (var bots : dmBots.values()) for (var b : bots) aliveIds.add(b.getUUID());
 
+        Map<LivingEntity, Set<ServerPlayer>> tracking = new HashMap<>();
         // Check every alive observer against opposing targets.
         for (var observer : members) {
             if (!observer.visible) continue;
-            String group = spotGroupKey(observer);
+            var group = spotGroupKey(observer);
             var groupSpots = spotted.computeIfAbsent(group, ignored -> new HashMap<>());
 
             for (var target : members) {
                 if (!target.visible || target.player == observer.player) continue;
                 if (target.player.level() != observer.player.level()) continue;
                 if (!isOppositeTeam(observer.side, target.side)) continue;
-                if (RadarSight.canSpotEntity(observer.player, target.player)) {
-                    groupSpots.put(target.player.getUUID(), new Spot(
-                            q(target.player.getX()), q(target.player.getY()), q(target.player.getZ()), now));
-                }
+                observe(observer.player, target.player, now, groupSpots, tracking);
             }
 
             if (phase == 8) {
@@ -249,9 +273,7 @@ final class MatchRadar {
                     for (var bot : bots) {
                         String botTeam = bot.getTeam() == null ? "" : bot.getTeam().getName();
                         if (!isOppositeTeam(observer.side, botTeam)) continue;
-                        if (RadarSight.canSpotEntity(observer.player, bot)) {
-                            groupSpots.put(bot.getUUID(), new Spot(q(bot.getX()), q(bot.getY()), q(bot.getZ()), now));
-                        }
+                        observe(observer.player, bot, now, groupSpots, tracking);
                     }
                 }
             }
@@ -307,15 +329,8 @@ final class MatchRadar {
         var groupSpots = spotted.get(spotGroupKey(viewer));
         if (groupSpots != null) {
             for (var spot : groupSpots.values()) {
-                long age = now - spot.seenTick;
-                if (age <= SPOT_LIVE_GRACE) {
-                    enemies.add(new TeamRadar.Enemy(spot.x, spot.y, spot.z, true, 1.0f));
-                } else if (age <= SPOT_LIVE_GRACE + SPOT_FADE_TICKS) {
-                    float fade = Math.max(0.05f, 1.0f - (float) (age - SPOT_LIVE_GRACE) / SPOT_FADE_TICKS);
-                    // Quantize fade into 10 steps to avoid flooding unchanged frames every tick.
-                    fade = Math.round(fade * 10.0f) / 10.0f;
-                    enemies.add(new TeamRadar.Enemy(spot.x, spot.y, spot.z, false, fade));
-                }
+                var marker = spot.marker(now);
+                if (marker != null) enemies.add(marker);
             }
         }
 
@@ -357,6 +372,7 @@ final class MatchRadar {
 
     private static void resetRoundMemory() {
         spotted.clear();
+        lastSpotTick = -100;
         deaths.clear();
         ctSpottedDrop = false;
     }
@@ -395,7 +411,10 @@ final class MatchRadar {
                 members.add(current);
             }
         }
-        if (members.isEmpty()) return;
+        if (members.isEmpty()) {
+            spotted.clear();
+            return;
+        }
 
         Map<ServerLevel, WorldBomb> worldBombs = new HashMap<>();
         Map<ServerLevel, List<TeamRadar.Site>> sitesByLevel = new HashMap<>();
@@ -425,6 +444,8 @@ final class MatchRadar {
     public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         UUID id = event.getEntity().getUUID();
         lastFrame.remove(id);
+        spotted.keySet().removeIf(key -> id.equals(key.individual()));
+        for (var spots : spotted.values()) spots.remove(id);
         lastAlive.remove(id);
         slotColors.remove(id);
     }

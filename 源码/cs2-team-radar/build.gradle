@@ -4,7 +4,8 @@ plugins {
 }
 
 group = 'local.cs2radar'
-version = '2.1.0'
+version = '2.1.1'
+base { archivesName = 'cs2-team-radar-1.21.1-neoforge' }
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
 repositories {
@@ -18,3 +19,16 @@ dependencies {
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
+
+tasks.withType(Jar).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
+def radarRegression = tasks.register('radarRegression', JavaExec) {
+    dependsOn testClasses
+    workingDir = layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'local.cs2radar.RadarRegression'
+}
+tasks.named('check') { dependsOn radarRegression }

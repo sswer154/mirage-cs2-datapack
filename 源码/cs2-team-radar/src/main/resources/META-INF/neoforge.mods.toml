@@ -3,7 +3,7 @@ loaderVersion="[4,)"
 license="MIT"
 [[mods]]
 modId="nearbyradar"
-version="2.1.0"
+version="2.1.1"
 displayName="CS2 Team Radar"
 description="CS2-style circular PvP tactical radar with rotating floor map, A/B sites, C4 tracking, and shared team enemy spotting."
 [[dependencies.nearbyradar]]
