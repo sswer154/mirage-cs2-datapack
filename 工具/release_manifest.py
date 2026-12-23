@@ -18,12 +18,17 @@ ROOT = Path(__file__).resolve().parents[1]
 PREFIX = "https://github.com/sswer154/mirage-cs2-datapack/raw/"
 PACK = "数据包/cs2_bomb_datapack"
 RESOURCES = "资源包/cs2_bomb_resourcepack.zip"
+RESOURCE_PACKS = [
+    ("cs2_bomb_resourcepack", RESOURCES),
+    ("icebreaker_voice_pack", "资源包/Icebreaker-Voice-Pack.zip"),
+]
 META = "src/main/resources/META-INF/neoforge.mods.toml"
 # Project -> (mod ID, distribution, artifact prefix). Read versions from the target tree.
 MODULES = {
     "cs2ai": ("cs2ai", "SC", "cs2ai"),
     "cs2fairplay": ("cs2fairplay", "SC", "cs2fairplay"),
     "cs2coopmodels": ("cs2coopmodels", "SC", "cs2coopmodels"),
+    "cs2scorchwing": ("cs2scorchwing", "SC", "cs2scorchwing"),
     "cs2-team-radar": ("nearbyradar", "SC", "cs2-team-radar-1.21.1-neoforge"),
     "cs2shop": ("cs2shop", "S", "cs2shop"),
     "cs2grenade": ("cs2grenade", "S", "cs2grenade"),
@@ -51,7 +56,7 @@ def commit_files(ref):
 
 
 def local_files():
-    paths = [ROOT / "README.md", ROOT / RESOURCES, ROOT / (PACK + ".zip")]
+    paths = [ROOT / "README.md", *(ROOT / rp for _, rp in RESOURCE_PACKS), ROOT / (PACK + ".zip")]
     for project in MODULES:
         paths.extend(ROOT / "源码" / project / rel for rel in ("build.gradle", META))
     paths.extend((ROOT / PACK).rglob("*"))
@@ -104,8 +109,9 @@ def validate(files, sha=None):
         require(not diff, f"数据包目录与 ZIP 清单不同 {diff[:6]}")
         for name in names:
             require(z.read(name) == files[PACK + "/" + name], f"数据包源文件与 ZIP 不一致 {name}")
-    with record(RESOURCES, "C", "cs2_bomb_resourcepack") as z:
-        require("pack.mcmeta" in z.namelist() and z.testzip() is None, f"{RESOURCES} 缺失元数据或损坏")
+    for pack_id, pack_path in RESOURCE_PACKS:
+        with record(pack_path, "C", pack_id) as z:
+            require("pack.mcmeta" in z.namelist() and z.testzip() is None, f"{pack_path} 缺失元数据或损坏")
     return {"commit": sha, "files": rows}
 
 
