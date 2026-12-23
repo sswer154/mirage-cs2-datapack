@@ -37,6 +37,15 @@ namespace CS2ModUpdater
                 {
                     return RunHeadlessCheck(args[1]);
                 }
+                if (string.Equals(args[0], "--screenshot", StringComparison.OrdinalIgnoreCase) && args.Length >= 2)
+                {
+                    try { SetProcessDPIAware(); } catch { }
+                    Application.EnableVisualStyles();
+                    Application.SetCompatibleTextRenderingDefault(false);
+                    MainForm form = new MainForm();
+                    form.CaptureScreenshot(args[1]);
+                    return 0;
+                }
             }
 
             try
