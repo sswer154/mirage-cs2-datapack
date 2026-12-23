@@ -14,7 +14,7 @@ class ReleaseChecks(unittest.TestCase):
 
     def test_complete(self):
         manifest = validate(self.files, "1" * 40)
-        self.assertEqual(sum(r["path"].endswith(".jar") for r in manifest["files"]), 12)
+        self.assertEqual(sum(r["path"].endswith(".jar") for r in manifest["files"]), 14)
         self.assertTrue(all(len(r["sha256"]) == 64 for r in manifest["files"]))
 
     def test_missing_side(self):
