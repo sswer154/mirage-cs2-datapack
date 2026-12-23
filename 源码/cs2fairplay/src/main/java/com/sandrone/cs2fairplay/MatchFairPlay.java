@@ -405,6 +405,7 @@ public final class MatchFairPlay {
     }
 
     static String admissionRestriction(ServerPlayer player) {
+        if (ModAdmission.isNextMatchBypassed(player.getServer())) return null;
         if (!Cs2FairPlay.installed(player)) return "未安装 cs2fairplay";
         if (!Cs2FairPlay.versionMatches(player)) return "cs2fairplay 版本与服务器不一致（需要 " + Cs2FairPlay.version() + "）";
         String restriction = ModAdmission.restriction(player);
@@ -491,6 +492,7 @@ public final class MatchFairPlay {
         PVE_CAST.removeIf(player -> playerList.getPlayer(player.getUUID()) != player);
         boolean bombActive = active(server);
         boolean dmActive = Deathmatch.inProgress(server);
+        ModAdmission.syncMatchState(server, bombActive || dmActive);
         boolean pveActive = pveRunning(server, SpectatorRules.Arena.NONE);
         for (var player : playerList.getPlayers()) {
             boolean caster = team(player).equals("cs2_cast") && !pveSeat(player).member()
@@ -841,6 +843,7 @@ public final class MatchFairPlay {
         PVE_CAST.clear();
         PVE_VIEWERS.clear();
         LAST_PHASE.remove(event.getServer());
+        ModAdmission.stopped(event.getServer());
         BombSpectator.stop();
         SpectatorFov.stop();
         SpectatorFlash.stop();
@@ -1091,6 +1094,10 @@ public final class MatchFairPlay {
 
     static boolean formal(MinecraftServer server) {
         return active(server) && score(server, SOLO, "cs2_counts") == 0;
+    }
+
+    static boolean matchActive(MinecraftServer server) {
+        return active(server) || Deathmatch.inProgress(server);
     }
 
     static boolean active(MinecraftServer server) {

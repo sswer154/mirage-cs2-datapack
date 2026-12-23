@@ -44,7 +44,9 @@ final class ModAdmission {
             new Entry("nearbyradar", "2.0.1",
                     "26319f6c6a0d0467d7083c1fbb8e00bc4cc16bf88c2ca76b82b32b3c0a807ef8"),
             new Entry("nearbyradar", "2.1.0",
-                    "ce54e74c289f67a4e40fd071137293ea462114cccf1d7ef5a2bfbea61f6dfca6"));
+                    "ce54e74c289f67a4e40fd071137293ea462114cccf1d7ef5a2bfbea61f6dfca6"),
+            new Entry("nearbyradar", "2.1.1",
+                    "4453bdb8585222dd1ea0b805b44440e1afdd76a9790e8cd89087d98415530d6e"));
     private static final Set<String> KNOWN_CHEAT_SHA256 = Set.of(
             "513fd2a026a8c8a5f5cbbad9c13f3d4d21023938660871c479915ab93e7aab08",
             "7cc94b4504dcc08b00bba7d130e8b0f7af02e7135327f8839d141484e77b03f7");
@@ -55,6 +57,7 @@ final class ModAdmission {
     private static final Policy DEFAULT = new Policy(false, Set.of(), Set.of());
     private static final Policy INVALID_POLICY = new Policy(true, Set.of(), Set.of());
     private static final WeakHashMap<MinecraftServer, Policy> POLICIES = new WeakHashMap<>();
+    private static final WeakHashMap<MinecraftServer, NextMatchBypass> NEXT_MATCH_BYPASS = new WeakHashMap<>();
     private static final AttributeKey<Manifest> REPORTED = AttributeKey.valueOf("cs2fairplay:mod_manifest");
     private static final AttributeKey<String> DENIED_START = AttributeKey.valueOf("cs2fairplay:denied_start");
     private static final Manifest PENDING = new Manifest("pending", List.of());
@@ -64,6 +67,61 @@ final class ModAdmission {
     record Entry(String id, String version, String hash) {}
     record Manifest(String state, List<Entry> mods) {}
     record Decision(String code, Entry entry, int unapproved) {}
+
+    static final class NextMatchBypass {
+        enum State { OFF, ARMED, ACTIVE }
+        enum SyncEvent { NONE, ACTIVATED, RESTORED }
+
+        private State state = State.OFF;
+        private boolean matchActive;
+
+        SyncEvent syncEvent(boolean active) {
+            SyncEvent event = SyncEvent.NONE;
+            if (!matchActive && active) {
+                if (state == State.ARMED) {
+                    state = State.ACTIVE;
+                    event = SyncEvent.ACTIVATED;
+                }
+            } else if (matchActive && !active) {
+                if (state == State.ACTIVE) {
+                    state = State.OFF;
+                    event = SyncEvent.RESTORED;
+                }
+            }
+            matchActive = active;
+            return event;
+        }
+
+        boolean sync(boolean active) {
+            return syncEvent(active) == SyncEvent.RESTORED;
+        }
+
+        boolean isBypassed() {
+            return state == State.ACTIVE || (state == State.ARMED && !matchActive);
+        }
+
+        boolean bypassed(boolean active) {
+            syncEvent(active);
+            return isBypassed();
+        }
+
+        State state() {
+            return state;
+        }
+
+        State arm(boolean active) {
+            syncEvent(active);
+            if (state == State.OFF) state = State.ARMED;
+            return state;
+        }
+
+        State cancel(boolean active) {
+            syncEvent(active);
+            State previous = state;
+            state = State.OFF;
+            return previous;
+        }
+    }
 
     record Policy(boolean strict, Set<String> approvedSha256, Set<String> deniedSha256) {
         boolean valid() {
@@ -189,8 +247,10 @@ final class ModAdmission {
         var manifest = reported(player);
         var result = decision(policy, manifest);
         String playerKey = AuditCompare.filePlayerId(player.getGameProfile().getName()) + " " + player.getUUID();
+        boolean bypassed = isNextMatchBypassed(player.getServer());
         journal.write(tick, round, "admission", playerKey + " " + result.code() + " strict=" + policy.strict()
-                + " policy_sha256=" + policy.fingerprint() + " unapproved=" + result.unapproved());
+                + " policy_sha256=" + policy.fingerprint() + " unapproved=" + result.unapproved()
+                + (bypassed ? " bypass=true" : ""));
         if (manifest != null && result.code().equals("denied")) {
             journal.write(tick, round, "restriction", playerKey + " " + result.entry().id());
         }
@@ -207,7 +267,94 @@ final class ModAdmission {
         return Commands.literal("admission").requires(source -> source.hasPermission(3))
                 .then(Commands.literal("reload").executes(c -> reload(c.getSource())))
                 .then(Commands.literal("inspect").then(Commands.argument("player", EntityArgument.player())
-                        .executes(c -> inspect(c.getSource(), EntityArgument.getPlayer(c, "player")))));
+                        .executes(c -> inspect(c.getSource(), EntityArgument.getPlayer(c, "player")))))
+                .then(Commands.literal("skip_next")
+                        .executes(c -> skipNextOn(c.getSource()))
+                        .then(Commands.literal("on").executes(c -> skipNextOn(c.getSource())))
+                        .then(Commands.literal("off").executes(c -> skipNextOff(c.getSource())))
+                        .then(Commands.literal("status").executes(c -> skipNextStatus(c.getSource()))));
+    }
+
+    private static NextMatchBypass bypass(MinecraftServer server) {
+        return NEXT_MATCH_BYPASS.computeIfAbsent(server, ignored -> new NextMatchBypass());
+    }
+
+    static void syncMatchState(MinecraftServer server, boolean active) {
+        if (server == null) return;
+        var event = bypass(server).syncEvent(active);
+        if (event == NextMatchBypass.SyncEvent.ACTIVATED) {
+            Cs2FairPlay.LOGGER.info("CS2 mod admission bypass activated for current match.");
+        } else if (event == NextMatchBypass.SyncEvent.RESTORED) {
+            Cs2FairPlay.LOGGER.info("CS2 mod admission bypass ended after match; checks restored.");
+            var message = Component.literal("本场比赛已结束，模组校验已自动恢复开启。");
+            for (var player : server.getPlayerList().getPlayers()) {
+                if (player.hasPermissions(3)) player.sendSystemMessage(message);
+            }
+        }
+    }
+
+    static boolean isNextMatchBypassed(MinecraftServer server) {
+        if (server == null) return false;
+        syncMatchState(server, MatchFairPlay.matchActive(server));
+        return bypass(server).isBypassed();
+    }
+
+    static void stopped(MinecraftServer server) {
+        NEXT_MATCH_BYPASS.remove(server);
+        POLICIES.remove(server);
+    }
+
+    private static int skipNextOn(CommandSourceStack source) {
+        var server = source.getServer();
+        boolean active = MatchFairPlay.matchActive(server);
+        syncMatchState(server, active);
+        var state = bypass(server).arm(active);
+        String msg;
+        if (state == NextMatchBypass.State.ACTIVE) {
+            msg = "当前比赛已处于跳过模组校验状态，本场结束后将自动恢复。";
+        } else if (active) {
+            msg = "已预约关闭下一场比赛的模组校验（当前进行中的比赛不受影响，下一场结束后自动恢复）。";
+        } else {
+            msg = "已关闭下一场比赛的模组校验（比赛结束后将自动恢复）。";
+        }
+        source.sendSuccess(() -> Component.literal(msg), true);
+        Cs2FairPlay.LOGGER.info("CS2 mod admission skip_next enabled by {}: state={}, matchActive={}",
+                source.getTextName(), state, active);
+        return 1;
+    }
+
+    private static int skipNextOff(CommandSourceStack source) {
+        var server = source.getServer();
+        boolean active = MatchFairPlay.matchActive(server);
+        syncMatchState(server, active);
+        var previous = bypass(server).cancel(active);
+        String msg = switch (previous) {
+            case OFF -> "当前未预约或启用模组校验跳过。";
+            case ARMED -> "已取消下一场比赛的模组校验跳过预约，恢复正常校验。";
+            case ACTIVE -> "已立即关闭当前比赛的模组校验跳过，后续入场与校验已恢复正常。";
+        };
+        source.sendSuccess(() -> Component.literal(msg), true);
+        if (previous != NextMatchBypass.State.OFF) {
+            Cs2FairPlay.LOGGER.info("CS2 mod admission skip_next cancelled by {}: previous={}",
+                    source.getTextName(), previous);
+        }
+        return 1;
+    }
+
+    private static int skipNextStatus(CommandSourceStack source) {
+        var server = source.getServer();
+        boolean active = MatchFairPlay.matchActive(server);
+        syncMatchState(server, active);
+        var state = bypass(server).state();
+        String msg = switch (state) {
+            case OFF -> "模组校验状态：正常开启。";
+            case ARMED -> active
+                    ? "模组校验状态：已预约跳过下一场（当前进行中的比赛仍正常校验）。"
+                    : "模组校验状态：已预约跳过下一场（赛前检查已放行，本场结束后自动恢复）。";
+            case ACTIVE -> "模组校验状态：当前比赛正在跳过校验（本场结束后自动恢复）。";
+        };
+        source.sendSuccess(() -> Component.literal(msg), false);
+        return 1;
     }
 
     private static int inspect(CommandSourceStack source, ServerPlayer player) {
