@@ -54,6 +54,10 @@ final class SpectatorGunRenderer {
     private static int observedSequence = -1;
     private static final SpectatorPlayback.Stride stride = new SpectatorPlayback.Stride();
     private static final SpectatorPlayback.SightSwitch sightSwitch = new SpectatorPlayback.SightSwitch();
+    private static final SpectatorPlayback.ClipCatchup clipCatchup = new SpectatorPlayback.ClipCatchup();
+    private static Clip lastPoseClip;
+    private static float lastPoseSeconds;
+    private static PoseTransition activeTransition;
     private static Matrix4f fromSightMatrix;
     private static Matrix4f currentSightMatrix;
     private static float movementWeight = 1f;
@@ -138,11 +142,26 @@ final class SpectatorGunRenderer {
         }
     }
 
+    private static boolean isReloading(AbstractClientPlayer target) throws ReflectiveOperationException {
+        if (observed != null && observed.target() == target.getId()) {
+            long age = System.nanoTime() - observedAt;
+            if (age >= 0 && age < 500_000_000L && ChallengeGunRules.isReloadAnimation(observed.motion().clip())) {
+                return true;
+            }
+        }
+        Object reload = adapter.state.reload.invoke(target);
+        Enum<?> mode = (Enum<?>) adapter.state.type.invoke(reload);
+        return !"NOT_RELOADING".equals(mode.name());
+    }
+
     private static void recordShot(AbstractClientPlayer target, ItemStack stack) throws ReflectiveOperationException {
         if (!adapter.gun.isInstance(stack.getItem())) return;
+        // Late fire/sound packets must not interrupt an already-started reload animation.
+        if (isReloading(target)) return;
         if (observed != null && observed.target() == target.getId()) observed = null;
         observedSequence = -1;
         action = null;
+        clipCatchup.reset();
         shot = new Shot(target, adapter.gunId.invoke(stack.getItem(), stack), System.nanoTime());
     }
 
@@ -210,7 +229,21 @@ final class SpectatorGunRenderer {
         return adapter != null;
     }
 
+    private static void clearTransition() {
+        var current = activeTransition;
+        activeTransition = null;
+        if (current != null && adapter != null && adapter.animation != null) {
+            try {
+                adapter.animation.stopTransition(current.fromRunner());
+            } catch (ReflectiveOperationException | LinkageError ignored) {
+            }
+        }
+    }
+
     static void reset() {
+        clearTransition();
+        lastPoseClip = null;
+        lastPoseSeconds = 0f;
         posedDisplay = null;
         clips.clear();
         actor = null;
@@ -218,6 +251,7 @@ final class SpectatorGunRenderer {
         observedSequence = -1;
         stride.reset();
         sightSwitch.reset();
+        clipCatchup.reset();
         fromSightMatrix = null;
         currentSightMatrix = null;
         movementWeight = 1f;
@@ -250,6 +284,7 @@ final class SpectatorGunRenderer {
 
     private record SoundCue(double time, ResourceLocation sound) {}
     private record Clip(Object pose, float duration, List<SoundCue> sounds) {}
+    private record PoseTransition(Object fromRunner, Object toRunner, Clip toClip) {}
 
     private record Crosshair(Field configValue, Method getValue, Method textureLocation) {
         static Crosshair load() {
@@ -397,7 +432,11 @@ final class SpectatorGunRenderer {
             boolean hasSyncedAim = !aimingBlocked && Float.isFinite(syncedAim);
             float aim = aimingBlocked ? 0f : (hasSyncedAim ? syncedAim : state.aim(target));
             boolean switchedGun = posedDisplay != data || actor != target || actorSlot != target.getInventory().selected;
+            boolean continuousView = !switchedGun && actor == target;
             if (switchedGun) {
+                clearTransition();
+                lastPoseClip = null;
+                lastPoseSeconds = 0f;
                 clips.clear();
                 posedDisplay = data;
                 actorSlot = target.getInventory().selected;
@@ -406,6 +445,7 @@ final class SpectatorGunRenderer {
                 observedSequence = -1;
                 stride.reset();
                 sightSwitch.reset();
+                clipCatchup.reset();
                 fromSightMatrix = null;
                 currentSightMatrix = null;
                 movementWeight = 1f;
@@ -434,13 +474,13 @@ final class SpectatorGunRenderer {
             pose.pushPose();
             try {
                 restorePose.invoke(viewModel);
-                if (idle != null) {
-                    float idleTime = idle.duration > 0.01f
-                            ? (float) (((System.nanoTime() - idleStart) / 1_000_000_000.0) % idle.duration) : 0f;
-                    animation.sample(idle, idleTime);
-                }
-                boolean meleePose = animate(target, stack, data, observedGunId.hashCode());
+                boolean meleePose = animate(target, stack, data, observedGunId.hashCode(), continuousView);
                 if (!meleePose) {
+                    if (idle != null) {
+                        float idleTime = idle.duration > 0.01f
+                                ? (float) (((System.nanoTime() - idleStart) / 1_000_000_000.0) % idle.duration) : 0f;
+                        applyPose(idle, idleTime, 1f);
+                    }
                     float swing = target.getAttackAnim(partialTick);
                     if (meleeSwing != null) {
                         float elapsed = (System.nanoTime() - meleeSwing.start) / 300_000_000f;
@@ -575,13 +615,36 @@ final class SpectatorGunRenderer {
             return null;
         }
 
-        private boolean animate(AbstractClientPlayer target, ItemStack stack, Object data, int gunHash)
+        private void applyPose(Clip nextClip, float nextSeconds, float speed) throws ReflectiveOperationException {
+            if (nextClip == null || animation == null) return;
+            float clamped = Math.clamp(nextSeconds, 0f, nextClip.duration);
+            float scale = Float.isFinite(speed) && speed > 0f ? speed : 1f;
+            if (animation.supportsTransition() && lastPoseClip != null && lastPoseClip != nextClip) {
+                long transitionNs = Math.clamp((long) (140_000_000L / scale), 70_000_000L, 140_000_000L);
+                clearTransition();
+                activeTransition = animation.startTransition(lastPoseClip, lastPoseSeconds, nextClip, clamped, transitionNs);
+            }
+            var transition = activeTransition;
+            if (transition != null && transition.toClip() == nextClip) {
+                if (!animation.updateTransition(transition, clamped)) {
+                    clearTransition();
+                }
+                animation.sample(nextClip, clamped);
+            } else {
+                if (transition != null) clearTransition();
+                animation.sample(nextClip, clamped);
+            }
+            lastPoseClip = nextClip;
+            lastPoseSeconds = clamped;
+        }
+
+        private boolean animate(AbstractClientPlayer target, ItemStack stack, Object data, int gunHash, boolean continuousView)
                 throws ReflectiveOperationException {
             var gunRules = ChallengeGuns.rules(target);
             float reloadScale = gunRules.reloadScale();
             float rateScale = gunRules.rateScale();
             long age = System.nanoTime() - observedAt;
-            if (observed != null && observed.target() == target.getId() && age >= 0 && age < 300_000_000L) {
+            if (observed != null && observed.target() == target.getId() && age >= 0 && age < 500_000_000L) {
                 var motion = observed.motion();
                 if (motion.gun() == gunHash && !motion.clip().isEmpty()) {
                     // Resolve only existing local prototypes. Unknown packet names must never grow the clip cache.
@@ -591,14 +654,16 @@ final class SpectatorGunRenderer {
                     if (exact != null) {
                         if (observedSequence >= 0 && observedSequence != motion.sequence()) action = null;
                         observedSequence = motion.sequence();
-                        float speed = motion.clip().contains("reload") ? reloadScale : 1f;
+                        boolean isReload = ChallengeGunRules.isReloadAnimation(motion.clip());
+                        float speed = isReload ? reloadScale : 1f;
                         float at = SpectatorPlayback.sampleTime(motion.millis(), age, exact.duration, speed);
-                        sampleClip(target, data, exact, at, motion.clip());
+                        sampleClip(target, data, exact, at, motion.clip(), speed, continuousView && isReload);
                         return true;
                     }
                 } else if (observedSequence >= 0) {
                     action = null;
                     observedSequence = -1;
+                    clipCatchup.reset();
                 }
             }
             observedSequence = -1;
@@ -618,30 +683,30 @@ final class SpectatorGunRenderer {
                         var intro = empty ? firstClip(data, "reload_intro_empty", "reload_empty_intro", "reload_intro")
                                 : firstClip(data, "reload_intro", "reload_intro_semi");
                         var loop = firstClip(data, "reload_loop", "reload_loop_2", "reload_loop_semi");
-                        long scaledElapsed = (long) ((System.nanoTime() - actionStart) * reloadScale);
+                        float scaledElapsed = SpectatorPlayback.elapsedActionSeconds(System.nanoTime(), actionStart, reloadScale);
                         boolean repeat = action != null && (action == intro || action == loop)
-                                && scaledElapsed >= (long) (action.duration * 1_000_000_000L);
+                                && scaledElapsed >= action.duration;
                         reloadClip = loop != null && (repeat || action == loop || intro == null) ? loop : intro;
                         if (repeat) action = null;
                     }
                 }
                 // TaCZ FEEDING counts down to insertion, not the end of the whole reload.
                 long remaining = finishing ? (long) state.remaining.invoke(reload) : -1;
-                sampleAction(target, data, reloadClip, remaining, primary, reloadScale);
+                sampleAction(target, data, reloadClip, remaining, primary, reloadScale, continuousView);
                 return true;
             }
             long drawing = (long) state.draw.invoke(target);
             if (drawing > 0) {
                 if (drawing > lastDrawRemaining + 100) action = null;
                 lastDrawRemaining = drawing;
-                sampleAction(target, data, firstClip(data, "draw", "put_away"), drawing, "draw", 1f);
+                sampleAction(target, data, firstClip(data, "draw", "put_away"), drawing, "draw", 1f, false);
                 return true;
             }
             lastDrawRemaining = 0;
             if ((boolean) state.bolt.invoke(target)) {
                 var bolt = optics.scoped(stack) ? firstClip(data, "bolt_scope", "bolt", "bolt_action")
                         : firstClip(data, "bolt", "bolt_action", "bolt_hammer");
-                sampleAction(target, data, bolt, -1, "bolt", 1f);
+                sampleAction(target, data, bolt, -1, "bolt", 1f, false);
                 return true;
             }
             long meleeCd = state.melee != null ? (long) state.melee.invoke(target) : 0L;
@@ -650,54 +715,61 @@ final class SpectatorGunRenderer {
                 if (meleeSwing != null && meleeClip != null) {
                     float elapsed = (System.nanoTime() - meleeSwing.start) / 1_000_000_000.0f;
                     if (elapsed <= meleeClip.duration) {
-                        animation.sample(meleeClip, elapsed);
+                        applyPose(meleeClip, elapsed, 1f);
                         return true;
                     }
                     meleeSwing = null;
                 } else if (meleeCd > 0 && meleeClip != null) {
-                    sampleAction(target, data, meleeClip, meleeCd, "melee_stock", 1f);
+                    sampleAction(target, data, meleeClip, meleeCd, "melee_stock", 1f, false);
                     return true;
                 }
             }
             action = null;
+            clipCatchup.reset();
             if (shot != null) {
                 Clip shooting = firstClip(data, "shoot", "shoot_2", "shoot_3");
                 float elapsed = (System.nanoTime() - shot.start) / 1_000_000_000.0f * rateScale;
-                if (shooting != null && elapsed <= shooting.duration) animation.sample(shooting, elapsed);
+                if (shooting != null && elapsed <= shooting.duration) applyPose(shooting, elapsed, rateScale);
                 else shot = null;
             }
             return shot != null;
         }
 
         private void sampleAction(AbstractClientPlayer target, Object data, Clip clip, long remaining,
-                                  String soundKey, float speed) throws ReflectiveOperationException {
+                                  String soundKey, float speed, boolean allowCatchup) throws ReflectiveOperationException {
             if (clip == null) {
                 action = null;
+                clipCatchup.reset();
                 return;
             }
             long now = System.nanoTime();
             float scale = Float.isFinite(speed) && speed > 0f ? speed : 1f;
-            float at = action == clip ? (now - actionStart) / 1_000_000_000f * scale
+            float at = action == clip ? SpectatorPlayback.elapsedActionSeconds(now, actionStart, scale)
                     : remaining < 0 ? 0 : Math.max(0, clip.duration - remaining / 1000f * scale);
-            sampleClip(target, data, clip, Math.min(at, clip.duration), soundKey);
+            sampleClip(target, data, clip, Math.min(at, clip.duration), soundKey, scale, allowCatchup);
         }
 
-        private void sampleClip(AbstractClientPlayer target, Object data, Clip clip, float at, String soundKey)
-                throws ReflectiveOperationException {
+        private void sampleClip(AbstractClientPlayer target, Object data, Clip clip, float at, String soundKey,
+                                float speed, boolean allowCatchup) throws ReflectiveOperationException {
             var listener = Minecraft.getInstance().player != null ? Minecraft.getInstance().player : target;
-            boolean looped = action == clip && at + 0.12f < actionSoundTime;
+            long now = System.nanoTime();
+            float scale = Float.isFinite(speed) && speed > 0f ? speed : 1f;
+            boolean looped = action == clip && !clipCatchup.isCatchingUp() && at + 0.12f < actionSoundTime;
             if (action != clip || looped) {
                 action = clip;
-                actionSoundTime = at < .45f ? -.001f : at;
-                if (clip.sounds.isEmpty() && at < .45f) {
+                clipCatchup.start(at, allowCatchup, now);
+                float initial = clipCatchup.advance(at, clip.duration, scale, now);
+                actionSoundTime = initial < .45f ? -.001f : initial;
+                if (clip.sounds.isEmpty() && initial < .45f) {
                     var resource = resolveFallbackSound(data, soundKey);
                     if (resource != null) animation.playFallback.invoke(null, listener, resource, 1f, 1f, 16);
                 }
             }
+            float targetAt = clipCatchup.advance(at, clip.duration, scale, now);
             // Do not seek backwards or replay sound cues when two render passes share a packet.
-            float seconds = Math.max(actionSoundTime, at);
-            actionStart = System.nanoTime() - (long) (seconds * 1_000_000_000L);
-            animation.sample(clip, seconds);
+            float seconds = Math.clamp(Math.max(actionSoundTime, targetAt), 0f, clip.duration);
+            actionStart = SpectatorPlayback.actionStartNanos(now, seconds, scale);
+            applyPose(clip, seconds, scale);
             for (SoundCue cue : clip.sounds) {
                 if (SpectatorPlayback.crossed(actionSoundTime, seconds, cue.time)) {
                     animation.playFallback.invoke(null, listener, cue.sound, 1f, 1f, 16);
@@ -794,7 +866,10 @@ final class SpectatorGunRenderer {
                              Constructor<?> copy, Method bind, Method update, Method length, Method soundChannel, Field soundContent,
                              Field soundTimes, Field soundNames, Method displaySound, Method playFallback,
                              Method tracks, Method runnerAt, Method transition, Method runningAnimation,
-                             Method stopped, Method progress, Field animationName) {
+                             Method stopped, Method progress, Field animationName,
+                             Constructor<?> runnerCreate, Method runnerRun, Method runnerSetProgress,
+                             Method runnerTransition, Method runnerUpdate, Method runnerIsTransitioning,
+                             Method runnerStopTransition) {
         static Animation load(Class<?> data) throws ReflectiveOperationException {
             String prefix = TACZ + "api.client.animation.";
             Class<?> type = Class.forName(prefix + "ObjectAnimation");
@@ -804,6 +879,24 @@ final class SpectatorGunRenderer {
             Field listenerSupplier = animationController.getDeclaredField("listenerSupplier");
             if (!poses.trySetAccessible() || !listenerSupplier.trySetAccessible()) return null;
             Class<?> soundContent = Class.forName(prefix + "AnimationSoundChannelContent");
+            Constructor<?> runnerCreate = null;
+            Method runnerRun = null;
+            Method runnerSetProgress = null;
+            Method runnerTransition = null;
+            Method runnerUpdate = null;
+            Method runnerIsTransitioning = null;
+            Method runnerStopTransition = null;
+            try {
+                runnerCreate = runner.getConstructor(type);
+                runnerRun = runner.getMethod("run");
+                runnerSetProgress = runner.getMethod("setProgressNs", long.class);
+                runnerTransition = runner.getMethod("transition", runner, long.class);
+                runnerUpdate = runner.getMethod("update", boolean.class);
+                runnerIsTransitioning = runner.getMethod("isTransitioning");
+                runnerStopTransition = runner.getMethod("stopTransition");
+            } catch (ReflectiveOperationException | LinkageError ignored) {
+                runnerCreate = null;
+            }
             return new Animation(data.getMethod("getAnimationStateMachine"),
                     Class.forName(prefix + "statemachine.AnimationStateMachine").getMethod("getAnimationController"),
                     poses, listenerSupplier, type.getConstructor(type),
@@ -816,7 +909,36 @@ final class SpectatorGunRenderer {
                             net.minecraft.world.entity.Entity.class, ResourceLocation.class, float.class, float.class, int.class),
                     animationController.getMethod("getUpdatingTrackArray"), animationController.getMethod("getAnimation", int.class),
                     runner.getMethod("getTransitionTo"), runner.getMethod("getAnimation"), runner.getMethod("isStopped"),
-                    runner.getMethod("getProgressNs"), type.getField("name"));
+                    runner.getMethod("getProgressNs"), type.getField("name"),
+                    runnerCreate, runnerRun, runnerSetProgress, runnerTransition, runnerUpdate,
+                    runnerIsTransitioning, runnerStopTransition);
+        }
+
+        boolean supportsTransition() {
+            return runnerCreate != null && runnerRun != null && runnerSetProgress != null
+                    && runnerTransition != null && runnerUpdate != null
+                    && runnerIsTransitioning != null && runnerStopTransition != null;
+        }
+
+        PoseTransition startTransition(Clip fromClip, float fromSeconds, Clip toClip, float toSeconds, long transitionNs)
+                throws ReflectiveOperationException {
+            Object fromRunner = runnerCreate.newInstance(fromClip.pose);
+            Object toRunner = runnerCreate.newInstance(toClip.pose);
+            runnerSetProgress.invoke(fromRunner, (long) (Math.clamp(fromSeconds, 0f, fromClip.duration) * 1_000_000_000.0));
+            runnerSetProgress.invoke(toRunner, (long) (Math.clamp(toSeconds, 0f, toClip.duration) * 1_000_000_000.0));
+            runnerRun.invoke(fromRunner);
+            runnerTransition.invoke(fromRunner, toRunner, transitionNs);
+            return new PoseTransition(fromRunner, toRunner, toClip);
+        }
+
+        boolean updateTransition(PoseTransition transition, float toSeconds) throws ReflectiveOperationException {
+            runnerSetProgress.invoke(transition.toRunner(), (long) (Math.clamp(toSeconds, 0f, transition.toClip().duration) * 1_000_000_000.0));
+            runnerUpdate.invoke(transition.fromRunner(), false);
+            return (boolean) runnerIsTransitioning.invoke(transition.fromRunner());
+        }
+
+        void stopTransition(Object fromRunner) throws ReflectiveOperationException {
+            runnerStopTransition.invoke(fromRunner);
         }
 
         SpectatorFov.Motion motion(Object data, int gun) throws ReflectiveOperationException {
@@ -825,6 +947,10 @@ final class SpectatorGunRenderer {
             Object active = controller.invoke(machine);
             Object updating = tracks.invoke(active);
             if (!(updating instanceof Iterable<?> indices)) return SpectatorFov.Motion.IDLE;
+            String bestName = null;
+            int bestPriority = 0;
+            long bestMillis = Long.MAX_VALUE;
+            int bestSeq = 0;
             for (Object index : indices) {
                 Object runner = runnerAt.invoke(active, index);
                 if (runner == null) continue;
@@ -836,11 +962,17 @@ final class SpectatorGunRenderer {
                 if ((boolean) stopped.invoke(runner)) continue;
                 String name = (String) animationName.get(runningAnimation.invoke(runner));
                 if (!SpectatorFov.Motion.supported(name)) continue;
-                long millis = (long) progress.invoke(runner) / 1_000_000L;
-                return new SpectatorFov.Motion(gun, name, Math.clamp(millis, 0, 60_000),
-                        System.identityHashCode(runner) & Integer.MAX_VALUE);
+                int priority = SpectatorPlayback.clipPriority(name);
+                long millis = Math.clamp((long) progress.invoke(runner) / 1_000_000L, 0, 60_000);
+                if (priority > bestPriority || (priority == bestPriority && millis < bestMillis)) {
+                    bestName = name;
+                    bestPriority = priority;
+                    bestMillis = millis;
+                    bestSeq = System.identityHashCode(runner) & Integer.MAX_VALUE;
+                }
             }
-            return SpectatorFov.Motion.IDLE;
+            return bestName == null ? SpectatorFov.Motion.IDLE
+                    : new SpectatorFov.Motion(gun, bestName, (int) bestMillis, bestSeq);
         }
 
         boolean has(Object data, String name) throws ReflectiveOperationException {

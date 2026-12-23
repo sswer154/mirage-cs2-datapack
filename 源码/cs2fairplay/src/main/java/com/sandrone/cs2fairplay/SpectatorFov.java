@@ -66,7 +66,7 @@ final class SpectatorFov {
 
     static void update(ServerPlayer viewer, ServerPlayer target) {
         var motion = MOTIONS.get(target);
-        if (motion != null && viewer.server.getTickCount() - motion.tick() <= 6
+        if (motion != null && viewer.server.getTickCount() - motion.tick() <= 10
                 && MatchFairPlay.isWatchingPlayer(viewer, target)
                 && Cs2FairPlay.hasChannel(viewer, ObservedMotion.TYPE.id())) {
             var sample = new ObservedMotion(target.getId(), motion.value());
