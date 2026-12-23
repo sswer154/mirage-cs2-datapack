@@ -29,10 +29,18 @@ final class RaidZones {
     private final ServerLevel level;
     private final int partySize;
     private final List<Zone> zones;
+    private static final String CHAIN = "BotZoneChain";
+    private final java.util.Map<java.util.UUID, Integer> bendProgress = new java.util.HashMap<>();
+    private boolean bendPassed;
     private final Set<Integer> spawned = new HashSet<>();
     private final List<TrainingBot> units = new ArrayList<>();
     private final Set<ServerPlayer> players = new HashSet<>();
     final RaidPairs pairs = new RaidPairs();
+    private final java.util.Map<String, RaidOrders> orders = new java.util.HashMap<>();
+
+    RaidOrders orders(String zone) {
+        return orders.computeIfAbsent(zone, ignored -> new RaidOrders());
+    }
     final java.util.Map<String, RaidSquad> squads = new java.util.HashMap<>();
 
     record Placement(BotRole role, Vec3 pos, float yaw) {}
@@ -131,17 +139,44 @@ final class RaidZones {
                     bot.addTag("cs2_role." + point.role.name());
                 }
             }
+            pairStage(stage, added);
         } catch (RuntimeException failure) {
             added.forEach(Entity::discard);
             throw failure;
         }
-        for (var zone : zones) {
-            if (zone.stage == stage) pairs.form(zone.id, added.stream()
-                    .filter(bot -> zone.id.equals(bot.raid.zoneId))
-                    .map(bot -> new RaidPairs.Member(bot.getUUID(), bot.raid.role, bot.position())).toList());
-        }
         units.addAll(added);
         spawned.add(stage);
+    }
+
+    private void pairStage(int stage, List<TrainingBot> added) {
+        var deployed = new java.util.HashMap<java.util.UUID, TrainingBot>();
+        for (var bot : added) deployed.put(bot.getUUID(), bot);
+        for (var zone : zones) {
+            if (zone.stage != stage) continue;
+            pairs.form(zone.id, added.stream().filter(bot -> zone.id.equals(bot.raid.zoneId))
+                    .map(bot -> new RaidPairs.Member(bot.getUUID(), bot.raid.role, bot.position())).toList(),
+                    (a, b) -> supportCost(deployed.get(a.id()), deployed.get(b.id()), false));
+        }
+    }
+
+    void repairPairs(String zone) {
+        if (!pairs.needsRepair(zone)) return;
+        var active = new java.util.HashMap<java.util.UUID, TrainingBot>();
+        var survivors = new ArrayList<RaidPairs.Member>();
+        for (var bot : units) {
+            if (!bot.isAlive() || !RaidPairs.eligible(bot.raid.role) || !zone.equals(bot.raid.zoneId)) continue;
+            active.put(bot.getUUID(), bot);
+            survivors.add(new RaidPairs.Member(bot.getUUID(), bot.raid.role, bot.position()));
+        }
+        pairs.repair(zone, survivors, (a, b) -> supportCost(active.get(a.id()), active.get(b.id()), true),
+                orders(zone)::disband);
+    }
+
+    // Never overwrite a survivor's current navigation target to measure a route.
+    private static double supportCost(TrainingBot a, TrainingBot b, boolean repair) {
+        var path = BotNavigation.Ground.supportPath(a, b.blockPosition());
+        if (path == null || !path.canReach()) return repair ? Double.POSITIVE_INFINITY : 2000 + a.distanceTo(b);
+        return path.getNodeCount() + (a.brain.blocksClear(a.getEyePosition(), b.getEyePosition()) ? 0 : 100);
     }
 
     // Stage 4 is pre-spawned at the landing. Its chain guards do not share the bend's alarm.
@@ -151,6 +186,43 @@ final class RaidZones {
             case 5 -> id.equals("BotZoneWedge");
             default -> false;
         };
+    }
+
+    boolean waitingForBend(String zone) {
+        return CHAIN.equals(zone) && !bendPassed;
+    }
+
+    // Both B1 stairs can be used. Track the entry side, the far cross-passage and the
+    // opposite stair for one participant. Progress survives a revive, never a new raid.
+    static int bendStep(AABB bend, Vec3 feet, int progress) {
+        double x = feet.x - bend.getCenter().x;
+        int side = x > 0 ? 1 : -1;
+        if (bend.contains(feet)) {
+            if (feet.z < bend.getCenter().z && Math.abs(x) <= bend.getXsize() * .16)
+                return progress == 0 ? 0 : Integer.signum(progress) * 2;
+            if (Math.abs(x) > bend.getXsize() * .2 && progress == 0) return side;
+        }
+        boolean exit = Math.abs(x) > bend.getXsize() * .2 && Math.abs(x) < bend.getXsize() * .5 + 2
+                && feet.z > bend.getCenter().z && feet.z < bend.maxZ + 6
+                && feet.y >= bend.minY && feet.y < bend.maxY + 4
+                && (feet.z >= bend.maxZ || feet.y >= bend.maxY);
+        return !exit ? progress : progress == -2 * side ? 3 : 0;
+    }
+
+    private void checkBend(ServerPlayer player) {
+        if (bendPassed || !spawned.contains(4)) return;
+        for (var zone : zones) {
+            if (!zone.id.equals("BotZoneKorr_t2")) continue;
+            var id = player.getUUID();
+            int step = bendStep(zone.bounds, player.position(), bendProgress.getOrDefault(id, 0));
+            bendProgress.put(id, step);
+            if (step == 3) {
+                bendPassed = true;
+                for (var guard : units)
+                    if (guard.isAlive() && CHAIN.equals(guard.raid.zoneId)) guard.raid.wake();
+            }
+            break;
+        }
     }
 
     void activateStage(int stage) {
@@ -169,7 +241,8 @@ final class RaidZones {
     }
 
     void onDown(ServerPlayer player) {
-        for (var bot : units) if (bot.isAlive()) bot.raid.forget(player);
+        for (var board : orders.values()) board.forget(player.getUUID());
+        for (var bot : units) if (bot.isAlive()) bot.raid.removeContact(player);
     }
 
     void disconnect(ServerPlayer player) {
@@ -181,6 +254,7 @@ final class RaidZones {
         players.add(player);
         String current = "";
         if (player.level() == level && standing(player)) {
+            checkBend(player);
             for (var zone : zones) {
                 if (spawned.contains(zone.stage) && zone.bounds.contains(player.position())) {
                     current = RaidCombat.PREFIX + zone.id;
@@ -199,6 +273,10 @@ final class RaidZones {
         }
     }
 
+    List<TrainingBot> allies(TrainingBot bot) {
+        return units.stream().filter(peer -> peer != bot && peer.isAlive()).toList();
+    }
+
     boolean wedgeDead() {
         return units.stream().anyMatch(bot -> bot.raid.role == BotRole.WEDGE && bot.confirmedDeath());
     }
@@ -209,9 +287,12 @@ final class RaidZones {
     }
 
     void clear() {
+        bendProgress.clear();
+        bendPassed = false;
         players.clear();
         units.forEach(bot -> { if (!bot.isRemoved()) bot.discard(); });
         units.clear();
+        orders.clear();
         spawned.clear();
         for (var zone : zones) CorpseLoot.clear(level, zone.id);
         recover(level);

@@ -510,7 +510,7 @@ final class BotBrain {
     void hear(Vec3 origin, double range, Cs2Ai.NoiseKind kind, LivingEntity source, int now,
               int emitted, Vec3 eye, double distance, double facing) {
         if (bot.raid != null) {
-            bot.raid.heard(source, origin, kind, now);
+            bot.raid.heard(source, origin, kind, now, emitted);
             return;
         }
         if (alreadySeen(source, emitted)) return;
@@ -832,7 +832,10 @@ final class BotBrain {
         Vec3 eye = bot.getEyePosition();
         double distance = eye.distanceTo(origin);
         if (distance >= range || !canSee(eye, origin)) return;
-        if (bot.raid != null) bot.raid.interrupt();
+        if (bot.raid != null) {
+            bot.raid.interrupt();
+            if (bot.raidMatch != null) bot.raid.tactics.flashed(origin, level.getServer().getTickCount());
+        }
         double angle = Math.max(0, bot.getLookAngle().dot(origin.subtract(eye).normalize()));
         double power = (1 - distance / range) * Math.max(0.03, angle * angle);
         bot.addEffect(new MobEffectInstance(MobEffects.BLINDNESS,

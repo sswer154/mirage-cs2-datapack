@@ -5,7 +5,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** A group gets an event location, never a live player reference. One record per bot life. */
 final class RaidInvestigation {
-    enum Event { ENTER, REPORT, LOSS, FIGHT }
+    enum Event { ENTER, REPORT, LOSS, FIGHT, RALLY }
     private static final int LIFETIME = 300;
     private Vec3 origin, point;
     private Event event;
@@ -23,6 +23,9 @@ final class RaidInvestigation {
 
     boolean offer(Event reason, Vec3 position, int now) {
         if (origin != null && now < expiresAt) {
+            // A knight can rally through ordinary report cooldown. A fresh casualty still takes priority.
+            if (event == Event.RALLY && reason != Event.LOSS && now < nextReport) return false;
+            if (event == Event.LOSS && reason == Event.RALLY && now < nextReport) return false;
             if (reason == Event.ENTER || reason == Event.REPORT && now < nextReport) return false;
             if (reason == Event.FIGHT && event == Event.FIGHT && now < nextReport) return false;
             if (reason == event && position.distanceToSqr(origin) < 4) return false;
@@ -32,7 +35,7 @@ final class RaidInvestigation {
         event = reason;
         index = 0;
         expiresAt = now + LIFETIME;
-        nextReport = now + (reason == Event.LOSS ? 80 : 40);
+        nextReport = now + (reason == Event.LOSS ? 80 : reason == Event.RALLY ? 60 : 40);
         return true;
     }
 
@@ -45,6 +48,7 @@ final class RaidInvestigation {
     String label() {
         return switch (event) {
             case ENTER -> "调查 · 区域激活";
+            case RALLY -> "调查 · 骑士召集";
             case REPORT -> "调查 · 小队通知";
             case LOSS -> "调查 · 队友阵亡";
             case FIGHT -> "调查 · 附近交战";

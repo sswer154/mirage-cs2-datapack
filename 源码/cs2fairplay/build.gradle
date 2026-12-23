@@ -35,7 +35,7 @@ def taczJar = providers.gradleProperty('taczJar').orElse(providers.environmentVa
 dependencies {
     compileOnly files(taczJar)
     testImplementation files(taczJar)
-    compileOnly files("../../模组/mods/服务端模组/cs2grenade-0.3.0.jar")
+    compileOnly files("../../模组/mods/服务端模组/cs2grenade-0.3.1.jar")
     implementation "net.neoforged:neoforge:21.1.250"
 }
 

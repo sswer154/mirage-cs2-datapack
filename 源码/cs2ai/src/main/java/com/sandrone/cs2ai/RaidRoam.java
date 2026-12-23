@@ -23,7 +23,7 @@ final class RaidRoam {
 
     Vec3 next(TrainingBot bot, int now) {
         return next(bot.brain.expeditionBounds(), bot.position(), bot.getId(), now, bot.getRandom(),
-                point -> bot.brain.wasRejected(point, now), point -> RaidMovement.clear(bot, point),
+                point -> bot.brain.wasRejected(point, now) || bot.raid.dangerous(point, now), point -> RaidMovement.clear(bot, point),
                 bot.raid.role.blackFox() ? p -> bot.brain.blocksClear(bot.getEyePosition(), p.add(0, 1.1, 0)) : null);
     }
 
