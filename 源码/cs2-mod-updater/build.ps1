@@ -13,6 +13,7 @@ $sources = @(
     (Join-Path $scriptDir 'Program.cs'),
     (Join-Path $scriptDir 'UpdaterConfig.cs'),
     (Join-Path $scriptDir 'GitHubSyncEngine.cs'),
+    (Join-Path $scriptDir 'SelfUpdateEngine.cs'),
     (Join-Path $scriptDir 'MainForm.cs')
 )
 
@@ -37,4 +38,30 @@ if ($LASTEXITCODE -ne 0) {
 
 $fi = Get-Item -LiteralPath $outExe
 $hash = (Get-FileHash -LiteralPath $outExe -Algorithm SHA256).Hash.ToLowerInvariant()
-Write-Output "BUILD_OK: $($fi.FullName) ($($fi.Length) bytes, sha256:$hash)"
+
+# Extract AppVersion from GitHubSyncEngine.cs (single source of truth)
+$engineSrc = Get-Content -LiteralPath (Join-Path $scriptDir 'GitHubSyncEngine.cs') -Raw -Encoding UTF8
+$verMatch = [regex]::Match($engineSrc, 'AppVersion\s*=\s*"([^"]+)"')
+if (-not $verMatch.Success) {
+    throw "无法从 GitHubSyncEngine.cs 解析 AppVersion"
+}
+$appVer = $verMatch.Groups[1].Value
+
+# Compute Git Blob SHA-1 ("blob <len>\0<bytes>")
+$exeBytes = [System.IO.File]::ReadAllBytes($outExe)
+$headerBytes = [System.Text.Encoding]::ASCII.GetBytes("blob $($exeBytes.Length)`0")
+$sha1Alg = [System.Security.Cryptography.SHA1]::Create()
+try {
+    [void]$sha1Alg.TransformBlock($headerBytes, 0, $headerBytes.Length, $null, 0)
+    [void]$sha1Alg.TransformFinalBlock($exeBytes, 0, $exeBytes.Length)
+    $gitSha1 = ([System.BitConverter]::ToString($sha1Alg.Hash) -replace '-', '').ToLowerInvariant()
+} finally {
+    $sha1Alg.Dispose()
+}
+
+$metaPath = Join-Path $outDir 'updater-version.json'
+$metaJson = "{`n  `"version`": `"$appVer`",`n  `"file`": `"更新器/CS2模组更新器.exe`",`n  `"sha256`": `"$hash`",`n  `"git_blob_sha1`": `"$gitSha1`",`n  `"size`": $($fi.Length)`n}`n"
+[System.IO.File]::WriteAllText($metaPath, $metaJson, (New-Object System.Text.UTF8Encoding($false)))
+
+Write-Output "BUILD_OK: $($fi.FullName) (v$appVer, $($fi.Length) bytes, sha256:$hash, git_sha1:$gitSha1)"
+Write-Output "META_OK: $metaPath"

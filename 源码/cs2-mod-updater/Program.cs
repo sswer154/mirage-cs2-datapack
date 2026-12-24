@@ -31,24 +31,39 @@ namespace CS2ModUpdater
 
             if (args != null && args.Length > 0)
             {
-                if (string.Equals(args[0], "--self-test", StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(args[0], "--apply-update", StringComparison.OrdinalIgnoreCase))
                 {
-                    return RunSelfTest();
+                    return SelfUpdateEngine.RunApplyUpdateMode(args);
                 }
-                if (string.Equals(args[0], "--check", StringComparison.OrdinalIgnoreCase) && args.Length >= 2)
+                if (string.Equals(args[0], "--cleanup-updater", StringComparison.OrdinalIgnoreCase) && args.Length >= 2)
                 {
-                    return RunHeadlessCheck(args[1]);
+                    SelfUpdateEngine.ScheduleCleanupAfterUpdate(args[1], SelfUpdateEngine.GetCurrentExePath());
                 }
-                if (string.Equals(args[0], "--screenshot", StringComparison.OrdinalIgnoreCase) && args.Length >= 2)
+                else
                 {
-                    try { SetProcessDPIAware(); } catch { }
-                    Application.EnableVisualStyles();
-                    Application.SetCompatibleTextRenderingDefault(false);
-                    string tabMode = args.Length >= 3 ? args[2] : "announcement";
-                    MainForm form = new MainForm();
-                    form.CaptureScreenshot(args[1], tabMode);
-                    return 0;
+                    if (string.Equals(args[0], "--self-test", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return RunSelfTest();
+                    }
+                    if (string.Equals(args[0], "--check", StringComparison.OrdinalIgnoreCase) && args.Length >= 2)
+                    {
+                        return RunHeadlessCheck(args[1]);
+                    }
+                    if (string.Equals(args[0], "--screenshot", StringComparison.OrdinalIgnoreCase) && args.Length >= 2)
+                    {
+                        try { SetProcessDPIAware(); } catch { }
+                        Application.EnableVisualStyles();
+                        Application.SetCompatibleTextRenderingDefault(false);
+                        string tabMode = args.Length >= 3 ? args[2] : "announcement";
+                        MainForm form = new MainForm();
+                        form.CaptureScreenshot(args[1], tabMode);
+                        return 0;
+                    }
                 }
+            }
+            else
+            {
+                SelfUpdateEngine.ScheduleCleanupAfterUpdate(null, SelfUpdateEngine.GetCurrentExePath());
             }
 
             try
@@ -178,7 +193,16 @@ namespace CS2ModUpdater
                 // 11. Pre-cancelled token prevents cleanup/manifest write & interrupts hashing
                 RunPreCancelledSyncTest(tempRoot, helloFile);
 
-                Console.WriteLine("SELF_TEST_PASSED (SHA-1, MirrorURL, TOML modId, PathResolver, Cleanup, Encoding, AnnouncementURL, LocalFallback, MarkdownParser, CancelStalled=" + cancelMs + "ms, PreCancel)");
+                // 12. Self-update metadata parsing, version compare, PE check, and anti-downgrade guard
+                RunSelfUpdateMetaTests(tempRoot);
+
+                // 13. Self-update download + PE/SHA-256 verification + HTML rejection + cancel support
+                RunSelfUpdateDownloadTests(tempRoot);
+
+                // 14. End-to-end --apply-update replacement in Chinese path via child process
+                RunSelfUpdateApplyProcessTest(tempRoot);
+
+                Console.WriteLine("SELF_TEST_PASSED (SHA-1, MirrorURL, TOML modId, PathResolver, Cleanup, Encoding, AnnouncementURL, LocalFallback, MarkdownParser, CancelStalled=" + cancelMs + "ms, PreCancel, SelfUpdateMeta, SelfUpdateDownload, SelfUpdateApply)");
                 return 0;
             }
             catch (Exception ex)
@@ -354,6 +378,153 @@ namespace CS2ModUpdater
                 Assert(File.Exists(obsoleteFile), "Pre-cancelled sync must not delete obsolete files");
                 Assert(File.ReadAllText(manifestPath, Encoding.UTF8) == "old.jar\r\n", "Pre-cancelled sync must not overwrite manifest");
             }
+        }
+
+        private static void RunSelfUpdateMetaTests(string tempRoot)
+        {
+            Assert(SelfUpdateEngine.CompareVersion("1.2.0", "1.2.0") == 0, "CompareVersion equal");
+            Assert(SelfUpdateEngine.CompareVersion("1.10.0", "1.2.0") > 0, "CompareVersion minor 10 > 2");
+            Assert(SelfUpdateEngine.CompareVersion("v1.1.9", "1.2.0") < 0, "CompareVersion downgrade check");
+
+            string metaJson = "\uFEFF{\"version\":\"1.3.0\",\"file\":\"更新器/CS2模组更新器.exe\",\"sha256\":\"AAAA\",\"git_blob_sha1\":\"bbbb\",\"size\":91648}";
+            UpdaterMeta meta = SelfUpdateEngine.ParseUpdaterMeta(metaJson);
+            Assert(meta != null && meta.Version == "1.3.0" && meta.Sha256 == "aaaa" && meta.GitBlobSha1 == "bbbb" && meta.Size == 91648,
+                "ParseUpdaterMeta");
+            Assert(!SelfUpdateEngine.NeedsSelfUpdate("aaaa", "xxxx", "1.2.0", meta), "Same SHA-256 should not update");
+            Assert(!SelfUpdateEngine.NeedsSelfUpdate("xxxx", "bbbb", "1.2.0", meta), "Same SHA-1 should not update");
+            Assert(SelfUpdateEngine.NeedsSelfUpdate("xxxx", "yyyy", "1.2.0", meta), "Newer version + different hash should update");
+            Assert(!SelfUpdateEngine.NeedsSelfUpdate("xxxx", "yyyy", "2.0.0", meta), "Older remote version must not downgrade");
+
+            string badHtml = Path.Combine(tempRoot, "err.html");
+            File.WriteAllText(badHtml, "<html>502 Bad Gateway</html>", new UTF8Encoding(false));
+            Assert(!SelfUpdateEngine.IsValidPeExecutable(badHtml), "HTML must fail PE validation");
+
+            string fakePe = Path.Combine(tempRoot, "fake.exe");
+            byte[] peBytes = new byte[20480];
+            peBytes[0] = (byte)'M';
+            peBytes[1] = (byte)'Z';
+            File.WriteAllBytes(fakePe, peBytes);
+            Assert(SelfUpdateEngine.IsValidPeExecutable(fakePe), "Valid MZ >= 16KB must pass PE validation");
+            string sha256 = GitHubSyncEngine.ComputeSha256(fakePe);
+            Assert(sha256.Length == 64, "ComputeSha256 length");
+
+            Assert(SelfUpdateEngine.QuoteArg(@"F:\幻梦奇谭\CS2 模组\更新器.exe") == "\"F:\\幻梦奇谭\\CS2 模组\\更新器.exe\"", "QuoteArg Unicode");
+        }
+
+        private static void RunSelfUpdateDownloadTests(string tempRoot)
+        {
+            byte[] fakePe = new byte[24576];
+            fakePe[0] = (byte)'M';
+            fakePe[1] = (byte)'Z';
+            for (int i = 2; i < fakePe.Length; i++) fakePe[i] = (byte)(i % 251);
+            string refFile = Path.Combine(tempRoot, "ref_updater.exe");
+            File.WriteAllBytes(refFile, fakePe);
+            string expectedSha256 = GitHubSyncEngine.ComputeSha256(refFile);
+            string expectedSha1 = GitHubSyncEngine.ComputeGitBlobSha1(refFile);
+
+            TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            int requestCount = 0;
+
+            Task serverTask = Task.Run(delegate
+            {
+                try
+                {
+                    for (int n = 0; n < 2; n++)
+                    {
+                        using (TcpClient client = listener.AcceptTcpClient())
+                        using (NetworkStream ns = client.GetStream())
+                        {
+                            byte[] reqBuf = new byte[4096];
+                            int rlen = ns.Read(reqBuf, 0, reqBuf.Length);
+                            string reqStr = Encoding.ASCII.GetString(reqBuf, 0, Math.Max(0, rlen));
+                            requestCount++;
+                            byte[] body = reqStr.Contains("/bad")
+                                ? Encoding.UTF8.GetBytes("<html>mirror error</html>")
+                                : fakePe;
+                            byte[] header = Encoding.ASCII.GetBytes(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n");
+                            ns.Write(header, 0, header.Length);
+                            ns.Write(body, 0, body.Length);
+                            ns.Flush();
+                        }
+                    }
+                }
+                catch
+                {
+                }
+            });
+
+            string downloaded = null;
+            try
+            {
+                UpdaterMeta okMeta = new UpdaterMeta
+                {
+                    Version = "1.3.0",
+                    File = GitHubSyncEngine.RemoteUpdaterPath,
+                    Sha256 = expectedSha256,
+                    GitBlobSha1 = expectedSha1,
+                    Size = fakePe.Length,
+                    DownloadUrl = "http://127.0.0.1:" + port + "/ok.exe"
+                };
+                downloaded = SelfUpdateEngine.DownloadSelfUpdateAsync(okMeta, 0, "", null, null, CancellationToken.None).GetAwaiter().GetResult();
+                Assert(File.Exists(downloaded) && GitHubSyncEngine.ComputeSha256(downloaded) == expectedSha256, "Valid self-update download");
+
+                UpdaterMeta badMeta = new UpdaterMeta
+                {
+                    Version = "1.3.0",
+                    File = GitHubSyncEngine.RemoteUpdaterPath,
+                    Sha256 = expectedSha256,
+                    GitBlobSha1 = expectedSha1,
+                    Size = 0,
+                    DownloadUrl = "http://127.0.0.1:" + port + "/bad.exe"
+                };
+                bool rejectedBad = false;
+                try
+                {
+                    SelfUpdateEngine.DownloadSelfUpdateAsync(badMeta, 0, "", null, null, CancellationToken.None).GetAwaiter().GetResult();
+                }
+                catch (IOException)
+                {
+                    rejectedBad = true;
+                }
+                Assert(rejectedBad, "HTML/non-PE self-update response must be rejected");
+                Assert(requestCount == 2, "Expected 2 local HTTP requests");
+            }
+            finally
+            {
+                try { if (!string.IsNullOrEmpty(downloaded) && File.Exists(downloaded)) File.Delete(downloaded); } catch { }
+                try { listener.Stop(); } catch { }
+                try { serverTask.Wait(1000); } catch { }
+            }
+        }
+
+        private static void RunSelfUpdateApplyProcessTest(string tempRoot)
+        {
+            string zhDir = Path.Combine(tempRoot, "自更新 测试目录");
+            Directory.CreateDirectory(zhDir);
+            string targetExe = Path.Combine(zhDir, "CS2模组更新器.exe");
+            File.WriteAllText(targetExe, "old-placeholder-exe", new UTF8Encoding(false));
+
+            string selfExe = SelfUpdateEngine.GetCurrentExePath();
+            string expectedSha256 = GitHubSyncEngine.ComputeSha256(selfExe);
+
+            System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo();
+            psi.FileName = selfExe;
+            psi.Arguments = "--apply-update 0 " + SelfUpdateEngine.QuoteArg(targetExe) + " --no-relaunch";
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            using (System.Diagnostics.Process p = System.Diagnostics.Process.Start(psi))
+            {
+                Assert(p.WaitForExit(10000), "--apply-update child process timed out");
+                Assert(p.ExitCode == 0, "--apply-update child exit code: " + p.ExitCode);
+            }
+
+            Assert(File.Exists(targetExe), "Target exe missing after --apply-update");
+            Assert(GitHubSyncEngine.ComputeSha256(targetExe) == expectedSha256, "Replaced exe SHA-256 mismatch");
+            Assert(!File.Exists(targetExe + ".old"), "Backup .old should be cleaned after replace");
+            Assert(!File.Exists(targetExe + ".swap"), "Temp .swap should be cleaned after replace");
         }
 
         private static void CreateFakeJar(string path, string modId, string version)
