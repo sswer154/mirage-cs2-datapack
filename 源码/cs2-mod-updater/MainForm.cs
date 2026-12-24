@@ -492,6 +492,7 @@ namespace CS2ModUpdater
         private DarkButton btnOpenMods;
         private DarkButton btnCancel;
         private DarkButton btnBrowse;
+        private DarkButton btnSelfUpdate;
         private DarkProgressBar progressBar;
         private Label lblStatus;
         private DarkTabButton tabAnnouncement;
@@ -510,7 +511,13 @@ namespace CS2ModUpdater
         private Font fontAnnBlank;
         private CancellationTokenSource cts;
         private CancellationTokenSource annCts;
+        private CancellationTokenSource selfCheckCts;
+        private SelfUpdateCheckResult pendingSelfUpdate;
         private bool busy;
+        private bool selfChecking;
+        private bool selfUpdateRestarting;
+        private bool cancelling;
+        private int syncGeneration;
         private bool annLoading;
         private bool annLoadedOnce;
         private bool showingAnnouncement = true;
@@ -539,7 +546,12 @@ namespace CS2ModUpdater
             UpdateMirrorInputVisibility();
             SwitchTab(true);
             AppendLog("就绪，点击「检查并更新」即可同步。");
-            Shown += async delegate { await LoadAnnouncementAsync(); };
+            Shown += async delegate
+            {
+                Task annTask = LoadAnnouncementAsync();
+                Task selfTask = CheckSelfUpdateAsync(true);
+                await Task.WhenAll(annTask, selfTask);
+            };
         }
 
         protected override void Dispose(bool disposing)
@@ -551,6 +563,12 @@ namespace CS2ModUpdater
                     annCts.Cancel();
                     annCts.Dispose();
                     annCts = null;
+                }
+                if (selfCheckCts != null)
+                {
+                    selfCheckCts.Cancel();
+                    selfCheckCts.Dispose();
+                    selfCheckCts = null;
                 }
                 if (fontAnnH1 != null) { fontAnnH1.Dispose(); fontAnnH1 = null; }
                 if (fontAnnH2 != null) { fontAnnH2.Dispose(); fontAnnH2 = null; }
@@ -692,14 +710,33 @@ namespace CS2ModUpdater
             title.Margin = new Padding(0);
             headerLayout.Controls.Add(title, 0, 0);
 
+            FlowLayoutPanel headerRight = new FlowLayoutPanel();
+            headerRight.AutoSize = true;
+            headerRight.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            headerRight.FlowDirection = FlowDirection.RightToLeft;
+            headerRight.WrapContents = false;
+            headerRight.BackColor = HeaderBg;
+            headerRight.Anchor = AnchorStyles.Right;
+            headerRight.Margin = new Padding(D(12), 0, 0, 0);
+            headerRight.Padding = new Padding(0);
+
+            btnSelfUpdate = new DarkButton();
+            btnSelfUpdate.Text = "检查更新器";
+            btnSelfUpdate.Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Regular);
+            btnSelfUpdate.Size = new Size(D(108), D(32));
+            btnSelfUpdate.Margin = new Padding(D(14), D(2), 0, 0);
+            btnSelfUpdate.Click += BtnSelfUpdate_Click;
+            headerRight.Controls.Add(btnSelfUpdate);
+
             Label badge = new Label();
-            badge.Text = "Mirage";
-            badge.Font = new Font("Microsoft YaHei UI", 11.5f, FontStyle.Bold);
+            badge.Text = "Mirage · v" + GitHubSyncEngine.AppVersion;
+            badge.Font = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold);
             badge.ForeColor = AccentGold;
             badge.AutoSize = true;
-            badge.Anchor = AnchorStyles.Right;
-            badge.Margin = new Padding(D(12), 0, 0, 0);
-            headerLayout.Controls.Add(badge, 1, 0);
+            badge.Margin = new Padding(0, D(6), 0, 0);
+            headerRight.Controls.Add(badge);
+
+            headerLayout.Controls.Add(headerRight, 1, 0);
 
             header.Controls.Add(headerLayout);
             root.Controls.Add(header, 0, 0);
@@ -941,11 +978,13 @@ namespace CS2ModUpdater
             btnCancel.Enabled = false;
             btnCancel.Click += delegate
             {
-                if (cts != null)
-                {
-                    cts.Cancel();
-                    AppendLog("正在取消当前任务...");
-                }
+                if (cts == null || cts.IsCancellationRequested || cancelling) return;
+                cancelling = true;
+                btnCancel.Enabled = false;
+                btnCancel.Text = "正在取消...";
+                lblStatus.Text = "正在取消当前任务...";
+                AppendLog("正在取消当前任务...");
+                cts.Cancel();
             };
             buttonRow.Controls.Add(btnCancel, 1, 0);
 
@@ -1371,6 +1410,7 @@ namespace CS2ModUpdater
         private void SetBusy(bool value)
         {
             busy = value;
+            if (!value) cancelling = false;
             btnUpdate.Enabled = !value;
             btnCheck.Enabled = !value;
             btnBrowse.Enabled = !value;
@@ -1378,7 +1418,207 @@ namespace CS2ModUpdater
             chkResourcePacks.Enabled = !value;
             cmbMirror.Enabled = !value;
             txtCustomMirror.Enabled = !value;
-            btnCancel.Enabled = value;
+            if (btnSelfUpdate != null) btnSelfUpdate.Enabled = !value && !selfChecking;
+            btnCancel.Text = value && cancelling ? "正在取消..." : "取消";
+            btnCancel.Enabled = value && !cancelling;
+        }
+
+        private void ApplySelfUpdateButtonStyle()
+        {
+            if (IsDisposed || btnSelfUpdate == null) return;
+            if (pendingSelfUpdate != null && pendingSelfUpdate.UpdateAvailable)
+            {
+                string ver = pendingSelfUpdate.RemoteVersion;
+                string label = ver.StartsWith("v", StringComparison.OrdinalIgnoreCase) || ver == "新版"
+                    ? "更新器 " + ver : "更新至 v" + ver;
+                btnSelfUpdate.Text = label;
+                btnSelfUpdate.Size = new Size(D(132), D(32));
+                btnSelfUpdate.NormalBack = AccentGold;
+                btnSelfUpdate.HoverBack = AccentGoldHover;
+                btnSelfUpdate.PressedBack = Color.FromArgb(210, 136, 32);
+                btnSelfUpdate.NormalFore = Color.FromArgb(18, 22, 28);
+                btnSelfUpdate.ShowBorder = false;
+            }
+            else
+            {
+                btnSelfUpdate.Text = selfChecking ? "检查中..." : "检查更新器";
+                btnSelfUpdate.Size = new Size(D(108), D(32));
+                btnSelfUpdate.NormalBack = Color.FromArgb(36, 44, 57);
+                btnSelfUpdate.HoverBack = Color.FromArgb(48, 59, 76);
+                btnSelfUpdate.PressedBack = Color.FromArgb(30, 36, 47);
+                btnSelfUpdate.NormalFore = TextMain;
+                btnSelfUpdate.ShowBorder = true;
+            }
+            btnSelfUpdate.Enabled = !busy && !selfChecking;
+            btnSelfUpdate.Invalidate();
+        }
+
+        private async void BtnSelfUpdate_Click(object sender, EventArgs e)
+        {
+            if (busy || selfChecking) return;
+            if (pendingSelfUpdate != null && pendingSelfUpdate.UpdateAvailable && pendingSelfUpdate.RemoteMeta != null)
+            {
+                await PromptAndRunSelfUpdateAsync(pendingSelfUpdate);
+                return;
+            }
+            await CheckSelfUpdateAsync(false);
+        }
+
+        private async Task CheckSelfUpdateAsync(bool silent)
+        {
+            if (selfChecking || IsDisposed) return;
+            selfChecking = true;
+            ApplySelfUpdateButtonStyle();
+
+            if (selfCheckCts != null)
+            {
+                selfCheckCts.Cancel();
+                selfCheckCts.Dispose();
+            }
+            selfCheckCts = new CancellationTokenSource();
+            int mirrorMode = cmbMirror.SelectedIndex;
+            string customPrefix = txtCustomMirror.Text.Trim();
+
+            try
+            {
+                SelfUpdateCheckResult res = await SelfUpdateEngine.CheckForUpdateAsync(mirrorMode, customPrefix, selfCheckCts.Token);
+                if (IsDisposed) return;
+                pendingSelfUpdate = res.UpdateAvailable ? res : null;
+                if (res.UpdateAvailable)
+                {
+                    string verText = res.RemoteVersion == "新版" ? "新版" : "v" + res.RemoteVersion;
+                    AppendLog("发现更新器" + verText + "（当前 v" + res.CurrentVersion + "，来源：" + res.SourceLabel + "），可点击右上角按钮更新。");
+                    if (!silent)
+                    {
+                        selfChecking = false;
+                        ApplySelfUpdateButtonStyle();
+                        await PromptAndRunSelfUpdateAsync(res);
+                        return;
+                    }
+                }
+                else if (!silent)
+                {
+                    AppendLog("更新器已是最新版本（v" + res.CurrentVersion + "，来源：" + res.SourceLabel + "）。");
+                    MessageBox.Show(this, "当前更新器（v" + res.CurrentVersion + "）已是最新版本。", "检查更新器",
+                        MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                if (IsDisposed) return;
+                if (!silent)
+                {
+                    AppendLog("检查更新器失败：" + ex.Message);
+                    MessageBox.Show(this, ex.Message, "检查更新器失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            finally
+            {
+                selfChecking = false;
+                if (!IsDisposed) ApplySelfUpdateButtonStyle();
+            }
+        }
+
+        private async Task PromptAndRunSelfUpdateAsync(SelfUpdateCheckResult info)
+        {
+            if (busy || info == null || info.RemoteMeta == null) return;
+            string targetVer = info.RemoteVersion == "新版" ? "最新版本" : "v" + info.RemoteVersion;
+            string sizeHint = info.RemoteMeta.Size > 0
+                ? "\n文件大小：" + GitHubSyncEngine.FormatBytes(info.RemoteMeta.Size) : "";
+            DialogResult dr = MessageBox.Show(
+                this,
+                "检测到更新器 " + targetVer + "（当前 v" + info.CurrentVersion + "）。" + sizeHint + "\n\n是否立即下载新版更新器并自动重启？",
+                "更新器有新版本",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Information);
+            if (dr != DialogResult.Yes) return;
+            await RunSelfUpdateAsync(info.RemoteMeta);
+        }
+
+        private async Task RunSelfUpdateAsync(UpdaterMeta meta)
+        {
+            if (busy || meta == null) return;
+            string selfPath = SelfUpdateEngine.GetCurrentExePath();
+            try
+            {
+                SelfUpdateEngine.EnsureDirectoryWritable(selfPath);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "无法自更新", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            SaveConfig();
+            int mirrorMode = cmbMirror.SelectedIndex;
+            string customPrefix = txtCustomMirror.Text.Trim();
+
+            SwitchTab(false);
+            int myGen = ++syncGeneration;
+            cancelling = false;
+            SetBusy(true);
+            cts = new CancellationTokenSource();
+            SetProgressForRun(5, "准备下载更新器...", myGen);
+            AppendLog("开始自更新（" + GitHubSyncEngine.MirrorLabel(mirrorMode) + "）");
+
+            string downloadedExe = null;
+            try
+            {
+                downloadedExe = await SelfUpdateEngine.DownloadSelfUpdateAsync(
+                    meta,
+                    mirrorMode,
+                    customPrefix,
+                    AppendLog,
+                    delegate(SyncProgress p)
+                    {
+                        if (myGen == syncGeneration && !cancelling && cts != null && !cts.IsCancellationRequested)
+                            SetProgressForRun(p.Percent, p.Status, myGen);
+                    },
+                    cts.Token);
+
+                cts.Token.ThrowIfCancellationRequested();
+                SetProgressForRun(100, "下载校验完成，正在重启替换...", myGen);
+                AppendLog("更新器校验通过，正在启动替换并自动重启...");
+                SelfUpdateEngine.LaunchApplyUpdateHelper(downloadedExe, selfPath);
+                selfUpdateRestarting = true;
+                Close();
+                return;
+            }
+            catch (OperationCanceledException)
+            {
+                SetProgressForRun(0, "已取消", myGen);
+                AppendLog("已取消更新器自更新。");
+            }
+            catch (Exception ex)
+            {
+                if (cts != null && cts.IsCancellationRequested)
+                {
+                    SetProgressForRun(0, "已取消", myGen);
+                    AppendLog("已取消更新器自更新。");
+                }
+                else
+                {
+                    SetProgressForRun(0, "自更新失败", myGen);
+                    AppendLog("更新器自更新失败：" + ex.Message);
+                    MessageBox.Show(this, ex.Message, "自更新失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+            finally
+            {
+                if (!selfUpdateRestarting)
+                {
+                    syncGeneration++;
+                    if (cts != null)
+                    {
+                        cts.Dispose();
+                        cts = null;
+                    }
+                    SetBusy(false);
+                }
+            }
         }
 
         private void AppendLog(string message)
@@ -1394,11 +1634,18 @@ namespace CS2ModUpdater
 
         private void SetProgress(int pct, string status)
         {
+            SetProgressForRun(pct, status, syncGeneration);
+        }
+
+        private void SetProgressForRun(int pct, string status, int gen)
+        {
+            if (gen != syncGeneration) return;
             if (InvokeRequired)
             {
-                BeginInvoke(new Action<int, string>(SetProgress), pct, status);
+                BeginInvoke(new Action<int, string, int>(SetProgressForRun), pct, status, gen);
                 return;
             }
+            if (cancelling && !string.Equals(status, "已取消", StringComparison.Ordinal)) return;
             progressBar.Value = Math.Max(0, Math.Min(100, pct));
             if (!string.IsNullOrEmpty(status)) lblStatus.Text = status;
         }
@@ -1419,20 +1666,24 @@ namespace CS2ModUpdater
             string customPrefix = txtCustomMirror.Text.Trim();
 
             SwitchTab(false);
+            int myGen = ++syncGeneration;
+            cancelling = false;
             SetBusy(true);
             cts = new CancellationTokenSource();
-            SetProgress(5, checkOnly ? "正在检查远端清单..." : "正在获取远端清单...");
+            SetProgressForRun(5, checkOnly ? "正在检查远端清单..." : "正在获取远端清单...", myGen);
             AppendLog((checkOnly ? "开始检查" : "开始更新") + "（" + GitHubSyncEngine.MirrorLabel(mirrorMode) + "）");
 
             try
             {
                 List<RemoteEntry> modEntries = await GitHubSyncEngine.FetchRemoteEntriesAsync(
                     GitHubSyncEngine.RemoteClientMods, ".jar", AppendLog, cts.Token);
+                cts.Token.ThrowIfCancellationRequested();
                 List<RemoteEntry> rpEntries = new List<RemoteEntry>();
                 if (syncRp)
                 {
                     rpEntries = await GitHubSyncEngine.FetchRemoteEntriesAsync(
                         GitHubSyncEngine.RemoteResourcePacks, ".zip", AppendLog, cts.Token);
+                    cts.Token.ThrowIfCancellationRequested();
                 }
 
                 int modSpan = syncRp ? 60 : 90;
@@ -1446,11 +1697,16 @@ namespace CS2ModUpdater
                     mirrorMode,
                     customPrefix,
                     AppendLog,
-                    delegate(SyncProgress p) { SetProgress(p.Percent, p.Status); },
+                    delegate(SyncProgress p)
+                    {
+                        if (myGen == syncGeneration && !cancelling && cts != null && !cts.IsCancellationRequested)
+                            SetProgressForRun(p.Percent, p.Status, myGen);
+                    },
                     10,
                     modSpan,
                     cts.Token);
 
+                cts.Token.ThrowIfCancellationRequested();
                 FolderSyncResult rpResult = null;
                 if (syncRp)
                 {
@@ -1464,10 +1720,15 @@ namespace CS2ModUpdater
                         mirrorMode,
                         customPrefix,
                         AppendLog,
-                        delegate(SyncProgress p) { SetProgress(p.Percent, p.Status); },
+                        delegate(SyncProgress p)
+                        {
+                            if (myGen == syncGeneration && !cancelling && cts != null && !cts.IsCancellationRequested)
+                                SetProgressForRun(p.Percent, p.Status, myGen);
+                        },
                         70,
                         30,
                         cts.Token);
+                    cts.Token.ThrowIfCancellationRequested();
                 }
 
                 if (checkOnly)
@@ -1482,7 +1743,7 @@ namespace CS2ModUpdater
                     string summary = needTotal == 0 && removeTotal == 0
                         ? "检查完成：已是最新"
                         : "检查完成：需更新 " + needTotal + " 个，待清理 " + removeTotal + " 个";
-                    SetProgress(100, summary);
+                    SetProgressForRun(100, summary, myGen);
                     AppendLog(summary);
                 }
                 else
@@ -1492,7 +1753,7 @@ namespace CS2ModUpdater
                     string summary = dlTotal == 0 && rmTotal == 0
                         ? "已是最新，无需更新"
                         : "更新完成：已更新 " + dlTotal + " 个，已清理 " + rmTotal + " 个";
-                    SetProgress(100, summary);
+                    SetProgressForRun(100, summary, myGen);
                     AppendLog(summary);
                     MessageBox.Show(this, summary + "\n\n" + paths.ModsDir, "CS2 模组更新器",
                         MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -1500,17 +1761,26 @@ namespace CS2ModUpdater
             }
             catch (OperationCanceledException)
             {
-                SetProgress(0, "已取消");
-                AppendLog("已取消");
+                SetProgressForRun(0, "已取消", myGen);
+                AppendLog("已取消（未完成文件已清理，未执行旧版删除与清单更新）。");
             }
             catch (Exception ex)
             {
-                SetProgress(0, "更新失败");
-                AppendLog("错误：" + ex.Message);
-                MessageBox.Show(this, ex.Message, "更新失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (cts != null && cts.IsCancellationRequested)
+                {
+                    SetProgressForRun(0, "已取消", myGen);
+                    AppendLog("已取消（未完成文件已清理，未执行旧版删除与清单更新）。");
+                }
+                else
+                {
+                    SetProgressForRun(0, "更新失败", myGen);
+                    AppendLog("错误：" + ex.Message);
+                    MessageBox.Show(this, ex.Message, "更新失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
             }
             finally
             {
+                syncGeneration++;
                 if (cts != null)
                 {
                     cts.Dispose();
@@ -1522,6 +1792,11 @@ namespace CS2ModUpdater
 
         private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
         {
+            if (selfUpdateRestarting)
+            {
+                SaveConfig();
+                return;
+            }
             if (busy && cts != null)
             {
                 DialogResult dr = MessageBox.Show(this, "正在同步文件，确定要取消并退出吗？", "确认退出",

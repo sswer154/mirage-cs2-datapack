@@ -47,6 +47,7 @@ namespace CS2ModUpdater
 
     public static class GitHubSyncEngine
     {
+        public const string AppVersion = "1.2.0";
         public const string RepoOwner = "sswer154";
         public const string RepoName = "mirage-cs2-datapack";
         public const string Branch = "master";
@@ -54,10 +55,12 @@ namespace CS2ModUpdater
         public const string RemoteResourcePacks = "资源包";
         public const string RemoteAnnouncementPath = "更新公告.md";
         public const string FallbackAnnouncementPath = "README.md";
+        public const string RemoteUpdaterPath = "更新器/CS2模组更新器.exe";
+        public const string RemoteUpdaterMetaPath = "更新器/updater-version.json";
         public const string ModsManifestName = ".sync-manifest.txt";
         public const string ResourcePackManifestName = ".sync-manifest-rp.txt";
 
-        private static readonly HttpClient Client = CreateHttpClient();
+        internal static readonly HttpClient Client = CreateHttpClient();
 
         private static HttpClient CreateHttpClient()
         {
@@ -272,6 +275,11 @@ namespace CS2ModUpdater
 
         public static string ComputeGitBlobSha1(string filePath)
         {
+            return ComputeGitBlobSha1(filePath, CancellationToken.None);
+        }
+
+        public static string ComputeGitBlobSha1(string filePath, CancellationToken ct)
+        {
             FileInfo fi = new FileInfo(filePath);
             using (FileStream fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
             using (SHA1 sha1 = SHA1.Create())
@@ -282,10 +290,33 @@ namespace CS2ModUpdater
                 int read;
                 while ((read = fs.Read(buffer, 0, buffer.Length)) > 0)
                 {
+                    ct.ThrowIfCancellationRequested();
                     sha1.TransformBlock(buffer, 0, read, null, 0);
                 }
                 sha1.TransformFinalBlock(new byte[0], 0, 0);
                 return BytesToHex(sha1.Hash);
+            }
+        }
+
+        public static string ComputeSha256(string filePath)
+        {
+            return ComputeSha256(filePath, CancellationToken.None);
+        }
+
+        public static string ComputeSha256(string filePath, CancellationToken ct)
+        {
+            using (FileStream fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (SHA256 sha256 = SHA256.Create())
+            {
+                byte[] buffer = new byte[65536];
+                int read;
+                while ((read = fs.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    sha256.TransformBlock(buffer, 0, read, null, 0);
+                }
+                sha256.TransformFinalBlock(new byte[0], 0, 0);
+                return BytesToHex(sha256.Hash);
             }
         }
 
@@ -363,6 +394,7 @@ namespace CS2ModUpdater
 
             for (int i = 0; i < rawItems.Length; i++)
             {
+                ct.ThrowIfCancellationRequested();
                 Dictionary<string, object> dict = rawItems[i] as Dictionary<string, object>;
                 if (dict == null) continue;
                 string type = GetString(dict, "type");
@@ -449,6 +481,7 @@ namespace CS2ModUpdater
                 }
                 catch (Exception ex)
                 {
+                    if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
                     lastErr = ex;
                     if (attempt < 3)
                     {
@@ -504,12 +537,16 @@ namespace CS2ModUpdater
                         FileInfo fi = new FileInfo(localFile);
                         if (fi.Length == entry.Size)
                         {
-                            string localSha = ComputeGitBlobSha1(localFile);
+                            string localSha = ComputeGitBlobSha1(localFile, ct);
                             if (string.Equals(localSha, entry.Sha, StringComparison.OrdinalIgnoreCase))
                             {
                                 match = true;
                             }
                         }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
                     }
                     catch
                     {
@@ -547,10 +584,13 @@ namespace CS2ModUpdater
 
                     if (log != null) log("正在下载 " + entry.Name + " (" + FormatBytes(entry.Size) + ")...");
                     await DownloadAndVerifyAsync(url, targetPath, entry, fileBase, fileSpan, progress, log, ct);
+                    ct.ThrowIfCancellationRequested();
                     result.Downloaded++;
                     if (log != null) log("完成：" + entry.Name);
                 }
             }
+
+            ct.ThrowIfCancellationRequested();
 
             // Collect remote mod IDs for duplicate-version cleanup on first run.
             HashSet<string> remoteModIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -558,6 +598,7 @@ namespace CS2ModUpdater
             {
                 for (int i = 0; i < remoteEntries.Count; i++)
                 {
+                    ct.ThrowIfCancellationRequested();
                     string remoteLocal = Path.Combine(localDir, remoteEntries[i].Name);
                     if (File.Exists(remoteLocal))
                     {
@@ -567,6 +608,7 @@ namespace CS2ModUpdater
                 }
             }
 
+            ct.ThrowIfCancellationRequested();
             List<string> obsolete = FindObsoleteFiles(localDir, manifestName, remoteNames, isModDir ? remoteModIds : null, isModDir ? ".jar" : ".zip");
             if (checkOnly)
             {
@@ -580,6 +622,7 @@ namespace CS2ModUpdater
             {
                 for (int i = 0; i < obsolete.Count; i++)
                 {
+                    ct.ThrowIfCancellationRequested();
                     string path = Path.Combine(localDir, obsolete[i]);
                     try
                     {
@@ -596,12 +639,14 @@ namespace CS2ModUpdater
                     }
                 }
 
+                ct.ThrowIfCancellationRequested();
                 string manifestPath = Path.Combine(localDir, manifestName);
                 List<string> manifestLines = new List<string>();
                 for (int i = 0; i < remoteEntries.Count; i++) manifestLines.Add(remoteEntries[i].Name);
                 File.WriteAllLines(manifestPath, manifestLines.ToArray(), new UTF8Encoding(false));
             }
 
+            ct.ThrowIfCancellationRequested();
             if (progress != null)
             {
                 progress(new SyncProgress { Percent = Math.Min(100, basePercent + spanPercent), Status = label + "处理完成" });
@@ -656,6 +701,91 @@ namespace CS2ModUpdater
             return obsolete;
         }
 
+        internal static async Task DownloadToTempFileAsync(
+            string url,
+            string tempPath,
+            long fallbackTotal,
+            string displayName,
+            int fileBase,
+            int fileSpan,
+            Action<SyncProgress> progress,
+            CancellationToken ct)
+        {
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+            object abortLock = new object();
+            bool requestFinished = false;
+            HttpResponseMessage activeResp = null;
+            Stream activeStream = null;
+            // On .NET Framework 4.x, ConnectStream.ReadAsync does not abort an in-flight socket read
+            // when CancellationToken fires; dispose the response first to break out immediately.
+            using (CancellationTokenRegistration abortReg = ct.Register(delegate
+            {
+                lock (abortLock)
+                {
+                    if (requestFinished) return;
+                    SafeDispose(activeResp);
+                    SafeDispose(activeStream);
+                }
+            }))
+            {
+                try
+                {
+                    HttpResponseMessage resp = await Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+                    lock (abortLock)
+                    {
+                        activeResp = resp;
+                    }
+                    ct.ThrowIfCancellationRequested();
+                    resp.EnsureSuccessStatusCode();
+                    long total = resp.Content.Headers.ContentLength.HasValue ? resp.Content.Headers.ContentLength.Value : fallbackTotal;
+                    Stream netStream = await resp.Content.ReadAsStreamAsync();
+                    lock (abortLock)
+                    {
+                        activeStream = netStream;
+                    }
+                    ct.ThrowIfCancellationRequested();
+                    using (FileStream fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                    {
+                        byte[] buffer = new byte[65536];
+                        long copied = 0;
+                        int read;
+                        int lastPct = -1;
+                        while ((read = await netStream.ReadAsync(buffer, 0, buffer.Length, ct)) > 0)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            fs.Write(buffer, 0, read);
+                            copied += read;
+                            if (progress != null && total > 0 && !ct.IsCancellationRequested)
+                            {
+                                int pct = fileBase + (int)((double)copied / total * fileSpan);
+                                pct = Math.Max(0, Math.Min(99, pct));
+                                if (pct != lastPct)
+                                {
+                                    lastPct = pct;
+                                    progress(new SyncProgress
+                                    {
+                                        Percent = pct,
+                                        Status = "下载 " + displayName + " (" + FormatBytes(copied) + " / " + FormatBytes(total) + ")"
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    lock (abortLock)
+                    {
+                        requestFinished = true;
+                        SafeDispose(activeStream);
+                        activeStream = null;
+                        SafeDispose(activeResp);
+                        activeResp = null;
+                    }
+                }
+            }
+        }
+
         private static async Task DownloadAndVerifyAsync(
             string url,
             string targetPath,
@@ -674,40 +804,9 @@ namespace CS2ModUpdater
                 ct.ThrowIfCancellationRequested();
                 try
                 {
-                    if (File.Exists(tempPath)) File.Delete(tempPath);
-                    using (HttpResponseMessage resp = await Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct))
-                    {
-                        resp.EnsureSuccessStatusCode();
-                        long total = resp.Content.Headers.ContentLength.HasValue ? resp.Content.Headers.ContentLength.Value : entry.Size;
-                        using (Stream netStream = await resp.Content.ReadAsStreamAsync())
-                        using (FileStream fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
-                        {
-                            byte[] buffer = new byte[65536];
-                            long copied = 0;
-                            int read;
-                            int lastPct = -1;
-                            while ((read = await netStream.ReadAsync(buffer, 0, buffer.Length, ct)) > 0)
-                            {
-                                fs.Write(buffer, 0, read);
-                                copied += read;
-                                if (progress != null && total > 0)
-                                {
-                                    int pct = fileBase + (int)((double)copied / total * fileSpan);
-                                    pct = Math.Max(0, Math.Min(99, pct));
-                                    if (pct != lastPct)
-                                    {
-                                        lastPct = pct;
-                                        progress(new SyncProgress
-                                        {
-                                            Percent = pct,
-                                            Status = "下载 " + entry.Name + " (" + FormatBytes(copied) + " / " + FormatBytes(total) + ")"
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    await DownloadToTempFileAsync(url, tempPath, entry.Size, entry.Name, fileBase, fileSpan, progress, ct);
 
+                    ct.ThrowIfCancellationRequested();
                     FileInfo tempInfo = new FileInfo(tempPath);
                     if (entry.Size > 0 && tempInfo.Length != entry.Size)
                     {
@@ -715,13 +814,14 @@ namespace CS2ModUpdater
                     }
                     if (!string.IsNullOrEmpty(entry.Sha))
                     {
-                        string sha = ComputeGitBlobSha1(tempPath);
+                        string sha = ComputeGitBlobSha1(tempPath, ct);
                         if (!string.Equals(sha, entry.Sha, StringComparison.OrdinalIgnoreCase))
                         {
                             throw new IOException("下载哈希校验失败（期望 " + entry.Sha.Substring(0, 8) + "，实际 " + sha.Substring(0, 8) + "）");
                         }
                     }
 
+                    ct.ThrowIfCancellationRequested();
                     try
                     {
                         if (File.Exists(targetPath)) File.Delete(targetPath);
@@ -741,6 +841,7 @@ namespace CS2ModUpdater
                 catch (Exception ex)
                 {
                     TryDelete(tempPath);
+                    if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
                     lastErr = ex;
                     if (ex.Message.Contains("占用")) throw;
                     if (attempt < 3)
@@ -755,6 +856,18 @@ namespace CS2ModUpdater
             }
 
             throw new IOException("下载 " + entry.Name + " 失败：" + (lastErr == null ? "未知错误" : lastErr.Message), lastErr);
+        }
+
+        internal static void SafeDispose(IDisposable resource)
+        {
+            if (resource == null) return;
+            try
+            {
+                resource.Dispose();
+            }
+            catch
+            {
+            }
         }
 
         private static void TryDelete(string path)
