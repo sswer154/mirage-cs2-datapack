@@ -511,6 +511,8 @@ namespace CS2ModUpdater
         private CancellationTokenSource cts;
         private CancellationTokenSource annCts;
         private bool busy;
+        private bool cancelling;
+        private int syncGeneration;
         private bool annLoading;
         private bool annLoadedOnce;
         private bool showingAnnouncement = true;
@@ -941,11 +943,13 @@ namespace CS2ModUpdater
             btnCancel.Enabled = false;
             btnCancel.Click += delegate
             {
-                if (cts != null)
-                {
-                    cts.Cancel();
-                    AppendLog("正在取消当前任务...");
-                }
+                if (cts == null || cts.IsCancellationRequested || cancelling) return;
+                cancelling = true;
+                btnCancel.Enabled = false;
+                btnCancel.Text = "正在取消...";
+                lblStatus.Text = "正在取消当前任务...";
+                AppendLog("正在取消当前任务...");
+                cts.Cancel();
             };
             buttonRow.Controls.Add(btnCancel, 1, 0);
 
@@ -1371,6 +1375,7 @@ namespace CS2ModUpdater
         private void SetBusy(bool value)
         {
             busy = value;
+            if (!value) cancelling = false;
             btnUpdate.Enabled = !value;
             btnCheck.Enabled = !value;
             btnBrowse.Enabled = !value;
@@ -1378,7 +1383,8 @@ namespace CS2ModUpdater
             chkResourcePacks.Enabled = !value;
             cmbMirror.Enabled = !value;
             txtCustomMirror.Enabled = !value;
-            btnCancel.Enabled = value;
+            btnCancel.Text = value && cancelling ? "正在取消..." : "取消";
+            btnCancel.Enabled = value && !cancelling;
         }
 
         private void AppendLog(string message)
@@ -1394,11 +1400,18 @@ namespace CS2ModUpdater
 
         private void SetProgress(int pct, string status)
         {
+            SetProgressForRun(pct, status, syncGeneration);
+        }
+
+        private void SetProgressForRun(int pct, string status, int gen)
+        {
+            if (gen != syncGeneration) return;
             if (InvokeRequired)
             {
-                BeginInvoke(new Action<int, string>(SetProgress), pct, status);
+                BeginInvoke(new Action<int, string, int>(SetProgressForRun), pct, status, gen);
                 return;
             }
+            if (cancelling && !string.Equals(status, "已取消", StringComparison.Ordinal)) return;
             progressBar.Value = Math.Max(0, Math.Min(100, pct));
             if (!string.IsNullOrEmpty(status)) lblStatus.Text = status;
         }
@@ -1419,20 +1432,24 @@ namespace CS2ModUpdater
             string customPrefix = txtCustomMirror.Text.Trim();
 
             SwitchTab(false);
+            int myGen = ++syncGeneration;
+            cancelling = false;
             SetBusy(true);
             cts = new CancellationTokenSource();
-            SetProgress(5, checkOnly ? "正在检查远端清单..." : "正在获取远端清单...");
+            SetProgressForRun(5, checkOnly ? "正在检查远端清单..." : "正在获取远端清单...", myGen);
             AppendLog((checkOnly ? "开始检查" : "开始更新") + "（" + GitHubSyncEngine.MirrorLabel(mirrorMode) + "）");
 
             try
             {
                 List<RemoteEntry> modEntries = await GitHubSyncEngine.FetchRemoteEntriesAsync(
                     GitHubSyncEngine.RemoteClientMods, ".jar", AppendLog, cts.Token);
+                cts.Token.ThrowIfCancellationRequested();
                 List<RemoteEntry> rpEntries = new List<RemoteEntry>();
                 if (syncRp)
                 {
                     rpEntries = await GitHubSyncEngine.FetchRemoteEntriesAsync(
                         GitHubSyncEngine.RemoteResourcePacks, ".zip", AppendLog, cts.Token);
+                    cts.Token.ThrowIfCancellationRequested();
                 }
 
                 int modSpan = syncRp ? 60 : 90;
@@ -1446,11 +1463,16 @@ namespace CS2ModUpdater
                     mirrorMode,
                     customPrefix,
                     AppendLog,
-                    delegate(SyncProgress p) { SetProgress(p.Percent, p.Status); },
+                    delegate(SyncProgress p)
+                    {
+                        if (myGen == syncGeneration && !cancelling && cts != null && !cts.IsCancellationRequested)
+                            SetProgressForRun(p.Percent, p.Status, myGen);
+                    },
                     10,
                     modSpan,
                     cts.Token);
 
+                cts.Token.ThrowIfCancellationRequested();
                 FolderSyncResult rpResult = null;
                 if (syncRp)
                 {
@@ -1464,10 +1486,15 @@ namespace CS2ModUpdater
                         mirrorMode,
                         customPrefix,
                         AppendLog,
-                        delegate(SyncProgress p) { SetProgress(p.Percent, p.Status); },
+                        delegate(SyncProgress p)
+                        {
+                            if (myGen == syncGeneration && !cancelling && cts != null && !cts.IsCancellationRequested)
+                                SetProgressForRun(p.Percent, p.Status, myGen);
+                        },
                         70,
                         30,
                         cts.Token);
+                    cts.Token.ThrowIfCancellationRequested();
                 }
 
                 if (checkOnly)
@@ -1482,7 +1509,7 @@ namespace CS2ModUpdater
                     string summary = needTotal == 0 && removeTotal == 0
                         ? "检查完成：已是最新"
                         : "检查完成：需更新 " + needTotal + " 个，待清理 " + removeTotal + " 个";
-                    SetProgress(100, summary);
+                    SetProgressForRun(100, summary, myGen);
                     AppendLog(summary);
                 }
                 else
@@ -1492,7 +1519,7 @@ namespace CS2ModUpdater
                     string summary = dlTotal == 0 && rmTotal == 0
                         ? "已是最新，无需更新"
                         : "更新完成：已更新 " + dlTotal + " 个，已清理 " + rmTotal + " 个";
-                    SetProgress(100, summary);
+                    SetProgressForRun(100, summary, myGen);
                     AppendLog(summary);
                     MessageBox.Show(this, summary + "\n\n" + paths.ModsDir, "CS2 模组更新器",
                         MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -1500,17 +1527,26 @@ namespace CS2ModUpdater
             }
             catch (OperationCanceledException)
             {
-                SetProgress(0, "已取消");
-                AppendLog("已取消");
+                SetProgressForRun(0, "已取消", myGen);
+                AppendLog("已取消（未完成文件已清理，未执行旧版删除与清单更新）。");
             }
             catch (Exception ex)
             {
-                SetProgress(0, "更新失败");
-                AppendLog("错误：" + ex.Message);
-                MessageBox.Show(this, ex.Message, "更新失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (cts != null && cts.IsCancellationRequested)
+                {
+                    SetProgressForRun(0, "已取消", myGen);
+                    AppendLog("已取消（未完成文件已清理，未执行旧版删除与清单更新）。");
+                }
+                else
+                {
+                    SetProgressForRun(0, "更新失败", myGen);
+                    AppendLog("错误：" + ex.Message);
+                    MessageBox.Show(this, ex.Message, "更新失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
             }
             finally
             {
+                syncGeneration++;
                 if (cts != null)
                 {
                     cts.Dispose();

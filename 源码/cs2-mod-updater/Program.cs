@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace CS2ModUpdater
@@ -170,7 +172,13 @@ namespace CS2ModUpdater
                 Assert(parsed[6].Kind == AnnouncementLineKind.SubBullet && parsed[6].Spans[0].Kind == InlineKind.Italic, "Parse SubBullet italic");
                 Assert(parsed[7].Kind == AnnouncementLineKind.Paragraph, "Parse Paragraph");
 
-                Console.WriteLine("SELF_TEST_PASSED (SHA-1, MirrorURL, TOML modId, PathResolver, Cleanup, Encoding, AnnouncementURL, LocalFallback, MarkdownParser)");
+                // 10. Cancel stalled HTTP body download immediately without replacing files, deleting old mods, or writing manifest
+                long cancelMs = RunStalledDownloadCancelTest(tempRoot);
+
+                // 11. Pre-cancelled token prevents cleanup/manifest write & interrupts hashing
+                RunPreCancelledSyncTest(tempRoot, helloFile);
+
+                Console.WriteLine("SELF_TEST_PASSED (SHA-1, MirrorURL, TOML modId, PathResolver, Cleanup, Encoding, AnnouncementURL, LocalFallback, MarkdownParser, CancelStalled=" + cancelMs + "ms, PreCancel)");
                 return 0;
             }
             catch (Exception ex)
@@ -187,6 +195,164 @@ namespace CS2ModUpdater
                 catch
                 {
                 }
+            }
+        }
+
+        private static long RunStalledDownloadCancelTest(string tempRoot)
+        {
+            string testDir = Path.Combine(tempRoot, "cancel_stalled");
+            Directory.CreateDirectory(testDir);
+            string targetFile = Path.Combine(testDir, "mod-v2.jar");
+            string obsoleteFile = Path.Combine(testDir, "mod-v1.jar");
+            string manifestPath = Path.Combine(testDir, GitHubSyncEngine.ModsManifestName);
+            string originalManifest = "mod-v1.jar\r\n";
+            File.WriteAllText(targetFile, "old-content", new UTF8Encoding(false));
+            File.WriteAllText(obsoleteFile, "obsolete-content", new UTF8Encoding(false));
+            File.WriteAllText(manifestPath, originalManifest, new UTF8Encoding(false));
+
+            TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            ManualResetEventSlim sentPartial = new ManualResetEventSlim(false);
+            ManualResetEventSlim stopServer = new ManualResetEventSlim(false);
+
+            Task serverTask = Task.Run(delegate
+            {
+                try
+                {
+                    using (TcpClient client = listener.AcceptTcpClient())
+                    using (NetworkStream ns = client.GetStream())
+                    {
+                        byte[] reqBuf = new byte[4096];
+                        ns.Read(reqBuf, 0, reqBuf.Length);
+                        byte[] header = Encoding.ASCII.GetBytes(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 5242880\r\nConnection: close\r\n\r\n");
+                        ns.Write(header, 0, header.Length);
+                        byte[] chunk = new byte[2048];
+                        ns.Write(chunk, 0, chunk.Length);
+                        ns.Flush();
+                        sentPartial.Set();
+                        stopServer.Wait(8000);
+                    }
+                }
+                catch
+                {
+                }
+            });
+
+            try
+            {
+                List<RemoteEntry> entries = new List<RemoteEntry>();
+                entries.Add(new RemoteEntry
+                {
+                    Name = "mod-v2.jar",
+                    Path = "mod-v2.jar",
+                    Sha = "0000000000000000000000000000000000000000",
+                    Size = 5242880,
+                    DownloadUrl = "http://127.0.0.1:" + port + "/mod-v2.jar"
+                });
+
+                bool sawCompleteProgress = false;
+                bool sawCancelled = false;
+                long elapsedCancelMs = -1;
+                using (CancellationTokenSource testCts = new CancellationTokenSource())
+                {
+                    Task<FolderSyncResult> syncTask = GitHubSyncEngine.SyncFolderAsync(
+                        "取消测试",
+                        testDir,
+                        GitHubSyncEngine.ModsManifestName,
+                        entries,
+                        true,
+                        false,
+                        0,
+                        "",
+                        null,
+                        delegate(SyncProgress p)
+                        {
+                            if (p.Status != null && p.Status.Contains("处理完成")) sawCompleteProgress = true;
+                        },
+                        0,
+                        100,
+                        testCts.Token);
+
+                    Assert(sentPartial.Wait(5000), "Local stalled HTTP server never sent headers");
+                    Thread.Sleep(150);
+                    System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+                    testCts.Cancel();
+                    Task completed = Task.WhenAny(syncTask, Task.Delay(3500)).GetAwaiter().GetResult();
+                    sw.Stop();
+                    elapsedCancelMs = sw.ElapsedMilliseconds;
+                    Assert(completed == syncTask, "Stalled download did not cancel within 3500ms");
+                    Assert(syncTask.IsCanceled, "Expected canceled task status, got " + syncTask.Status + (syncTask.Exception == null ? "" : " err=" + syncTask.Exception.GetBaseException().Message));
+                    sawCancelled = true;
+                }
+
+                Assert(sawCancelled, "SyncFolderAsync must throw OperationCanceledException");
+                Assert(!sawCompleteProgress, "Progress must not report completion after cancel");
+                Assert(!File.Exists(targetFile + ".downloading"), "Temp .downloading file must be removed on cancel");
+                Assert(File.ReadAllText(targetFile, Encoding.UTF8) == "old-content", "Existing target file must not be modified on cancel");
+                Assert(File.Exists(obsoleteFile), "Obsolete file must not be deleted on cancel");
+                Assert(File.ReadAllText(manifestPath, Encoding.UTF8) == originalManifest, "Manifest must not be overwritten on cancel");
+                return elapsedCancelMs;
+            }
+            finally
+            {
+                stopServer.Set();
+                try { listener.Stop(); } catch { }
+                try { serverTask.Wait(1000); } catch { }
+                sentPartial.Dispose();
+                stopServer.Dispose();
+            }
+        }
+
+        private static void RunPreCancelledSyncTest(string tempRoot, string sampleFile)
+        {
+            string testDir = Path.Combine(tempRoot, "cancel_pre");
+            Directory.CreateDirectory(testDir);
+            string obsoleteFile = Path.Combine(testDir, "old.jar");
+            string manifestPath = Path.Combine(testDir, GitHubSyncEngine.ModsManifestName);
+            File.WriteAllText(obsoleteFile, "old", new UTF8Encoding(false));
+            File.WriteAllText(manifestPath, "old.jar\r\n", new UTF8Encoding(false));
+
+            using (CancellationTokenSource cancelled = new CancellationTokenSource())
+            {
+                cancelled.Cancel();
+                bool hashCancelled = false;
+                try
+                {
+                    GitHubSyncEngine.ComputeGitBlobSha1(sampleFile, cancelled.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    hashCancelled = true;
+                }
+                Assert(hashCancelled, "ComputeGitBlobSha1 must honor CancellationToken");
+
+                bool syncCancelled = false;
+                try
+                {
+                    GitHubSyncEngine.SyncFolderAsync(
+                        "预取消测试",
+                        testDir,
+                        GitHubSyncEngine.ModsManifestName,
+                        new List<RemoteEntry>(),
+                        false,
+                        false,
+                        0,
+                        "",
+                        null,
+                        null,
+                        0,
+                        100,
+                        cancelled.Token).GetAwaiter().GetResult();
+                }
+                catch (OperationCanceledException)
+                {
+                    syncCancelled = true;
+                }
+                Assert(syncCancelled, "SyncFolderAsync must abort immediately when token is pre-cancelled");
+                Assert(File.Exists(obsoleteFile), "Pre-cancelled sync must not delete obsolete files");
+                Assert(File.ReadAllText(manifestPath, Encoding.UTF8) == "old.jar\r\n", "Pre-cancelled sync must not overwrite manifest");
             }
         }
 
