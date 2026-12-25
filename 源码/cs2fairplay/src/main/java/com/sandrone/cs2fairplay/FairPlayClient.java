@@ -10,15 +10,12 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.player.AbstractClientPlayer;
-import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.HitResult;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -500,12 +497,7 @@ public final class FairPlayClient {
             return;
         }
         if (!watchControlsActive(mc)) return;
-        // A deliberate click on the ground exits cast follow. A miss still cycles to the previous player.
-        boolean clickedGround = watchingCast && button == GLFW.GLFW_MOUSE_BUTTON_LEFT
-                && watchedPlayer(mc) != null
-                && mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
-                && hit.getDirection() == Direction.UP;
-        if (sendWatchInput(mc, key, clickedGround)) {
+        if (sendWatchInput(mc, key)) {
             event.setCanceled(true);
         }
     }
@@ -530,7 +522,7 @@ public final class FairPlayClient {
         for (var binding : WATCH_BINDINGS) {
             if (binding != CAST_HIGHLIGHT && binding.isActiveAndMatches(key)) binding.consumeClick();
         }
-        if (event.getAction() == GLFW.GLFW_PRESS) sendWatchInput(mc, key, false);
+        if (event.getAction() == GLFW.GLFW_PRESS) sendWatchInput(mc, key);
     }
 
     private static boolean toggleCasterHighlight(Minecraft mc, InputConstants.Key key) {
@@ -560,8 +552,8 @@ public final class FairPlayClient {
                 && (watchedPlayer(mc) != null || watchingCast) && mc.getConnection() != null;
     }
 
-    private static boolean sendWatchInput(Minecraft mc, InputConstants.Key key, boolean clickedGround) {
-        if (watchingCast && (clickedGround || matchesWatchExit(key))) return sendWatchExit(mc);
+    private static boolean sendWatchInput(Minecraft mc, InputConstants.Key key) {
+        if (watchingCast && matchesWatchExit(key)) return sendWatchExit(mc);
         boolean previous = WATCH_PREVIOUS.isActiveAndMatches(key);
         if (!previous && !WATCH_NEXT.isActiveAndMatches(key)) return false;
         if (!NetworkRegistry.hasChannel(mc.getConnection(), Cs2FairPlay.CycleTarget.TYPE.id())) return false;
