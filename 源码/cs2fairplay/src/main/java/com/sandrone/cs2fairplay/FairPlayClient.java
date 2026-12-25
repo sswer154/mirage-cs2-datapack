@@ -40,6 +40,7 @@ import org.lwjgl.glfw.GLFW;
 
 public final class FairPlayClient {
     private static boolean locked;
+    private static boolean matchActive;
     private static boolean watchingTeam;
     private static boolean watchingCast;
     private static boolean watchingBomb;
@@ -140,6 +141,7 @@ public final class FairPlayClient {
         watchingCast = watchCast;
         watchingBomb = watchBomb;
         pveView = isPve;
+        matchActive = activeMatch;
         if (!activeMatch || isPve || watchingTeam) {
             castHighlight = false;
             dmCaster = false;
@@ -192,6 +194,28 @@ public final class FairPlayClient {
 
     public static boolean followingPlayer() {
         return watchingTeam || watchingCast;
+    }
+
+    public static boolean shouldFlushLowLatency(net.minecraft.client.player.LocalPlayer player) {
+        if (!matchActive || pveView || watchingTeam || watchingCast || watchingBomb
+                || player == null || !player.isAlive() || player.isSpectator()) {
+            return false;
+        }
+        return locked || isCompetitiveTeam(player);
+    }
+
+    public static void afterSendPosition(net.minecraft.client.player.LocalPlayer player) {
+        if (shouldFlushLowLatency(player) && player.connection != null) {
+            NebFlushBridge.flush(player.connection.getConnection());
+        }
+    }
+
+    private static boolean isCompetitiveTeam(Player player) {
+        var team = player.getTeam();
+        if (team == null) return false;
+        String name = team.getName();
+        return "cs2_t".equals(name) || "cs2_ct".equals(name)
+                || name.startsWith("cs2dm_t_") || name.startsWith("cs2dm_ct_") || name.startsWith("cs2dm_s_");
     }
 
     static void outlines(SpectatorFov.Outlines message) {

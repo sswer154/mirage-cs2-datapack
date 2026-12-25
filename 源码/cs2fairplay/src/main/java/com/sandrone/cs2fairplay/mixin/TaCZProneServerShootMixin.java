@@ -23,9 +23,13 @@ abstract class TaCZProneServerShootMixin {
             at = @At("HEAD"), cancellable = true)
     private void cs2fairplay$blockShot(Supplier<?> pitch, Supplier<?> yaw, long timestamp, float charge,
                                      boolean charged, CallbackInfoReturnable<Object> ci) {
-        if (shooter instanceof ServerPlayer player && ProneServer.blocksHands(player)) {
-            var result = ProneTaCZ.rejectedShot();
-            if (result != null) ci.setReturnValue(result);
+        if (shooter instanceof ServerPlayer player) {
+            if (ProneServer.blocksHands(player)) {
+                var result = ProneTaCZ.rejectedShot();
+                if (result != null) ci.setReturnValue(result);
+                return;
+            }
+            ProneTaCZ.ensureShootBinding(player);
         }
     }
 
@@ -45,12 +49,11 @@ abstract class TaCZProneServerShootMixin {
             com.sandrone.cs2fairplay.Cs2FairPlay.debug("[shoot] result player={} result={}",
                     player.getScoreboardName(), name);
         }
-        if ("NOT_DRAW".equals(name)) {
-            com.sandrone.cs2fairplay.Cs2FairPlay.debug("[shoot] NOT_DRAW player={} mainhand={} bound={}",
-                    player.getScoreboardName(),
-                    net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()),
-                    ProneTaCZ.bound(player));
+        if ("NOT_DRAW".equals(name) || "NOT_GUN".equals(name)) {
+            ProneTaCZ.logShootDiagnostic(player, name);
             ProneTaCZ.recoverUndrawnGun(player);
+        } else if ("NETWORK_FAIL".equals(name) || "IS_BOLTING".equals(name) || "UNKNOWN_FAIL".equals(name)) {
+            ProneTaCZ.logShootDiagnostic(player, name);
         }
     }
 }

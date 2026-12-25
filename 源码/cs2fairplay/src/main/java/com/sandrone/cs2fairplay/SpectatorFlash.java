@@ -51,6 +51,10 @@ final class SpectatorFlash {
         SENT.remove(viewer);
     }
 
+    static void prune(net.minecraft.server.players.PlayerList players) {
+        SENT.keySet().removeIf(p -> players.getPlayer(p.getUUID()) != p);
+    }
+
     static void stop() {
         SENT.clear();
     }

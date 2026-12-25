@@ -34,6 +34,11 @@ final class VisibilityStudy {
     private static final int MAX_RTT_MILLIS = 150;
     private static final int MAX_FILTERED_PAIRS = 50;
     private static final Vec3 JUMP_MARGIN = new Vec3(0, 0.7, 0);
+    private static final double LEAD_TICKS = 4.0;
+    private static final double MAX_VELOCITY_LEAD = 1.5;
+    private static final double MIN_LEAD_SPEED = 0.05;
+    private static final double MAX_LEAD_SPEED = 1.2;
+    private static final int MAX_MOTION_GAP = 15;
 
     enum Mode { OFF, SHADOW, FILTER }
     enum Geometry { OPEN, MARGIN_OPEN, WALL, SMOKE, UNAVAILABLE }
@@ -45,6 +50,7 @@ final class VisibilityStudy {
     private record Pair(UUID viewer, UUID target) {}
     private record TrackedPair(ServerPlayer viewer, ServerPlayer target) {}
     private record CellGeometry(BlockPos viewer, BlockPos target, int expires) {}
+    private record MotionSample(Vec3 pos, int tick) {}
 
     static final class Window {
         private int lastTick = -MAX_SAMPLE_GAP - 1;
@@ -77,6 +83,7 @@ final class VisibilityStudy {
     private final Mode mode;
     private final Map<Pair, PairState> studies = new HashMap<>();
     private final Map<Pair, TrackedPair> filtered = new HashMap<>();
+    private final Map<UUID, MotionSample> motions = new HashMap<>();
     private int cursor;
     private int round = -1;
     private int passes;
@@ -121,6 +128,7 @@ final class VisibilityStudy {
         if (!combat || round != currentRound) {
             restoreAll(tick, "phase");
             studies.clear();
+            motions.clear();
             cursor = 0;
             round = currentRound;
         }
@@ -158,6 +166,7 @@ final class VisibilityStudy {
         }
         cursor %= combinations;
         studies.values().removeIf(s -> tick - s.window.lastTick > MAX_SAMPLE_GAP);
+        motions.values().removeIf(m -> tick - m.tick() > MAX_MOTION_GAP);
         long nanos = System.nanoTime() - start;
         passes++;
         if (inspected < combinations) clippedPasses++;
@@ -301,15 +310,44 @@ final class VisibilityStudy {
             return Geometry.MARGIN_OPEN;
         }
         Vec3 sideways = new Vec3(head.z - eye.z, 0, eye.x - head.x).normalize().scale(SIDE_MARGIN);
+        Vec3 viewerLead = sampleLead(viewer.getUUID(), eye, tick);
+        Vec3 targetLead = sampleLead(target.getUUID(), head, tick);
         if (!blocked(viewer, level, hasSmoke, eye.add(sideways), head)
                 || !blocked(viewer, level, hasSmoke, eye.subtract(sideways), head)
                 || !blocked(viewer, level, hasSmoke, eye, head.add(sideways))
                 || !blocked(viewer, level, hasSmoke, eye, head.subtract(sideways))
-                || !blocked(viewer, level, hasSmoke, eye.add(JUMP_MARGIN), head.add(JUMP_MARGIN))) {
+                || !blocked(viewer, level, hasSmoke, eye.add(JUMP_MARGIN), head.add(JUMP_MARGIN))
+                || (targetLead.lengthSqr() >= 0.04 && !blocked(viewer, level, hasSmoke, eye, head.add(targetLead)))
+                || (viewerLead.lengthSqr() >= 0.04 && !blocked(viewer, level, hasSmoke, eye.add(viewerLead), head))) {
             if (!hasSmoke) state.margin = new CellGeometry(a, b, tick + CACHE_TICKS);
             return Geometry.MARGIN_OPEN;
         }
         return (wallHead && wallCentre && wallLow) ? Geometry.WALL : Geometry.SMOKE;
+    }
+
+    private Vec3 sampleLead(UUID id, Vec3 currentPos, int currentTick) {
+        MotionSample previous = motions.get(id);
+        Vec3 lead = previous == null ? Vec3.ZERO : velocityLead(previous.pos(), previous.tick(), currentPos, currentTick);
+        if (previous == null || currentTick - previous.tick() >= 2) {
+            motions.put(id, new MotionSample(currentPos, currentTick));
+        }
+        return lead;
+    }
+
+    static Vec3 velocityLead(Vec3 previousPos, int previousTick, Vec3 currentPos, int currentTick) {
+        int dt = currentTick - previousTick;
+        if (previousPos == null || currentPos == null || dt <= 0 || dt > MAX_MOTION_GAP) {
+            return Vec3.ZERO;
+        }
+        double dx = currentPos.x - previousPos.x;
+        double dz = currentPos.z - previousPos.z;
+        double speed = Math.hypot(dx, dz) / dt;
+        if (!Double.isFinite(speed) || speed < MIN_LEAD_SPEED || speed > MAX_LEAD_SPEED) {
+            return Vec3.ZERO;
+        }
+        double leadDistance = Math.min(MAX_VELOCITY_LEAD, speed * LEAD_TICKS);
+        double scale = leadDistance / (speed * dt);
+        return new Vec3(dx * scale, 0.0, dz * scale);
     }
 
     private boolean blocked(ServerPlayer viewer, ServerLevel level, boolean hasSmoke, Vec3 start, Vec3 end) {
@@ -338,6 +376,7 @@ final class VisibilityStudy {
 
     void finish(int tick, boolean restore) {
         if (restore) restoreAll(tick, "study_finished");
+        motions.clear();
         journal.write(tick, round, "summary", stats());
         journal.close();
         try {

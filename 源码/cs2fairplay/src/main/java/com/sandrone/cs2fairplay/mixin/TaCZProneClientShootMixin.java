@@ -46,7 +46,12 @@ abstract class TaCZProneClientShootMixin {
 
     @Inject(method = "shoot()Lcom/tacz/guns/api/entity/ShootResult;", at = @At("RETURN"))
     private void cs2fairplay$lockMovementOnShot(CallbackInfoReturnable<Object> ci) {
-        if (ci.getReturnValue() instanceof Enum<?> result && result.name().equals("SUCCESS")) ProneClient.fired(player);
+        if (ci.getReturnValue() instanceof Enum<?> result && result.name().equals("SUCCESS")) {
+            ProneClient.fired(player);
+            if (FairPlayClient.shouldFlushLowLatency(player) && player.connection != null) {
+                com.sandrone.cs2fairplay.NebFlushBridge.flush(player.connection.getConnection());
+            }
+        }
     }
 
     @Inject(method = "shoot()Lcom/tacz/guns/api/entity/ShootResult;", at = @At("RETURN"))

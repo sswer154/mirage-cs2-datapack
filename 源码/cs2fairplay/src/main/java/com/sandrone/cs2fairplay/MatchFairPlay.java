@@ -533,6 +533,9 @@ public final class MatchFairPlay {
         SENT.keySet().removeIf(player -> playerList.getPlayer(player.getUUID()) != player);
         CAST_SESSIONS.keySet().removeIf(player -> playerList.getPlayer(player.getUUID()) != player);
         BombSpectator.prune(playerList);
+        SpectatorFov.prune(playerList);
+        SpectatorFlash.prune(playerList);
+        ChallengeGuns.prune(playerList);
         CAST_SEATS.removeIf(player -> playerList.getPlayer(player.getUUID()) != player);
         PVE_VIEWERS.removeIf(player -> playerList.getPlayer(player.getUUID()) != player);
         PVE_CAST.removeIf(player -> playerList.getPlayer(player.getUUID()) != player);
@@ -665,6 +668,22 @@ public final class MatchFairPlay {
             }
         }
         CastBoard.tick(server);
+        if (bombActive || dmActive) {
+            for (var player : playerList.getPlayers()) {
+                if (participant(player) || Deathmatch.hasParticipant(player)
+                        || CAST_SESSIONS.containsKey(player) || CAST_SEATS.contains(player)) {
+                    NebFlushBridge.flush(player);
+                }
+            }
+        }
+    }
+
+    public static boolean highRatePlayerSync(ServerPlayer player) {
+        if (player == null || !player.isAlive() || player.isSpectator()) return false;
+        var server = player.getServer();
+        if (server == null) return false;
+        if (Deathmatch.inProgress(server) && Deathmatch.hasParticipant(player)) return true;
+        return active(server) && participant(player) && score(server, player, "cs2_alive") == 1;
     }
 
     private static void updateOwnFlash(ServerPlayer player) {
@@ -876,6 +895,24 @@ public final class MatchFairPlay {
     }
 
     @SubscribeEvent
+    public static void clonePlayer(PlayerEvent.Clone event) {
+        if (event.getOriginal() instanceof ServerPlayer old) {
+            WAITING.remove(old);
+            SENT.remove(old);
+            CAST_SESSIONS.remove(old);
+            CAST_SEATS.remove(old);
+            PVE_CAST.remove(old);
+            PVE_VIEWERS.remove(old);
+            OBSERVED.remove(old);
+            BombSpectator.discard(old);
+            SpectatorFov.forget(old);
+            SpectatorFlash.logout(old);
+            ChallengeGuns.forgetObserverOnly(old);
+            CastBoard.forget(old);
+        }
+    }
+
+    @SubscribeEvent
     public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             WAITING.remove(player);
@@ -886,10 +923,12 @@ public final class MatchFairPlay {
             PVE_VIEWERS.remove(player);
             player.removeTag(PVE_CAST_TAG);
             REBINDS.remove(player.getUUID());
+            ProneTaCZ.forget(player.getUUID());
             BombSpectator.discard(player);
             SpectatorFov.forget(player);
             SpectatorFlash.logout(player);
-            ChallengeGuns.clearObserver(player);
+            ChallengeGuns.forgetObserverOnly(player);
+            CastBoard.forget(player);
         }
     }
 

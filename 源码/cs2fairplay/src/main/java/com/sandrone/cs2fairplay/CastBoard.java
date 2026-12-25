@@ -129,5 +129,7 @@ final class CastBoard {
         }
     }
 
+    static void forget(ServerPlayer viewer) { sent.remove(viewer); }
+
     static void stop() { sent.clear(); }
 }

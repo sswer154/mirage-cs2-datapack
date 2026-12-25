@@ -1009,7 +1009,7 @@ final class Deathmatch {
         applyMovementSpeed(player);
         run(player, "scoreboard players enable @s cs2_shop");
         player.inventoryMenu.broadcastFullState();
-        ProneTaCZ.recoverUndrawnGun(player);
+        ProneTaCZ.refreshBoundGun(player);
         if (protectionTicks > 0) player.displayClientMessage(Component.literal(
                 "复活保护 " + protectionTicks / 20 + " 秒 · 攻击会提前解除"), true);
     }
@@ -1033,6 +1033,7 @@ final class Deathmatch {
         }
         if (changed) {
             inventory.setChanged();
+            ProneTaCZ.refreshBoundGun(player);
         }
     }
 

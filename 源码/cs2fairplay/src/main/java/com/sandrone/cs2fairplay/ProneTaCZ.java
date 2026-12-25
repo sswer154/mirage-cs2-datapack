@@ -2,6 +2,9 @@ package com.sandrone.cs2fairplay;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -11,6 +14,10 @@ import net.minecraft.world.entity.LivingEntity;
 import net.neoforged.fml.ModList;
 
 public final class ProneTaCZ {
+    private static final int DIAG_COOLDOWN_TICKS = 100;
+    private static final Map<UUID, Long> LAST_REBIND_DIAG = new ConcurrentHashMap<>();
+    private static final Map<UUID, Long> LAST_SHOOT_DIAG = new ConcurrentHashMap<>();
+
     private ProneTaCZ() {}
 
     static void serverAimOff(LivingEntity player) {
@@ -54,9 +61,9 @@ public final class ProneTaCZ {
                     player.getCamera() == player, ModList.get().isLoaded("tacz"));
             return;
         }
-        var heldKey = BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem());
-        if (!GunDraw.GUN_ITEM.equals(heldKey)) {
-            Cs2FairPlay.debug("[rebind] skip player={} mainhand={}", player.getScoreboardName(), heldKey);
+        if (!isGunStack(player.getMainHandItem())) {
+            Cs2FairPlay.debug("[rebind] skip player={} mainhand={}",
+                    player.getScoreboardName(), BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()));
             return;
         }
         var inventory = player.getInventory();
@@ -75,6 +82,10 @@ public final class ProneTaCZ {
                 GunDraw.CURRENT_GUN.set(holder, null);
             }
             draw.invoke(player, held);
+            if (holder != null && GunDraw.CACHE_PROPERTY != null && GunDraw.CACHE_PROPERTY.get(holder) == null
+                    && GunDraw.POST_CHANGE_EVENT != null) {
+                GunDraw.POST_CHANGE_EVENT.invoke(null, player, player.getMainHandItem());
+            }
         } catch (ReflectiveOperationException error) {
             Cs2FairPlay.LOGGER.warn("Could not force rebind TaCZ held gun", error);
         }
@@ -88,73 +99,171 @@ public final class ProneTaCZ {
         int other = (slot + 1) % 9;
         inventory.selected = other;
         player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetCarriedItemPacket(other));
+        NebFlushBridge.flush(player);
         Cs2FairPlay.debug("[rebind] nudge player={} {}->{}", player.getScoreboardName(), slot, other);
         player.getServer().execute(() -> {
             if (!player.isAlive()) return;
             inventory.selected = slot;
             player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetCarriedItemPacket(slot));
+            NebFlushBridge.flush(player);
             player.getServer().execute(() -> forceRebind(player));
         });
     }
 
-    /** 主手当前是否持有 TaCZ 枪械。 */
-    public static boolean holdingGun(ServerPlayer player) {
-        return GunDraw.GUN_ITEM.equals(BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()));
+    private static boolean isGunStack(ItemStack stack) {
+        if (stack.isEmpty()) return false;
+        var item = stack.getItem();
+        return GunDraw.GUN_ITEM.equals(BuiltInRegistries.ITEM.getKey(item))
+                || (GunDraw.IGUN != null && GunDraw.IGUN.isInstance(item));
     }
 
-    /** 主手绑定是否已经恢复；用于复活重试的提前退出。 */
+    /** 主手当前是否持有 TaCZ 枪械。 */
+    public static boolean holdingGun(ServerPlayer player) {
+        return isGunStack(player.getMainHandItem());
+    }
+
+    /** 判断绑定是否健康；返回 null 表示正常，否则返回失配原因。 */
+    static String diagnoseBinding(boolean hasSupplier, boolean stackMatches, boolean hasCache) {
+        if (hasSupplier && stackMatches && hasCache) return null;
+        StringBuilder reason = new StringBuilder();
+        if (!hasSupplier) reason.append("null_supplier");
+        else if (!stackMatches) reason.append("stale_stack");
+        if (!hasCache) {
+            if (reason.length() > 0) reason.append('+');
+            reason.append("null_cache");
+        }
+        return reason.toString();
+    }
+
+    /** 主手绑定是否已经恢复；同时检查 cacheProperty 非空。 */
     public static boolean bound(ServerPlayer player) {
         if (player.getServer() == null || !player.isAlive() || !ModList.get().isLoaded("tacz")) return false;
-        if (!GunDraw.GUN_ITEM.equals(BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()))) return false;
+        ItemStack mainHand = player.getMainHandItem();
+        if (!isGunStack(mainHand)) return false;
         if (GunDraw.HOLDER == null || GunDraw.CURRENT_GUN == null) return false;
         try {
             Object holder = GunDraw.HOLDER.invoke(player);
-            return holder != null && GunDraw.CURRENT_GUN.get(holder) instanceof Supplier<?> held
-                    && held.get() == player.getMainHandItem();
+            if (holder == null) return false;
+            boolean hasSupplier = GunDraw.CURRENT_GUN.get(holder) instanceof Supplier<?>;
+            boolean stackMatches = hasSupplier && ((Supplier<?>) GunDraw.CURRENT_GUN.get(holder)).get() == mainHand;
+            boolean hasCache = GunDraw.CACHE_PROPERTY == null || GunDraw.CACHE_PROPERTY.get(holder) != null;
+            return diagnoseBinding(hasSupplier, stackMatches, hasCache) == null;
         } catch (ReflectiveOperationException error) {
             return false;
         }
     }
 
-    public static void recoverUndrawnGun(ServerPlayer player) {
-        var server = player.getServer();
-        if (server == null || !player.isAlive() || player.isSpectator() || player.getCamera() != player
-                || !ModList.get().isLoaded("tacz") || ProneServer.blocksHands(player)) return;
-        int phase = MatchFairPlay.state(server, "#state", "cs2_state");
-        boolean lobby = phase == 0 || phase == 7;
-        boolean activeBomb = MatchFairPlay.active(server) && MatchFairPlay.participant(player)
-                && MatchFairPlay.score(server, player, "cs2_alive") == 1;
-        boolean deathmatch = phase == 8 && MatchFairPlay.score(server, player, "cs2_dm") == 1;
-        if (!lobby && !activeBomb && !deathmatch) return;
-        var heldItem = BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem());
-        if (!GunDraw.GUN_ITEM.equals(heldItem)) return;
-        var inventory = player.getInventory();
-        int slot = inventory.selected;
-        var draw = GunDraw.METHOD;
-        if (draw == null || GunDraw.HOLDER == null || GunDraw.CURRENT_GUN == null
-                || !draw.getDeclaringClass().isInstance(player)) return;
-        Supplier<ItemStack> held = () -> inventory.getItem(slot);
+    /**
+     * 在 LivingEntityShoot.shoot() HEAD 处就地修复 currentGunItem / cacheProperty 脱同步（全模式生效）。
+     * 不调用 draw()，避免覆盖 drawTimestamp 导致当前一发被 IS_DRAWING 拦截，同时保留正常切枪冷却。
+     */
+    public static String ensureShootBinding(ServerPlayer player) {
+        if (player == null || player.getServer() == null || !player.isAlive() || player.isSpectator()
+                || player.getCamera() != player || !ModList.get().isLoaded("tacz") || ProneServer.blocksHands(player)) {
+            return null;
+        }
+        ItemStack mainHand = player.getMainHandItem();
+        if (!isGunStack(mainHand) || GunDraw.HOLDER == null || GunDraw.CURRENT_GUN == null) return null;
         try {
             Object holder = GunDraw.HOLDER.invoke(player);
-            if (holder != null && GunDraw.CURRENT_GUN.get(holder) == null) draw.invoke(player, held);
+            if (holder == null) return null;
+            Object rawCurrent = GunDraw.CURRENT_GUN.get(holder);
+            Supplier<?> current = rawCurrent instanceof Supplier<?> s ? s : null;
+            Object currentStack = current == null ? null : current.get();
+            boolean hasCache = GunDraw.CACHE_PROPERTY == null || GunDraw.CACHE_PROPERTY.get(holder) != null;
+            String reason = diagnoseBinding(current != null, currentStack == mainHand, hasCache);
+            if (reason == null) return null;
+            var inventory = player.getInventory();
+            int slot = inventory.selected;
+            if (current == null || currentStack != mainHand) {
+                Supplier<ItemStack> held = () -> inventory.getItem(slot);
+                GunDraw.CURRENT_GUN.set(holder, held);
+            }
+            if (GunDraw.POST_CHANGE_EVENT != null) {
+                GunDraw.POST_CHANGE_EVENT.invoke(null, player, mainHand);
+            }
+            if (shouldLog(LAST_REBIND_DIAG, player.getUUID(), player.getServer().getTickCount())) {
+                Cs2FairPlay.LOGGER.info("[tacz-fix] auto-rebound shoot player={} slot={} reason={}",
+                        player.getScoreboardName(), slot, reason);
+            }
+            return reason;
         } catch (ReflectiveOperationException error) {
-            Cs2FairPlay.LOGGER.warn("Could not restore TaCZ held gun binding", error);
+            Cs2FairPlay.LOGGER.warn("Could not repair TaCZ shoot binding", error);
+            return null;
         }
+    }
+
+    /** 服务端替换主手枪栈后主动刷新绑定与附件缓存，并立即按序刷出 NEB 队列中的槽位同步包。 */
+    public static void refreshBoundGun(ServerPlayer player) {
+        if (player == null || player.getServer() == null || !player.isAlive() || !ModList.get().isLoaded("tacz")) return;
+        if (holdingGun(player)) {
+            String repaired = ensureShootBinding(player);
+            if (repaired == null && GunDraw.POST_CHANGE_EVENT != null) {
+                try {
+                    GunDraw.POST_CHANGE_EVENT.invoke(null, player, player.getMainHandItem());
+                } catch (ReflectiveOperationException error) {
+                    Cs2FairPlay.LOGGER.warn("Could not refresh TaCZ attachment cache", error);
+                }
+            }
+        }
+        NebFlushBridge.flush(player);
+    }
+
+    public static void logShootDiagnostic(ServerPlayer player, String result) {
+        if (player == null || player.getServer() == null) return;
+        if (shouldLog(LAST_SHOOT_DIAG, player.getUUID(), player.getServer().getTickCount())) {
+            Cs2FairPlay.LOGGER.info("[tacz-fix] shoot result player={} result={} mainhand={} bound={}",
+                    player.getScoreboardName(), result,
+                    BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()), bound(player));
+        }
+    }
+
+    public static void forget(UUID playerId) {
+        if (playerId == null) return;
+        LAST_REBIND_DIAG.remove(playerId);
+        LAST_SHOOT_DIAG.remove(playerId);
+    }
+
+    private static boolean shouldLog(Map<UUID, Long> tracker, UUID id, int tick) {
+        if (tracker.size() > 256) tracker.clear();
+        long now = tick;
+        Long prev = tracker.get(id);
+        if (prev != null && now >= prev && now - prev < DIAG_COOLDOWN_TICKS) return false;
+        tracker.put(id, now);
+        return true;
+    }
+
+    public static void recoverUndrawnGun(ServerPlayer player) {
+        ensureShootBinding(player);
     }
 
     private static final class GunDraw {
         private static final Method METHOD = find(ServerOperator.CLASS, "draw", Supplier.class);
         private static final Method HOLDER = find(ServerOperator.CLASS, "getDataHolder");
-        private static final Field CURRENT_GUN = currentGunField();
+        private static final Field CURRENT_GUN = holderField("currentGunItem");
+        private static final Field CACHE_PROPERTY = holderField("cacheProperty");
+        private static final Method POST_CHANGE_EVENT = find(
+                "com.tacz.guns.resource.modifier.AttachmentPropertyManager", "postChangeEvent",
+                LivingEntity.class, ItemStack.class);
+        private static final Class<?> IGUN = loadClass("com.tacz.guns.api.item.IGun");
         private static final ResourceLocation GUN_ITEM =
                 ResourceLocation.fromNamespaceAndPath("tacz", "modern_kinetic_gun");
 
-        private static Field currentGunField() {
+        private static Field holderField(String name) {
             if (HOLDER == null) return null;
             try {
-                return HOLDER.getReturnType().getField("currentGunItem");
+                return HOLDER.getReturnType().getField(name);
             } catch (ReflectiveOperationException | LinkageError error) {
-                Cs2FairPlay.LOGGER.warn("TaCZ prone integration: missing currentGunItem", error);
+                Cs2FairPlay.LOGGER.warn("TaCZ prone integration: missing {}", name, error);
+                return null;
+            }
+        }
+
+        private static Class<?> loadClass(String name) {
+            try {
+                return Class.forName(name);
+            } catch (ReflectiveOperationException | LinkageError error) {
+                Cs2FairPlay.LOGGER.warn("TaCZ prone integration: missing {}", name, error);
                 return null;
             }
         }

@@ -67,6 +67,7 @@ public class Cs2Grenade {
         NeoForge.EVENT_BUS.addListener(this::onServerStarted);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStoppingEvent event) -> {
             for (var level : event.getServer().getAllLevels()) GrenadeManager.clearRaid(level);
+            GrenadeManager.resetOrphanSweepState();
         });
         NeoForge.EVENT_BUS.addListener(PracticeGrenadeReplay::register);
         NeoForge.EVENT_BUS.addListener(GrenadeAudioConfig::register);

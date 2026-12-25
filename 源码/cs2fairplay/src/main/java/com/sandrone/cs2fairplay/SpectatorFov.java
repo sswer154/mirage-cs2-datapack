@@ -99,6 +99,14 @@ final class SpectatorFov {
         OUTLINES.remove(player);
     }
 
+    static void prune(net.minecraft.server.players.PlayerList players) {
+        SAMPLES.keySet().removeIf(p -> players.getPlayer(p.getUUID()) != p);
+        SENT.keySet().removeIf(p -> players.getPlayer(p.getUUID()) != p);
+        MOTIONS.keySet().removeIf(p -> players.getPlayer(p.getUUID()) != p);
+        DELIVERED.keySet().removeIf(p -> players.getPlayer(p.getUUID()) != p);
+        OUTLINES.keySet().removeIf(p -> players.getPlayer(p.getUUID()) != p);
+    }
+
     static void clearSample(ServerPlayer player) {
         SAMPLES.remove(player);
         MOTIONS.remove(player);
