@@ -100,10 +100,39 @@ public final class RaidZonesRegression {
                     check(plan.stream().filter(z -> z.bounds().contains(unit.pos())).count() == 1, "exclusive zone");
                     check(RaidCombat.inZone(List.of("cs2_zone." + zone.id()), zone.id()), "same zone");
                     check(!RaidCombat.inZone(List.of("cs2_zone." + names.get((i + 1) % names.size())), zone.id()), "peer");
+                    if (zone.id().equals("BotZoneEngineCenter")) {
+                        check((unit.pos().y == 68.0 || unit.pos().y == 72.0) && unit.pos().z <= -23.5,
+                                "EngineHide spawn must sit on y=68/72 aft/side deck: " + unit.pos());
+                    }
                     if (zone.id().equals("BotZoneRooms")) {
                         check(unit.pos().y == 96.0, "top-deck BotZoneRooms spawn must stay on y=96: " + unit.pos());
                     }
                     sum++;
+                }
+                if (zone.id().equals("BotZoneStern")) {
+                    check(zone.bounds().contains(0.5, 80.5, -90.5) && zone.bounds().contains(0.5, 84.5, -90.5),
+                            "BotZoneStern must cover y=80..84 crates/jumps");
+                    check(!zone.patrolPoints().isEmpty() && zone.patrolPoints().stream().allMatch(pt -> pt.z <= -80.0),
+                            "BotZoneStern patrol points stay on helipad body");
+                }
+                if (zone.id().equals("BotZoneWedge")) {
+                    check(zone.placements().stream().anyMatch(u -> u.pos().equals(new Vec3(0.5, 80.0, 71.5)))
+                            && zone.placements().stream().anyMatch(u -> u.pos().equals(new Vec3(-4.5, 80.0, 64.5))),
+                            "BotZoneWedge solo roster must cover kitchen and dining room");
+                    check(zone.patrolPoints().contains(new Vec3(0.5, 80.0, 71.5))
+                            && zone.patrolPoints().contains(new Vec3(-4.5, 80.0, 64.5)),
+                            "BotZoneWedge patrol points must include kitchen and dining room");
+                }
+            }
+            for (var offset : List.of(BlockPos.ZERO, new BlockPos(1028, -19, -2912))) {
+                var engBox = AABB.encapsulatingFullBlocks(offset.offset(-18, 56, -39), offset.offset(18, 75, 6));
+                for (int z : new int[]{5, 0, -10}) {
+                    check(!RaidZones.engineMidpoint(engBox, new Vec3(offset.getX() + .5, offset.getY() + 72, offset.getZ() + z + .5)),
+                            "engine entry must not trigger mid-spawn at z=" + z);
+                }
+                for (int z : new int[]{-15, -20, -35}) {
+                    check(RaidZones.engineMidpoint(engBox, new Vec3(offset.getX() + .5, offset.getY() + 68, offset.getZ() + z + .5)),
+                            "engine midpoint must trigger spawn at z=" + z);
                 }
             }
             check(sum == totals[p - 1], "total " + p);

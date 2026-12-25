@@ -48,6 +48,17 @@ final class RaidRoamRegression {
         check(state.lost(true, false), "deferred return after committed treatment");
         state.reset();
         check(!state.lost(true, false) && !state.lost(false, false), "a new contact has its own timer");
+        for (int i = 0; i < 199; i++) check(!state.lost(true, false, 200), "blackfox 10s hot memory");
+        check(state.lost(true, false, 200), "blackfox hot memory expires at 200 ticks");
+
+        var anchored = new RaidRoam();
+        var anchors = java.util.List.of(new Vec3(10.5, 68, 40.5), new Vec3(-10.5, 68, 60.5));
+        anchored.setAnchors(anchors);
+        var chosen = anchored.next(DECK, START, 1, 1, random, OPEN, p -> true, p -> false, true);
+        check(chosen != null && anchors.contains(chosen), "anchors bypass localSight to patrol across rooms");
+        check(anchored.next(DECK, chosen, 1, 6, random, OPEN, p -> true, p -> false, true) == null
+                && anchored.dwelling(10), "paced roam dwells on arrival");
+        check(!anchored.dwelling(100), "paced roam dwell expires");
 
         var gun = new Object();
         var target = new Object();

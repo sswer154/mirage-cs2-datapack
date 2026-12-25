@@ -38,6 +38,9 @@ final class RaidInvestigationRegression {
             check(RaidInvestigation.sameGroup(REPORT, sender, receiver, null, null, "deck", "deck", "a", "a"), "same encounter");
         }
         check(!RaidInvestigation.sameGroup(REPORT, ROGUE, WEDGE, run, run, "deck", "deck", "", ""), "other role");
+        check(RaidInvestigation.sameGroup(REPORT, BLACK_DIV, WEDGE, run, run, "deck", "deck", "", ""), "foxes share report");
+        check(RaidInvestigation.sameGroup(FIGHT, BLACK_DIV_ELITE, BLACK_DIV, run, run, "deck", "deck", "", ""), "foxes share fight");
+        check(!RaidInvestigation.sameGroup(REPORT, BLACK_DIV, BLACK_DIV_ELITE, null, null, "deck", "deck", "a", "a"), "legacy foxes isolated");
         for (var sender : BotRole.values()) for (var receiver : BotRole.values()) {
             check(RaidInvestigation.sameGroup(LOSS, sender, receiver, run, run, "A", "A", "", ""), "whole team");
             check(!RaidInvestigation.sameGroup(LOSS, sender, receiver, run, run, "A", "B", "", ""), "other zone");
@@ -98,6 +101,26 @@ final class RaidInvestigationRegression {
         var detour = route.next(KNIGHT_FEET, close, 8, 3, INSIDE, close::equals, () -> true, p -> p);
         check(detour != null && !detour.equals(close) && INSIDE.test(detour), "dynamic obstruction");
         check(route.next(KNIGHT_FEET, far.add(0, 0, 8), 9, 2, INSIDE, OPEN, () -> true, p -> p) == null, "zone boundary");
+        var wide = new RaidInvestigation();
+        Predicate<Vec3> largeArea = v -> Math.abs(v.x) <= 20 && Math.abs(v.z) <= 20;
+        check(wide.offerSearch(Vec3.ZERO, new Vec3(1, 0, 0), 100, 600), "offer search");
+        check(wide.label().contains("搜索"), "search label");
+        var visitedRings = new java.util.ArrayList<Double>();
+        Vec3 cur = new Vec3(-5, 0, 0);
+        for (int ringStep = 0; ringStep < 12; ringStep++) {
+            var next = wide.next(cur, 1, 100 + ringStep * 50, largeArea, OPEN, 0);
+            if (next == null) break;
+            visitedRings.add(next.distanceTo(Vec3.ZERO));
+            cur = next;
+        }
+        check(visitedRings.stream().anyMatch(d -> d >= 4.0 && d <= 6.5)
+                && visitedRings.stream().anyMatch(d -> d >= 8.0 && d <= 12.0), "3-ring outward sweep: " + visitedRings);
+        var paced = new RaidInvestigation();
+        paced.offerSearch(new Vec3(4, 0, 0), new Vec3(1, 0, 0), 0, 600);
+        var firstGoal = paced.next(Vec3.ZERO, 1, 1, largeArea, OPEN, 30);
+        check(firstGoal != null && firstGoal.equals(paced.activeGoal()), "active goal tracked");
+        check(paced.next(firstGoal, 1, 2, largeArea, OPEN, 30) == null && paced.dwelling(10), "dwell on arrival");
+        check(paced.next(firstGoal, 1, 32, largeArea, OPEN, 30) != null, "resume after dwell");
         System.out.println("Raid investigation regression passed (group scope, loss, timeout, stairs, detour, budget)");
     }
 }

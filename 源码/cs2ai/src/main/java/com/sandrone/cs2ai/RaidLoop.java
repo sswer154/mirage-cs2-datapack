@@ -824,7 +824,7 @@ public final class RaidLoop {
     static List<Integer> stagesToSpawn(int stage) {
         return switch (stage) {
             case 1, 4, 5, 6 -> List.of(stage);
-            case 2 -> List.of(2, 3);
+            case 2 -> List.of();
             case 3 -> List.of(3, 4);
             default -> List.of();
         };

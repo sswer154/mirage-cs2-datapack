@@ -11,8 +11,13 @@ final class RaidPatrol {
     private Vec3 previous;
 
     boolean lost(boolean tracking, boolean visible) {
-        unseen = !tracking || visible ? 0 : Math.min(unseen + 1, LOST_TICKS);
-        return unseen == LOST_TICKS;
+        return lost(tracking, visible, LOST_TICKS);
+    }
+
+    boolean lost(boolean tracking, boolean visible, int limit) {
+        int cap = Math.max(1, limit);
+        unseen = !tracking || visible ? 0 : Math.min(unseen + 1, cap);
+        return unseen == cap;
     }
 
     void reset() {
