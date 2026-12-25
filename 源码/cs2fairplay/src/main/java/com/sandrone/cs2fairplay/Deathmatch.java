@@ -1962,6 +1962,34 @@ final class Deathmatch {
                 MatchStats.recordResult(server, mode, id, entry.pvpKills(), entry.deaths, topKills, entry.weapons, details);
             });
             announceAwards(server, winners);
+            var kdRows = new ArrayList<KdRow>();
+            for (var entry : participants.values()) {
+                if (entry.withdrawn) continue;
+                kdRows.add(new KdRow(entry.name, entry.side, entry.pvpKills(), entry.botKills, entry.deaths, entry.score, false));
+            }
+            for (var bot : bots) {
+                var entry = bot.entry;
+                kdRows.add(new KdRow(entry.name, entry.side, entry.pvpKills(), entry.botKills, entry.deaths, entry.score, true));
+            }
+            var summary = buildKdSummary(teams != null, teamWinner, result.getString(), kdRows);
+            for (var player : server.getPlayerList().getPlayers()) {
+                boolean isCast = player.getTeam() != null && "cs2_cast".equals(player.getTeam().getName());
+                var self = participants.get(player.getUUID());
+                if (!isCast && self == null) continue;
+                for (var line : summary) player.sendSystemMessage(line);
+                if (self != null && !self.withdrawn) {
+                    var mine = Component.literal("本场个人 K/D  ").withStyle(ChatFormatting.GOLD)
+                            .append(Component.literal(self.pvpKills() + " / " + self.deaths
+                                    + "（K/D " + formatKd(self.pvpKills(), self.deaths) + "）").withStyle(ChatFormatting.WHITE));
+                    if (self.botKills > 0) {
+                        mine.append(Component.literal(" · AI 击杀 " + self.botKills).withStyle(ChatFormatting.GRAY));
+                    }
+                    mine.append(Component.literal("  [查看个人战绩]").withStyle(style -> style
+                            .withColor(ChatFormatting.AQUA)
+                            .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/cs2history"))));
+                    player.sendSystemMessage(mine);
+                }
+            }
         }
         if (InputAuditServer.hasActiveSession() || InputAuditServer.hasPendingReview()) {
             InputAuditServer.finish(server);
@@ -2138,6 +2166,62 @@ final class Deathmatch {
             ranks.put(ranked.get(i), rank + 1);
         }
         return ranks;
+    }
+
+    record KdRow(String name, Side side, int pvpKills, int botKills, int deaths, int score, boolean bot) {}
+
+    static String formatKd(int kills, int deaths) {
+        return deaths == 0
+                ? (kills == 0 ? "0.00" : String.format(java.util.Locale.ROOT, "%d.00", kills))
+                : String.format(java.util.Locale.ROOT, "%.2f", (double) kills / deaths);
+    }
+
+    static List<Component> buildKdSummary(boolean teamMode, Side winningSide, String headline, List<KdRow> rows) {
+        var lines = new ArrayList<Component>();
+        String header = teamMode ? "========== 团队死斗 K/D 结算 ==========" : "========== 死斗 K/D 结算 ==========";
+        lines.add(Component.literal(header).withStyle(ChatFormatting.GOLD));
+        if (headline != null && !headline.isBlank()) {
+            lines.add(Component.literal(headline).withStyle(ChatFormatting.YELLOW));
+        }
+        Comparator<KdRow> order = Comparator.comparingInt(KdRow::score).reversed()
+                .thenComparing(Comparator.comparingInt(KdRow::pvpKills).reversed())
+                .thenComparingInt(KdRow::deaths)
+                .thenComparing(KdRow::name, String.CASE_INSENSITIVE_ORDER);
+        if (teamMode) {
+            List<Side> sides = winningSide == Side.CT ? List.of(Side.CT, Side.T) : List.of(Side.T, Side.CT);
+            for (Side side : sides) {
+                var group = rows.stream().filter(r -> r.side() == side).sorted(order).toList();
+                if (group.isEmpty()) continue;
+                int kills = group.stream().mapToInt(KdRow::pvpKills).sum();
+                int botKills = group.stream().mapToInt(KdRow::botKills).sum();
+                int deaths = group.stream().mapToInt(KdRow::deaths).sum();
+                String teamLine = "[" + side.name() + " 队] 击杀 " + kills + " / 死亡 " + deaths
+                        + " · K/D " + formatKd(kills, deaths)
+                        + (botKills > 0 ? "（AI 击杀 " + botKills + "）" : "");
+                lines.add(Component.literal(teamLine).withStyle(side.fallback, ChatFormatting.BOLD));
+                for (var r : group) {
+                    lines.add(Component.literal("  " + formatKdEntry(r, false))
+                            .withStyle(r.bot() ? ChatFormatting.GRAY : ChatFormatting.WHITE));
+                }
+            }
+        } else {
+            var ranked = rows.stream().sorted(order).toList();
+            for (int i = 0; i < ranked.size(); i++) {
+                var r = ranked.get(i);
+                lines.add(Component.literal("#" + (i + 1) + " " + formatKdEntry(r, true))
+                        .withStyle(i == 0 ? ChatFormatting.GOLD : r.bot() ? ChatFormatting.GRAY : ChatFormatting.WHITE));
+            }
+        }
+        return lines;
+    }
+
+    private static String formatKdEntry(KdRow r, boolean showScore) {
+        String label = r.bot() ? r.name() + " [AI]" : r.name();
+        String kd = formatKd(r.pvpKills(), r.deaths());
+        String stats = r.botKills() > 0
+                ? "玩家杀 " + r.pvpKills() + " · AI杀 " + r.botKills() + " · 死亡 " + r.deaths() + " · K/D " + kd
+                : "击杀 " + r.pvpKills() + " / 死亡 " + r.deaths() + " · K/D " + kd;
+        return showScore ? label + "  " + r.score() + "分 | " + stats : label + " | " + stats;
     }
 
     private void announceAwards(MinecraftServer server, List<Participant> winners) {

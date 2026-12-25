@@ -278,6 +278,19 @@ public final class RaidWorldRegression {
         new RaidWorld(new CompoundTag()).restoreTime(t -> { throw new AssertionError("legacy time mutation"); });
         var midnight = RaidLoop.midnightPacket(1234L);
         check(midnight.getGameTime() == 1234L && midnight.getDayTime() == -18000L, "per-player frozen midnight packet");
+        check(!RaidLoop.shouldSnow(1) && RaidLoop.shouldSnow(2) && RaidLoop.shouldSnow(7), "snow starts at engine stage");
+        check(RaidLoop.isAtmospherePacket(midnight)
+                && RaidLoop.isAtmospherePacket(new net.minecraft.network.protocol.game.ClientboundGameEventPacket(
+                        net.minecraft.network.protocol.game.ClientboundGameEventPacket.START_RAINING, 0f))
+                && RaidLoop.isAtmospherePacket(new net.minecraft.network.protocol.game.ClientboundGameEventPacket(
+                        net.minecraft.network.protocol.game.ClientboundGameEventPacket.STOP_RAINING, 0f))
+                && RaidLoop.isAtmospherePacket(new net.minecraft.network.protocol.game.ClientboundGameEventPacket(
+                        net.minecraft.network.protocol.game.ClientboundGameEventPacket.RAIN_LEVEL_CHANGE, 1f))
+                && RaidLoop.isAtmospherePacket(new net.minecraft.network.protocol.game.ClientboundGameEventPacket(
+                        net.minecraft.network.protocol.game.ClientboundGameEventPacket.THUNDER_LEVEL_CHANGE, 0f))
+                && !RaidLoop.isAtmospherePacket(new net.minecraft.network.protocol.game.ClientboundGameEventPacket(
+                        net.minecraft.network.protocol.game.ClientboundGameEventPacket.CHANGE_GAME_MODE, 0f)),
+                "atmosphere packet filter");
         System.out.println("RaidWorldRegression passed (shipped V3-Doors and synthetic variants)");
     }
 }

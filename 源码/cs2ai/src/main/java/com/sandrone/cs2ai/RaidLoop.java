@@ -3,9 +3,11 @@ package com.sandrone.cs2ai;
 import com.mojang.logging.LogUtils;
 import com.tacz.guns.api.event.common.GunFireEvent;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -16,6 +18,8 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTimePacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -56,16 +60,18 @@ import net.neoforged.neoforge.event.tick.EntityTickEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 /** One physical ship per overworld. All transitions, including menu callbacks, run on its server thread. */
-final class RaidLoop {
+public final class RaidLoop {
     private static final String MASK = "cs2_gasmask_active", DOWN = "cs2_raid_down", TOKEN = "cs2ai_raid_item";
     private static final String STOCK = "cs2ai_raid_station";
     private static final Map<UUID, Member> squad = new LinkedHashMap<>();
+    private static final Set<UUID> atmosphereViewers = new HashSet<>();
     private static final ReconnectWindow reconnect = new ReconnectWindow();
     private static ServerLevel level;
     private static RaidWorld world;
     private static RaidRules run;
     private static RaidZones zones;
     private static boolean closing;
+    private static boolean sendingAtmosphere;
 
     // A null hand denotes the free bench. The exact held stack must survive the entire kit action.
     record Repair(Vec3 origin, InteractionHand hand, ItemStack kit) {
@@ -548,7 +554,7 @@ final class RaidLoop {
                 player.removeTag(DOWN);
                 player.addTag("cs2_icebreaker");
                 RaidDoorWire.sync(player, true);
-                syncRaidTime(player, true);
+                syncRaidAtmosphere(player, true, false);
                 player.sendSystemMessage(Component.literal("§b破冰船 · ")
                         .append(Component.keybind("key.cs2ai.raid.vote"))
                         .append(" 放弃投票 · /cs2raid status 任务 · /cs2raid leave 离队"));
@@ -839,9 +845,19 @@ final class RaidLoop {
 
     private static void stage(int n) {
         cleanBlood();
+        int previous = run.stage;
         for (int s : stagesToSpawn(n)) zones.spawn(s);
         run.stage = n;
         zones.activateStage(n);
+        if (shouldSnow(n) && !shouldSnow(previous)) {
+            for (var m : squad.values()) {
+                if (m.player != null) syncRaidAtmosphere(m.player, true, true);
+            }
+            for (var id : atmosphereViewers) {
+                var viewer = level.getServer().getPlayerList().getPlayer(id);
+                if (viewer != null && viewer.level() == level) syncRaidAtmosphere(viewer, true, true);
+            }
+        }
         announce("阶段 " + n + " · " + run.objective());
     }
 
@@ -852,7 +868,7 @@ final class RaidLoop {
         switch (id) {
             case "engine" -> { if (run.stage == 1) stage(2); }
             case "chain" -> stage(5);
-            case "code_1" -> stage(6);
+            case "code_2" -> stage(6);
             case "return" -> stage(7);
         }
     }
@@ -1052,20 +1068,65 @@ final class RaidLoop {
         return new ClientboundSetTimePacket(gameTime, 18000L, false);
     }
 
-    static void syncRaidTime(ServerPlayer player, boolean midnight) {
+    static boolean shouldSnow(int stage) {
+        return stage >= 2;
+    }
+
+    static boolean isAtmospherePacket(Packet<?> packet) {
+        if (packet instanceof ClientboundSetTimePacket) return true;
+        if (packet instanceof ClientboundGameEventPacket gameEvent) {
+            var type = gameEvent.getEvent();
+            return type == ClientboundGameEventPacket.START_RAINING
+                    || type == ClientboundGameEventPacket.STOP_RAINING
+                    || type == ClientboundGameEventPacket.RAIN_LEVEL_CHANGE
+                    || type == ClientboundGameEventPacket.THUNDER_LEVEL_CHANGE;
+        }
+        return false;
+    }
+
+    private static boolean ownsAtmosphere(ServerPlayer player) {
+        return run != null && player != null && player.level() == level
+                && (squad.containsKey(player.getUUID()) || atmosphereViewers.contains(player.getUUID()));
+    }
+
+    public static boolean interceptAtmospherePacket(ServerPlayer player, Packet<?> packet) {
+        return !sendingAtmosphere && isAtmospherePacket(packet) && ownsAtmosphere(player);
+    }
+
+    static void syncRaidAtmosphere(ServerPlayer player, boolean active, boolean snow) {
         if (player == null || player.connection == null || player.hasDisconnected()) return;
         var lvl = player.serverLevel();
-        var packet = midnight
-                ? midnightPacket(lvl.getGameTime())
-                : new ClientboundSetTimePacket(lvl.getGameTime(), lvl.getDayTime(),
-                        lvl.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT));
-        player.connection.send(packet);
+        boolean prev = sendingAtmosphere;
+        sendingAtmosphere = true;
+        try {
+            if (active) {
+                player.connection.send(midnightPacket(lvl.getGameTime()));
+                player.connection.send(new ClientboundGameEventPacket(
+                        snow ? ClientboundGameEventPacket.START_RAINING : ClientboundGameEventPacket.STOP_RAINING, 0.0F));
+                player.connection.send(new ClientboundGameEventPacket(
+                        ClientboundGameEventPacket.RAIN_LEVEL_CHANGE, snow ? 1.0F : 0.0F));
+                player.connection.send(new ClientboundGameEventPacket(
+                        ClientboundGameEventPacket.THUNDER_LEVEL_CHANGE, 0.0F));
+                RaidAtmosphereWire.sync(player, snow);
+            } else {
+                player.connection.send(new ClientboundSetTimePacket(
+                        lvl.getGameTime(), lvl.getDayTime(),
+                        lvl.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT)));
+                boolean raining = lvl.isRaining();
+                player.connection.send(new ClientboundGameEventPacket(
+                        raining ? ClientboundGameEventPacket.START_RAINING : ClientboundGameEventPacket.STOP_RAINING, 0.0F));
+                player.connection.send(new ClientboundGameEventPacket(
+                        ClientboundGameEventPacket.RAIN_LEVEL_CHANGE, lvl.getRainLevel(1.0F)));
+                player.connection.send(new ClientboundGameEventPacket(
+                        ClientboundGameEventPacket.THUNDER_LEVEL_CHANGE, lvl.getThunderLevel(1.0F)));
+                RaidAtmosphereWire.sync(player, false);
+            }
+        } finally {
+            sendingAtmosphere = prev;
+        }
     }
 
     private static void tick() {
-        if (level.getServer().getTickCount() % 20 == 0) {
-            for (var m : squad.values()) syncRaidTime(m.player, true);
-        }
         expire(level.getServer().getTickCount());
         if (run == null) return;
         if (reconnect.paused()) {
@@ -1113,6 +1174,30 @@ final class RaidLoop {
                     || run.left % 5 == 0 && (m.noticeTicks == 0 || !m.up() || run.blast > 0))
                 m.player.displayClientMessage(Component.literal(status(m)), true);
         }
+        boolean snow = shouldSnow(run.stage);
+        var currentViewers = new HashSet<UUID>();
+        for (var p : level.getServer().getPlayerList().getPlayers()) {
+            if (squad.containsKey(p.getUUID()) || !p.isSpectator()) continue;
+            Member followed = p.getCamera() instanceof ServerPlayer cam ? squad.get(cam.getUUID()) : null;
+            boolean castingRaid = followed != null
+                    || (p.level() == level && p.getTags().contains("cs2_pve_casting"));
+            if (!castingRaid) continue;
+            currentViewers.add(p.getUUID());
+            if (atmosphereViewers.add(p.getUUID()) && p.level() == level) {
+                syncRaidAtmosphere(p, true, snow);
+            }
+            if (run.stage != stageAtStart || run.left % 5 == 0) {
+                p.displayClientMessage(Component.literal(followed != null ? status(followed) : casterStatus()), true);
+            }
+        }
+        var viewerIt = atmosphereViewers.iterator();
+        while (viewerIt.hasNext()) {
+            UUID id = viewerIt.next();
+            if (currentViewers.contains(id)) continue;
+            viewerIt.remove();
+            var departed = level.getServer().getPlayerList().getPlayer(id);
+            if (departed != null) syncRaidAtmosphere(departed, false, false);
+        }
         checkTeam();
     }
 
@@ -1136,6 +1221,12 @@ final class RaidLoop {
                 : m.gate != null ? bar(m.gate.name(), m.progress, m.gate.ticks())
                 : m.stay > 0 ? bar("撤离", m.stay, run.extractTicks) : gateHint(m);
         return "%02d:%02d · 共享 %d 分 · %s".formatted(sec / 60, sec % 60, run.points, goal);
+    }
+
+    private static String casterStatus() {
+        int sec = (run.left + 19) / 20;
+        String goal = run.blast > 0 ? "§cC4 倒计时 " + Math.ceilDiv(run.blast, 20) + "s" : run.objective();
+        return "%02d:%02d · 阶段 %d/7 · 共享 %d 分 · %s".formatted(sec / 60, sec % 60, run.stage, run.points, goal);
     }
 
     private static int openVote(ServerPlayer p) {
@@ -1335,7 +1426,7 @@ final class RaidLoop {
         if (!m.dead) saturate(p);
         zones.update(p);
         RaidDoorWire.sync(p, true);
-        syncRaidTime(p, true);
+        syncRaidAtmosphere(p, true, shouldSnow(run.stage));
         announce(m.name + " 已重连，继续突袭。");
         if (!m.dead && m.downs >= RaidRules.MAX_DOWNS && m.bleed == 0)
             m.tell("§e救援已用完，下次致命伤将直接阵亡。");
@@ -1371,7 +1462,8 @@ final class RaidLoop {
             if (!world.pending(p.getUUID())) RaidOwnership.release(p);
             if (!p.hasDisconnected()) {
                 RaidDoorWire.sync(p, false);
-                syncRaidTime(p, false);
+                atmosphereViewers.remove(p.getUUID());
+                syncRaidAtmosphere(p, false, false);
             }
         } catch (RuntimeException ex) {
             LogUtils.getLogger().error("[cs2raid] pending login recovery for {}", p.getUUID(), ex);
@@ -1402,6 +1494,19 @@ final class RaidLoop {
                     }
                     restore(m.player);
                 }
+                for (var id : new ArrayList<>(atmosphereViewers)) {
+                    var viewer = level.getServer().getPlayerList().getPlayer(id);
+                    if (viewer != null) {
+                        syncRaidAtmosphere(viewer, false, false);
+                        viewer.displayClientMessage(Component.empty(), true);
+                    }
+                }
+                for (var p : level.getServer().getPlayerList().getPlayers()) {
+                    if (p.level() == level && p.getTags().contains("cs2_pve_casting")) {
+                        p.displayClientMessage(Component.empty(), true);
+                    }
+                }
+                atmosphereViewers.clear();
                 if (zones != null) zones.clear();
                 var drops = new java.util.ArrayList<net.minecraft.world.entity.Entity>();
                 for (var entity : level.getAllEntities()) if (entity.getTags().contains("cs2_raid_drop")) drops.add(entity);
@@ -1416,6 +1521,8 @@ final class RaidLoop {
 
     private static void resetSession() {
         squad.clear();
+        atmosphereViewers.clear();
+        sendingAtmosphere = false;
         ballot = new RaidBallot();
         reconnect.clear();
         run = null;

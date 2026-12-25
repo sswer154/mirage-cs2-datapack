@@ -27,6 +27,11 @@ final class SpectatorRules {
         return firstTick && !spectator;
     }
 
+    static boolean suppressesCompetitiveHud(boolean caster, Arena sessionArena,
+                                            boolean competitiveActive, boolean pveActive) {
+        return caster && (sessionArena != Arena.NONE || (!competitiveActive && pveActive));
+    }
+
     static String castReadyFailure(boolean installed, boolean versionMatches, String expectedVersion,
                                    String admissionRestriction, boolean hasWatchChannel) {
         if (!installed) return "未安装 cs2fairplay（需要 " + expectedVersion + "）。";

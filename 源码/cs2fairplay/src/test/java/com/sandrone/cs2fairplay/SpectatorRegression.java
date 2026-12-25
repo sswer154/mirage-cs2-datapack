@@ -60,6 +60,15 @@ final class SpectatorRegression {
                 "non-caster pvp");
         check(SpectatorRules.castFollowFailure(true, true, null, true, false, true, false, false, false).contains("阵亡或倒地"),
                 "dead or downed target");
+        // Competitive HUD suppression while casting PvE (#1262)
+        check(SpectatorRules.suppressesCompetitiveHud(true, Arena.NONE, false, true),
+                "suppress stale bomb state 7 HUD during PvE");
+        check(SpectatorRules.suppressesCompetitiveHud(true, Arena.RAID, true, true),
+                "suppress competitive HUD while explicitly following PvE");
+        check(!SpectatorRules.suppressesCompetitiveHud(true, Arena.NONE, true, true),
+                "keep competitive HUD when casting an active competitive match");
+        check(!SpectatorRules.suppressesCompetitiveHud(false, Arena.RAID, false, true),
+                "non-caster does not carry PvE cast suppression");
 
         var wire = Unpooled.buffer();
         try {

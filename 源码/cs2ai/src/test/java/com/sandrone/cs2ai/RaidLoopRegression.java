@@ -381,7 +381,18 @@ public final class RaidLoopRegression {
         check(r.walk(new BlockPos(16,68,6)) == 2 && r.walk(new BlockPos(-13,68,39)) == 1
                 && r.walk(new BlockPos(0,76,-101)) == 1, "engine zone only, no skipping stages");
         check(r.denied(r.gates.get("chain"),p,false,true,true,true) != null, "no skip");
-        check(r.denied(r.gates.get("code_2"),p,true,true,true,true) != null, "crew");
+        check(r.denied(r.gates.get("code_2"),p,true,true,true,false) != null, "code_2 requires code_1");
+        r.opened.add("code_1");
+        check(r.denied(r.gates.get("code_2"),p,true,true,true,false) == null, "code_2 opens without rooms clear");
+        r.opened.remove("frozen");
+        check(r.denied(r.gates.get("frozen"),p,true,true,true,false) != null, "frozen requires code_2 and rooms clear");
+        r.opened.add("code_2");
+        check(r.denied(r.gates.get("frozen"),p,true,true,true,false) != null, "frozen waits for rooms clear");
+        check(r.denied(r.gates.get("frozen"),p,true,true,false,true) != null, "frozen requires blowtorch");
+        check(r.denied(r.gates.get("frozen"),p,true,true,true,true) == null, "frozen opens when clear and torch held");
+        r.opened.remove("code_1");
+        r.opened.remove("code_2");
+        r.opened.add("frozen");
         check(!r.stations.containsKey(new BlockPos(-7,61,-26))
                 && r.stations.values().stream().noneMatch(s -> s.id().equals("blowtorch_engine"))
                 && r.stations.values().stream().filter(s -> s.item().equals("blowtorch")).count() == 2,

@@ -138,6 +138,7 @@ public final class Cs2Ai {
             BotWire.register(event);
             BotVoiceWire.register(event, (payload, context) -> {});
             RaidDoorWire.register(event, (payload, context) -> {});
+            RaidAtmosphereWire.register(event, (payload, context) -> {});
             RaidVoteWire.register(event, (payload, context) -> {});
             BotSkinWire.register(event, (payload, context) -> {});
             BotAppearanceWire.register(event, (payload, context) -> {});

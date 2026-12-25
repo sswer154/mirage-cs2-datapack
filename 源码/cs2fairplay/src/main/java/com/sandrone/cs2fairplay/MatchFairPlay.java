@@ -130,8 +130,18 @@ public final class MatchFairPlay {
         return false;
     }
 
+    static final String PVE_CAST_TAG = "cs2_pve_casting";
+
+    private static boolean watchingPve(MinecraftServer server, ServerPlayer player) {
+        var session = CAST_SESSIONS.get(player);
+        var sessionArena = session == null ? SpectatorRules.Arena.NONE : session.arena;
+        return SpectatorRules.suppressesCompetitiveHud(
+                isCaster(player), sessionArena, active(server) || Deathmatch.inProgress(server),
+                pveRunning(server, SpectatorRules.Arena.NONE));
+    }
+
     static boolean boardCaster(ServerPlayer player) {
-        return team(player).equals("cs2_cast") && isCaster(player)
+        return team(player).equals("cs2_cast") && isCaster(player) && !watchingPve(player.server, player)
                 && score(player.server, player, "cs2_inmatch") != 1 && score(player.server, player, "cs2_dm") != 1;
     }
 
@@ -620,6 +630,8 @@ public final class MatchFairPlay {
                 }
             }
             boolean casting = session != null;
+            if (watchingPve(server, player)) player.addTag(PVE_CAST_TAG);
+            else player.removeTag(PVE_CAST_TAG);
             if (Cs2FairPlay.ready(player)) {
                 boolean waitingInLobby = WAITING.contains(player) && !player.isSpectator();
                 boolean sampleView = publishesSpectatorFov(player);
@@ -872,6 +884,7 @@ public final class MatchFairPlay {
             CAST_SEATS.remove(player);
             PVE_CAST.remove(player);
             PVE_VIEWERS.remove(player);
+            player.removeTag(PVE_CAST_TAG);
             REBINDS.remove(player.getUUID());
             BombSpectator.discard(player);
             SpectatorFov.forget(player);

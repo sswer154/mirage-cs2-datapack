@@ -959,12 +959,12 @@
     },
     {
       "zoneId": "BotZoneRooms",
-      "name": "会议室与船员舱",
+      "name": "上层甲板与船员顶层",
       "stage": 6,
       "aabb": {
         "min": [
           -21,
-          88,
+          96,
           32
         ],
         "max": [
@@ -986,78 +986,18 @@
           "role": "black_division",
           "feet": [
             11,
-            88,
-            49
+            96,
+            57
           ],
           "pos": [
             11.5,
-            88,
-            49.5
+            96,
+            57.5
           ],
           "yaw": 180
         },
         {
           "id": "BotZoneRooms_02",
-          "role": "black_division",
-          "feet": [
-            -6,
-            88,
-            57
-          ],
-          "pos": [
-            -5.5,
-            88,
-            57.5
-          ],
-          "yaw": -120
-        },
-        {
-          "id": "BotZoneRooms_03",
-          "role": "black_division",
-          "feet": [
-            -11,
-            92,
-            53
-          ],
-          "pos": [
-            -10.5,
-            92,
-            53.5
-          ],
-          "yaw": -170
-        },
-        {
-          "id": "BotZoneRooms_04",
-          "role": "black_division",
-          "feet": [
-            11,
-            96,
-            57
-          ],
-          "pos": [
-            11.5,
-            96,
-            57.5
-          ],
-          "yaw": 180
-        },
-        {
-          "id": "BotZoneRooms_05",
-          "role": "black_division",
-          "feet": [
-            11,
-            92,
-            63
-          ],
-          "pos": [
-            11.5,
-            92,
-            63.5
-          ],
-          "yaw": 130
-        },
-        {
-          "id": "BotZoneRooms_06",
           "role": "black_division",
           "feet": [
             -10,
@@ -1070,6 +1010,66 @@
             69.5
           ],
           "yaw": -110
+        },
+        {
+          "id": "BotZoneRooms_03",
+          "role": "black_division",
+          "feet": [
+            -11,
+            96,
+            50
+          ],
+          "pos": [
+            -10.5,
+            96,
+            50.5
+          ],
+          "yaw": 180
+        },
+        {
+          "id": "BotZoneRooms_04",
+          "role": "black_division",
+          "feet": [
+            0,
+            96,
+            61
+          ],
+          "pos": [
+            0.5,
+            96,
+            61.5
+          ],
+          "yaw": 180
+        },
+        {
+          "id": "BotZoneRooms_05",
+          "role": "black_division",
+          "feet": [
+            0,
+            96,
+            70
+          ],
+          "pos": [
+            0.5,
+            96,
+            70.5
+          ],
+          "yaw": 180
+        },
+        {
+          "id": "BotZoneRooms_06",
+          "role": "black_division",
+          "feet": [
+            11,
+            96,
+            66
+          ],
+          "pos": [
+            11.5,
+            96,
+            66.5
+          ],
+          "yaw": 180
         }
       ]
     }

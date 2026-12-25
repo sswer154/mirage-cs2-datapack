@@ -100,6 +100,9 @@ public final class RaidZonesRegression {
                     check(plan.stream().filter(z -> z.bounds().contains(unit.pos())).count() == 1, "exclusive zone");
                     check(RaidCombat.inZone(List.of("cs2_zone." + zone.id()), zone.id()), "same zone");
                     check(!RaidCombat.inZone(List.of("cs2_zone." + names.get((i + 1) % names.size())), zone.id()), "peer");
+                    if (zone.id().equals("BotZoneRooms")) {
+                        check(unit.pos().y == 96.0, "top-deck BotZoneRooms spawn must stay on y=96: " + unit.pos());
+                    }
                     sum++;
                 }
             }

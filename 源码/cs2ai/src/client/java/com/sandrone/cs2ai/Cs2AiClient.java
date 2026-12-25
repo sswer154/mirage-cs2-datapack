@@ -100,6 +100,8 @@ public final class Cs2AiClient {
                 raidDoors = payload.active();
                 RaidVoteHud.playing(raidDoors);
             }));
+            RaidAtmosphereWire.register(event, (payload, context) -> context.enqueueWork(() ->
+                    RaidAtmosphereClient.setSnowing(payload.snowing())));
             LobbyPickerWire.register(event, (payload, context) -> context.enqueueWork(() -> {
                 var client = Minecraft.getInstance();
                 var data = payload.data();
@@ -206,6 +208,7 @@ public final class Cs2AiClient {
         });
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> {
             raidDoors = false;
+            RaidAtmosphereClient.setSnowing(false);
             RaidVoteHud.playing(false);
             bots.clear();
             for (UUID id : java.util.List.copyOf(skins.keySet())) forgetSkin(id);
