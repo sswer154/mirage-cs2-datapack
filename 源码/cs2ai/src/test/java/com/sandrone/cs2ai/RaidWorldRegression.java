@@ -229,7 +229,7 @@ public final class RaidWorldRegression {
         repairBench(map);
         var loot = read("loot.json");
         var plan = RaidWorldPlan.parse(map, loot);
-        check(plan.faces().size() == 120 && plan.caches().size() == 33, "V3-Doors coverage including locker");
+        check(plan.faces().size() == 108 && plan.caches().size() == 33, "V3-Doors coverage including locker without B1 engine doors");
         check(plan.chunkTickets().equals(new RaidWorldPlan.ChunkTickets(-2, 1, -9, 8)), "default ticket range");
         check(plan.faces().stream().filter(f -> f.gate().equals("frozen")
                 && (f.state().equals("minecraft:blue_ice") || f.state().equals("minecraft:packed_ice"))).count() == 12,

@@ -92,7 +92,18 @@
     "repair_bench": {
       "name": "机库护甲检修台（免费修补 1 次）",
       "stage": 2,
-      "blocks": [[-5, 76, -56], [-5, 77, -56]],
+      "blocks": [
+        [
+          -5,
+          76,
+          -56
+        ],
+        [
+          -5,
+          77,
+          -56
+        ]
+      ],
       "usesPerPlayerPerRaid": 1,
       "cost": 0,
       "repairTicks": 200
@@ -1757,102 +1768,6 @@
         },
         {
           "block": [
-            16,
-            68,
-            7
-          ],
-          "state": "minecraft:waxed_oxidized_cut_copper"
-        },
-        {
-          "block": [
-            17,
-            68,
-            7
-          ],
-          "state": "minecraft:waxed_oxidized_cut_copper"
-        },
-        {
-          "block": [
-            16,
-            69,
-            7
-          ],
-          "state": "minecraft:waxed_chiseled_copper"
-        },
-        {
-          "block": [
-            17,
-            69,
-            7
-          ],
-          "state": "minecraft:yellow_concrete"
-        },
-        {
-          "block": [
-            16,
-            70,
-            7
-          ],
-          "state": "minecraft:iron_block"
-        },
-        {
-          "block": [
-            17,
-            70,
-            7
-          ],
-          "state": "minecraft:iron_block"
-        },
-        {
-          "block": [
-            -17,
-            68,
-            7
-          ],
-          "state": "minecraft:waxed_oxidized_cut_copper"
-        },
-        {
-          "block": [
-            -16,
-            68,
-            7
-          ],
-          "state": "minecraft:waxed_oxidized_cut_copper"
-        },
-        {
-          "block": [
-            -17,
-            69,
-            7
-          ],
-          "state": "minecraft:waxed_chiseled_copper"
-        },
-        {
-          "block": [
-            -16,
-            69,
-            7
-          ],
-          "state": "minecraft:yellow_concrete"
-        },
-        {
-          "block": [
-            -17,
-            70,
-            7
-          ],
-          "state": "minecraft:iron_block"
-        },
-        {
-          "block": [
-            -16,
-            70,
-            7
-          ],
-          "state": "minecraft:iron_block"
-        },
-        {
-          "block": [
             -13,
             72,
             -9
@@ -1943,30 +1858,6 @@
         },
         {
           "min": [
-            16,
-            68,
-            7
-          ],
-          "max": [
-            17,
-            70,
-            7
-          ]
-        },
-        {
-          "min": [
-            -17,
-            68,
-            7
-          ],
-          "max": [
-            -16,
-            70,
-            7
-          ]
-        },
-        {
-          "min": [
             -13,
             72,
             -9
@@ -2002,7 +1893,7 @@
           -9
         ]
       ],
-      "blockCount": 32
+      "blockCount": 20
     },
     {
       "id": "chain",

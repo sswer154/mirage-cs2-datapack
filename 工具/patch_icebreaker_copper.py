@@ -18,9 +18,8 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 NS = "ice_copper"
 PLAN = Path(__file__).with_name("icebreaker_copper.json")
 # Validate the data before interpolating it into commands. Independent of line endings.
-PLAN_HASH = "3728c258e66245111d989eeffd2ab4cfc0c6e17d42352d84f99b2f469b788255"
+PLAN_HASH = "6a173f21f1ade3540581bceec8bc931b450344a2e3a53b3777ecb1bdccbfbccb"
 LABELS = {
-    "d044": "D044 轮机房西下门", "d045": "D045 轮机房东下门",
     "d092": "D092 轮机房西上门", "d093": "D093 轮机房东上门",
     "d167": "D167 二号密码西门", "d168": "D168 二号密码东门",
     "captain_west": "船长室", "return_east": "返程东门", "return_west": "返程西门",

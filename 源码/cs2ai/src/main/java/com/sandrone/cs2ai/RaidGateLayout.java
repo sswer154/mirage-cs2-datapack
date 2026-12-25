@@ -136,6 +136,35 @@ final class RaidGateLayout {
         return old.stream().map(RaidWorldPlan.Face::pos).toList();
     }
 
+    private static void stripLowerEngineDoors(JsonObject engine, BlockPos offset) {
+        var lower = RaidShipDoors.legacyLowerEntrances(offset);
+        if (engine.has("faces")) {
+            var keptFaces = new JsonArray();
+            for (var el : engine.getAsJsonArray("faces")) {
+                var box = new RaidRules.Box(el.getAsJsonObject());
+                if (!lower.contains(box)) keptFaces.add(el);
+            }
+            if (keptFaces.size() != engine.getAsJsonArray("faces").size()) {
+                engine.add("faces", keptFaces);
+                if (engine.has("face") && lower.contains(new RaidRules.Box(engine.getAsJsonObject("face")))
+                        && !keptFaces.isEmpty()) {
+                    engine.add("face", keptFaces.get(0).deepCopy());
+                }
+            }
+        }
+        if (engine.has("blocks")) {
+            var keptBlocks = new JsonArray();
+            for (var el : engine.getAsJsonArray("blocks")) {
+                var pos = RaidRules.pos(el.getAsJsonObject().getAsJsonArray("block"));
+                if (lower.stream().noneMatch(b -> b.has(pos))) keptBlocks.add(el);
+            }
+            if (keptBlocks.size() != engine.getAsJsonArray("blocks").size()) {
+                engine.add("blocks", keptBlocks);
+                if (engine.has("blockCount")) engine.addProperty("blockCount", keptBlocks.size());
+            }
+        }
+    }
+
     // Upgrade both pre-locker and dual-entrance manifests. D050 is an ordinary spare-room door.
     static void upgrade(JsonObject map) {
         var ship = RaidShipDoors.read(map);
@@ -147,6 +176,7 @@ final class RaidGateLayout {
             if (gate.get("id").getAsString().equals("locker")) locker = gate;
             if (gate.get("id").getAsString().equals("engine")) engine = gate;
         }
+        if (engine != null) stripLowerEngineDoors(engine, offset);
         var card = map.getAsJsonObject("interactions").getAsJsonObject("engine_keycard");
         if (engine == null || !card.has("unlocks")) return;
         var origin = offset.offset(-17, 68, 43);
