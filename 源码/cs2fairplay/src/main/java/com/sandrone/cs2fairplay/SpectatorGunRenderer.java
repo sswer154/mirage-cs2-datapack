@@ -75,8 +75,13 @@ final class SpectatorGunRenderer {
             NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, false, event, notice -> {
                 try {
                     if (side.invoke(notice) != LogicalSide.CLIENT) return;
-                    var target = SpectatorHands.target(Minecraft.getInstance());
-                    if (target != null && shooter.invoke(notice) == target && loadAdapter()) {
+                    var game = Minecraft.getInstance();
+                    var actor = shooter.invoke(notice);
+                    if (game.player != null && actor == game.player) {
+                        FairPlayClient.markLocalViewUrgent();
+                    }
+                    var target = SpectatorHands.target(game);
+                    if (target != null && actor == target && loadAdapter()) {
                         var stack = (ItemStack) gun.invoke(notice);
                         recordShot(target, stack);
                     }

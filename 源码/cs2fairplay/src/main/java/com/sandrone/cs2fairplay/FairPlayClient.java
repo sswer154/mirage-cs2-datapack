@@ -53,14 +53,10 @@ public final class FairPlayClient {
     private static CameraType previous;
     private static float worldFov;
     private static float handsFov;
-    private static double lastRenderedWorldFov;
-    private static double lastRenderedHandsFov;
-    private static SpectatorFov.Sample sentFov;
-    private static int sentFovTick;
-    private static SpectatorFov.Observed observedFov;
-    private static SpectatorFov.Sample previousFov;
-    private static long fovReceived;
-    private static final long FOV_TRANSITION_NANOS = 50_000_000L;
+    private static final SpectatorViewTimeline.Sender VIEW_SENDER = new SpectatorViewTimeline.Sender();
+    private static final SpectatorViewTimeline.Receiver VIEW_TIMELINE = new SpectatorViewTimeline.Receiver();
+    private static boolean localViewUrgent;
+    private static int lastSampledSlot = -1;
     private static final ResourceLocation VANILLA_CROSSHAIR = ResourceLocation.withDefaultNamespace("hud/crosshair");
     private static final ResourceLocation TACZ_GUN_HUD = ResourceLocation.fromNamespaceAndPath("tacz", "tac_gun_hud_overlay");
     private static final ResourceLocation TACZ_HEAT_BAR = ResourceLocation.fromNamespaceAndPath("tacz", "tac_heat_bar");
@@ -151,16 +147,12 @@ public final class FairPlayClient {
         preparing = preparation;
         if (publishView != sampleView) {
             sampleView = publishView;
-            sentFov = null;
-            worldFov = handsFov = 0;
+            resetViewSender();
         }
         if (bombViewChanged || !followingPlayer()) {
             SpectatorHands.reset();
             SpectatorFlashClient.clear();
-            observedFov = null;
-            previousFov = null;
-            lastRenderedWorldFov = 0;
-            lastRenderedHandsFov = 0;
+            VIEW_TIMELINE.clearAll();
         }
         if (endingView && !activeMatch) {
             var mc = Minecraft.getInstance();
@@ -171,8 +163,7 @@ public final class FairPlayClient {
             return;
         }
         locked = lock;
-        sentFov = null;
-        worldFov = handsFov = 0;
+        resetViewSender();
         KeyMapping.releaseAll();
         var mc = Minecraft.getInstance();
         if (!lock && mc.screen == null && mc.isWindowActive()) KeyMapping.setAll();
@@ -325,51 +316,46 @@ public final class FairPlayClient {
             float effectiveWorld = worldFov >= 1f ? worldFov : mc.options.fov().get().floatValue();
             float effectiveHands = handsFov >= 1f ? handsFov : 70f;
             float aim = SpectatorGunRenderer.localAimProgress(mc.player, 1.0f);
-            var sample = new SpectatorFov.Sample(effectiveWorld, effectiveHands, aspect(mc),
-                    mc.player.getYRot(), mc.player.getXRot(), aim);
-            int now = mc.player.tickCount;
-            if (sample.valid() && sample.shouldSend(sentFov, now - sentFovTick)) {
-                PacketDistributor.sendToServer(sample);
-                sentFov = sample;
-                sentFovTick = now;
+            int slot = mc.player.getInventory().selected;
+            boolean forceFlush = localViewUrgent || (lastSampledSlot >= 0 && lastSampledSlot != slot);
+            localViewUrgent = false;
+            lastSampledSlot = slot;
+            var frame = VIEW_SENDER.sample(mc.player.tickCount, effectiveWorld, effectiveHands, aspect(mc),
+                    mc.player.getYRot(), mc.player.getXRot(), aim, forceFlush);
+            if (frame != null) {
+                PacketDistributor.sendToServer(new SpectatorFov.Sample(frame));
+                NebFlushBridge.flush(connection.getConnection());
             }
         } else {
-            sentFov = null;
+            VIEW_SENDER.reset();
+            localViewUrgent = false;
+            lastSampledSlot = -1;
             lastMotion = SpectatorFov.Motion.IDLE;
         }
+    }
+
+    public static void beginRenderFrame() {
+        VIEW_TIMELINE.beginFrame(System.nanoTime());
+    }
+
+    static void markLocalViewUrgent() {
+        localViewUrgent = true;
+    }
+
+    private static void resetViewSender() {
+        VIEW_SENDER.reset();
+        localViewUrgent = false;
+        lastSampledSlot = -1;
+        worldFov = handsFov = 0f;
     }
 
     static void acceptMotion(SpectatorFov.ObservedMotion sample) {
         if (sample.motion().valid()) SpectatorGunRenderer.observeMotion(sample);
     }
 
-    static void acceptFov(SpectatorFov.Observed sample) {
-        long now = System.nanoTime();
-        var current = observedFov;
-        if (current != null && current.target() == sample.target()) {
-            var end = current.fov();
-            if (previousFov == null) {
-                previousFov = end;
-            } else {
-                float progress = fovProgress(now);
-                previousFov = new SpectatorFov.Sample(
-                        Mth.lerp(progress, previousFov.world(), end.world()),
-                        Mth.lerp(progress, previousFov.hands(), end.hands()),
-                        sample.fov().aspect(),
-                        Mth.rotLerp(progress, previousFov.yRot(), end.yRot()),
-                        Mth.lerp(progress, previousFov.xRot(), end.xRot()),
-                        Mth.lerp(progress, previousFov.aim(), end.aim()));
-            }
-        } else {
-            // Transition smoothly over 50ms from the viewer's current rendered FOV to the new target's FOV,
-            // while snapping look rotation and aim cleanly to the new target without carrying over the old target's angles.
-            float startWorld = lastRenderedWorldFov >= 1.0 ? (float) lastRenderedWorldFov : sample.fov().world();
-            float startHands = lastRenderedHandsFov >= 1.0 ? (float) lastRenderedHandsFov : sample.fov().hands();
-            previousFov = new SpectatorFov.Sample(startWorld, startHands, sample.fov().aspect(),
-                    sample.fov().yRot(), sample.fov().xRot(), sample.fov().aim());
-        }
-        fovReceived = now;
-        observedFov = sample;
+    static void acceptFov(SpectatorFov.Observed observed) {
+        if (observed == null || !observed.valid()) return;
+        VIEW_TIMELINE.accept(observed.target(), observed.revision(), observed.sample().frame(), System.nanoTime());
     }
 
     static void acceptAction(SpectatorFov.Action action) {
@@ -384,29 +370,23 @@ public final class FairPlayClient {
         }
     }
 
+    private static SpectatorViewTimeline.Snapshot currentSnapshot(Player target) {
+        return target == null ? null : VIEW_TIMELINE.sampleForFrame(target.getId(), System.nanoTime());
+    }
+
     public static float observedYaw(Player target) {
-        if (target == null || observedFov == null || observedFov.target() != target.getId()) return Float.NaN;
-        var end = observedFov.fov();
-        var start = previousFov != null ? previousFov : end;
-        return Mth.rotLerp(fovProgress(System.nanoTime()), start.yRot(), end.yRot());
+        var snapshot = currentSnapshot(target);
+        return snapshot != null ? snapshot.yaw() : Float.NaN;
     }
 
     public static float observedPitch(Player target) {
-        if (target == null || observedFov == null || observedFov.target() != target.getId()) return Float.NaN;
-        var end = observedFov.fov();
-        var start = previousFov != null ? previousFov : end;
-        return Mth.lerp(fovProgress(System.nanoTime()), start.xRot(), end.xRot());
+        var snapshot = currentSnapshot(target);
+        return snapshot != null ? snapshot.pitch() : Float.NaN;
     }
 
     static float observedAim(Player target) {
-        if (target == null || observedFov == null || observedFov.target() != target.getId()) return Float.NaN;
-        var end = observedFov.fov();
-        var start = previousFov != null ? previousFov : end;
-        return Mth.lerp(fovProgress(System.nanoTime()), start.aim(), end.aim());
-    }
-
-    private static float fovProgress(long now) {
-        return Mth.clamp((now - fovReceived) / (float) FOV_TRANSITION_NANOS, 0f, 1f);
+        var snapshot = currentSnapshot(target);
+        return snapshot != null ? snapshot.aim() : Float.NaN;
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
@@ -417,36 +397,41 @@ public final class FairPlayClient {
             return;
         }
         if (sampleView && mc.player != null && !mc.player.isSpectator() && event.getCamera().getEntity() == mc.player) {
-            float value = Math.round((float) event.getFOV() * 20) / 20f;
-            if (event.usedConfiguredFov()) worldFov = value;
-            else handsFov = value;
+            double raw = event.getFOV();
+            if (Double.isFinite(raw)) {
+                float value = (float) raw;
+                if (event.usedConfiguredFov()) worldFov = value;
+                else handsFov = value;
+            }
             return;
         }
         var target = watchedPlayer(mc);
         if (target == null || event.getCamera().getEntity() != target) return;
-        if (observedFov != null && observedFov.target() == target.getId()) {
-            var view = observedFov.fov();
-            var start = previousFov != null ? previousFov : view;
-            float progress = fovProgress(System.nanoTime());
+        var snapshot = currentSnapshot(target);
+        long frameNow = VIEW_TIMELINE.currentFrameNanos(System.nanoTime());
+        if (snapshot != null) {
             if (event.usedConfiguredFov()) {
                 float viewerAspect = aspect(mc);
                 boolean clamp = watchingTeam && !watchingCast;
-                double resolved = Mth.lerp(progress, start.worldForAspect(viewerAspect, clamp),
-                        view.worldForAspect(viewerAspect, clamp));
-                lastRenderedWorldFov = resolved;
+                double targetFov = SpectatorViewTimeline.worldForAspect(
+                        snapshot.worldFov(), snapshot.aspect(), viewerAspect, clamp);
+                double resolved = VIEW_TIMELINE.blendWorldFov(targetFov, frameNow);
+                VIEW_TIMELINE.recordRenderedWorldFov(resolved);
                 event.setFOV(resolved);
             } else {
-                double resolved = Mth.lerp(progress, start.hands(), view.hands());
-                lastRenderedHandsFov = resolved;
+                double resolved = VIEW_TIMELINE.blendHandsFov(snapshot.handsFov(), frameNow);
+                VIEW_TIMELINE.recordRenderedHandsFov(resolved);
                 event.setFOV(resolved);
             }
         } else {
             // Avoid collapsing FOV to 20° while awaiting the first sample after a target switch.
             if (event.usedConfiguredFov()) {
-                double fallback = lastRenderedWorldFov >= 1.0 ? lastRenderedWorldFov : mc.options.fov().get();
+                double lastWorld = VIEW_TIMELINE.lastRenderedWorldFov();
+                double fallback = lastWorld >= 1.0 ? lastWorld : mc.options.fov().get();
                 event.setFOV(fallback);
             } else {
-                double fallback = lastRenderedHandsFov >= 1.0 ? lastRenderedHandsFov : 70.0;
+                double lastHands = VIEW_TIMELINE.lastRenderedHandsFov();
+                double fallback = lastHands >= 1.0 ? lastHands : 70.0;
                 event.setFOV(fallback);
             }
         }
@@ -720,12 +705,14 @@ public final class FairPlayClient {
 
     @SubscribeEvent
     public static void respawn(ClientPlayerNetworkEvent.Clone event) {
+        resetViewSender();
         ChallengeGuns.replaceLocalPlayer(event.getOldPlayer(), event.getNewPlayer());
         scheduleClientRedraw(event.getNewPlayer());
     }
 
     @SubscribeEvent
     public static void login(ClientPlayerNetworkEvent.LoggingIn event) {
+        resetViewSender();
         scheduleClientRedraw(event.getPlayer());
     }
 
@@ -858,6 +845,8 @@ public final class FairPlayClient {
         recoveryLogUntil = 0;
         recoveryPlayer = null;
         lastMotion = SpectatorFov.Motion.IDLE;
+        resetViewSender();
+        VIEW_TIMELINE.clearAll();
         applyPolicy(false, false, false, false, false, false, false, false);
         FootstepWire.resetLocal();
     }

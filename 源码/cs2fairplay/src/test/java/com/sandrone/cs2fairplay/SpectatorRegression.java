@@ -168,7 +168,8 @@ final class SpectatorRegression {
         catchup.start(0.35f, false, t0);
         check(!catchup.isCatchingUp() && Math.abs(catchup.advance(0.35f, 2.0f, 1.0f, t0) - 0.35f) < 0.001f,
                 "catchup disabled jumps straight to live time");
-        check(SpectatorFov.Observed.TYPE.id().toString().equals("cs2fairplay:observed_view_v2")
+        check(SpectatorFov.Sample.TYPE.id().toString().equals("cs2fairplay:view_sample_v3")
+                && SpectatorFov.Observed.TYPE.id().toString().equals("cs2fairplay:observed_view_v3")
                 && SpectatorFov.Action.TYPE.id().toString().equals("cs2fairplay:observed_action_v1"),
                 "optional spectator payload ids");
         System.out.println("SpectatorRegression passed (PvE roster, caster mode, pose sync, sound and sprint)");

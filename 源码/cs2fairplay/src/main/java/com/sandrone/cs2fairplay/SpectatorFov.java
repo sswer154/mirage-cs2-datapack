@@ -1,18 +1,16 @@
 package com.sandrone.cs2fairplay;
 
 import io.netty.buffer.ByteBuf;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.util.Mth;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
-
-import java.util.IdentityHashMap;
-import java.util.Map;
-import java.util.List;
 
 final class SpectatorFov {
     static final int UPDATE_INTERVAL = 2;
@@ -23,12 +21,9 @@ final class SpectatorFov {
     static final byte ACTION_SWING_MAIN = 5;
     static final byte ACTION_SWING_OFF = 6;
 
-    private static final float IMMEDIATE_CHANGE = 8f;
-    private static final float FOV_EPSILON = 0.05f;
-    private static final float ROT_EPSILON = 0.25f;
-    private static final float AIM_EPSILON = 0.01f;
     private static final Map<ServerPlayer, Sample> SAMPLES = new IdentityHashMap<>();
     private static final Map<ServerPlayer, Delivery> SENT = new IdentityHashMap<>();
+    private static final Map<ServerPlayer, RateLimiter> RATE_LIMITERS = new IdentityHashMap<>();
 
     private static final Map<ServerPlayer, TimedMotion> MOTIONS = new IdentityHashMap<>();
     private static final Map<ServerPlayer, ObservedMotion> DELIVERED = new IdentityHashMap<>();
@@ -39,8 +34,11 @@ final class SpectatorFov {
     static void register(PayloadRegistrar protocol) {
         protocol.playToServer(Sample.TYPE, Sample.CODEC, (sample, context) -> {
             if (context.player() instanceof ServerPlayer player && Cs2FairPlay.ready(player)
-                    && MatchFairPlay.publishesSpectatorFov(player) && sample.valid()) {
+                    && MatchFairPlay.publishesSpectatorFov(player) && sample.valid()
+                    && allowSample(player, player.server.getTickCount())) {
                 SAMPLES.put(player, sample);
+                MatchFairPlay.forEachInEyeViewer(player,
+                        (viewer, revision) -> deliver(viewer, player, revision, sample, false));
             }
         });
         protocol.playToClient(Observed.TYPE, Observed.CODEC, (sample, context) -> FairPlayClient.acceptFov(sample));
@@ -73,18 +71,37 @@ final class SpectatorFov {
             if (!sample.equals(DELIVERED.put(viewer, sample))) PacketDistributor.sendToPlayer(viewer, sample);
         }
         var sample = SAMPLES.get(target);
-        if (sample == null || !Cs2FairPlay.hasChannel(viewer, Observed.TYPE.id())) {
+        int revision = MatchFairPlay.observerRevision(viewer);
+        if (sample == null || revision <= 0 || !Cs2FairPlay.hasChannel(viewer, Observed.TYPE.id())) {
             SENT.remove(viewer);
             return;
         }
-        var observed = new Observed(target.getId(), sample);
         var previous = SENT.get(viewer);
-        int now = viewer.getServer().getTickCount();
-        if (previous == null || previous.observed.target() != target.getId()
-                || sample.shouldSend(previous.observed.fov(), now - previous.tick)) {
-            SENT.put(viewer, new Delivery(observed, now));
-            PacketDistributor.sendToPlayer(viewer, observed);
+        boolean freshAttach = previous == null || previous.targetId != target.getId() || previous.revision != revision;
+        if (freshAttach) {
+            deliver(viewer, target, revision, sample, true);
+        } else if (previous.latestTick != sample.frame().latestTick()) {
+            deliver(viewer, target, revision, sample, false);
         }
+    }
+
+    private static boolean allowSample(ServerPlayer player, int serverTick) {
+        return RATE_LIMITERS.computeIfAbsent(player, ignored -> new RateLimiter()).allow(serverTick);
+    }
+
+    private static void deliver(ServerPlayer viewer, ServerPlayer target, int revision,
+                                Sample sample, boolean attachSnapshot) {
+        if (revision <= 0 || revision > 0xFFFF || sample == null || !sample.valid()
+                || !Cs2FairPlay.hasChannel(viewer, Observed.TYPE.id())) {
+            SENT.remove(viewer);
+            return;
+        }
+        var next = new Delivery(target.getId(), revision, sample.frame().latestTick());
+        var previous = SENT.get(viewer);
+        if (previous != null && previous.equals(next)) return;
+        var payloadSample = attachSnapshot ? new Sample(sample.frame().asAttachSnapshot()) : sample;
+        SENT.put(viewer, next);
+        PacketDistributor.sendToPlayer(viewer, new Observed(target.getId(), revision, payloadSample));
     }
 
     static void sendAction(ServerPlayer viewer, ServerPlayer target, byte kind) {
@@ -102,6 +119,7 @@ final class SpectatorFov {
     static void prune(net.minecraft.server.players.PlayerList players) {
         SAMPLES.keySet().removeIf(p -> players.getPlayer(p.getUUID()) != p);
         SENT.keySet().removeIf(p -> players.getPlayer(p.getUUID()) != p);
+        RATE_LIMITERS.keySet().removeIf(p -> players.getPlayer(p.getUUID()) != p);
         MOTIONS.keySet().removeIf(p -> players.getPlayer(p.getUUID()) != p);
         DELIVERED.keySet().removeIf(p -> players.getPlayer(p.getUUID()) != p);
         OUTLINES.keySet().removeIf(p -> players.getPlayer(p.getUUID()) != p);
@@ -109,6 +127,7 @@ final class SpectatorFov {
 
     static void clearSample(ServerPlayer player) {
         SAMPLES.remove(player);
+        RATE_LIMITERS.remove(player);
         MOTIONS.remove(player);
     }
 
@@ -120,13 +139,34 @@ final class SpectatorFov {
     static void stop() {
         SAMPLES.clear();
         SENT.clear();
+        RATE_LIMITERS.clear();
         MOTIONS.clear();
         DELIVERED.clear();
         OUTLINES.clear();
     }
 
-    private record Delivery(Observed observed, int tick) {}
+    private record Delivery(int targetId, int revision, int latestTick) {}
     private record TimedMotion(Motion value, int tick) {}
+
+    static final class RateLimiter {
+        static final double CAPACITY = 12.0;
+        static final double REFILL_PER_TICK = 1.25;
+
+        private double tokens = CAPACITY;
+        private int lastTick = Integer.MIN_VALUE;
+
+        boolean allow(int serverTick) {
+            if (lastTick == Integer.MIN_VALUE) {
+                lastTick = serverTick;
+            } else if (serverTick > lastTick) {
+                tokens = Math.min(CAPACITY, tokens + (serverTick - lastTick) * REFILL_PER_TICK);
+                lastTick = serverTick;
+            }
+            if (tokens < 1.0) return false;
+            tokens -= 1.0;
+            return true;
+        }
+    }
 
     record Outlines(boolean active, List<Integer> entities) implements CustomPacketPayload {
         static final Type<Outlines> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(
@@ -168,59 +208,68 @@ final class SpectatorFov {
         @Override public Type<ObservedMotion> type() { return TYPE; }
     }
 
-    record Sample(float world, float hands, float aspect, float yRot, float xRot, float aim) implements CustomPacketPayload {
-        static final Type<Sample> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "view_sample_v2"));
-        static final StreamCodec<ByteBuf, Sample> CODEC = StreamCodec.composite(
-                ByteBufCodecs.FLOAT, Sample::world,
-                ByteBufCodecs.FLOAT, Sample::hands,
-                ByteBufCodecs.FLOAT, Sample::aspect,
-                ByteBufCodecs.FLOAT, Sample::yRot,
-                ByteBufCodecs.FLOAT, Sample::xRot,
-                ByteBufCodecs.FLOAT, Sample::aim,
-                Sample::new);
+    record Sample(SpectatorViewTimeline.WireFrame frame) implements CustomPacketPayload {
+        static final Type<Sample> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(
+                Cs2FairPlay.MOD_ID, "view_sample_v3"));
+        static final StreamCodec<ByteBuf, Sample> CODEC = StreamCodec.of(
+                (buf, sample) -> {
+                    var f = sample.frame();
+                    buf.writeShort(f.latestTick());
+                    buf.writeByte(f.flags());
+                    buf.writeShort(f.prevYawQ());
+                    buf.writeShort(f.prevPitchQ());
+                    buf.writeByte(f.prevAimQ());
+                    buf.writeShort(f.currYawQ());
+                    buf.writeShort(f.currPitchQ());
+                    buf.writeByte(f.currAimQ());
+                    buf.writeShort(f.worldFovQ());
+                    buf.writeShort(f.handsFovQ());
+                    buf.writeShort(f.aspectQ());
+                },
+                buf -> new Sample(new SpectatorViewTimeline.WireFrame(
+                        buf.readUnsignedShort(),
+                        buf.readUnsignedByte(),
+                        buf.readUnsignedShort(),
+                        buf.readUnsignedShort(),
+                        buf.readUnsignedByte(),
+                        buf.readUnsignedShort(),
+                        buf.readUnsignedShort(),
+                        buf.readUnsignedByte(),
+                        buf.readUnsignedShort(),
+                        buf.readUnsignedShort(),
+                        buf.readUnsignedShort())));
 
         boolean valid() {
-            return Float.isFinite(world) && Float.isFinite(hands) && Float.isFinite(aspect)
-                    && Float.isFinite(yRot) && Float.isFinite(xRot) && Float.isFinite(aim)
-                    && world >= 1f && world <= 175f && hands >= 1f && hands <= 175f
-                    && aspect >= 0.25f && aspect <= 8f
-                    && aim >= 0f && aim <= 1f;
-        }
-
-        boolean shouldSend(Sample previous, int ticksSinceLast) {
-            if (previous == null) return true;
-            boolean fovChanged = Math.abs(previous.world - world) >= FOV_EPSILON
-                    || Math.abs(previous.hands - hands) >= FOV_EPSILON
-                    || Math.abs(previous.aspect - aspect) >= 0.005f;
-            boolean rotChanged = Math.abs(Mth.degreesDifference(previous.yRot, yRot)) >= ROT_EPSILON
-                    || Math.abs(previous.xRot - xRot) >= ROT_EPSILON;
-            boolean aimChanged = Math.abs(previous.aim - aim) >= AIM_EPSILON;
-            if (!fovChanged && !rotChanged && !aimChanged) return false;
-            return ticksSinceLast >= UPDATE_INTERVAL
-                    || Math.abs(previous.world - world) >= IMMEDIATE_CHANGE
-                    || Math.abs(previous.hands - hands) >= IMMEDIATE_CHANGE
-                    || Math.abs(previous.aspect - aspect) >= 0.005f;
-        }
-
-        double worldForAspect(float viewerAspect, boolean clampForFairPlay) {
-            if (!clampForFairPlay || viewerAspect <= aspect) return world;
-            double halfAngle = Math.tan(Math.toRadians(world) / 2);
-            return Math.toDegrees(2 * Math.atan(halfAngle * aspect / viewerAspect));
+            return frame != null && frame.valid();
         }
 
         @Override public Type<Sample> type() { return TYPE; }
     }
 
-    record Observed(int target, Sample fov) implements CustomPacketPayload {
-        static final Type<Observed> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "observed_view_v2"));
-        static final StreamCodec<ByteBuf, Observed> CODEC = StreamCodec.composite(
-                ByteBufCodecs.VAR_INT, Observed::target, Sample.CODEC, Observed::fov, Observed::new);
+    record Observed(int target, int revision, Sample sample) implements CustomPacketPayload {
+        static final Type<Observed> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(
+                Cs2FairPlay.MOD_ID, "observed_view_v3"));
+        static final StreamCodec<ByteBuf, Observed> CODEC = StreamCodec.of(
+                (buf, observed) -> {
+                    ByteBufCodecs.VAR_INT.encode(buf, observed.target());
+                    buf.writeShort(observed.revision());
+                    Sample.CODEC.encode(buf, observed.sample());
+                },
+                buf -> new Observed(
+                        ByteBufCodecs.VAR_INT.decode(buf),
+                        buf.readUnsignedShort(),
+                        Sample.CODEC.decode(buf)));
+
+        boolean valid() {
+            return revision > 0 && revision <= 0xFFFF && sample != null && sample.valid();
+        }
 
         @Override public Type<Observed> type() { return TYPE; }
     }
 
     record Action(int target, byte kind) implements CustomPacketPayload {
-        static final Type<Action> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Cs2FairPlay.MOD_ID, "observed_action_v1"));
+        static final Type<Action> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(
+                Cs2FairPlay.MOD_ID, "observed_action_v1"));
         static final StreamCodec<ByteBuf, Action> CODEC = StreamCodec.composite(
                 ByteBufCodecs.VAR_INT, Action::target, ByteBufCodecs.BYTE, Action::kind, Action::new);
 

@@ -223,6 +223,23 @@ public final class MatchFairPlay {
         return OBSERVERS.isObserved(player.getUUID()) && livingCastParticipant(player);
     }
 
+    static void forEachInEyeViewer(ServerPlayer target,
+                                   java.util.function.BiConsumer<ServerPlayer, Integer> action) {
+        if (target == null || action == null) return;
+        var subscriberIds = OBSERVERS.inEyeSubscribers(target.getUUID());
+        if (subscriberIds.isEmpty()) return;
+        var players = target.server.getPlayerList();
+        for (var viewerId : subscriberIds) {
+            var viewer = players.getPlayer(viewerId);
+            if (viewer == null || viewer == target || !Cs2FairPlay.ready(viewer)
+                    || !isWatchingPlayer(viewer, target)) {
+                continue;
+            }
+            int revision = OBSERVERS.revision(viewerId);
+            if (revision > 0) action.accept(viewer, revision);
+        }
+    }
+
     private static String castReadyFailure(ServerPlayer viewer) {
         return SpectatorRules.castReadyFailure(
                 Cs2FairPlay.installed(viewer),
@@ -731,11 +748,12 @@ public final class MatchFairPlay {
             }
         }
         CastBoard.tick(server);
-        if (bombActive || dmActive) {
+        if (bombActive || dmActive || OBSERVERS.hasAnySession()) {
             for (var player : playerList.getPlayers()) {
                 var s = OBSERVERS.get(player.getUUID());
-                if (participant(player) || Deathmatch.hasParticipant(player)
-                        || (s != null && !s.isSuspended() && s.role != ObserverSession.Role.NONE)) {
+                if ((bombActive || dmActive) && (participant(player) || Deathmatch.hasParticipant(player)
+                        || (s != null && !s.isSuspended() && s.role != ObserverSession.Role.NONE))
+                        || (s != null && s.isActiveInEye())) {
                     NebFlushBridge.flush(player);
                 }
             }
