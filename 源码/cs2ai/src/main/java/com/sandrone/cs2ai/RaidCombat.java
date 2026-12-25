@@ -258,13 +258,21 @@ final class RaidCombat {
         lastSeen = null;
     }
 
+    static boolean ignoresTeargas(BotRole role) {
+        return role != null && role.blackFox();
+    }
+
+    private boolean smokeOccluded(Vec3 start, Vec3 end) {
+        return GrenadeManager.isRayOccludedBySmoke(level, start, end, !ignoresTeargas(role));
+    }
+
     private boolean blinded() {
-        return bot.hasEffect(MobEffects.BLINDNESS) || GrenadeManager.inTeargas(bot);
+        return bot.hasEffect(MobEffects.BLINDNESS) || (!ignoresTeargas(role) && GrenadeManager.inTeargas(bot));
     }
 
     private boolean clear(Vec3 point) {
         Vec3 eye = bot.getEyePosition();
-        return bot.brain.blocksClear(eye, point) && !GrenadeManager.isRayOccludedBySmoke(level, eye, point);
+        return bot.brain.blocksClear(eye, point) && !smokeOccluded(eye, point);
     }
 
     private boolean sees(ServerPlayer player) {
@@ -440,8 +448,7 @@ final class RaidCombat {
                 early = prediction.crossing(now, bot.brain::inArea,
                         p -> !bot.brain.blocksClear(bot.getEyePosition(), p.add(0, 1.2, 0)),
                         p -> clear(p.add(0, 1.2, 0)));
-                if (early != null && GrenadeManager.isRayOccludedBySmoke(level,
-                        bot.getEyePosition(), early.add(0, 1.2, 0))) early = null;
+                if (early != null && smokeOccluded(bot.getEyePosition(), early.add(0, 1.2, 0))) early = null;
             }
         }
         boolean wasMoving = investigation.moving();

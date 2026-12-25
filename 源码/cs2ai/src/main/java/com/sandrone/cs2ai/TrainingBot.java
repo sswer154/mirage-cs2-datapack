@@ -62,6 +62,7 @@ final class TrainingBot extends Vindicator {
         raid = new RaidCombat(this, config);
         hideRaidName();
         addTag("cs2_icebreaker");
+        if (raid.role.blackFox()) addTag("cs2_gasmask_active");
         addTag(RaidCombat.PREFIX + raid.zoneId);
         getAttribute(Attributes.MAX_HEALTH).setBaseValue(raid.role.health(players));
         setHealth(getMaxHealth());

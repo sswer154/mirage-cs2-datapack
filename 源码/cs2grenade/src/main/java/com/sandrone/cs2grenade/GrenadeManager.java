@@ -1596,7 +1596,11 @@ public final class GrenadeManager {
      * 淡出阶段（剩余 <= 60 tick）按保守放行处理，保证烟散前恢复同步。
      */
     public static boolean isRayOccludedBySmoke(ServerLevel level, Vec3 start, Vec3 end) {
-        if (TeargasCloud.obscures(level, start, end)) return true;
+        return isRayOccludedBySmoke(level, start, end, true);
+    }
+
+    public static boolean isRayOccludedBySmoke(ServerLevel level, Vec3 start, Vec3 end, boolean includeTeargas) {
+        if (includeTeargas && TeargasCloud.obscures(level, start, end)) return true;
         if (SMOKE_ZONES.isEmpty() || serverRef == null || level == null) {
             return false;
         }

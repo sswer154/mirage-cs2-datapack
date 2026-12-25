@@ -21,7 +21,7 @@ import org.joml.Vector3f;
 record TeargasCloud(ServerLevel level, Vec3 center, double radius, int start, int duration) {
     private static final List<TeargasCloud> ACTIVE = new ArrayList<>();
     private static final Map<ServerPlayer, Exposure> EXPOSED = new HashMap<>();
-    private static final DustParticleOptions HAZE = new DustParticleOptions(new Vector3f(.49f, .53f, .37f), 3.5f);
+    private static final DustParticleOptions HAZE = new DustParticleOptions(new Vector3f(.49f, .53f, .37f), 1.6f);
 
     static void release(ServerLevel level, Vec3 at, GrenadeType type) {
         var cloud = new TeargasCloud(level, at.add(0, .75, 0),
@@ -101,19 +101,19 @@ record TeargasCloud(ServerLevel level, Vec3 center, double radius, int start, in
         }
     }
 
-    // Rotating equal-area samples on an outer shell and an inner shell, plus a dense smoke core.
+    // Translucent chemical mist: marks the hazard volume without acting as an opaque smoke wall.
     private void emit(int age) {
-        level.sendParticles(ParticleTypes.LARGE_SMOKE, center.x, center.y, center.z, 90,
-                radius * .24, radius * .21, radius * .24, .007);
-        for (int i = 0; i < 36; i++) {
-            boolean rim = i < 24;
-            double y = 1 - 2 * ((rim ? i : i - 24) + .5) / (rim ? 24 : 12);
+        level.sendParticles(ParticleTypes.SMOKE, center.x, center.y, center.z, 8,
+                radius * .35, radius * .25, radius * .35, .005);
+        for (int i = 0; i < 18; i++) {
+            boolean rim = i < 12;
+            double y = 1 - 2 * ((rim ? i : i - 12) + .5) / (rim ? 12 : 6);
             double angle = i * 2.3999632297 + age * .14;
-            double r = radius * (rim ? .91 : .55);
+            double r = radius * (rim ? .88 : .48);
             double horizontal = Math.sqrt(1 - y * y) * r;
             var point = center.add(horizontal * Math.cos(angle), y * r, horizontal * Math.sin(angle));
-            double spread = radius * (rim ? .035 : .085);
-            level.sendParticles(HAZE, point.x, point.y, point.z, rim ? 8 : 14, spread, spread, spread, 0);
+            double spread = radius * (rim ? .12 : .18);
+            level.sendParticles(HAZE, point.x, point.y, point.z, rim ? 3 : 4, spread, spread, spread, 0);
         }
     }
 
@@ -123,7 +123,7 @@ record TeargasCloud(ServerLevel level, Vec3 center, double radius, int start, in
         int lastTick = -1;
         int nextHit;
         int nextRefresh;
-        MobEffectInstance darkness;
+        MobEffectInstance blindness;
         MobEffectInstance slow;
 
         Exposure(ServerLevel level) { this.level = level; }
@@ -133,7 +133,7 @@ record TeargasCloud(ServerLevel level, Vec3 center, double radius, int start, in
             if (lastTick == tick) return;
             lastTick = tick;
             if (tick >= nextRefresh) {
-                darkness = refresh(player, MobEffects.DARKNESS, darkness);
+                blindness = refresh(player, MobEffects.BLINDNESS, blindness);
                 slow = refresh(player, MobEffects.MOVEMENT_SLOWDOWN, slow);
                 nextRefresh = tick + 10;
             }
@@ -162,7 +162,7 @@ record TeargasCloud(ServerLevel level, Vec3 center, double radius, int start, in
         }
 
         void removeEffects(ServerPlayer player) {
-            remove(player, darkness);
+            remove(player, blindness);
             remove(player, slow);
         }
 

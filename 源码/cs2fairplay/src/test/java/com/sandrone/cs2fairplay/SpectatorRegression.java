@@ -34,6 +34,32 @@ final class SpectatorRegression {
         check(!SpectatorRules.enterCaster(true, true), "already spectating on entry");
         check(!SpectatorRules.enterCaster(false, false), "respect manual mode in bomb and deathmatch");
         check(!SpectatorRules.enterCaster(false, true), "no reinitialization when returning to spectator");
+        // Cast failure reason disambiguation (#1266)
+        check(SpectatorRules.castReadyFailure(false, false, "0.7.19", null, false).contains("未安装"), "missing mod");
+        check(SpectatorRules.castReadyFailure(true, false, "0.7.19", null, false).contains("0.7.19"), "version mismatch");
+        String restrictedReason = SpectatorRules.castReadyFailure(
+                true, true, "0.7.19", "正式赛禁用的模组 xaerominimap", false);
+        check(restrictedReason.contains("xaerominimap") && !restrictedReason.contains("版本"), "restricted mod beats channel");
+        check(SpectatorRules.castReadyFailure(true, true, "0.7.19", null, false).contains("观战通道"), "missing watch channel");
+        check(SpectatorRules.castReadyFailure(true, true, "0.7.19", null, true) == null, "ready viewer has no failure");
+        check(SpectatorRules.castFollowFailure(false, false, null, true, false, true, true, false, false).contains("旁观"),
+                "non-spectator");
+        check(SpectatorRules.castFollowFailure(false, true, null, true, false, true, true, false, false).contains("解说席位"),
+                "non-caster");
+        check(SpectatorRules.castFollowFailure(true, true, "正式赛禁用的模组 xaerominimap", true, false, true, true, false, false)
+                .equals("无法附身：正式赛禁用的模组 xaerominimap"), "admission reason forwarded");
+        check(SpectatorRules.castFollowFailure(true, true, null, false, false, true, true, false, false).contains("比赛进行阶段"),
+                "not in follow phase");
+        check(SpectatorRules.castFollowFailure(true, true, null, true, true, true, true, false, false).contains("自己"),
+                "same target");
+        check(SpectatorRules.castFollowFailure(true, true, null, true, false, false, false, false, false).contains("参赛者"),
+                "non-participant");
+        check(SpectatorRules.castFollowFailure(true, true, null, true, false, true, true, true, false).contains("其他活动"),
+                "arena mismatch");
+        check(SpectatorRules.castFollowFailure(true, true, null, true, false, true, true, false, true).contains("只有解说席位"),
+                "non-caster pvp");
+        check(SpectatorRules.castFollowFailure(true, true, null, true, false, true, false, false, false).contains("阵亡或倒地"),
+                "dead or downed target");
 
         var wire = Unpooled.buffer();
         try {

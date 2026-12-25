@@ -198,23 +198,46 @@ public final class MatchFairPlay {
         return OBSERVED.contains(player) && livingCastParticipant(player);
     }
 
+    private static String castReadyFailure(ServerPlayer viewer) {
+        return SpectatorRules.castReadyFailure(
+                Cs2FairPlay.installed(viewer),
+                Cs2FairPlay.versionMatches(viewer),
+                Cs2FairPlay.version(),
+                ModAdmission.restriction(viewer),
+                Cs2FairPlay.hasChannel(viewer, Cs2FairPlay.Policy.TYPE.id()));
+    }
+
+    private static String castFollowFailure(ServerPlayer viewer, ServerPlayer target) {
+        var session = CAST_SESSIONS.get(viewer);
+        var targetArena = target == null ? SpectatorRules.Arena.NONE : pveSeat(target).arena();
+        boolean arenaMismatch = session != null && target != null && session.arena != targetArena;
+        boolean nonCasterPvp = target != null && targetArena == SpectatorRules.Arena.NONE
+                && !team(viewer).equals("cs2_cast");
+        return SpectatorRules.castFollowFailure(
+                isCaster(viewer),
+                viewer.isSpectator(),
+                castReadyFailure(viewer),
+                followPhase(viewer.getServer()),
+                target == viewer,
+                target != null && castParticipant(target),
+                target != null && livingCastParticipant(target),
+                arenaMismatch,
+                nonCasterPvp);
+    }
+
     private static int startCast(ServerPlayer viewer, ServerPlayer target) {
-        if (!isCaster(viewer) || !Cs2FairPlay.ready(viewer)) {
-            viewer.sendSystemMessage(Component.literal("请使用服务端同版的公平模组，并选择本回合存活的参赛者。"));
-            return 0;
-        }
-        if (!followPhase(viewer.getServer())) {
-            viewer.sendSystemMessage(Component.literal("当前不在比赛进行阶段，无法进入解说跟随。"));
+        if (!isCaster(viewer) || !Cs2FairPlay.ready(viewer) || !followPhase(viewer.getServer())) {
+            viewer.sendSystemMessage(Component.literal(castFollowFailure(viewer, target)));
             return 0;
         }
         if (canFollow(viewer, target)) {
             attachCast(viewer, target);
             return 1;
         }
-        if (castParticipant(target) && !livingCastParticipant(target)) {
-            return skipDeadAndAttach(viewer, target, true) ? 1 : 0;
+        if (castParticipant(target) && !livingCastParticipant(target) && skipDeadAndAttach(viewer, target, true)) {
+            return 1;
         }
-        viewer.sendSystemMessage(Component.literal("只能选择比赛参赛者进行跟随。"));
+        viewer.sendSystemMessage(Component.literal(castFollowFailure(viewer, target)));
         return 0;
     }
 
@@ -1035,13 +1058,11 @@ public final class MatchFairPlay {
                 return true;
             }
             if (Cs2FairPlay.ready(viewer) && followPhase(viewer.getServer())
-                    && castParticipant(player) && !livingCastParticipant(player)) {
-                skipDeadAndAttach(viewer, player, true);
+                    && castParticipant(player) && !livingCastParticipant(player)
+                    && skipDeadAndAttach(viewer, player, true)) {
                 return false;
             }
-            viewer.displayClientMessage(Component.literal(!Cs2FairPlay.ready(viewer)
-                    ? "附身需要使用与服务端同版的公平模组。"
-                    : "只能附身本回合存活的参赛者"), true);
+            viewer.displayClientMessage(Component.literal(castFollowFailure(viewer, player)), true);
         }
         return false;
     }
