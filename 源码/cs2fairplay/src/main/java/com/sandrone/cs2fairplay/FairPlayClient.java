@@ -38,14 +38,14 @@ import org.lwjgl.glfw.GLFW;
 public final class FairPlayClient {
     private static boolean locked;
     private static boolean matchActive;
-    private static boolean watchingTeam;
+    private static volatile boolean watchingTeam;
     private static boolean watchingCast;
     private static boolean watchingBomb;
-    private static boolean pveView;
-    private static boolean dmCaster;
-    private static java.util.Set<Integer> dmOutlines = java.util.Set.of();
+    private static volatile boolean pveView;
+    private static volatile boolean dmCaster;
+    private static volatile java.util.Set<Integer> dmOutlines = java.util.Set.of();
     private static SpectatorFov.Motion lastMotion = SpectatorFov.Motion.IDLE;
-    private static boolean castHighlight;
+    private static volatile boolean castHighlight;
     private static float bombYaw;
     private static float bombPitch = 50f;
     private static boolean preparing;
@@ -207,16 +207,18 @@ public final class FairPlayClient {
     }
 
     static void outlines(SpectatorFov.Outlines message) {
+        var prev = dmOutlines;
         dmCaster = message.active();
         dmOutlines = dmCaster ? java.util.Set.copyOf(message.entities()) : java.util.Set.of();
         if (!dmCaster) castHighlight = false;
+        else if (castHighlight && !dmOutlines.equals(prev)) TritiumCullBridge.clearCache();
     }
 
     public static boolean shouldHighlightMatchPlayer(Entity entity) {
-        if (!castHighlight || watchingTeam) return false;
+        if (entity == null || !castHighlight || watchingTeam) return false;
         var mc = Minecraft.getInstance();
         if (mc.player == null || !isCasterClient(mc.player)) return false;
-        if (entity == mc.player || !entity.isAlive() || entity.isSpectator()) return false;
+        if (entity == mc.player || entity == mc.getCameraEntity() || !entity.isAlive() || entity.isSpectator()) return false;
         if (dmCaster) return dmOutlines.contains(entity.getId());
         var team = entity.getTeam();
         if (team == null) return false;
@@ -426,13 +428,27 @@ public final class FairPlayClient {
         } else {
             // Avoid collapsing FOV to 20° while awaiting the first sample after a target switch.
             if (event.usedConfiguredFov()) {
-                double lastWorld = VIEW_TIMELINE.lastRenderedWorldFov();
-                double fallback = lastWorld >= 1.0 ? lastWorld : mc.options.fov().get();
-                event.setFOV(fallback);
+                double aimWorld = target instanceof AbstractClientPlayer clientTarget
+                        ? SpectatorGunRenderer.fallbackWorldFov(clientTarget, mc.options.fov().get())
+                        : Double.NaN;
+                if (Double.isFinite(aimWorld)) {
+                    event.setFOV(aimWorld);
+                } else {
+                    double lastWorld = VIEW_TIMELINE.lastRenderedWorldFov();
+                    double fallback = lastWorld >= 1.0 ? lastWorld : mc.options.fov().get();
+                    event.setFOV(fallback);
+                }
             } else {
-                double lastHands = VIEW_TIMELINE.lastRenderedHandsFov();
-                double fallback = lastHands >= 1.0 ? lastHands : 70.0;
-                event.setFOV(fallback);
+                float aimHands = target instanceof AbstractClientPlayer clientTarget
+                        ? SpectatorGunRenderer.fallbackHandsFov(clientTarget)
+                        : Float.NaN;
+                if (Float.isFinite(aimHands)) {
+                    event.setFOV(aimHands);
+                } else {
+                    double lastHands = VIEW_TIMELINE.lastRenderedHandsFov();
+                    double fallback = lastHands >= 1.0 ? lastHands : 70.0;
+                    event.setFOV(fallback);
+                }
             }
         }
     }
@@ -513,6 +529,7 @@ public final class FairPlayClient {
     private static boolean toggleCasterHighlight(Minecraft mc, InputConstants.Key key) {
         if (!casterHighlightContextActive(mc) || !CAST_HIGHLIGHT.isActiveAndMatches(key)) return false;
         castHighlight = !castHighlight;
+        if (castHighlight) TritiumCullBridge.clearCache();
         if (mc.player != null) {
             mc.player.displayClientMessage(Component.translatable(
                     castHighlight ? "hud.cs2fairplay.cast_highlight_enabled" : "hud.cs2fairplay.cast_highlight_disabled"), true);

@@ -179,4 +179,150 @@ final class SpectatorPlayback {
             return 1f - inv * inv * inv;
         }
     }
+
+    enum ShotSource { SERVER_ACTION, CLIENT_EVENT, SOUND_FALLBACK }
+
+    /**
+     * Deduplicates fire events across server action, client gun event, and sound fallback while keeping
+     * up to {@link #MAX_ACTIVE} overlapping recoil tracks for rapid automatic fire.
+     */
+    static final class ShotTracker {
+        static final int MAX_ACTIVE = 4;
+        static final long PRIMARY_ACTIVE_WINDOW_NANOS = 250_000_000L;
+        static final long CROSS_SOURCE_DEDUP_NANOS = 110_000_000L;
+        static final long MIN_PRIMARY_INTERVAL_NANOS = 25_000_000L;
+        static final long MIN_SOUND_INTERVAL_NANOS = 40_000_000L;
+
+        private long lastServerNanos = Long.MIN_VALUE;
+        private long lastClientEventNanos = Long.MIN_VALUE;
+        private long lastSoundNanos = Long.MIN_VALUE;
+        private long lastAcceptedNanos = Long.MIN_VALUE;
+        private final long[] activeStarts = new long[MAX_ACTIVE];
+        private int activeCount;
+
+        boolean record(ShotSource source, long nowNanos) {
+            return switch (source) {
+                case SERVER_ACTION -> recordServer(nowNanos);
+                case CLIENT_EVENT -> recordClient(nowNanos);
+                case SOUND_FALLBACK -> recordSound(nowNanos);
+            };
+        }
+
+        private boolean recordServer(long nowNanos) {
+            if (lastServerNanos != Long.MIN_VALUE && nowNanos - lastServerNanos < MIN_PRIMARY_INTERVAL_NANOS) {
+                return false;
+            }
+            boolean matchedRecentClient = lastClientEventNanos != Long.MIN_VALUE
+                    && nowNanos - lastClientEventNanos >= 0L
+                    && nowNanos - lastClientEventNanos < CROSS_SOURCE_DEDUP_NANOS
+                    && (lastServerNanos == Long.MIN_VALUE || lastClientEventNanos > lastServerNanos);
+            lastServerNanos = nowNanos;
+            if (matchedRecentClient) {
+                return false;
+            }
+            pushStart(nowNanos);
+            lastAcceptedNanos = nowNanos;
+            return true;
+        }
+
+        private boolean recordClient(long nowNanos) {
+            if (lastServerNanos != Long.MIN_VALUE && nowNanos - lastServerNanos < PRIMARY_ACTIVE_WINDOW_NANOS) {
+                return false;
+            }
+            if (lastClientEventNanos != Long.MIN_VALUE
+                    && nowNanos - lastClientEventNanos < MIN_PRIMARY_INTERVAL_NANOS) {
+                return false;
+            }
+            if (lastAcceptedNanos != Long.MIN_VALUE
+                    && nowNanos - lastAcceptedNanos < CROSS_SOURCE_DEDUP_NANOS
+                    && (lastClientEventNanos == Long.MIN_VALUE || lastClientEventNanos < lastAcceptedNanos)) {
+                return false;
+            }
+            lastClientEventNanos = nowNanos;
+            lastAcceptedNanos = nowNanos;
+            pushStart(nowNanos);
+            return true;
+        }
+
+        private boolean recordSound(long nowNanos) {
+            if (lastServerNanos != Long.MIN_VALUE && nowNanos - lastServerNanos < PRIMARY_ACTIVE_WINDOW_NANOS) {
+                return false;
+            }
+            if (lastClientEventNanos != Long.MIN_VALUE
+                    && nowNanos - lastClientEventNanos < PRIMARY_ACTIVE_WINDOW_NANOS) {
+                return false;
+            }
+            if (lastSoundNanos != Long.MIN_VALUE && nowNanos - lastSoundNanos < MIN_SOUND_INTERVAL_NANOS) {
+                return false;
+            }
+            if (lastAcceptedNanos != Long.MIN_VALUE && nowNanos - lastAcceptedNanos < CROSS_SOURCE_DEDUP_NANOS) {
+                return false;
+            }
+            lastSoundNanos = nowNanos;
+            lastAcceptedNanos = nowNanos;
+            pushStart(nowNanos);
+            return true;
+        }
+
+        private void pushStart(long nowNanos) {
+            if (activeCount == MAX_ACTIVE) {
+                System.arraycopy(activeStarts, 1, activeStarts, 0, MAX_ACTIVE - 1);
+                activeStarts[MAX_ACTIVE - 1] = nowNanos;
+            } else {
+                activeStarts[activeCount++] = nowNanos;
+            }
+        }
+
+        int activeElapsedSeconds(long nowNanos, float duration, float rateScale, float[] out) {
+            if (duration <= 0f || activeCount == 0 || out == null || out.length == 0) {
+                activeCount = 0;
+                return 0;
+            }
+            float scale = Float.isFinite(rateScale) && rateScale > 0f ? rateScale : 1f;
+            int kept = 0;
+            for (int i = 0; i < activeCount; i++) {
+                long start = activeStarts[i];
+                float elapsed = Math.max(0f, (nowNanos - start) / 1_000_000_000f * scale);
+                if (elapsed <= duration) {
+                    activeStarts[kept] = start;
+                    if (kept < out.length) out[kept] = elapsed;
+                    kept++;
+                }
+            }
+            activeCount = kept;
+            return Math.min(kept, out.length);
+        }
+
+        boolean hasActive() {
+            return activeCount > 0;
+        }
+
+        void clearActiveShotsOnly() {
+            activeCount = 0;
+        }
+
+        void clear() {
+            lastServerNanos = Long.MIN_VALUE;
+            lastClientEventNanos = Long.MIN_VALUE;
+            lastSoundNanos = Long.MIN_VALUE;
+            lastAcceptedNanos = Long.MIN_VALUE;
+            activeCount = 0;
+        }
+    }
+
+    static float fallbackHandsFov(float aim, float scopedFov) {
+        float clampedAim = Math.clamp(aim, 0f, 1f);
+        float target = Math.clamp(scopedFov, 1f, 175f);
+        return 70f + clampedAim * (target - 70f);
+    }
+
+    static double fallbackWorldFov(double baseFov, float aim, float zoom) {
+        float clampedAim = Math.clamp(aim, 0f, 1f);
+        if (!Double.isFinite(baseFov) || baseFov < 1.0 || clampedAim <= 0f || !Float.isFinite(zoom) || zoom <= 1f) {
+            return baseFov;
+        }
+        double magnification = 1.0 + (zoom - 1.0) * clampedAim;
+        double halfRad = Math.atan(Math.tan(Math.toRadians(baseFov) / 2.0) / magnification);
+        return Math.clamp(Math.toDegrees(2.0 * halfRad), 1.0, 175.0);
+    }
 }
