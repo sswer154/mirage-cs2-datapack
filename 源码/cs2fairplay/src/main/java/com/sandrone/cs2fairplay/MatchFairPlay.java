@@ -232,7 +232,25 @@ public final class MatchFairPlay {
     }
 
     static boolean publishesSpectatorFov(ServerPlayer player) {
-        return OBSERVERS.isObserved(player.getUUID()) && livingCastParticipant(player);
+        return OBSERVERS.isObserved(player.getUUID()) && livingCastParticipant(player)
+                && SpectatorFov.supportsSampling(player);
+    }
+
+    static void forEachInEyeViewer(ServerPlayer target,
+                                   java.util.function.BiConsumer<ServerPlayer, Integer> action) {
+        if (target == null || action == null || !publishesSpectatorFov(target)) return;
+        var subscriberIds = OBSERVERS.inEyeSubscribers(target.getUUID());
+        if (subscriberIds.isEmpty()) return;
+        var players = target.server.getPlayerList();
+        for (var viewerId : subscriberIds) {
+            var viewer = players.getPlayer(viewerId);
+            if (viewer == null || viewer == target || !SpectatorFov.supportsView(viewer)
+                    || !isWatchingPlayer(viewer, target)) {
+                continue;
+            }
+            int revision = OBSERVERS.revision(viewerId);
+            if (revision > 0) action.accept(viewer, revision);
+        }
     }
 
     private static String castReadyFailure(ServerPlayer viewer) {
@@ -294,7 +312,7 @@ public final class MatchFairPlay {
     private static void attachCast(ServerPlayer viewer, ServerPlayer target) {
         var ref = toTargetRef(target);
         var transition = OBSERVERS.attachInEye(viewer.getUUID(), ObserverSession.Role.CASTER, ref,
-                Cs2FairPlay.ready(viewer));
+                SpectatorFov.supportsView(viewer));
         if (viewer.getCamera() != target) {
             setCameraInternal(viewer, target);
         }
@@ -336,7 +354,7 @@ public final class MatchFairPlay {
         var candidates = castCandidates(viewer);
         var candidateRefs = candidates.stream().map(MatchFairPlay::toTargetRef).toList();
         var outcome = OBSERVERS.selectExplicit(viewer.getUUID(), ObserverSession.Role.CASTER, targetRef,
-                false, true, false, candidateRefs, Cs2FairPlay.ready(viewer));
+                false, true, false, candidateRefs, SpectatorFov.supportsView(viewer));
         if (outcome.mode() == ObserverSession.Mode.WAITING || outcome.target() == null) {
             enterCastWaiting(viewer);
             return true;
@@ -693,7 +711,8 @@ public final class MatchFairPlay {
                             ? null : playerList.getPlayer(session.targetUuid);
                     if (session.mode == ObserverSession.Mode.IN_EYE
                             && currentTarget != null && canFollow(player, currentTarget)) {
-                        if (currentTarget.getId() != session.targetEntityId) {
+                        if (currentTarget.getId() != session.targetEntityId
+                                || session.subscribedView != SpectatorFov.supportsView(player)) {
                             attachCast(player, currentTarget);
                         } else if (player.getCamera() != currentTarget) {
                             setCameraInternal(player, currentTarget);
@@ -769,16 +788,35 @@ public final class MatchFairPlay {
             }
         }
         CastBoard.tick(server);
-        if (bombActive || dmActive) {
+        if (bombActive || dmActive || OBSERVERS.hasAnySession()) {
             for (var player : playerList.getPlayers()) {
                 var s = OBSERVERS.get(player.getUUID());
-                if (pveSeat(player).member() || player.getTags().contains(PVE_CAST_TAG)) continue;
-                if ((bombActive && participant(player)) || (dmActive && Deathmatch.hasParticipant(player))
-                        || (s != null && !s.isSuspended() && s.role != ObserverSession.Role.NONE)) {
+                boolean competitive = (bombActive || dmActive) && !pveSeat(player).member()
+                        && !player.getTags().contains(PVE_CAST_TAG);
+                if ((s != null && s.isActiveInEye() && s.subscribedView)
+                        || (competitive && ((bombActive && participant(player))
+                        || (dmActive && Deathmatch.hasParticipant(player))
+                        || (s != null && !s.isSuspended() && s.role != ObserverSession.Role.NONE)))) {
                     NebFlushBridge.flush(player);
                 }
             }
         }
+    }
+
+    static boolean liveCompetitor(ServerPlayer player) {
+        if (player.isFakePlayer() || !player.isAlive() || player.isSpectator() || pveSeat(player).member()) return false;
+        var server = player.server;
+        if (Deathmatch.inProgress(server)) return Deathmatch.canFight(player);
+        int phase = score(server, STATE, "cs2_state");
+        return (phase == 3 || phase == 4) && score(server, SOLO, "cs2_counts") == 0 && livingParticipant(player);
+    }
+
+    static boolean competitiveOpponents(ServerPlayer shooter, ServerPlayer target) {
+        if (shooter == target || shooter.level() != target.level()
+                || !liveCompetitor(shooter) || !liveCompetitor(target)) return false;
+        if (!Deathmatch.inProgress(shooter.server)) return !team(shooter).equals(team(target));
+        int side = Deathmatch.boardSide(shooter);
+        return side == 0 || side != Deathmatch.boardSide(target); // Free-for-all has no sides.
     }
 
     public static boolean highRatePlayerSync(ServerPlayer player) {
@@ -1068,7 +1106,7 @@ public final class MatchFairPlay {
         if (teamWatch && direction == 0 && existing != null && existing.isActiveInEye()
                 && viewer.getCamera() instanceof ServerPlayer current
                 && current.getUUID().equals(existing.targetUuid) && validTarget(viewer, current)) {
-            var status = OBSERVERS.attachInEye(viewer.getUUID(), role, toTargetRef(current), Cs2FairPlay.ready(viewer));
+            var status = OBSERVERS.attachInEye(viewer.getUUID(), role, toTargetRef(current), SpectatorFov.supportsView(viewer));
             if (status.changed()) SpectatorFov.clearViewer(viewer);
             return true;
         }
@@ -1113,7 +1151,7 @@ public final class MatchFairPlay {
         }
         var refs = candidates.stream().map(MatchFairPlay::toTargetRef).toList();
         var outcome = OBSERVERS.cycle(viewer.getUUID(), role, arena, mid, direction, refs,
-                Cs2FairPlay.ready(viewer));
+                SpectatorFov.supportsView(viewer));
         if (outcome.target() != null) {
             var next = viewer.getServer().getPlayerList().getPlayer(outcome.target().uuid());
             if (next != null) {
@@ -1139,7 +1177,7 @@ public final class MatchFairPlay {
         var pool = castCandidates(viewer);
         var refs = pool.stream().map(MatchFairPlay::toTargetRef).toList();
         var outcome = OBSERVERS.cycle(viewer.getUUID(), ObserverSession.Role.CASTER,
-                session.arena, matchId(viewer.getServer(), session.arena), direction, refs, true);
+                session.arena, matchId(viewer.getServer(), session.arena), direction, refs, SpectatorFov.supportsView(viewer));
         if (outcome.mode() == ObserverSession.Mode.WAITING || outcome.target() == null) {
             enterCastWaiting(viewer);
             return true;
@@ -1230,7 +1268,7 @@ public final class MatchFairPlay {
         if (!(target instanceof ServerPlayer requested)) return false;
         if (canFollow(viewer, requested)) {
             var transition = OBSERVERS.attachInEye(viewer.getUUID(), ObserverSession.Role.CASTER,
-                    toTargetRef(requested), true);
+                    toTargetRef(requested), SpectatorFov.supportsView(viewer));
             // This callback runs before setCamera. Send the new view only after the camera has changed.
             if (transition.changed()) {
                 SpectatorFov.clearViewer(viewer);

@@ -8,6 +8,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
@@ -34,6 +35,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.CustomModelData;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
@@ -135,9 +137,47 @@ final class CorpseLoot {
             if (!ammo.isEmpty()) stock.add(ammo.copyWithCount(rounds));
         }
         rollDrops(stock, role, bot.raidMatch != null, bot.getRandom()::nextBoolean);
+        if (bot.raidMatch != null && role == BotRole.BLACK_DIV && bot.raidMatch.beforeWedge(zoneId)) {
+            bot.raidMatch.throwables.limitDrops(stock);
+        }
         if (stock.isEmpty()) return;
-        var marker = new Marker(level, bot, zoneId, stock);
-        if (level.addFreshEntity(marker)) marker.show(level);
+        new Marker(level, bot.position(), bot.getDisplayName(), zoneId, new Bag(null, stock)).show(level);
+    }
+
+    /** The raid owns the contents, even if the dead player leaves or a display cannot spawn. */
+    static final class PlayerBox {
+        final String name;
+        final Vec3 position;
+        private final Bag bag;
+
+        PlayerBox(RaidRules raid, String name, Vec3 position, List<ItemStack> gear) {
+            this.name = name;
+            this.position = position;
+            // Put mission items on the first page regardless of their original inventory slot.
+            var stock = new ArrayDeque<ItemStack>();
+            for (var item : gear) if (!RaidLoop.token(item).isEmpty()) stock.add(item);
+            for (var item : gear) if (!item.isEmpty() && RaidLoop.token(item).isEmpty()) stock.add(item);
+            bag = new Bag(raid, stock);
+        }
+
+        void show(ServerLevel level) {
+            if (bag.isEmpty()) return;
+            if (bag.owner != null) {
+                if (bag.owner.isAlive() && bag.owner.model.isAlive()) return;
+                bag.owner.discard();
+            }
+            new Marker(level, position, Component.literal(name + " 的遗物箱"), null, bag).show(level);
+        }
+
+        void forEach(Consumer<ItemStack> visit) {
+            for (int i = 0; i < SIZE; i++) if (!bag.getItem(i).isEmpty()) visit.accept(bag.getItem(i));
+            bag.stock.forEach(visit);
+        }
+
+        void clear() {
+            if (bag.owner != null) bag.owner.discard();
+            bag.clearContent();
+        }
     }
 
     static int clear(MinecraftServer server) {
@@ -155,7 +195,9 @@ final class CorpseLoot {
     private static int removeMarkers(ServerLevel level, String zoneId) {
         var victims = new ArrayList<Marker>();
         for (var entity : level.getAllEntities()) {
-            if (entity instanceof Marker marker && (zoneId == null || marker.zoneId.equals(zoneId))) {
+            // Bot administration and unrelated expedition cleanup must not delete a squad's C4.
+            if (entity instanceof Marker marker && marker.bag.raid == null
+                    && (zoneId == null || zoneId.equals(marker.zoneId))) {
                 victims.add(marker);
             }
         }
@@ -170,27 +212,29 @@ final class CorpseLoot {
         private final Display.ItemDisplay model;
         private ChunkPos ticket;
 
-        Marker(ServerLevel level, TrainingBot bot, String zoneId, ArrayDeque<ItemStack> stock) {
+        Marker(ServerLevel level, Vec3 position, Component name, String zoneId, Bag bag) {
             super(EntityType.INTERACTION, level);
             this.zoneId = zoneId;
-            title = Component.literal("搜刮 · ").append(bot.getDisplayName());
+            title = Component.literal("搜刮 · ").append(name);
             addTag("cs2_raid_corpse");
-            setPos(bot.position());
+            setPos(position);
             setInvulnerable(true);
-            bag = new Bag(this, stock);
+            this.bag = bag;
+            bag.owner = this;
             model = new Display.ItemDisplay(EntityType.ITEM_DISPLAY, level) {
                 @Override public boolean shouldBeSaved() { return false; }
             };
             model.setPos(getX(), getY() + .45, getZ());
             model.getSlot(0).set(new ItemStack(Items.CHEST));
-            model.setCustomName(Component.literal("右键搜刮"));
+            model.setCustomName(bag.raid == null ? Component.literal("右键搜刮")
+                    : Component.literal("右键搜刮 · ").append(name));
             model.setCustomNameVisible(true);
             model.setInvulnerable(true);
             model.addTag("cs2_raid_loot_display");
         }
 
         void show(ServerLevel level) {
-            if (!level.addFreshEntity(model)) {
+            if (!level.addFreshEntity(this) || !level.addFreshEntity(model)) {
                 discard();
                 return;
             }
@@ -216,22 +260,24 @@ final class CorpseLoot {
                 ticket = null;
             }
             if (!model.isRemoved()) model.discard();
-            bag.clearContent();
+            if (bag.owner == this) bag.owner = null;
+            if (bag.raid == null) bag.clearContent();
         }
     }
 
     private static final class Bag extends SimpleContainer {
-        private final Marker owner;
+        private final RaidRules raid;
+        private Marker owner;
         private final ArrayDeque<ItemStack> stock;
         private boolean filling;
 
-        Bag(Marker owner, ArrayDeque<ItemStack> stock) {
+        Bag(RaidRules raid, ArrayDeque<ItemStack> stock) {
             super(SIZE);
-            this.owner = owner;
+            this.raid = raid;
             this.stock = stock;
             fill();
             addListener(container -> {
-                if (filling || owner.isRemoved()) return;
+                if (filling || owner == null || owner.isRemoved()) return;
                 fill();
                 if (isEmpty()) owner.discard();
             });
@@ -253,9 +299,10 @@ final class CorpseLoot {
         }
 
         @Override public boolean stillValid(Player player) {
-            return owner.isAlive() && !isEmpty() && player.isAlive() && !player.isSpectator()
-                    && player.level() == owner.level() && player.distanceToSqr(owner) <= 36
-                    && (player.getTags().contains("cs2_icebreaker") || player.getTags().contains("cs2_exploration"));
+            if (owner == null || !owner.isAlive() || isEmpty() || !player.isAlive() || player.isSpectator()
+                    || player.level() != owner.level() || player.distanceToSqr(owner) > 36) return false;
+            if (raid != null) return player instanceof ServerPlayer p && RaidLoop.canLoot(p, raid);
+            return player.getTags().contains("cs2_icebreaker") || player.getTags().contains("cs2_exploration");
         }
 
         @Override public void clearContent() {

@@ -14,8 +14,8 @@ execute if score grenade_limit cs2_cfg matches 1 if score #util_total cs2_counts
 execute if score grenade_limit cs2_cfg matches 1 if score #util_total cs2_counts matches 5.. run return 0
 execute if score @s cs2_money matches ..499 run tellraw @s "资金不足：碰炸手雷需要 $500。"
 execute if score @s cs2_money matches ..499 run return 0
+execute unless function cs2:util/give_he_impact_proto run return 0
 scoreboard players remove @s cs2_money 500
-function cs2:util/give_he_impact_proto
 tellraw @s [{"text":"已购买 ","color":"green"},{"text":"碰炸手雷","color":"yellow"},{"text":"  -$500  余额 $","color":"gray"},{"score":{"name":"@s","objective":"cs2_money"},"color":"gold"}]
 scoreboard players set @s cs2_util_impact 1
 scoreboard players add @s cs2_item_count 1

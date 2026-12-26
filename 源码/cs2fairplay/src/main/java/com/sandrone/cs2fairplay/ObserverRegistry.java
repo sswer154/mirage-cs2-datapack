@@ -2,6 +2,7 @@ package com.sandrone.cs2fairplay;
 
 import com.sandrone.cs2fairplay.ObserverSession.Mode;
 import com.sandrone.cs2fairplay.ObserverSession.Role;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -86,6 +87,17 @@ final class ObserverRegistry {
         if (viewer == null || target == null) return false;
         ObserverSession s = sessions.get(viewer);
         return s != null && s.isActiveInEye() && target.equals(s.targetUuid);
+    }
+
+    List<UUID> inEyeSubscribers(UUID target) {
+        if (!isObserved(target)) return List.of();
+        List<UUID> viewers = new ArrayList<>();
+        for (ObserverSession s : sessions.values()) {
+            if (s.subscribedView && s.isActiveInEye() && target.equals(s.targetUuid)) {
+                viewers.add(s.viewerUuid);
+            }
+        }
+        return viewers;
     }
 
     boolean hasAnySession() {

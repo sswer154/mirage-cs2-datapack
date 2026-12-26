@@ -76,6 +76,10 @@ public final class ObserverRegistryRegression {
         check(t1.firstSubscriber() && reg.subscriberCount(target) == 1, "0 -> 1");
         var t2 = reg.attachInEye(v2, Role.CASTER, ref, true);
         check(!t2.firstSubscriber() && reg.subscriberCount(target) == 2, "1 -> 2");
+        var legacy = UUID.randomUUID();
+        reg.attachInEye(legacy, Role.CASTER, ref, false);
+        check(reg.inEyeSubscribers(target).size() == 2 && !reg.inEyeSubscribers(target).contains(legacy),
+                "camera-only spectator receives no view samples");
         var l1 = reg.detachToFreeOrRemove(v1, true);
         check(!l1.lastSubscriberLeft() && reg.subscriberCount(target) == 1 && reg.isObserved(target), "2 -> 1");
         var l2 = reg.detachToFreeOrRemove(v2, true);
