@@ -1,6 +1,8 @@
 package com.sandrone.cs2ai;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -32,13 +34,29 @@ final class RaidKitMenu extends ChestMenu {
     static boolean joinClick(int slot, int button, ClickType type) {
         return type == ClickType.PICKUP && slot == JOIN && button == 0;
     }
-    record Seat(String name, boolean ready) {}
-    private java.util.List<Seat> seats = java.util.List.of();
-    private final java.util.List<Integer> bagSlots = new java.util.ArrayList<>();
+
+    // Include the cart selection in equality so a purchase by an unready player refreshes teammates too.
+    record Seat(String name, boolean ready, boolean c4) {
+        static Seat from(String name, RaidKit.Cart cart) {
+            return new Seat(name, cart.ready, RaidKit.c4(cart));
+        }
+    }
+
+    static String[] withBuyers(List<Seat> seats, String... description) {
+        var lines = new ArrayList<>(List.of(description));
+        for (var seat : seats) {
+            if (seat.c4()) lines.add("§6C4 · §f" + seat.name() + (seat.ready() ? " §a已准备" : " §e配装中"));
+        }
+        if (lines.size() == description.length) lines.add("§c队内无人选购 C4");
+        return lines.toArray(String[]::new);
+    }
+
+    private List<Seat> seats = List.of();
+    private final List<Integer> bagSlots = new ArrayList<>();
     private boolean warned, ready, roster, bag;
 
-    static java.util.List<Integer> purchasedSlots(RaidKit.Cart cart) {
-        var list = new java.util.ArrayList<Integer>();
+    static List<Integer> purchasedSlots(RaidKit.Cart cart) {
+        var list = new ArrayList<Integer>();
         for (int i = 0; i < RaidKit.SLOT_COUNT; i++) {
             var offer = RaidKit.offer(i);
             if (offer != null && cart.count(i) > 0 && offer.price() > 0) list.add(i);
@@ -51,13 +69,13 @@ final class RaidKitMenu extends ChestMenu {
         if (slot <= 21) return "出击时自动穿戴，不占背包格";
         if (slot <= 26) return "决定解锁格数，与护甲独立";
         if (slot == 27) return "出击时自动启用，不占头盔";
-        if (slot == 28) return "炸开锁链门 · 占 " + count + " 格";
+        if (slot == RaidKit.C4_SLOT) return "炸开锁链门 · 占 " + count + " 格";
         if (slot == 36 || slot == 37) return "并入随枪钻石盒，不额外占格";
         if (slot == RaidKit.REPAIR_SLOT) return "持续右键 10 秒修满全身护甲 · 占 " + count + " 格";
         return "消耗品入背包 · 占 " + count + " 格";
     }
 
-    static String teamTitle(java.util.List<Seat> seats) {
+    static String teamTitle(List<Seat> seats) {
         if (seats.isEmpty()) return "小队 0/4 · 等待加入";
         return "小队 " + seats.size() + "/4 · 已准备 " + seats.stream().filter(Seat::ready).count() + "/" + seats.size();
     }
@@ -66,7 +84,7 @@ final class RaidKitMenu extends ChestMenu {
         put(EXIT, new ItemStack(Items.OAK_DOOR), "§c退出小队", "§7退出战前准备，释放当前席位",
                 "§7按 Esc 只关闭界面，仍在队内");
         put(TEAM, new ItemStack(Items.PLAYER_HEAD, Math.max(1, seats.size())), "§b" + teamTitle(seats),
-                roster ? "§7队友状态会实时更新" : "§e左键查看队友状态");
+                withBuyers(seats, roster ? "§7队友状态会实时更新" : "§e左键查看队友状态"));
     }
 
     private void drawRoster() {
@@ -91,8 +109,11 @@ final class RaidKitMenu extends ChestMenu {
                 continue;
             }
             var s = seats.get(i);
-            put(slot, new ItemStack(s.ready() ? Items.LIME_CONCRETE : Items.ORANGE_CONCRETE),
-                    "§f" + s.name() + (s.name().equals(owner.getScoreboardName()) ? " §b· 我" : ""),
+            boolean showC4 = cart != null && s.c4(); // Keep equipment private in the public preview.
+            var icon = new ItemStack(s.ready() ? Items.LIME_CONCRETE : Items.ORANGE_CONCRETE);
+            if (showC4) icon.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+            put(slot, icon, "§f" + s.name() + (s.name().equals(owner.getScoreboardName()) ? " §b· 我" : "")
+                            + (showC4 ? " §6[C4]" : ""),
                     s.ready() ? "§a已准备" : "§e配装中");
         }
     }
@@ -132,7 +153,7 @@ final class RaidKitMenu extends ChestMenu {
         if (slot < 22) return slot == 18 ? "不穿戴防具" : "含全套四件护甲，不影响背包容量；6 级甲附保护 I";
         if (slot < 27) return RaidKit.unlocked(owner) < 0 ? "未启用锁格，当前可用 36 格" : "固定解锁格数，与护甲独立";
         if (slot == 27) return "出击时自动启用，/cs2raid mask 切换，不占头盔";
-        if (slot == 28) return "炸开锁链门，前往 Wedge 战区";
+        if (slot == RaidKit.C4_SLOT) return "炸开锁链门，前往 Wedge 战区";
         if (slot < 36) return "每份占用 1 格";
         if (slot == RaidKit.REPAIR_SLOT) return "持续右键 10 秒修满全身护甲耐久 · 每份占用 1 格";
         return "先选对应武器，备弹并入随枪钻石盒";
@@ -178,8 +199,9 @@ final class RaidKitMenu extends ChestMenu {
             int n = cart.count(i);
             if (n > 0) preview.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
             String prefix = n > 0 ? "§a✓ " : "§f";
+            String[] tooltip = {"§7" + note(i), "§b已选 " + n + "   §7左键选择 · 右键撤回"};
             put(i, preview, prefix + offer.name() + "  §6" + offer.price() + " 分",
-                    "§7" + note(i), "§b已选 " + n + "   §7左键选择 · 右键撤回");
+                    i == RaidKit.C4_SLOT ? withBuyers(seats, tooltip) : tooltip);
         }
         int cost = RaidKit.cost(cart), left = budget - cost;
         int used = RaidKit.used(cart), limit = RaidKit.capacity(owner, cart);

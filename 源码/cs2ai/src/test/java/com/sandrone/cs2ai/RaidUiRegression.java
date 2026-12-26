@@ -1,12 +1,14 @@
 package com.sandrone.cs2ai;
 
 import com.google.gson.JsonObject;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Blocks;
@@ -18,6 +20,38 @@ import static com.sandrone.cs2ai.RaidBallot.Choice.*;
 final class RaidUiRegression {
     private static void check(boolean ok, String message) {
         if (!ok) throw new AssertionError(message);
+    }
+
+    private static void playerBox(RaidRules rules) {
+        var gear = new ArrayList<ItemStack>();
+        for (int i = 0; i < 36; i++) gear.add(new ItemStack(Items.IRON_NUGGET, i + 1));
+        var worn = new ItemStack(Items.DIAMOND_CHESTPLATE);
+        worn.setDamageValue(120);
+        gear.add(worn);
+        gear.add(RaidKit.supply("impact")); // Never eligible for an AI corpse.
+        gear.add(RaidKit.supply("medkit"));
+        gear.add(RaidLoop.item("c4"));
+        gear.add(RaidLoop.item(rules.stations.get(new BlockPos(0, 81, 73))));
+        gear.add(RaidLoop.item(rules.stations.get(new BlockPos(2, 89, 66))));
+        var expected = gear.stream().map(ItemStack::copy).toList();
+        var box = new CorpseLoot.PlayerBox(rules, "A", new Vec3(3.5, 68, .5), gear);
+        var stored = new ArrayList<ItemStack>();
+        box.forEach(stored::add);
+        check(stored.size() == expected.size() && RaidLoop.token(stored.getFirst()).equals("c4"),
+                "full player gear and priority mission items across 27-slot page");
+        for (var stack : expected)
+            check(stored.stream().filter(s -> ItemStack.matches(s, stack)).count() == 1,
+                    "preserve every count, component and unfiltered player item: " + stack);
+        var boxes = List.of(box);
+        var origin = new BlockPos(0, 68, 0);
+        var locations = RaidSupplies.stored(boxes, origin);
+        check(locations.get("c4").contains("A 的遗物箱") && locations.get("c4").contains("东3格")
+                && locations.containsKey("blowtorch_kitchen") && locations.containsKey("blowtorch_crew"),
+                "both torches and C4 are locatable");
+        box.clear();
+        stored.clear();
+        box.forEach(stored::add);
+        check(stored.isEmpty() && RaidSupplies.stored(boxes, origin).isEmpty(), "no hidden leftovers on cleanup");
     }
 
     private static void torches(RaidRules rules) {
@@ -79,8 +113,24 @@ final class RaidUiRegression {
         check(poll.votes.isEmpty() && !poll.open("B", 1289) && poll.cooldown(1289) == 1
                 && poll.open("B", 1290) && !poll.cast(id, b, YES, 1291), "cooldown and stale links");
 
-        var seats = List.of(new RaidKitMenu.Seat("A", true), new RaidKitMenu.Seat("B", false));
+        var aCart = new RaidKit.Cart();
+        var bCart = new RaidKit.Cart();
+        var initial = RaidKitMenu.Seat.from("B", bCart);
+        check(RaidKitMenu.withBuyers(List.of(initial))[0].contains("无人选购 C4"), "explicitly show missing C4");
+        aCart.change(RaidKit.C4_SLOT, true, 5);
+        aCart.ready = true;
+        bCart.change(RaidKit.C4_SLOT, true, 5);
+        var seats = List.of(RaidKitMenu.Seat.from("A", aCart), RaidKitMenu.Seat.from("B", bCart));
         check(RaidKitMenu.teamTitle(seats).equals("小队 2/4 · 已准备 1/2"), "live occupancy and readiness");
+        check(!initial.equals(seats.get(1)), "C4 change alone invalidates the roster");
+        var buyers = RaidKitMenu.withBuyers(seats, "说明");
+        check(buyers.length == 3 && buyers[0].equals("说明") && buyers[1].contains("A")
+                && buyers[1].contains("已准备") && buyers[2].contains("B") && buyers[2].contains("配装中"),
+                "multiple C4 buyers, readiness kept separate");
+        bCart.change(RaidKit.C4_SLOT, false, 5);
+        var refunded = RaidKitMenu.Seat.from("B", bCart);
+        check(initial.equals(refunded) && RaidKitMenu.withBuyers(List.of(seats.getFirst(), refunded)).length == 1
+                && RaidKitMenu.withBuyers(List.of(refunded))[0].contains("无人选购"), "refund then last buyer leaves");
         check(RaidKitMenu.EXIT >= RaidKit.SLOT_COUNT && RaidKitMenu.TEAM != RaidKitMenu.EXIT
                 && RaidKitMenu.TEAM != RaidKitMenu.BACK, "independent controls");
         for (var type : ClickType.values()) for (int i = 0; i < 54; i++) {
@@ -101,6 +151,7 @@ final class RaidUiRegression {
         check(RaidSupplies.state(rules, card, Map.of(card.item(), "B"), "").contains("已领取"), "taken");
         rules.opened.add("locker");
         check(RaidSupplies.done(rules, card.item()), "card consumed by correct room");
+        playerBox(rules);
         torches(rules);
         int idValue = 726001;
         for (String key : List.of("green_flare", "engine_keycard", "blowtorch", "c4")) {
@@ -110,6 +161,6 @@ final class RaidUiRegression {
         }
         check(RaidKit.supply("c4").get(DataComponents.CUSTOM_MODEL_DATA).value() == 726004
                 && !Items.PAPER.getDefaultInstance().has(DataComponents.CUSTOM_MODEL_DATA), "preview and ordinary paper");
-        System.out.println("Raid UI regression passed (ballots, lobby, supply directions, model IDs)");
+        System.out.println("Raid UI regression passed (ballots, lobby, C4 buyers, player loot, supply directions, model IDs)");
     }
 }

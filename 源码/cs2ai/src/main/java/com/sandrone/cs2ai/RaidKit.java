@@ -33,7 +33,7 @@ final class RaidKit {
     private record Catalog(Offer[] slots, int baseGroups) {}
     private static Catalog catalog;
     private static final int[] PACKS = {9, 12, 18, 27};
-    static final int REPAIR_SLOT = 38, SLOT_COUNT = REPAIR_SLOT + 1;
+    static final int C4_SLOT = 28, REPAIR_SLOT = 38, SLOT_COUNT = REPAIR_SLOT + 1;
     private static final List<String> TOOLS = List.of("armor_0", "armor_4", "armor_5", "armor_6", "",
             "pack_9", "pack_12", "pack_18", "pack_27", "mask", "c4", "cs2:he", "cs2:impact",
             "cs2:flash", "cs2:smoke", "cs2:teargas", "medkit", "bandage", "primary_ammo", "secondary_ammo",
@@ -121,7 +121,7 @@ final class RaidKit {
             else {
                 if (slot == 36 && selected(0, 15) < 0 || slot == 37 && selected(16, 17) < 0) return;
                 int limit = switch (slot) {
-                    case 27, 28 -> 1;
+                    case 27, C4_SLOT -> 1;
                     case 36, 37 -> Math.max(0, maxGroups - baseGroups());
                     case REPAIR_SLOT -> 4;
                     default -> 36;
@@ -151,7 +151,7 @@ final class RaidKit {
     }
 
     static boolean mask(Cart cart) { return cart.count(27) > 0; }
-    static boolean c4(Cart cart) { return cart.count(28) > 0; }
+    static boolean c4(Cart cart) { return cart.count(C4_SLOT) > 0; }
     static int unlocked(ServerPlayer player) { return RaidKitSlots.unlocked(player); }
     static int available(ServerPlayer player) { return RaidKitSlots.available(player); }
     static void restoreSlots(ServerPlayer player, int count) { RaidKitSlots.set(player, count); }
