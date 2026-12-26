@@ -25,7 +25,21 @@ public final class SyncAndJamRegression {
         testNebFlushBuffer();
         testVelocityLead();
         CoveredHitRegression.verify();
+        testShotMotion();
         System.out.println("SyncAndJamRegression passed");
+    }
+
+    private static void testShotMotion() {
+        var shot = new Vec3(0, 0, 27);
+        for (double vx : new double[]{0.24, -0.24}) {
+            var motion = new Vec3(vx, 0.07, -0.09);
+            expectVec(ShotMotion.alongShot(motion, shot), new Vec3(0, 0.07, -0.09), "ground strafe");
+            expectVec(ShotMotion.alongShot(motion, new Vec3(0, -27, 0)), motion, "vertical shot");
+        }
+        var impulse = new Vec3(1.2, 0.4, -0.2);
+        expectVec(ShotMotion.alongShot(impulse, shot), impulse, "non-walking impulse");
+        expectVec(ShotMotion.alongShot(new Vec3(0.2, -0.3, 0.1), new Vec3(-2, -4, 2)),
+                new Vec3(0.05, -0.3, -0.05), "preserve actual off-axis shot after spread");
     }
 
     private static void testBindingDiagnosis() {

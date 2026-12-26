@@ -803,19 +803,20 @@ public final class MatchFairPlay {
         }
     }
 
-    static boolean competitiveOpponents(ServerPlayer shooter, ServerPlayer target) {
-        if (shooter == target || shooter.level() != target.level() || shooter.isFakePlayer() || target.isFakePlayer()
-                || !shooter.isAlive() || !target.isAlive() || shooter.isSpectator() || target.isSpectator()
-                || pveSeat(shooter).member() || pveSeat(target).member()) return false;
-        var server = shooter.server;
-        if (Deathmatch.inProgress(server)) {
-            if (!Deathmatch.canFight(shooter) || !Deathmatch.canFight(target)) return false;
-            int side = Deathmatch.boardSide(shooter);
-            return side == 0 || side != Deathmatch.boardSide(target); // Free-for-all has no sides.
-        }
+    static boolean liveCompetitor(ServerPlayer player) {
+        if (player.isFakePlayer() || !player.isAlive() || player.isSpectator() || pveSeat(player).member()) return false;
+        var server = player.server;
+        if (Deathmatch.inProgress(server)) return Deathmatch.canFight(player);
         int phase = score(server, STATE, "cs2_state");
-        return (phase == 3 || phase == 4) && score(server, SOLO, "cs2_counts") == 0
-                && livingParticipant(shooter) && livingParticipant(target) && !team(shooter).equals(team(target));
+        return (phase == 3 || phase == 4) && score(server, SOLO, "cs2_counts") == 0 && livingParticipant(player);
+    }
+
+    static boolean competitiveOpponents(ServerPlayer shooter, ServerPlayer target) {
+        if (shooter == target || shooter.level() != target.level()
+                || !liveCompetitor(shooter) || !liveCompetitor(target)) return false;
+        if (!Deathmatch.inProgress(shooter.server)) return !team(shooter).equals(team(target));
+        int side = Deathmatch.boardSide(shooter);
+        return side == 0 || side != Deathmatch.boardSide(target); // Free-for-all has no sides.
     }
 
     public static boolean highRatePlayerSync(ServerPlayer player) {
