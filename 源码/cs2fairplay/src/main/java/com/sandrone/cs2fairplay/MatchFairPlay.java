@@ -50,7 +50,7 @@ public final class MatchFairPlay {
     private static final ObserverRegistry OBSERVERS = new ObserverRegistry();
     private static final Map<ServerPlayer, Cs2FairPlay.Policy> SENT = new IdentityHashMap<>();
     private static final Map<MinecraftServer, Integer> LAST_PHASE = new java.util.WeakHashMap<>();
-    private static boolean internalCameraUpdate;
+    private static ServerPlayer internalCameraViewer;
 
     private MatchFairPlay() {}
 
@@ -121,6 +121,8 @@ public final class MatchFairPlay {
     }
 
     static final String PVE_CAST_TAG = "cs2_pve_casting";
+    private static final String RAID_CAST_TAG = "cs2_raid_casting";
+    private static final String RAINPORT_CAST_TAG = "cs2_rainport_casting";
 
     static int observerRevision(ServerPlayer viewer) {
         return viewer == null ? 0 : OBSERVERS.revision(viewer.getUUID());
@@ -171,7 +173,10 @@ public final class MatchFairPlay {
             return false;
         var session = OBSERVERS.get(viewer.getUUID());
         var targetArena = pveSeat(target).arena();
-        if (session != null && session.isFollowingCast() && session.arena != targetArena) return false;
+        if (session != null && session.isFollowingCast()
+                && (session.arena != targetArena || !session.matchId.equals(matchId(target.server, targetArena)))) {
+            return false;
+        }
         return targetArena != SpectatorRules.Arena.NONE || team(viewer).equals("cs2_cast");
     }
 
@@ -202,21 +207,28 @@ public final class MatchFairPlay {
                 && isWatchingPlayer(viewer, target) ? target : null;
     }
 
+    // A shared overworld is not a match identity. A free caster receives a HUD only when unambiguous.
+    private static SpectatorRules.Arena pveHudArena(MinecraftServer server, ServerPlayer player) {
+        if (!isCaster(player)) return SpectatorRules.Arena.NONE;
+        var session = OBSERVERS.get(player.getUUID());
+        if (session != null && session.isSuspended()) return SpectatorRules.Arena.NONE;
+        if (session != null && session.isFollowingCast()) return session.arena;
+        if (!team(player).equals("cs2_cast") || active(server) || Deathmatch.inProgress(server))
+            return SpectatorRules.Arena.NONE;
+        var result = SpectatorRules.Arena.NONE;
+        for (var member : server.getPlayerList().getPlayers()) {
+            if (member.level() != player.level()) continue;
+            var arena = pveSeat(member).arena();
+            if (arena == SpectatorRules.Arena.NONE) continue;
+            if (result != SpectatorRules.Arena.NONE && result != arena) return SpectatorRules.Arena.NONE;
+            result = arena;
+        }
+        return result;
+    }
+
     static List<ServerPlayer> pveHudViewers(MinecraftServer server, SpectatorRules.Arena arena) {
-        boolean competitiveActive = active(server) || Deathmatch.inProgress(server);
-        boolean arenaActive = pveRunning(server, arena);
         return server.getPlayerList().getPlayers().stream()
-                .filter(player -> {
-                    var session = OBSERVERS.get(player.getUUID());
-                    if (session != null && session.isSuspended()) return false;
-                    if (!isCaster(player)) return false;
-                    if (session != null && session.isFollowingCast() && session.arena == arena) return true;
-                    if (!arenaActive || !team(player).equals("cs2_cast")) return false;
-                    if (!competitiveActive) return true;
-                    return server.getPlayerList().getPlayers().stream()
-                            .anyMatch(member -> pveSeat(member).arena() == arena && member.level() == player.level());
-                })
-                .toList();
+                .filter(player -> pveHudArena(server, player) == arena).toList();
     }
 
     static boolean publishesSpectatorFov(ServerPlayer player) {
@@ -224,6 +236,8 @@ public final class MatchFairPlay {
     }
 
     private static String castReadyFailure(ServerPlayer viewer) {
+        // A ready viewer failed the target/seat check, not a separate participant-only policy.
+        if (Cs2FairPlay.ready(viewer)) return null;
         return SpectatorRules.castReadyFailure(
                 Cs2FairPlay.installed(viewer),
                 Cs2FairPlay.versionMatches(viewer),
@@ -268,11 +282,12 @@ public final class MatchFairPlay {
     }
 
     private static void setCameraInternal(ServerPlayer viewer, Entity target) {
-        internalCameraUpdate = true;
+        var previous = internalCameraViewer;
+        internalCameraViewer = viewer;
         try {
             viewer.setCamera(target);
         } finally {
-            internalCameraUpdate = false;
+            internalCameraViewer = previous;
         }
     }
 
@@ -378,10 +393,14 @@ public final class MatchFairPlay {
         player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetCameraPacket(player));
     }
 
+    static boolean competitiveCaster(ServerPlayer player) {
+        return team(player).equals("cs2_cast") && !player.getTags().contains(PVE_CAST_TAG);
+    }
+
     static int returnCast(MinecraftServer server) {
         int returned = 0;
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            if (team(player).equals("cs2_cast")) {
+            if (competitiveCaster(player)) {
                 // Keep the caster seat and inventory, but leave spectator controls in the lobby.
                 finishViewing(player);
                 player.setGameMode(GameType.ADVENTURE);
@@ -592,7 +611,13 @@ public final class MatchFairPlay {
                 }
             }
             if (!castSeat) {
-                if (session != null) session.seatEntered = false;
+                if (session != null) {
+                    session.seatEntered = false;
+                    if (session.isFreeCaster() || session.isSuspended()) {
+                        OBSERVERS.remove(player.getUUID());
+                        session = null;
+                    }
+                }
             } else {
                 session = OBSERVERS.getOrCreate(player.getUUID());
                 boolean firstTick = !session.seatEntered;
@@ -608,11 +633,13 @@ public final class MatchFairPlay {
                     }
                 }
                 if (!player.isSpectator()) {
-                    OBSERVERS.suspend(player.getUUID());
-                    SpectatorFov.clearViewer(player);
-                    SpectatorFlash.clear(player);
-                    ChallengeGuns.clearObserver(player);
-                    CastBoard.forget(player);
+                    if (OBSERVERS.suspend(player.getUUID()).changed()) {
+                        if (player.getCamera() != player) setCameraInternal(player, null);
+                        SpectatorFov.clearViewer(player);
+                        SpectatorFlash.clear(player);
+                        ChallengeGuns.clearObserver(player);
+                        // CastBoard.tick must see the old frame to send CLEAR exactly once.
+                    }
                 } else if (session.mode == ObserverSession.Mode.SUSPENDED
                         || session.role == ObserverSession.Role.NONE
                         || session.mode == ObserverSession.Mode.NONE) {
@@ -633,12 +660,15 @@ public final class MatchFairPlay {
                 session = OBSERVERS.get(player.getUUID());
             }
             boolean watching = pveViewer || isTeamViewer(player);
+            boolean queued = queuedViewer(player);
             if (watching && player.isAlive() && !player.isSpectator()
                     && state(player.getServer(), "#state", "cs2_state") == 5) {
                 player.setGameMode(GameType.SPECTATOR);
             }
-            if (watching || queuedViewer(player) || BombSpectator.eligible(player)) {
-                watch(player, 0);
+            if (watching || queued || BombSpectator.eligible(player)) {
+                if (!watch(player, 0) && session != null && session.role != ObserverSession.Role.CASTER) {
+                    OBSERVERS.remove(player.getUUID());
+                }
             } else {
                 if (session != null) session.lobbyWaitNotified = false;
                 if (BombSpectator.release(player) && player.isSpectator() && participant(player)
@@ -654,7 +684,8 @@ public final class MatchFairPlay {
             if (session != null && session.isFollowingCast()) {
                 boolean sessionActive = session.arena == SpectatorRules.Arena.NONE
                         ? bombActive || dmActive : pveRunning(server, session.arena);
-                if (!isCaster(player) || !sessionActive || !Cs2FairPlay.ready(player)) {
+                if (!isCaster(player) || !sessionActive || !Cs2FairPlay.ready(player)
+                        || !session.matchId.equals(matchId(server, session.arena))) {
                     stopCast(player);
                     session = OBSERVERS.get(player.getUUID());
                 } else {
@@ -695,23 +726,30 @@ public final class MatchFairPlay {
             }
             session = OBSERVERS.get(player.getUUID());
             boolean casting = session != null && session.isFollowingCast();
-            if (watchingPve(server, player)) player.addTag(PVE_CAST_TAG);
+            boolean pveCast = pveActive && watchingPve(server, player);
+            if (pveCast) player.addTag(PVE_CAST_TAG);
             else player.removeTag(PVE_CAST_TAG);
+            var hudArena = pveCast ? pveHudArena(server, player) : SpectatorRules.Arena.NONE;
+            if (hudArena == SpectatorRules.Arena.RAID) player.addTag(RAID_CAST_TAG);
+            else player.removeTag(RAID_CAST_TAG);
+            if (hudArena == SpectatorRules.Arena.RAINPORT) player.addTag(RAINPORT_CAST_TAG);
+            else player.removeTag(RAINPORT_CAST_TAG);
             if (Cs2FairPlay.ready(player)) {
                 boolean waitingInLobby = session != null && session.lobbyWaitNotified && !player.isSpectator();
                 boolean sampleView = publishesSpectatorFov(player);
                 if (!sampleView) SpectatorFov.clearSample(player);
                 boolean watchingBomb = BombSpectator.watching(player, player.getCamera());
-                boolean watchingTeam = watching && player.isSpectator();
+                boolean watchingTeam = (watching || (queued && session != null && session.isActiveInEye()))
+                        && player.isSpectator();
                 var policy = new Cs2FairPlay.Policy((restricted && !waitingInLobby)
                         || casting || watchingTeam || watchingBomb,
                         watchingTeam || watchingBomb, casting, inPreparation(player),
                         sampleView, watchingBomb, bombActive || dmActive,
-                        pveViewer || casting && session.arena != SpectatorRules.Arena.NONE);
+                        pveViewer || pveCast);
                 if (!policy.equals(SENT.put(player, policy))) {
                     PacketDistributor.sendToPlayer(player, policy);
                 }
-                SpectatorFov.outlines(player, dmActive && caster && player.isSpectator()
+                SpectatorFov.outlines(player, dmActive && caster && !pveCast && player.isSpectator()
                         && (session == null || !session.isSuspended()));
                 if (player.getCamera() instanceof ServerPlayer target
                         && ((policy.watchingTeam() && validTarget(player, target)) || target == castTarget)) {
@@ -734,7 +772,8 @@ public final class MatchFairPlay {
         if (bombActive || dmActive) {
             for (var player : playerList.getPlayers()) {
                 var s = OBSERVERS.get(player.getUUID());
-                if (participant(player) || Deathmatch.hasParticipant(player)
+                if (pveSeat(player).member() || player.getTags().contains(PVE_CAST_TAG)) continue;
+                if ((bombActive && participant(player)) || (dmActive && Deathmatch.hasParticipant(player))
                         || (s != null && !s.isSuspended() && s.role != ObserverSession.Role.NONE)) {
                     NebFlushBridge.flush(player);
                 }
@@ -876,7 +915,8 @@ public final class MatchFairPlay {
     public static boolean isWatchingPlayer(ServerPlayer viewer, ServerPlayer target) {
         return viewer.isSpectator() && viewer.getCamera() == target
                 && OBSERVERS.isWatchingInEye(viewer.getUUID(), target.getUUID())
-                && (((isTeamViewer(viewer) || pveSeat(viewer).watching()) && validTarget(viewer, target))
+                && (((isTeamViewer(viewer) || queuedViewer(viewer) || pveSeat(viewer).watching())
+                            && validTarget(viewer, target))
                         || canFollow(viewer, target));
     }
 
@@ -968,6 +1008,8 @@ public final class MatchFairPlay {
     @SubscribeEvent
     public static void clonePlayer(PlayerEvent.Clone event) {
         if (event.getOriginal() instanceof ServerPlayer old) {
+            OBSERVERS.invalidateTarget(old.getUUID());
+            OBSERVERS.remove(old.getUUID());
             SENT.remove(old);
             BombSpectator.discard(old);
             SpectatorFov.forget(old);
@@ -980,9 +1022,12 @@ public final class MatchFairPlay {
     @SubscribeEvent
     public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            OBSERVERS.invalidateTarget(player.getUUID());
             OBSERVERS.remove(player.getUUID());
             SENT.remove(player);
             player.removeTag(PVE_CAST_TAG);
+            player.removeTag(RAID_CAST_TAG);
+            player.removeTag(RAINPORT_CAST_TAG);
             REBINDS.remove(player.getUUID());
             ProneTaCZ.forget(player.getUUID());
             BombSpectator.discard(player);
@@ -1018,6 +1063,15 @@ public final class MatchFairPlay {
                 : (queuedViewer(viewer) ? ObserverSession.Role.QUEUED : ObserverSession.Role.BOMB_DEAD));
         var arena = pveViewer ? pveSeat(viewer).arena() : SpectatorRules.Arena.NONE;
         var mid = matchId(viewer.getServer(), arena);
+        // Keep a valid same-team target without rebuilding and sorting a candidate list every tick.
+        var existing = OBSERVERS.get(viewer.getUUID());
+        if (teamWatch && direction == 0 && existing != null && existing.isActiveInEye()
+                && viewer.getCamera() instanceof ServerPlayer current
+                && current.getUUID().equals(existing.targetUuid) && validTarget(viewer, current)) {
+            var status = OBSERVERS.attachInEye(viewer.getUUID(), role, toTargetRef(current), Cs2FairPlay.ready(viewer));
+            if (status.changed()) SpectatorFov.clearViewer(viewer);
+            return true;
+        }
         var candidates = candidates(viewer);
         if (bombWatch && candidates.isEmpty() && BombSpectator.follow(viewer)) {
             OBSERVERS.enterBomb(viewer.getUUID(), mid);
@@ -1057,25 +1111,18 @@ public final class MatchFairPlay {
             }
             return true;
         }
-        var existing = OBSERVERS.get(viewer.getUUID());
-        boolean needsAttach = direction != 0 || existing == null || !existing.isActiveInEye()
-                || !(viewer.getCamera() instanceof ServerPlayer cam)
-                || !cam.getUUID().equals(existing.targetUuid)
-                || !candidates.contains(cam);
-        if (needsAttach) {
-            var refs = candidates.stream().map(MatchFairPlay::toTargetRef).toList();
-            var outcome = OBSERVERS.cycle(viewer.getUUID(), role, arena, mid, direction, refs,
-                    Cs2FairPlay.ready(viewer));
-            if (outcome.target() != null) {
-                var next = viewer.getServer().getPlayerList().getPlayer(outcome.target().uuid());
-                if (next != null) {
-                    setCameraInternal(viewer, next);
-                    if (outcome.transition().changed()) SpectatorFov.clearViewer(viewer);
-                    if (Cs2FairPlay.ready(viewer)) {
-                        SpectatorFov.update(viewer, next);
-                        SpectatorFlash.update(viewer, next);
-                        ChallengeGuns.syncObserver(viewer, next);
-                    }
+        var refs = candidates.stream().map(MatchFairPlay::toTargetRef).toList();
+        var outcome = OBSERVERS.cycle(viewer.getUUID(), role, arena, mid, direction, refs,
+                Cs2FairPlay.ready(viewer));
+        if (outcome.target() != null) {
+            var next = viewer.getServer().getPlayerList().getPlayer(outcome.target().uuid());
+            if (next != null) {
+                setCameraInternal(viewer, next);
+                if (outcome.transition().changed()) SpectatorFov.clearViewer(viewer);
+                if (Cs2FairPlay.ready(viewer)) {
+                    SpectatorFov.update(viewer, next);
+                    SpectatorFlash.update(viewer, next);
+                    ChallengeGuns.syncObserver(viewer, next);
                 }
             }
         }
@@ -1144,7 +1191,7 @@ public final class MatchFairPlay {
     }
 
     public static boolean allowCamera(ServerPlayer viewer, Entity target) {
-        if (internalCameraUpdate) return true;
+        if (internalCameraViewer == viewer) return true;
         var bombTarget = BombSpectator.target(viewer);
         if (bombTarget != null) return target == bombTarget;
         // A PvE restore clears its camera before removing the raid membership tags.
@@ -1152,8 +1199,8 @@ public final class MatchFairPlay {
         if (isCaster(viewer)) return castCamera(viewer, target);
         var session = OBSERVERS.get(viewer.getUUID());
         if (session != null && session.isFollowingCast()) {
-            return target instanceof ServerPlayer player && player.getUUID().equals(session.targetUuid)
-                    && canFollow(viewer, player);
+            // Vanilla clears the camera during a voluntary game-mode change, before the next server tick.
+            return target == null || target == viewer;
         }
         if (!blocksSpectatorTeleport(viewer)) return true;
         if (target == null || target == viewer) return candidates(viewer).isEmpty();
@@ -1180,46 +1227,21 @@ public final class MatchFairPlay {
             }
             return true;
         }
-        if (target instanceof ServerPlayer requested) {
-            boolean legal = canFollow(viewer, requested);
-            var reqArena = pveSeat(requested).arena();
-            boolean sameArenaAllowed = (session == null || !session.isFollowingCast() || session.arena == reqArena)
-                    && (reqArena != SpectatorRules.Arena.NONE || team(viewer).equals("cs2_cast"));
-            boolean deadParticipant = sameArenaAllowed && castParticipant(requested) && !livingCastParticipant(requested);
-            boolean currentLegal = session != null && session.isActiveInEye() && isCurrentTargetLegal(viewer, session);
-            var candidates = castCandidates(viewer).stream().map(MatchFairPlay::toTargetRef).toList();
-            var outcome = OBSERVERS.selectExplicit(viewer.getUUID(), ObserverSession.Role.CASTER,
-                    toTargetRef(requested), legal, deadParticipant, currentLegal, candidates, Cs2FairPlay.ready(viewer));
-            if (legal && outcome.mode() == ObserverSession.Mode.IN_EYE && !outcome.keptCurrent()) {
-                if (outcome.transition().changed()) SpectatorFov.clearViewer(viewer);
-                SpectatorFov.update(viewer, requested);
-                SpectatorFlash.update(viewer, requested);
-                ChallengeGuns.syncObserver(viewer, requested);
+        if (!(target instanceof ServerPlayer requested)) return false;
+        if (canFollow(viewer, requested)) {
+            var transition = OBSERVERS.attachInEye(viewer.getUUID(), ObserverSession.Role.CASTER,
+                    toTargetRef(requested), true);
+            // This callback runs before setCamera. Send the new view only after the camera has changed.
+            if (transition.changed()) {
+                SpectatorFov.clearViewer(viewer);
                 CastBoard.markDirty();
-                return true;
             }
-            if (outcome.skippedDead() && outcome.mode() == ObserverSession.Mode.IN_EYE && outcome.target() != null) {
-                var next = viewer.getServer().getPlayerList().getPlayer(outcome.target().uuid());
-                if (next != null) {
-                    setCameraInternal(viewer, next);
-                    if (outcome.transition().changed()) SpectatorFov.clearViewer(viewer);
-                    SpectatorFov.update(viewer, next);
-                    SpectatorFlash.update(viewer, next);
-                    ChallengeGuns.syncObserver(viewer, next);
-                    CastBoard.markDirty();
-                    viewer.displayClientMessage(Component.literal("目标已阵亡，已自动切换至 " + next.getGameProfile().getName()), true);
-                    return false;
-                }
-            }
-            if (outcome.keptCurrent()) {
-                viewer.displayClientMessage(Component.literal(castFollowFailure(viewer, requested)), true);
-                return false;
-            }
-            if (outcome.mode() == ObserverSession.Mode.WAITING) {
-                enterCastWaiting(viewer);
-            }
-            viewer.displayClientMessage(Component.literal(castFollowFailure(viewer, requested)), true);
+            return true;
         }
+        if (Cs2FairPlay.ready(viewer) && followPhase(viewer.server)
+                && castParticipant(requested) && !livingCastParticipant(requested)
+                && skipDeadAndAttach(viewer, requested, true)) return false;
+        viewer.displayClientMessage(Component.literal(castFollowFailure(viewer, requested)), true);
         return false;
     }
 

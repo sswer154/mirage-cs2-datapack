@@ -21,6 +21,7 @@ public final class ObserverRegistryRegression {
         testSubscriberRefCount();
         testCycleAndExplicitProtection();
         testFreeAndSuspendedModes();
+        testReentryAndMixedMatches();
         testArenaIsolationAndBomb();
         testPruneReleasesSubscriptions();
         testCastBoardCacheRules();
@@ -117,6 +118,32 @@ public final class ObserverRegistryRegression {
                 "empty pool transitions to WAITING");
     }
 
+    private static void testReentryAndMixedMatches() {
+        var reg = new ObserverRegistry();
+        var viewer = UUID.randomUUID();
+        var dead = ref(UUID.randomUUID(), 5, Arena.RAID, "pve:RAID");
+        var other = ref(UUID.randomUUID(), 6, Arena.RAINPORT, "pve:RAINPORT");
+        var otherRun = ref(UUID.randomUUID(), 7, Arena.RAID, "another");
+        reg.enterFree(viewer, Arena.NONE, "");
+        var denied = reg.selectExplicit(viewer, Role.CASTER, dead, false, false, false, List.of(other), true);
+        check(denied.mode() == Mode.FREE && !reg.isObserved(other.uuid()), "unauthorized click leaves free seat alone");
+        var waiting = reg.selectExplicit(viewer, Role.CASTER, dead, false, true, false,
+                List.of(other, otherRun), true);
+        check(waiting.mode() == Mode.WAITING && dead.uuid().equals(reg.get(viewer).preferredTargetUuid)
+                && !reg.isObserved(other.uuid()) && !reg.isObserved(otherRun.uuid()), "dead target stays in match");
+        int initial = reg.attachInEye(viewer, Role.CASTER, dead, true).revision();
+        reg.invalidateTarget(dead.uuid());
+        check(!reg.isObserved(dead.uuid()) && reg.get(viewer).mode == Mode.WAITING, "clone releases subscriptions");
+        int rebound = reg.attachInEye(viewer, Role.CASTER, dead, true).revision();
+        check(rebound == ObserverRegistry.nextRevision(initial), "same entity id clone needs new revision");
+        reg.remove(viewer);
+        int returned = reg.attachInEye(viewer, Role.CASTER, dead, false).revision();
+        check(returned == ObserverRegistry.nextRevision(rebound) && !reg.isObserved(dead.uuid()),
+                "re-entry on same connection advances revision");
+        check(reg.attachInEye(viewer, Role.CASTER, dead, true).firstSubscriber(), "late channel subscription");
+        check(reg.attachInEye(viewer, Role.CASTER, dead, false).lastSubscriberLeft(), "channel loss unsubscribes");
+    }
+
     private static void testFreeAndSuspendedModes() {
         var reg = new ObserverRegistry();
         UUID caster = UUID.randomUUID();
@@ -181,6 +208,7 @@ public final class ObserverRegistryRegression {
         check(CastBoard.shouldRebuild(false, 100, 105, 3, 3, 1, 1), "5 tick interval refreshes");
         check(CastBoard.shouldRebuild(false, 100, 101, 3, 4, 1, 1), "phase change rebuilds");
         check(CastBoard.shouldRebuild(false, 100, 101, 3, 3, 1, 3), "bomb change rebuilds");
+        check(CastBoard.shouldRebuild(false, 102, 105, 3, 3, 1, 1), "dirty refresh does not delay regular send");
         check(CastBoard.shouldRebuild(false, 100, 5, 3, 3, 1, 1), "tick wrap rebuilds");
     }
 }

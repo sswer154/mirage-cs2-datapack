@@ -67,7 +67,8 @@ final class CastBoard {
     static boolean shouldRebuild(boolean dirtyFlag, int lastTick, int nowTick,
                                  int lastPhase, int phase, int lastBomb, int bomb) {
         return dirtyFlag || lastPhase != phase || lastBomb != bomb
-                || nowTick < lastTick || nowTick - lastTick >= REFRESH_INTERVAL;
+                || nowTick < lastTick || nowTick - lastTick >= REFRESH_INTERVAL
+                || (nowTick != lastTick && nowTick % REFRESH_INTERVAL == 0);
     }
 
     static void register(PayloadRegistrar protocol) {

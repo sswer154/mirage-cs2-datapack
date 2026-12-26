@@ -115,6 +115,16 @@ final class RaidInvestigationRegression {
         }
         check(visitedRings.stream().anyMatch(d -> d >= 4.0 && d <= 6.5)
                 && visitedRings.stream().anyMatch(d -> d >= 8.0 && d <= 12.0), "3-ring outward sweep: " + visitedRings);
+        var pendingFight = new RaidInvestigation();
+        check(pendingFight.offer(FIGHT, new Vec3(7, 0, 0), 55)
+                && !pendingFight.offerSearch(Vec3.ZERO, null, 56, 600), "fresh sound beats old search");
+        for (var role : BotRole.values()) {
+            var memory = new RaidInvestigation();
+            memory.offerSearch(new Vec3(7, 0, 0), null, role.hotMemory, role.warmMemory - role.hotMemory);
+            check(memory.next(Vec3.ZERO, 1, role.warmMemory - 1, largeArea, OPEN) != null
+                    && memory.next(Vec3.ZERO, 1, role.warmMemory, largeArea, OPEN) == null,
+                    "total search lifetime " + role);
+        }
         var paced = new RaidInvestigation();
         paced.offerSearch(new Vec3(4, 0, 0), new Vec3(1, 0, 0), 0, 600);
         var firstGoal = paced.next(Vec3.ZERO, 1, 1, largeArea, OPEN, 30);

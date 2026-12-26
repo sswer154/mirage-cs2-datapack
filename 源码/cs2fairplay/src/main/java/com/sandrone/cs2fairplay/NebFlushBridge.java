@@ -21,7 +21,6 @@ public final class NebFlushBridge {
     private static volatile Method getMethod;
     private static volatile Method flushMethod;
     private static volatile Field bufferField;
-    private static volatile Field lastTickTimeField;
 
     private NebFlushBridge() {}
 
@@ -37,49 +36,52 @@ public final class NebFlushBridge {
         if (disabled) return false;
         try {
             Object buffer = getMethod.invoke(null, connection);
-            return flushBuffer(buffer, bufferField, lastTickTimeField, flushMethod, System.currentTimeMillis());
+            return flushBuffer(buffer, bufferField, flushMethod);
         } catch (Throwable error) {
             disable("flush failed: " + error);
             return false;
         }
     }
 
-    static boolean flushBuffer(Object buffer, Field queueField, Field lastTickField, Method invokeFlush, long now)
+    static boolean flushBuffer(Object buffer, Field queueField, Method invokeFlush)
             throws ReflectiveOperationException {
         if (buffer == null) return false;
-        if (queueField != null && queueField.get(buffer) instanceof Queue<?> queue && queue.isEmpty()) {
-            return false;
+        synchronized (buffer) {
+            if (!(queueField.get(buffer) instanceof Queue<?> queue) || queue.isEmpty()) return false;
+            // Only drain existing packets. Advancing lastTickTime here can defer the next native flush.
+            invokeFlush.invoke(buffer);
+            return true;
         }
-        if (lastTickField != null) {
-            lastTickField.setLong(buffer, now);
-        }
-        invokeFlush.invoke(buffer);
-        return true;
     }
 
     private static synchronized void init() {
         if (initialized) return;
-        initialized = true;
-        if (!ModList.get().isLoaded("nebw")) {
-            disabled = true;
-            return;
-        }
         try {
+            var mod = ModList.get().getModContainerById("nebw");
+            if (mod.isEmpty()) {
+                disabled = true;
+                return;
+            }
+            if (!"0.3.18".equals(mod.get().getModInfo().getVersion().toString())) {
+                disable("untested NEB version");
+                return;
+            }
             Class<?> cls = Class.forName(TARGET_CLASS, false, NebFlushBridge.class.getClassLoader());
             Method get = cls.getMethod("get", Connection.class);
             Method flush = cls.getDeclaredMethod("flush");
             flush.setAccessible(true);
             Field queue = cls.getDeclaredField("buffer");
             queue.setAccessible(true);
-            Field lastTick = cls.getDeclaredField("lastTickTime");
-            lastTick.setAccessible(true);
+            if (!Queue.class.isAssignableFrom(queue.getType()) || get.getReturnType() != cls
+                    || flush.getReturnType() != void.class) throw new NoSuchMethodException("NEB buffer");
             getMethod = get;
             flushMethod = flush;
             bufferField = queue;
-            lastTickTimeField = lastTick;
             Cs2FairPlay.LOGGER.info("[cs2fairplay] NotEnoughBandwidth ordered flush bridge enabled.");
         } catch (Throwable error) {
             disable("incompatible NEB layout: " + error);
+        } finally {
+            initialized = true;
         }
     }
 

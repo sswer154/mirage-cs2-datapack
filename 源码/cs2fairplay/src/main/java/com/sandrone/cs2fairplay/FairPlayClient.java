@@ -201,6 +201,13 @@ public final class FairPlayClient {
         return locked || isCompetitiveTeam(player);
     }
 
+    public static void afterShotSent(net.minecraft.client.player.LocalPlayer player) {
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        mc.execute(() -> {
+            if (mc.player == player) afterSendPosition(player);
+        });
+    }
+
     public static void afterSendPosition(net.minecraft.client.player.LocalPlayer player) {
         if (shouldFlushLowLatency(player) && player.connection != null) {
             NebFlushBridge.flush(player.connection.getConnection());
@@ -630,9 +637,9 @@ public final class FairPlayClient {
         var mc = Minecraft.getInstance();
         if (mc.player == null || !mc.player.isSpectator() || mc.options.hideGui
                 || mc.screen instanceof ChatScreen) return;
-        if (isCasterClient(mc.player) && !watchingTeam) CastBoardClient.render(graphics);
+        if (!pveView && isCasterClient(mc.player) && !watchingTeam) CastBoardClient.render(graphics);
         if (!followingPlayer()) {
-            if (castHighlight && isCasterClient(mc.player)) {
+            if (!pveView && castHighlight && isCasterClient(mc.player)) {
                 var badge = Component.translatable("hud.cs2fairplay.cast_highlight_badge",
                         CAST_HIGHLIGHT.getTranslatedKeyMessage());
                 int width = mc.font.width(badge);
