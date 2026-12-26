@@ -29,6 +29,7 @@ final class RaidZones {
     private static final String ENGINE = "BotZoneEngineCenter";
     private final ServerLevel level;
     private final int partySize;
+    final RaidThrowables throwables;
     private final List<Zone> zones;
     private static final String CHAIN = "BotZoneChain";
     private final java.util.Map<java.util.UUID, Integer> bendProgress = new java.util.HashMap<>();
@@ -47,10 +48,17 @@ final class RaidZones {
     record Placement(BotRole role, Vec3 pos, float yaw) {}
     record Zone(String id, int stage, AABB bounds, List<Placement> placements, List<Vec3> patrolPoints) {}
 
-    RaidZones(ServerLevel level, JsonObject map, int partySize) {
+    RaidZones(ServerLevel level, JsonObject map, int partySize, RaidThrowables throwables) {
+        this.throwables = throwables;
         this.level = level;
         this.partySize = partySize;
         zones = read(map, partySize);
+    }
+
+    // An early patrol cannot bypass the cap by surviving until the chain door opens.
+    boolean beforeWedge(String zoneId) {
+        for (var zone : zones) if (zone.id.equals(zoneId)) return zone.stage < RaidThrowables.WEDGE_STAGE;
+        return false;
     }
 
     private static Vec3 xyz(JsonArray coords) {

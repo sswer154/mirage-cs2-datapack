@@ -32,7 +32,7 @@ final class RaidCollectiblesRegression {
     }
 
     // Move the fields used to validate the V3 footprint. No new map keys are required.
-    private static JsonObject translated(JsonObject base) {
+    static JsonObject translated(JsonObject base) {
         var map = base.deepCopy();
         shift(map.getAsJsonObject("interactions").getAsJsonObject("engine_keycard").getAsJsonArray("block"));
         for (var raw : map.getAsJsonArray("gates")) {

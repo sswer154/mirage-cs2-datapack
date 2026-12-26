@@ -30,7 +30,7 @@ import net.minecraft.world.item.component.CustomModelData;
 /** A cart contains choices only. No real inventory state is changed until the team's start transaction. */
 final class RaidKit {
     record Offer(String id, String name, int price, CompoundTag gun) {}
-    private record Catalog(Offer[] slots, int baseGroups) {}
+    private record Catalog(Offer[] slots, int baseGroups, List<RaidThrowables.Limit> limits) {}
     private static Catalog catalog;
     private static final int[] PACKS = {9, 12, 18, 27};
     static final int C4_SLOT = 28, REPAIR_SLOT = 38, SLOT_COUNT = REPAIR_SLOT + 1;
@@ -80,7 +80,7 @@ final class RaidKit {
             slots[slot] = new Offer(id, obj.get("name").getAsString(), price, data);
         }
         if (unique.size() != slots.length - 1) throw new IllegalArgumentException("配装表不完整");
-        catalog = new Catalog(slots, groups);
+        catalog = new Catalog(slots, groups, RaidThrowables.limits(json));
     }
 
     private static boolean attachment(CompoundTag data, String kind) {
@@ -91,6 +91,10 @@ final class RaidKit {
 
     static Offer offer(int slot) { return catalog.slots[slot]; }
     static int baseGroups() { return catalog.baseGroups; }
+
+    static RaidThrowables.Limit limit(int partySize) {
+        return catalog.limits().get(partySize - 1);
+    }
 
     static final class Cart {
         boolean warned, ready, guide;

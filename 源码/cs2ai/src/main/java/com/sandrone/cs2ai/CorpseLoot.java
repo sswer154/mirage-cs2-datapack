@@ -137,6 +137,9 @@ final class CorpseLoot {
             if (!ammo.isEmpty()) stock.add(ammo.copyWithCount(rounds));
         }
         rollDrops(stock, role, bot.raidMatch != null, bot.getRandom()::nextBoolean);
+        if (bot.raidMatch != null && role == BotRole.BLACK_DIV && bot.raidMatch.beforeWedge(zoneId)) {
+            bot.raidMatch.throwables.limitDrops(stock);
+        }
         if (stock.isEmpty()) return;
         new Marker(level, bot.position(), bot.getDisplayName(), zoneId, new Bag(null, stock)).show(level);
     }
