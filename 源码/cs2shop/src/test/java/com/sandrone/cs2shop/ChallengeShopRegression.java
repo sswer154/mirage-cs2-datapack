@@ -106,6 +106,7 @@ public final class ChallengeShopRegression {
             // The registry item alone cannot distinguish two products.
         }
         ChallengeReserveRegression.verify(ShopEntryRegression.verify(files, registries));
+        MatchSlotRegression.verify();
     }
 
     private static int skuIndex(ChallengeCatalog.Offer offer) {

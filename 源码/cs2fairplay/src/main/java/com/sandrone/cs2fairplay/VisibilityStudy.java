@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -14,6 +15,8 @@ import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -34,6 +37,11 @@ final class VisibilityStudy {
     private static final int MAX_RTT_MILLIS = 150;
     private static final int MAX_FILTERED_PAIRS = 50;
     private static final Vec3 JUMP_MARGIN = new Vec3(0, 0.7, 0);
+    private static final double LEAD_TICKS = 4.0;
+    private static final double MAX_VELOCITY_LEAD = 1.5;
+    private static final double MIN_LEAD_SPEED = 0.05;
+    private static final double MAX_LEAD_SPEED = 1.2;
+    private static final int MAX_MOTION_GAP = 15;
 
     enum Mode { OFF, SHADOW, FILTER }
     enum Geometry { OPEN, MARGIN_OPEN, WALL, SMOKE, UNAVAILABLE }
@@ -45,6 +53,7 @@ final class VisibilityStudy {
     private record Pair(UUID viewer, UUID target) {}
     private record TrackedPair(ServerPlayer viewer, ServerPlayer target) {}
     private record CellGeometry(BlockPos viewer, BlockPos target, int expires) {}
+    record MotionSample(ResourceKey<Level> dimension, Vec3 pos, int tick, Vec3 lead) {}
 
     static final class Window {
         private int lastTick = -MAX_SAMPLE_GAP - 1;
@@ -77,6 +86,7 @@ final class VisibilityStudy {
     private final Mode mode;
     private final Map<Pair, PairState> studies = new HashMap<>();
     private final Map<Pair, TrackedPair> filtered = new HashMap<>();
+    private final Map<ServerPlayer, MotionSample> motions = new IdentityHashMap<>();
     private int cursor;
     private int round = -1;
     private int passes;
@@ -121,6 +131,7 @@ final class VisibilityStudy {
         if (!combat || round != currentRound) {
             restoreAll(tick, "phase");
             studies.clear();
+            motions.clear();
             cursor = 0;
             round = currentRound;
         }
@@ -134,6 +145,7 @@ final class VisibilityStudy {
             resumeAt = tick + 20;
             restoreAll(tick, "server_slow");
             studies.clear();
+            motions.clear();
         }
         if (tick < resumeAt) return;
         recheckFiltered(tick, start);
@@ -143,6 +155,7 @@ final class VisibilityStudy {
                 .filter(MatchFairPlay::participant)
                 .filter(p -> p.isAlive() && !p.isSpectator() && MatchFairPlay.score(server, p, "cs2_alive") == 1)
                 .toList();
+        motions.entrySet().removeIf(e -> e.getKey().isRemoved() || tick - e.getValue().tick() > MAX_MOTION_GAP);
         int count = players.size();
         if (count < 2) return;
         int combinations = count * count;
@@ -279,6 +292,9 @@ final class VisibilityStudy {
         var head = target.getEyePosition();
         var centre = target.getBoundingBox().getCenter();
         var low = centre.lerp(target.position(), 0.6);
+        // Keep the last visible sample too. Every pair in one pass sees the same velocity.
+        Vec3 viewerLead = sampleLead(viewer, tick);
+        Vec3 targetLead = sampleLead(target, tick);
         var level = viewer.serverLevel();
         if (!level.hasChunksAt(BlockPos.containing(Math.min(eye.x, head.x) - SIDE_MARGIN, Math.min(eye.y, head.y),
                                                   Math.min(eye.z, head.z) - SIDE_MARGIN),
@@ -309,7 +325,45 @@ final class VisibilityStudy {
             if (!hasSmoke) state.margin = new CellGeometry(a, b, tick + CACHE_TICKS);
             return Geometry.MARGIN_OPEN;
         }
+        // A prediction is valid for this pass only, and must not jump through a wall or smoke.
+        if ((targetLead.lengthSqr() >= 0.04 && !blocked(viewer, level, hasSmoke, head, head.add(targetLead))
+                && !blocked(viewer, level, hasSmoke, eye, head.add(targetLead)))
+                || (viewerLead.lengthSqr() >= 0.04 && !blocked(viewer, level, hasSmoke, eye, eye.add(viewerLead))
+                && !blocked(viewer, level, hasSmoke, eye.add(viewerLead), head))) {
+            return Geometry.MARGIN_OPEN;
+        }
         return (wallHead && wallCentre && wallLow) ? Geometry.WALL : Geometry.SMOKE;
+    }
+
+    private Vec3 sampleLead(ServerPlayer player, int tick) {
+        var previous = motions.get(player);
+        var current = sampleMotion(previous, player.level().dimension(), player.position(), tick);
+        if (previous != current) motions.put(player, current);
+        return current.lead();
+    }
+
+    static MotionSample sampleMotion(MotionSample previous, ResourceKey<Level> dimension, Vec3 pos, int tick) {
+        if (previous == null || previous.dimension() != dimension) {
+            return new MotionSample(dimension, pos, tick, Vec3.ZERO);
+        }
+        if (previous.tick() == tick) return previous;
+        return new MotionSample(dimension, pos, tick, velocityLead(previous.pos(), previous.tick(), pos, tick));
+    }
+
+    static Vec3 velocityLead(Vec3 previousPos, int previousTick, Vec3 currentPos, int currentTick) {
+        int dt = currentTick - previousTick;
+        if (previousPos == null || currentPos == null || dt <= 0 || dt > MAX_MOTION_GAP) {
+            return Vec3.ZERO;
+        }
+        double dx = currentPos.x - previousPos.x;
+        double dz = currentPos.z - previousPos.z;
+        double speed = Math.hypot(dx, dz) / dt;
+        if (!Double.isFinite(speed) || speed < MIN_LEAD_SPEED || speed > MAX_LEAD_SPEED) {
+            return Vec3.ZERO;
+        }
+        double leadDistance = Math.min(MAX_VELOCITY_LEAD, speed * LEAD_TICKS);
+        double scale = leadDistance / (speed * dt);
+        return new Vec3(dx * scale, 0.0, dz * scale);
     }
 
     private boolean blocked(ServerPlayer viewer, ServerLevel level, boolean hasSmoke, Vec3 start, Vec3 end) {
@@ -338,6 +392,7 @@ final class VisibilityStudy {
 
     void finish(int tick, boolean restore) {
         if (restore) restoreAll(tick, "study_finished");
+        motions.clear();
         journal.write(tick, round, "summary", stats());
         journal.close();
         try {

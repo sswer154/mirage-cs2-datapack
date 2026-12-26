@@ -1,5 +1,9 @@
 {
   "baseGroups": 2,
+  "beforeWedge": {
+    "damage": [2, 2, 3, 3],
+    "tactical": [3, 3, 4, 4]
+  },
   "items": [
     {
       "slot": 0,
@@ -167,7 +171,7 @@
       "slot": 21,
       "id": "armor_6",
       "name": "6 级重甲",
-      "price": 1100
+      "price": 1250
     },
     {
       "slot": 23,
@@ -209,13 +213,13 @@
       "slot": 29,
       "id": "cs2:he",
       "name": "破片雷",
-      "price": 200
+      "price": 180
     },
     {
       "slot": 30,
       "id": "cs2:impact",
       "name": "碰炸手雷",
-      "price": 250
+      "price": 220
     },
     {
       "slot": 31,

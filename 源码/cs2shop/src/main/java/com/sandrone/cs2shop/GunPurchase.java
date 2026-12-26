@@ -59,6 +59,20 @@ final class GunPurchase {
             return tag.getBoolean(marker) || legacyIds.contains(tag.getString("GunId"));
         }
 
+        boolean matchesGun(ItemStack stack) {
+            var data = stack.get(DataComponents.CUSTOM_DATA);
+            return data != null && isGun(stack) && matches(data.copyTag());
+        }
+
+        boolean inTransit(ServerPlayer player) {
+            if (matchesGun(player.containerMenu.getCarried())) return true;
+            var grid = player.inventoryMenu.getCraftSlots();
+            for (int i = 0; i < grid.getContainerSize(); i++) {
+                if (matchesGun(grid.getItem(i))) return true;
+            }
+            return false;
+        }
+
         void mark(ItemStack stack) {
             CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.putBoolean(marker, true));
         }
@@ -140,7 +154,7 @@ final class GunPurchase {
         var previous = window == null ? null : LEDGERS.computeIfAbsent(player.server, ignored -> new Ledger())
                 .last(player.getUUID(), slot, window.session());
         var inventory = player.getInventory();
-        int slots = window == null ? Inventory.INVENTORY_SIZE : availableSlots(player);
+        int slots = availableSlots(player);
         // Challenge trade-ins, discounts and deliveries share the same writable range.
         // Other modes retain legacy offhand trade-ins.
         int scanEnd = window == null ? inventory.getContainerSize() : slots;
@@ -148,7 +162,7 @@ final class GunPurchase {
         boolean held = false;
         int refund = 0;
         for (int index = 0; index < scanEnd; index++) {
-            if (index >= Inventory.INVENTORY_SIZE && index != Inventory.SLOT_OFFHAND) {
+            if (index >= slots && index != Inventory.SLOT_OFFHAND) {
                 continue;
             }
             var oldGun = inventory.getItem(index);
@@ -173,7 +187,10 @@ final class GunPurchase {
             }
         }
 
-        int target = targetSlot(inventory, replaced, slots);
+        // The challenge reserve planner can also use non-standard slots in a full hotbar.
+        var preferred = slot == Slot.PRIMARY ? MatchSlot.PRIMARY : MatchSlot.SECONDARY;
+        int target = preferred.destination(inventory, replaced, slots);
+        if (window != null && target < 0) target = targetSlot(inventory, replaced, slots);
         return new Exchange(replaced, target, slots, window == null ? new Quote(refund, "")
                 : appraise(offer, window, previous, held, target));
     }
@@ -209,6 +226,28 @@ final class GunPurchase {
         return exchange(player, channel(offer), offer, window).quote();
     }
 
+    // Practice permits collecting multiple guns. Only trade out the free starting pistol.
+    static int practiceSidearm(ServerPlayer player, ItemStack gun) {
+        if (!Slot.SECONDARY.matchesGun(gun) || Slot.SECONDARY.inTransit(player)) return 0;
+        var bag = player.getInventory();
+        int slots = availableSlots(player);
+        var replaced = new ArrayList<Integer>();
+        for (int i = 0; i < bag.getContainerSize(); i++) {
+            if (i >= slots && i != Inventory.SLOT_OFFHAND) continue;
+            var stack = bag.getItem(i);
+            if (!isGun(stack)) continue;
+            var id = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getString("GunId");
+            if (id.equals("tacz:glock_17") || id.equals("tacz:m9a4")) replaced.add(i);
+        }
+        int target = MatchSlot.SECONDARY.destination(bag, replaced, slots);
+        if (target < 0) {
+            player.sendSystemMessage(Component.literal("背包已满，无法领取副武器。"));
+            return 0;
+        }
+        deliver(bag, replaced, target, gun, Map.of(), () -> {}, () -> {});
+        return 1;
+    }
+
     static int buy(ServerPlayer player, Slot slot, int price, ItemStack gun) {
         if (DeathmatchShop.challengeRunning(player)) return 0;
         return buy(player, slot, price, gun, null, null, 0);
@@ -236,6 +275,11 @@ final class GunPurchase {
             return 0;
         }
 
+        // A trade may not silently leave the old gun on the cursor or in a crafting slot.
+        if (slot.inTransit(player)) {
+            player.sendSystemMessage(Component.literal("请先把同类枪械放回背包再换购。"));
+            return 0;
+        }
         var inventory = player.getInventory();
         var exchange = exchange(player, slot, offer, window);
         var quote = exchange.quote();
