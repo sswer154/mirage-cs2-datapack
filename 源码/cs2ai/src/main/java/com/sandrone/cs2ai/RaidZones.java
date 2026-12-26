@@ -33,7 +33,6 @@ final class RaidZones {
     private static final String CHAIN = "BotZoneChain";
     private final java.util.Map<java.util.UUID, Integer> bendProgress = new java.util.HashMap<>();
     private boolean bendPassed;
-    private boolean engineMidReached;
     private final Set<Integer> spawned = new HashSet<>();
     private final List<TrainingBot> units = new ArrayList<>();
     private final Set<ServerPlayer> players = new HashSet<>();
@@ -228,11 +227,10 @@ final class RaidZones {
     }
 
     private void checkEngineMid(ServerPlayer player) {
-        if (engineMidReached || spawned.contains(2)) return;
+        if (spawned.contains(2)) return;
         for (var zone : zones) {
             if (!ENGINE.equals(zone.id)) continue;
             if (engineMidpoint(zone.bounds, player.position())) {
-                engineMidReached = true;
                 spawn(2);
                 int now = level.getServer().getTickCount();
                 for (var bot : units) {
@@ -286,11 +284,11 @@ final class RaidZones {
         players.remove(player);
     }
 
-    void update(ServerPlayer player) {
+    void update(ServerPlayer player, int stage) {
         players.add(player);
         String current = "";
         if (player.level() == level && standing(player)) {
-            checkEngineMid(player);
+            if (stage >= 2) checkEngineMid(player);
             checkBend(player);
             for (var zone : zones) {
                 if (spawned.contains(zone.stage) && zone.bounds.contains(player.position())) {
@@ -329,7 +327,6 @@ final class RaidZones {
     void clear() {
         bendProgress.clear();
         bendPassed = false;
-        engineMidReached = false;
         players.clear();
         units.forEach(bot -> { if (!bot.isRemoved()) bot.discard(); });
         units.clear();

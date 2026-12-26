@@ -1633,7 +1633,7 @@ final class Deathmatch {
         boolean friendly = victim.side != null && scoring != null && scoring != victim && victim.side == scoring.side;
         var message = KillFeedHandler.deathmatchMessage(source, victimPlayer, scoring == null ? null : killer, friendly, gunHit);
         for (var receiver : server.getPlayerList().getPlayers()) {
-            if (participant(receiver) != null || receiver.getTeam() != null && "cs2_cast".equals(receiver.getTeam().getName())) receiver.sendSystemMessage(message);
+            if (participant(receiver) != null || MatchFairPlay.competitiveCaster(receiver)) receiver.sendSystemMessage(message);
         }
         if (botKiller != null) botEvent(now, "bot_kill", botKiller.entry.name, victim.name);
         boolean enemyKill = enemyOf(victim, scoring);
@@ -1652,12 +1652,11 @@ final class Deathmatch {
         if (enemyKill) {
             if (!againstBot && firstKill.isEmpty()) firstKill = scoring.name;
             scoring.kills++;
+            if (victim.bot) scoring.botKills++;
             if (killer instanceof ServerPlayer player) {
                 setScore(server, player, "cs2_kills", scoring.kills);
                 InputAuditServer.action(player, "kill", victim.name + (victim.bot ? ",bot" : ",player"));
-                if (victim.bot) {
-                    scoring.botKills++;
-                } else {
+                if (!victim.bot) {
                     scoring.weapons.kill(source, gunHit);
                     if (gunHit != null && gunHit.headshot()) scoring.headshots++;
                 }
@@ -1912,8 +1911,7 @@ final class Deathmatch {
             if (limit > 0) scores += " · 目标 " + limit;
             int seconds = remaining / 20;
             for (var player : server.getPlayerList().getPlayers()) {
-                var team = player.getTeam();
-                boolean caster = team != null && team.getName().equals("cs2_cast");
+                boolean caster = MatchFairPlay.competitiveCaster(player);
                 var entry = participant(player);
                 if (entry == null && !caster) continue;
                 String hud = modeName() + (timed ? String.format(" %d:%02d", seconds / 60, seconds % 60) : "");
@@ -1965,15 +1963,15 @@ final class Deathmatch {
             var kdRows = new ArrayList<KdRow>();
             for (var entry : participants.values()) {
                 if (entry.withdrawn) continue;
-                kdRows.add(new KdRow(entry.name, entry.side, entry.pvpKills(), entry.botKills, entry.deaths, entry.score, false));
+                kdRows.add(new KdRow(entry.name, entry.side, entry.pvpKills(), entry.botKills, entry.deaths, entry.score, false, winners.contains(entry)));
             }
             for (var bot : bots) {
                 var entry = bot.entry;
-                kdRows.add(new KdRow(entry.name, entry.side, entry.pvpKills(), entry.botKills, entry.deaths, entry.score, true));
+                kdRows.add(new KdRow(entry.name, entry.side, entry.pvpKills(), entry.botKills, entry.deaths, entry.score, true, winners.contains(entry)));
             }
             var summary = buildKdSummary(teams != null, teamWinner, result.getString(), kdRows);
             for (var player : server.getPlayerList().getPlayers()) {
-                boolean isCast = player.getTeam() != null && "cs2_cast".equals(player.getTeam().getName());
+                boolean isCast = MatchFairPlay.competitiveCaster(player);
                 var self = participants.get(player.getUUID());
                 if (!isCast && self == null) continue;
                 for (var line : summary) player.sendSystemMessage(line);
@@ -2016,7 +2014,7 @@ final class Deathmatch {
         botEvents.clear();
         resetPauseScores(server);
         for (var player : server.getPlayerList().getPlayers()) {
-            if (player.getTeam() != null && "cs2_cast".equals(player.getTeam().getName())) {
+            if (MatchFairPlay.competitiveCaster(player)) {
                 player.sendSystemMessage(result);
             } else if (participants.containsKey(player.getUUID())) {
                 player.sendSystemMessage(result);
@@ -2168,7 +2166,8 @@ final class Deathmatch {
         return ranks;
     }
 
-    record KdRow(String name, Side side, int pvpKills, int botKills, int deaths, int score, boolean bot) {}
+    record KdRow(String name, Side side, int pvpKills, int botKills, int deaths, int score, boolean bot,
+                 boolean winner) {}
 
     static String formatKd(int kills, int deaths) {
         return deaths == 0
@@ -2205,11 +2204,15 @@ final class Deathmatch {
                 }
             }
         } else {
-            var ranked = rows.stream().sorted(order).toList();
+            // Ticket survival can beat a higher score. Joint winners must not get conflicting ranks.
+            var ranked = rows.stream().sorted(Comparator.comparing(KdRow::winner).reversed().thenComparing(order)).toList();
+            int rank = 1;
             for (int i = 0; i < ranked.size(); i++) {
                 var r = ranked.get(i);
-                lines.add(Component.literal("#" + (i + 1) + " " + formatKdEntry(r, true))
-                        .withStyle(i == 0 ? ChatFormatting.GOLD : r.bot() ? ChatFormatting.GRAY : ChatFormatting.WHITE));
+                if (i > 0 && (r.winner() != ranked.get(i - 1).winner()
+                        || !r.winner() && r.score() != ranked.get(i - 1).score())) rank = i + 1;
+                lines.add(Component.literal("#" + rank + " " + formatKdEntry(r, true))
+                        .withStyle(r.winner() ? ChatFormatting.GOLD : r.bot() ? ChatFormatting.GRAY : ChatFormatting.WHITE));
             }
         }
         return lines;

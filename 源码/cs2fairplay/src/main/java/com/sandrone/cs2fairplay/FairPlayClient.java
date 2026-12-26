@@ -614,9 +614,9 @@ public final class FairPlayClient {
         var mc = Minecraft.getInstance();
         if (mc.player == null || !mc.player.isSpectator() || mc.options.hideGui
                 || mc.screen instanceof ChatScreen) return;
-        if (isCasterClient(mc.player) && !watchingTeam) CastBoardClient.render(graphics);
+        if (!pveView && isCasterClient(mc.player) && !watchingTeam) CastBoardClient.render(graphics);
         if (!followingPlayer()) {
-            if (castHighlight && isCasterClient(mc.player)) {
+            if (!pveView && castHighlight && isCasterClient(mc.player)) {
                 var badge = Component.translatable("hud.cs2fairplay.cast_highlight_badge",
                         CAST_HIGHLIGHT.getTranslatedKeyMessage());
                 int width = mc.font.width(badge);
