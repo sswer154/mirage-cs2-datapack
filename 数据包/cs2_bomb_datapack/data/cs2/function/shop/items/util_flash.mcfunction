@@ -14,8 +14,8 @@ execute if score grenade_limit cs2_cfg matches 1 if score #util_total cs2_counts
 execute if score grenade_limit cs2_cfg matches 1 if score #util_total cs2_counts matches 5.. run return 0
 execute if score @s cs2_money matches ..199 run tellraw @s "资金不足：闪光弹需要 $200。"
 execute if score @s cs2_money matches ..199 run return 0
+execute unless function cs2:util/give_flash run return 0
 scoreboard players remove @s cs2_money 200
-function cs2:util/give_flash
 tellraw @s [{"text":"已购买 ","color":"green"},{"text":"闪光弹","color":"yellow"},{"text":"  -$200  余额 $","color":"gray"},{"score":{"name":"@s","objective":"cs2_money"},"color":"gold"}]
 scoreboard players add @s cs2_util_flash 1
 scoreboard players add @s cs2_item_count 1

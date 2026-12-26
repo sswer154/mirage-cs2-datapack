@@ -269,6 +269,7 @@ public final class RaidWorldRegression {
         reject(map, invalid, "collectible rates exceed 100 percent");
         RaidDoorRegression.bootstrap();
         RaidCollectiblesRegression.verify(map, loot);
+        RaidThrowablesRegression.verify(map, loot, read("loadout.json"));
         RaidShipDoorsRegression.verify(map, plan);
         RaidEntryRegression.verify(map, plan);
         RaidInventoryRegression.verify();

@@ -140,6 +140,8 @@ public final class FairPlayClient {
             castHighlight = false;
             dmCaster = false;
             dmOutlines = java.util.Set.of();
+            HIGHLIGHTS.clear();
+            highlightCamera = null;
         }
         if (bombViewChanged) {
             bombYaw = 0;
@@ -219,21 +221,41 @@ public final class FairPlayClient {
         dmCaster = message.active();
         dmOutlines = dmCaster ? java.util.Set.copyOf(message.entities()) : java.util.Set.of();
         if (!dmCaster) castHighlight = false;
+        refreshHighlights(Minecraft.getInstance());
     }
 
+    // Tritium may ask on a worker thread. Only publish a completed, identity-based set from the client thread.
+    private static final SpectatorHighlights<Entity> HIGHLIGHTS = new SpectatorHighlights<>();
+    private static Entity highlightCamera;
+
     public static boolean shouldHighlightMatchPlayer(Entity entity) {
-        if (!castHighlight || watchingTeam) return false;
-        var mc = Minecraft.getInstance();
-        if (mc.player == null || !isCasterClient(mc.player)) return false;
-        if (entity == mc.player || !entity.isAlive() || entity.isSpectator()) return false;
-        if (dmCaster) return dmOutlines.contains(entity.getId());
-        var team = entity.getTeam();
-        if (team == null) return false;
-        String name = team.getName();
-        if (name.startsWith("cs2dm_t_") || name.startsWith("cs2dm_ct_") || name.startsWith("cs2dm_s_")) {
-            return entity instanceof Player || entity instanceof net.minecraft.world.entity.monster.Vindicator;
+        return HIGHLIGHTS.contains(entity);
+    }
+
+    private static void refreshHighlights(Minecraft mc) {
+        if (!castHighlight || !matchActive || watchingTeam || !isCasterClient(mc.player) || mc.level == null) {
+            highlightCamera = null;
+            HIGHLIGHTS.clear();
+            return;
         }
-        return entity instanceof Player && ("cs2_t".equals(name) || "cs2_ct".equals(name));
+        highlightCamera = mc.getCameraEntity();
+        var visible = new java.util.ArrayList<Entity>();
+        if (dmCaster) {
+            for (int id : dmOutlines) {
+                var entity = mc.level.getEntity(id);
+                if (entity != null && entity.isAlive() && !entity.isSpectator()
+                        && (entity instanceof Player || entity instanceof net.minecraft.world.entity.monster.Vindicator)) {
+                    visible.add(entity);
+                }
+            }
+        } else {
+            for (var player : mc.level.players()) {
+                if (!player.isAlive() || player.isSpectator() || player.getTeam() == null) continue;
+                String team = player.getTeam().getName();
+                if ("cs2_t".equals(team) || "cs2_ct".equals(team)) visible.add(player);
+            }
+        }
+        HIGHLIGHTS.publish(visible, mc.player, highlightCamera);
     }
 
     private static boolean isCasterClient(Player player) {
@@ -244,7 +266,7 @@ public final class FairPlayClient {
     }
 
     private static boolean casterHighlightContextActive(Minecraft mc) {
-        return mc.screen == null && mc.getOverlay() == null && mc.mouseHandler.isMouseGrabbed()
+        return matchActive && mc.screen == null && mc.getOverlay() == null && mc.mouseHandler.isMouseGrabbed()
                 && !watchingTeam && mc.player != null && isCasterClient(mc.player);
     }
 
@@ -309,6 +331,7 @@ public final class FairPlayClient {
         if (castHighlight && (watchingTeam || mc.player == null || !isCasterClient(mc.player))) {
             castHighlight = false;
         }
+        refreshHighlights(mc);
         if (locked && mc.options.getCameraType() != lockedCameraType()) {
             mc.options.setCameraType(lockedCameraType());
         }
@@ -346,6 +369,10 @@ public final class FairPlayClient {
 
     public static void beginRenderFrame() {
         VIEW_TIMELINE.beginFrame(System.nanoTime());
+        var mc = Minecraft.getInstance();
+        if (castHighlight && (mc.getCameraEntity() != highlightCamera || !isCasterClient(mc.player))) {
+            refreshHighlights(mc);
+        }
     }
 
     static void markLocalViewUrgent() {
@@ -449,16 +476,24 @@ public final class FairPlayClient {
         } else {
             // Avoid collapsing FOV to 20° while awaiting the first sample after a target switch.
             if (event.usedConfiguredFov()) {
-                double lastWorld = VIEW_TIMELINE.lastRenderedWorldFov();
-                double fallback = lastWorld >= 1.0 ? lastWorld : mc.options.fov().get();
+                double aimWorld = target instanceof AbstractClientPlayer clientTarget
+                        ? SpectatorGunRenderer.fallbackWorldFov(clientTarget, mc.options.fov().get())
+                        : Double.NaN;
+                // Never retain another player's magnification if this target lacks a view channel.
+                double fallback = Double.isFinite(aimWorld) ? aimWorld : mc.options.fov().get();
                 if (watchingTeam && !watchingCast) {
                     fallback = Math.min(fallback, SpectatorViewTimeline.worldForAspect(70f, 16f / 9f, aspect(mc), true));
                 }
                 event.setFOV(fallback);
             } else {
-                double lastHands = VIEW_TIMELINE.lastRenderedHandsFov();
-                double fallback = lastHands >= 1.0 ? lastHands : 70.0;
-                event.setFOV(fallback);
+                float aimHands = target instanceof AbstractClientPlayer clientTarget
+                        ? SpectatorGunRenderer.fallbackHandsFov(clientTarget)
+                        : Float.NaN;
+                if (Float.isFinite(aimHands)) {
+                    event.setFOV(aimHands);
+                } else {
+                    event.setFOV(70.0);
+                }
             }
         }
     }
@@ -539,6 +574,7 @@ public final class FairPlayClient {
     private static boolean toggleCasterHighlight(Minecraft mc, InputConstants.Key key) {
         if (!casterHighlightContextActive(mc) || !CAST_HIGHLIGHT.isActiveAndMatches(key)) return false;
         castHighlight = !castHighlight;
+        refreshHighlights(mc);
         if (mc.player != null) {
             mc.player.displayClientMessage(Component.translatable(
                     castHighlight ? "hud.cs2fairplay.cast_highlight_enabled" : "hud.cs2fairplay.cast_highlight_disabled"), true);

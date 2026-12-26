@@ -178,6 +178,109 @@ final class SpectatorRegression {
         catchup.start(0.35f, false, t0);
         check(!catchup.isCatchingUp() && Math.abs(catchup.advance(0.35f, 2.0f, 1.0f, t0) - 0.35f) < 0.001f,
                 "catchup disabled jumps straight to live time");
+        // ShotTracker multi-source dedup and overlapping rapid fire (#1255)
+        var tracker = new SpectatorPlayback.ShotTracker();
+        float[] elapsedOut = new float[SpectatorPlayback.ShotTracker.MAX_ACTIVE];
+        long s0 = 1_000_000_000L;
+        check(tracker.record(SpectatorPlayback.ShotSource.SERVER_ACTION, s0), "server fire accepted");
+        check(!tracker.record(SpectatorPlayback.ShotSource.CLIENT_EVENT, s0 + 15_000_000L),
+                "client event deduped after server fire");
+        check(!tracker.record(SpectatorPlayback.ShotSource.SOUND_FALLBACK, s0 + 35_000_000L),
+                "sound fallback deduped after server fire");
+        check(tracker.activeElapsedSeconds(s0 + 40_000_000L, 0.2f, 1.0f, elapsedOut) == 1,
+                "single shot creates exactly 1 active recoil track");
+
+        // CLIENT_EVENT arriving 20ms before SERVER_ACTION promotes without doubling recoil.
+        tracker.clear();
+        check(tracker.record(SpectatorPlayback.ShotSource.CLIENT_EVENT, s0), "early client event accepted");
+        check(!tracker.record(SpectatorPlayback.ShotSource.SERVER_ACTION, s0 + 20_000_000L),
+                "matching server action promotes without doubling recoil");
+        check(tracker.record(SpectatorPlayback.ShotSource.SERVER_ACTION, s0 + 120_000_000L),
+                "next shot 100ms later accepted via server action");
+        check(tracker.activeElapsedSeconds(s0 + 125_000_000L, 0.25f, 1.0f, elapsedOut) == 2,
+                "both distinct shots stay active for additive blend");
+
+        tracker.clear();
+        check(tracker.record(SpectatorPlayback.ShotSource.SOUND_FALLBACK, s0), "sound-first fallback");
+        check(!tracker.record(SpectatorPlayback.ShotSource.CLIENT_EVENT, s0 + 5_000_000L)
+                && !tracker.record(SpectatorPlayback.ShotSource.SERVER_ACTION, s0 + 20_000_000L),
+                "audio before client event and server action still counts once");
+        check(tracker.activeElapsedSeconds(s0 + 25_000_000L, 0.5f, 1.0f, elapsedOut) == 1, "one audio recoil");
+        tracker.clear();
+        check(tracker.record(SpectatorPlayback.ShotSource.CLIENT_EVENT, s0)
+                && tracker.record(SpectatorPlayback.ShotSource.CLIENT_EVENT, s0 + 25_000_000L), "two fast client shots");
+        check(!tracker.record(SpectatorPlayback.ShotSource.SERVER_ACTION, s0 + 65_000_000L)
+                && !tracker.record(SpectatorPlayback.ShotSource.SERVER_ACTION, s0 + 65_000_000L)
+                && tracker.record(SpectatorPlayback.ShotSource.SERVER_ACTION, s0 + 65_000_000L),
+                "batched server events confirm predictions once each and retain the third shot");
+        check(tracker.activeElapsedSeconds(s0 + 66_000_000L, 0.5f, 1.0f, elapsedOut) == 3,
+                "three distinct shots survive a single frame");
+        tracker.clear();
+        check(tracker.record(SpectatorPlayback.ShotSource.SOUND_FALLBACK, s0)
+                && tracker.record(SpectatorPlayback.ShotSource.SOUND_FALLBACK, s0 + 60_000_000L),
+                "sound-only automatic fire is not subject to cross-source dedup");
+
+        var highlights = new SpectatorHighlights<String>();
+        String self = "self", camera = "camera", entity = new String("entity");
+        highlights.publish(java.util.List.of(self, camera, entity), self, camera);
+        check(highlights.contains(entity) && !highlights.contains(camera) && !highlights.contains(self)
+                && !highlights.contains(new String("entity")) && !highlights.contains(null),
+                "only the live entity identity is highlighted");
+        highlights.clear();
+        check(!highlights.contains(entity), "revoked highlight snapshot");
+
+        // 1000 RPM rapid fire (60ms interval) never drops shots and caps concurrency at MAX_ACTIVE=4.
+        tracker.clear();
+        for (int i = 0; i < 10; i++) {
+            check(tracker.record(SpectatorPlayback.ShotSource.SERVER_ACTION, s0 + i * 60_000_000L),
+                    "rapid fire shot " + i + " accepted");
+        }
+        int activeRapid = tracker.activeElapsedSeconds(s0 + 9 * 60_000_000L + 10_000_000L, 0.5f, 1.0f, elapsedOut);
+        check(activeRapid == SpectatorPlayback.ShotTracker.MAX_ACTIVE,
+                "active recoil tracks capped at MAX_ACTIVE: " + activeRapid);
+        int expiredAfterRate = tracker.activeElapsedSeconds(s0 + 9 * 60_000_000L + 260_000_000L, 0.5f, 2.0f, elapsedOut);
+        check(expiredAfterRate == 0 && !tracker.hasActive(),
+                "rateScale advances and expires active recoil tracks: " + expiredAfterRate);
+
+        // Sound fallback works independently when primary sources are silent, and clearActiveShotsOnly blocks late audio.
+        tracker.clear();
+        check(tracker.record(SpectatorPlayback.ShotSource.SOUND_FALLBACK, s0), "standalone sound fallback accepted");
+        check(!tracker.record(SpectatorPlayback.ShotSource.SOUND_FALLBACK, s0 + 20_000_000L), "sound bounce deduped");
+        check(tracker.record(SpectatorPlayback.ShotSource.SOUND_FALLBACK, s0 + 150_000_000L), "next sound fallback accepted");
+        tracker.clearActiveShotsOnly();
+        check(!tracker.hasActive(), "clearActiveShotsOnly empties active tracks");
+        check(!tracker.record(SpectatorPlayback.ShotSource.SOUND_FALLBACK, s0 + 180_000_000L),
+                "late sound after reload/clearActiveShotsOnly is suppressed");
+
+        // Fallback scope hands/world FOV math (#1255)
+        check(Math.abs(SpectatorPlayback.fallbackHandsFov(0f, 20f) - 70f) < 1e-4f, "hip hands FOV fallback is 70");
+        check(Math.abs(SpectatorPlayback.fallbackHandsFov(1f, 20f) - 20f) < 1e-4f, "scoped hands FOV fallback is 20");
+        check(Math.abs(SpectatorPlayback.fallbackHandsFov(0.5f, 20f) - 45f) < 1e-4f, "half-ADS hands FOV fallback is 45");
+        double worldHip = SpectatorPlayback.fallbackWorldFov(90.0, 0f, 8f);
+        double worldHalf = SpectatorPlayback.fallbackWorldFov(90.0, 0.5f, 8f);
+        double worldFull = SpectatorPlayback.fallbackWorldFov(90.0, 1f, 8f);
+        check(Math.abs(worldHip - 90.0) < 1e-4 && worldFull < 20.0 && worldHip > worldHalf && worldHalf > worldFull,
+                "scoped world FOV fallback decreases monotonically: " + worldHip + " > " + worldHalf + " > " + worldFull);
+
+        // Verify #1233 glow/Tritium mixins are client-only in cs2fairplay.mixins.json.
+        try (var in = SpectatorRegression.class.getClassLoader().getResourceAsStream("cs2fairplay.mixins.json")) {
+            check(in != null, "cs2fairplay.mixins.json must be on test classpath");
+            String json = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            var root = com.google.gson.JsonParser.parseString(json).getAsJsonObject();
+            var commonMixins = root.getAsJsonArray("mixins");
+            var clientMixins = root.getAsJsonArray("client");
+            var commonSet = new java.util.HashSet<String>();
+            var clientSet = new java.util.HashSet<String>();
+            commonMixins.forEach(e -> commonSet.add(e.getAsString()));
+            clientMixins.forEach(e -> clientSet.add(e.getAsString()));
+            for (String name : List.of("SpectatorEntityGlowMixin", "SpectatorTritiumCullMixin", "SpectatorTritiumTickMixin")) {
+                check(clientSet.contains(name), name + " must be registered in client mixins");
+                check(!commonSet.contains(name), name + " must NOT be registered in common/server mixins");
+            }
+        } catch (java.io.IOException e) {
+            throw new AssertionError("Failed reading cs2fairplay.mixins.json", e);
+        }
+
         check(SpectatorFov.Sample.TYPE.id().toString().equals("cs2fairplay:view_sample_v3")
                 && SpectatorFov.Observed.TYPE.id().toString().equals("cs2fairplay:observed_view_v3")
                 && SpectatorFov.Action.TYPE.id().toString().equals("cs2fairplay:observed_action_v2"),

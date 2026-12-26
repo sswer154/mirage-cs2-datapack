@@ -38,7 +38,7 @@ public final class RaidKitRegression {
         cart.change(38, false, 0);
         check(RaidKit.cost(cart) == 1050 && RaidKit.used(cart) == 3, "kit refund");
         cart.change(21, true, 0);
-        check(RaidKit.cost(cart) == 2150 && RaidKit.used(cart) == 3, "full armor occupies no pack slots");
+        check(RaidKit.cost(cart) == 2300 && RaidKit.used(cart) == 3, "full armor occupies no pack slots");
         for (int i = 0; i < 7; i++) cart.change(35, true, 0);
         check(RaidKit.used(cart) > cart.pack(), "repair kits contribute to capacity check");
 
@@ -93,19 +93,50 @@ public final class RaidKitRegression {
         var path = Path.of("../../数据包/cs2_bomb_datapack/data/cs2/icebreaker/loadout.json");
         var data = Files.readString(path);
         RaidKit.read(new StringReader(data));
+        for (int party = 1; party <= 4; party++) {
+            int expected = party <= 2 ? 2 : 3;
+            check(RaidKit.limit(party).equals(new RaidThrowables.Limit(expected, expected + 1)), "squad tier");
+        }
+        var custom = JsonParser.parseString(data).getAsJsonObject();
+        var limits = custom.getAsJsonObject("beforeWedge");
+        limits.add("damage", JsonParser.parseString("[2,2,3]"));
+        reject(custom.toString());
+        limits.add("damage", JsonParser.parseString("[0,1,2,4]"));
+        for (var invalid : java.util.List.of("[3,3,4,-1]", "[3,3,4,4.5]", "[3,3,4,true]", "null")) {
+            limits.add("tactical", JsonParser.parseString(invalid));
+            reject(custom.toString());
+        }
+        check(RaidKit.limit(4).damage() == 3, "invalid limits preserve the last valid catalog");
+        limits.add("tactical", JsonParser.parseString("[0,0,4,5]"));
+        RaidKit.read(new StringReader(custom.toString()));
+        check(RaidKit.limit(1).equals(new RaidThrowables.Limit(0, 0))
+                && RaidKit.limit(4).equals(new RaidThrowables.Limit(4, 5)), "custom tiers");
+        RaidKit.read(new StringReader(data));
         reject(data.replace("tacz:qbz_191", "tacz:aug"));
         reject(data.replace("tacz:qbz_191", "tacz:aa12"));
         reject(data.replace("AttachmentSCOPE", "MissingScope"));
         reject(data.replace("cs2:flash", "blowtorch"));
         reject(data.replace("repair_kit", "unexpected_tool"));
         int[] prices = {1000, 1100, 1200, 1350, 1450, 1650, 1700, 1100, 1250, 1750, 1850, 900, 1250,
-                1600, 1700, 2000, 350, 500, 0, 300, 650, 1100, -1, 0, 200, 450, 800};
+                1600, 1700, 2000, 350, 500, 0, 300, 650, 1250, -1, 0, 200, 450, 800,
+                350, 400, 180, 220, 100, 100, 200, 250, 80, 150, 100, 350};
         for (int slot = 0; slot < prices.length; slot++) {
             if (slot == 22) continue;
             check(RaidKit.offer(slot).price() == prices[slot], "price " + slot);
         }
         check(RaidKit.offer(6).id().equals("tacz:qbz_191"), "191");
         check(RaidKit.offer(30).id().equals("cs2:impact"), "impact");
+        var assault = new RaidKit.Cart();
+        for (int i : new int[]{3, 21, 28, 34, 36, 29, 30}) assault.change(i, true, 9);
+        check(RaidKit.cost(assault) == 3800 && RaidKit.used(assault) == 6, "heavy M4A1 entry");
+        assault.change(20, true, 9);
+        check(RaidKit.cost(assault) == 3200, "medium armor saves 600");
+        assault.change(29, false, 9);
+        assault.change(30, false, 9);
+        check(RaidKit.cost(assault) == 2800, "refund both grenade prices");
+        for (int i = 0; i < 4; i++) assault.change(29, true, 9);
+        check(assault.count(29) == 4 && RaidKit.cost(assault) == 3520, "paid grenades independent of loot");
+
         var cart = new RaidKit.Cart();
         check(cart.pack() == 9 && RaidKit.used(cart) == 0 && RaidKit.cost(cart) == 0, "defaults");
         check(RaidKit.capacity(null, cart) == 36 && RaidKit.unlocked(null) == -1, "optional fallback");

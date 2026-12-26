@@ -62,7 +62,7 @@ final class RaidSupplies {
         for (var m : squad) {
             if (m.dead) continue;
             if (m.player == null) {
-                for (var stack : m.heldTokens) add(held, stack, m.name + "（重连中）");
+                for (var stack : m.offlineGear) add(held, stack, m.name + "（重连中）");
             } else {
                 add(held, m.player.containerMenu.getCarried(), m.name);
                 for (int slot = 1; slot <= 4; slot++) add(held, m.player.inventoryMenu.getSlot(slot).getItem(), m.name);
@@ -166,8 +166,19 @@ final class RaidSupplies {
         return showArmoryHint(run.left, d, false) ? "§a弹药补给柜 · " + direction(p.blockPosition(), pos) : "";
     }
 
-    static void describe(RaidRules run, ServerPlayer p, Collection<RaidLoop.Member> squad) {
+    static Map<String, String> stored(Collection<CorpseLoot.PlayerBox> boxes, BlockPos from) {
+        var items = new LinkedHashMap<String, String>();
+        for (var box : boxes) {
+            String where = box.name + " 的遗物箱 · " + direction(from, BlockPos.containing(box.position));
+            box.forEach(item -> add(items, item, where));
+        }
+        return items;
+    }
+
+    static void describe(RaidRules run, ServerPlayer p, Collection<RaidLoop.Member> squad,
+                         Collection<CorpseLoot.PlayerBox> boxes) {
         var held = holders(squad);
+        var stored = stored(boxes, p.blockPosition());
         for (var entry : run.stations.entrySet()) {
             var s = entry.getValue();
             if (s.id().equals("armory")) continue;
@@ -175,12 +186,16 @@ final class RaidSupplies {
             if (title.isEmpty()) continue;
             String row = state(run, s, held, direction(p.blockPosition(), entry.getKey()));
             if (held.containsKey(s.id())) row += " §a· " + held.get(s.id()) + " 持有";
+            else if (stored.containsKey(s.id())) row += " §e· " + stored.get(s.id());
             p.sendSystemMessage(Component.literal(title + " · " + row));
         }
         String armory = armoryStatus(run, p.position(), supplied(p, squad));
         if (!armory.isEmpty()) p.sendSystemMessage(Component.literal(armory));
-        if (!done(run, "c4")) p.sendSystemMessage(Component.literal("C4 · " +
-                (held.containsKey("c4") ? held.get("c4") + " 持有" : "队伍未携带 · 出击配装时选购")));
+        if (!done(run, "c4")) {
+            String c4 = held.containsKey("c4") ? held.get("c4") + " 持有"
+                    : stored.getOrDefault("c4", "队伍未携带 · 出击配装时选购");
+            p.sendSystemMessage(Component.literal("C4 · " + c4));
+        }
     }
 
     static String objective(RaidRules run, ServerPlayer p, Collection<RaidLoop.Member> squad) {
@@ -224,9 +239,12 @@ final class RaidSupplies {
         if (!guide.isEmpty() && run.left % 120 < 60) return guide;
         if (!armory.isEmpty()) return armory;
         if (run.stage == 1) {
-            if (!held.containsKey("green_flare")) return "绞车室取绿色信号棒 · /cs2raid status";
-            if (!held.containsKey("engine_keycard") && !done(run, "engine_keycard"))
+            if (!held.containsKey("green_flare")) return run.taken.contains("green_flare")
+                    ? "信号棒已取走 · /cs2raid status 查询去向" : "绞车室取绿色信号棒 · /cs2raid status";
+            if (!held.containsKey("engine_keycard") && !done(run, "engine_keycard")) {
+                if (run.taken.contains("engine_keycard")) return "门卡已取走 · /cs2raid status 查询去向";
                 return run.gates.containsKey("locker") ? "医务室取更衣室门卡 · 轮机舱自由通行" : "医务室取轮机舱钥匙卡";
+            }
             return run.gates.containsKey("locker") ? "前往轮机舱 · 无需刷卡" : "刷卡开启轮机舱";
         }
         return run.objective();
