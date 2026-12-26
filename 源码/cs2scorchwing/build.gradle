@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'com.sandrone'
-version = '0.10.1'
+version = '0.10.2'
 base { archivesName = 'cs2scorchwing' }
 java { toolchain.languageVersion = JavaLanguageVersion.of(21) }
 repositories {

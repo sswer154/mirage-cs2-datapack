@@ -91,6 +91,19 @@ public final class BotNavigationRegression {
                 "step-down approach resolves upper half");
         path.setNextNodeIndex(1);
         check(BotOpenDoorGoal.findDoor(upper, clear, feet, path, Vec3.ZERO, null) == null, "past path node");
+        var inDoorway = RaidDoorRegression.grid(Map.of(BlockPos.containing(feet), copper));
+        check(BlockPos.containing(feet).equals(BotOpenDoorGoal.findDoor(inDoorway, clear, feet, null, Vec3.ZERO, null)),
+                "standing inside closed door opens immediately");
+        var farPath = new Path(List.of(new Node(1, 64, 0), new Node(1, 64, 1), new Node(2, 64, 0)), two, true);
+        var farWorld = RaidDoorRegression.grid(Map.of(two, copper));
+        check(two.equals(BotOpenDoorGoal.findDoor(farPathWorld(farWorld), clear, feet, farPath, Vec3.ZERO, null)),
+                "next+2 path node within extended reach opens door");
+        check(BotOpenDoorGoal.findDoor(blocked, clear, feet, farPath, Vec3.ZERO, null) == null,
+                "extended path check still stops at solid wall");
+    }
+
+    private static net.minecraft.world.level.BlockGetter farPathWorld(net.minecraft.world.level.BlockGetter world) {
+        return world;
     }
 
     private static void elevation() {
@@ -119,6 +132,8 @@ public final class BotNavigationRegression {
                 && BotNavigation.hasFooting(stair, feet.add(0, 1, -.35))
                 && !BotNavigation.hasFooting(stair, feet.add(0, 1, .35)), "stair tread footprint");
         check(!BotNavigation.hasFooting(RaidDoorRegression.grid(Map.of()), feet), "no support in open air");
+        var grate = RaidDoorRegression.grid(Map.of(base.below(), Blocks.WAXED_WEATHERED_COPPER_GRATE.defaultBlockState()));
+        check(BotNavigation.hasFooting(grate, feet), "copper grate supports footing in engine room");
         for (double dy : new double[]{0, .5, -.5, 1, -1, -1.5, -2}) {
             var landing = feet.add(0, dy, 0);
             check(landing.equals(BotNavigation.detourLanding(feet, landing::equals)), "side detour " + dy);

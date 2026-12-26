@@ -191,7 +191,9 @@ final class RaidRules {
             if (!id.equals("Icebreaker-Raid-V3-Doors") && !id.equals("Icebreaker-Raid-V3")) return List.of();
             offset = slopeFeet.offset(12, -72, 69);
             if (!new Box(offset.offset(-18, 56, -39), offset.offset(18, 75, 6)).equals(engineRoom)
-                    || !new Box(offset.offset(-23, 76, -125), offset.offset(23, 79, -64)).equals(stern))
+                    || stern == null || !stern.min().equals(offset.offset(-23, 76, -125))
+                    || stern.max().getX() != offset.getX() + 23 || stern.max().getZ() != offset.getZ() - 64
+                    || (stern.max().getY() != offset.getY() + 79 && stern.max().getY() != offset.getY() + 84))
                 return List.of();
         }
         // Feet at the upper tread or the first landing, including a jump on the last step.

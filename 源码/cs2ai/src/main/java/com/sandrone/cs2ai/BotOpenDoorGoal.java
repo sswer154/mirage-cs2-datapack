@@ -11,7 +11,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** One-shot goal. Vanilla OpenDoorGoal.stop() closes the door even with closeDoor=false. */
 final class BotOpenDoorGoal extends Goal {
-    private static final double REACH = 2;
+    private static final double REACH = 2.35;
     private final TrainingBot bot;
     private BlockPos door;
 
@@ -37,10 +37,19 @@ final class BotOpenDoorGoal extends Goal {
 
     static BlockPos findDoor(BlockGetter world, Predicate<BlockPos> blocked, Vec3 feet,
                              Path path, Vec3 movement, Vec3 contact) {
+        // If already standing inside a closed hand-openable doorway, open it immediately.
+        BlockPos here = BlockPos.containing(feet);
+        if (!blocked.test(here)) {
+            var hereState = world.getBlockState(here);
+            if (RaidDoors.handOpenable(hereState) && !hereState.getValue(DoorBlock.OPEN)) {
+                BlockPos lower = RaidDoors.lowerPos(here, hereState);
+                if (!blocked.test(lower) && !blocked.test(lower.above())) return lower;
+            }
+        }
         // Test only upcoming nodes. A completed node behind the bot is never a candidate.
         if (path != null && !path.isDone()) {
             int next = path.getNextNodeIndex();
-            for (int i = next; i < Math.min(next + 2, path.getNodeCount()); i++) {
+            for (int i = next; i < Math.min(next + 3, path.getNodeCount()); i++) {
                 BlockPos pos = path.getNodePos(i);
                 Vec3 point = Vec3.atBottomCenterOf(pos);
                 if (feet.distanceToSqr(point) > REACH * REACH) continue;
@@ -48,8 +57,17 @@ final class BotOpenDoorGoal extends Goal {
                 var state = world.getBlockState(pos);
                 if (!(state.getBlock() instanceof DoorBlock)) continue;
                 if (state.getValue(DoorBlock.OPEN) && RaidDoors.handOpenable(state)
-                        && pos.equals(BlockPos.containing(feet))) continue;
-                return trace(world, blocked, feet, point);
+                        && pos.equals(here)) continue;
+                BlockPos hit = trace(world, blocked, feet, point);
+                if (hit != null) return hit;
+                // A closed door leaf may sit on the far edge of its block cell.
+                if (RaidDoors.handOpenable(state) && !state.getValue(DoorBlock.OPEN)) {
+                    BlockPos lower = RaidDoors.lowerPos(pos, state);
+                    if (!blocked.test(lower) && !blocked.test(lower.above())
+                            && feet.distanceToSqr(Vec3.atBottomCenterOf(lower)) <= REACH * REACH
+                            && lineClearToDoor(world, blocked, feet, lower)) return lower;
+                }
+                return null;
             }
         }
 
@@ -65,6 +83,21 @@ final class BotOpenDoorGoal extends Goal {
         if (offset.horizontalDistanceSqr() < 1.0e-4) return null;
         Vec3 end = offset.lengthSqr() > REACH * REACH ? feet.add(offset.normalize().scale(REACH)) : contact;
         return trace(world, blocked, feet, end);
+    }
+
+    private static boolean lineClearToDoor(BlockGetter world, Predicate<BlockPos> blocked, Vec3 feet, BlockPos target) {
+        Vec3 from = feet.add(0, .6, 0);
+        Vec3 to = Vec3.atCenterOf(target);
+        BlockPos obstacle = BlockGetter.traverseBlocks(from, to, world, (level, pos) -> {
+            if (pos.equals(target) || pos.equals(target.above())) return null;
+            if (blocked.test(pos)) return pos.immutable();
+            var state = level.getBlockState(pos);
+            if (state.getBlock() instanceof DoorBlock) {
+                return RaidDoors.handOpenable(state) && state.getValue(DoorBlock.OPEN) ? null : pos.immutable();
+            }
+            return state.getCollisionShape(level, pos).clip(from, to, pos) == null ? null : pos.immutable();
+        }, level -> null);
+        return obstacle == null;
     }
 
     private static BlockPos trace(BlockGetter world, Predicate<BlockPos> blocked, Vec3 feet, Vec3 end) {

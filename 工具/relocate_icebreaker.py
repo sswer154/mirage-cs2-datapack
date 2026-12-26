@@ -89,6 +89,8 @@ def translate_raid(base: dict, new_x: int, new_y: int, new_z: int) -> dict:
         for s in zone["spawns"]:
             s["feet"] = shift_vec(s["feet"], dx, dy, dz)
             s["pos"] = shift_vec(s["pos"], dx, dy, dz)
+        if "patrolPoints" in zone:
+            zone["patrolPoints"] = [shift_vec(p, dx, dy, dz) for p in zone["patrolPoints"]]
 
     # 4. Loot caches
     for cache in data["loot"]:

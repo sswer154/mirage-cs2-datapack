@@ -222,8 +222,30 @@ public final class RaidTacticsRegression {
         check(board.pin(b, c, 65), "replace lost front");
         var safer = new RaidOrders();
         safer.attacked(a, 100);
-        check(safer.retaliate(a, 199) && !safer.retaliate(a, 200)
+        check(safer.retaliate(a, 459) && !safer.retaliate(a, 460)
                 && !safer.retaliate(b, 100) && !board.retaliate(a, 100), "bounded zone retaliation");
+        for (var role : BotRole.values()) {
+            check(RaidCombat.hearingRange(role, Cs2Ai.NoiseKind.STEP, true) == 0, role + " silent crouch");
+            check(RaidCombat.hearingRange(role, Cs2Ai.NoiseKind.STEP, false) == role.stepHear, role + " footstep");
+            check(RaidCombat.hearingRange(role, Cs2Ai.NoiseKind.SHOT, true) == role.gunshotHear, role + " shot");
+            for (var blast : java.util.List.of(Cs2Ai.NoiseKind.EXPLOSION, Cs2Ai.NoiseKind.VANILLA_EXPLOSION))
+                check(RaidCombat.hearingRange(role, blast, false) == role.gunshotHear + 10, role + " blast");
+            check(RaidCombat.hearingRange(role, Cs2Ai.NoiseKind.DOOR, false) <= 18, role + " door");
+        }
+        check(BotRole.ROGUE.visionRange < BotRole.KNIGHT.visionRange
+                && BotRole.KNIGHT.visionRange < BotRole.BLACK_DIV.visionRange
+                && BotRole.BLACK_DIV.visionRange < BotRole.BLACK_DIV_ELITE.visionRange
+                && BotRole.BLACK_DIV_ELITE.visionRange < BotRole.WEDGE.visionRange, "tiered vision range");
+        check(BotRole.BLACK_DIV.gunshotHear > BotRole.KNIGHT.gunshotHear
+                && BotRole.KNIGHT.gunshotHear > BotRole.ROGUE.gunshotHear, "tiered hearing range");
+        check(BotRole.BLACK_DIV.darkImmune && BotRole.BLACK_DIV_ELITE.darkImmune && BotRole.WEDGE.darkImmune
+                && !BotRole.ROGUE.darkImmune && !BotRole.KNIGHT.darkImmune, "blackfox night-vision immunity");
+        check(RaidCombat.sightStep(BotRole.BLACK_DIV, 36, false, false, false, 0) == 1.0, "close instant spot");
+        check(RaidCombat.sightStep(BotRole.BLACK_DIV, 400, true, false, false, 15) < 0, "no eyes behind head");
+        check(RaidCombat.sightStep(BotRole.BLACK_DIV, 400, true, true, false, 0)
+                == RaidCombat.sightStep(BotRole.BLACK_DIV, 400, true, true, false, 15), "blackfox ignores darkness");
+        check(RaidCombat.sightStep(BotRole.ROGUE, 400, true, true, false, 0)
+                < RaidCombat.sightStep(BotRole.ROGUE, 400, true, true, false, 15), "rogue slowed in darkness");
         safer.forget(a);
         check(!safer.retaliate(a, 101), "down clears shared retaliation");
         check(!safer.loss(Vec3.ZERO, 1) && safer.loss(new Vec3(6, 0, 0), 200), "repeat casualty");
@@ -233,6 +255,8 @@ public final class RaidTacticsRegression {
         safer.report(b, new Vec3(1, 0, 0), 31);
         safer.report(c, new Vec3(15, 0, 0), 33);
         safer.report(d, new Vec3(25, 0, 0), 32);
+        check(new Vec3(15, 0, 0).equals(safer.recentIntel(193)) && safer.recentIntel(194) == null,
+                "newest squad sighting expires after eight seconds");
         safer.command(b, a, new Vec3(24, 0, 0), 33);
         check(safer.focus(33).equals(c), "newest isolated first");
         safer.report(c, new Vec3(15, 0, 0), 53);

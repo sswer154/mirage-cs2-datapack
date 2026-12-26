@@ -38,11 +38,17 @@ final class RaidZoneUpgrade {
         for (int i = 0; i < zones.size(); ++i) {
             var zone = zones.get(i).getAsJsonObject();
             var id = zone.get("zoneId").getAsString();
-            if (!id.equals("BotZoneRooms")) continue;
+            if (!id.equals("BotZoneRooms") && !id.equals("BotZoneStern")
+                    && !id.equals("BotZoneEngineCenter") && !id.equals("BotZoneWedge")) continue;
             for (var entry : base.getAsJsonArray("botZones")) {
                 var stock = entry.getAsJsonObject();
                 if (!id.equals(stock.get("zoneId").getAsString())) continue;
                 var current = translated(stock, offset);
+                if (!id.equals("BotZoneRooms")) {
+                    if (!zone.has("patrolPoints") && current.has("patrolPoints")
+                            && oldPatrolLayout(current, offset).equals(zone)) zones.set(i, current);
+                    break;
+                }
                 if (!current.getAsJsonArray("counts").equals(JsonParser.parseString("[5,5,5,5]"))) break;
                 var legacy = current.deepCopy();
                 legacy.add("counts", JsonParser.parseString("[4,5,6,6]"));
@@ -67,6 +73,24 @@ final class RaidZoneUpgrade {
                 break;
             }
         }
+    }
+
+    private static JsonObject oldPatrolLayout(JsonObject current, BlockPos offset) {
+        var legacy = current.deepCopy();
+        legacy.remove("patrolPoints");
+        switch (legacy.get("zoneId").getAsString()) {
+            case "BotZoneStern" -> legacy.getAsJsonObject("aabb").getAsJsonArray("max")
+                    .set(1, new JsonPrimitive(offset.getY() + 79));
+            case "BotZoneEngineCenter" -> setSpawns(legacy, offset, new int[][] {
+                    {10,68,-10,5}, {-10,64,-19,-10}, {0,60,-16,0}, {-6,68,-32,-40},
+                    {10,64,-19,5}, {-9,60,-9,0}, {-10,68,-19,-5}, {10,60,-29,0}
+            });
+            case "BotZoneWedge" -> setSpawns(legacy, offset, new int[][] {
+                    {0,80,50,-60}, {11,80,46,170}, {-5,80,56,-100}, {10,80,76,180},
+                    {-11,84,58,-10}, {4,84,74,130}
+            });
+        }
+        return legacy;
     }
 
     private static void setSpawns(JsonObject zone, BlockPos offset, int[][] points) {
@@ -99,6 +123,9 @@ final class RaidZoneUpgrade {
             var spawn = raw.getAsJsonObject();
             shift(spawn.getAsJsonArray("feet"), offset);
             shift(spawn.getAsJsonArray("pos"), offset);
+        }
+        if (zone.has("patrolPoints")) {
+            for (var point : zone.getAsJsonArray("patrolPoints")) shift(point.getAsJsonArray(), offset);
         }
         return zone;
     }

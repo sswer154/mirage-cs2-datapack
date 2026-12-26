@@ -132,6 +132,8 @@ public final class GrenadeManager {
     private static MinecraftServer serverRef;
     private static final Map<java.util.UUID, PendingMask> PENDING_MASKS;
     private static int sweepTimer;
+    private static boolean startupSweepPending;
+    private static final Set<ResourceKey<Level>> DIRTY_ORPHAN_DIMS;
     private static boolean purgedAfterStart;
     private static final Map<UUID, Integer> DRAW_READY;
     private static final Map<UUID, PendingThrow> PENDING_THROW;
@@ -367,6 +369,7 @@ public final class GrenadeManager {
         display.getSlot(0).set(model);
         display.addTag(GRENADE_TAG);
         if (!level.addFreshEntity(display)) return false;
+        markOrphanDirty(level);
 
         Grenade grenade = new Grenade(display, level, player, launch.velocity(), launch.fuse(), type);
         if (raid) grenade.lastPos = pos; // the display offset is visual only
@@ -545,9 +548,12 @@ public final class GrenadeManager {
         GrenadeManager.tickSmokeHiss(paused, Util.getMillis());
         GrenadeManager.tickFires();
         TeargasCloud.tick();
-        if (++sweepTimer >= 40) {
+        if (++sweepTimer >= 80) {
             sweepTimer = 0;
-            GrenadeManager.sweepOrphans();
+            if (shouldRunSweep(startupSweepPending, !ACTIVE.isEmpty(), !SMOKE_ZONES.isEmpty(),
+                    !DIRTY_ORPHAN_DIMS.isEmpty())) {
+                GrenadeManager.sweepOrphans();
+            }
         }
         if (ACTIVE.isEmpty()) {
             return;
@@ -805,14 +811,61 @@ public final class GrenadeManager {
         stopAllSmokeHiss(server);
     }
 
+    static void onVisualLoaded(ServerLevel level, Entity entity) {
+        var tags = entity.getTags();
+        if (tags.contains(GRENADE_TAG) || tags.contains("cs2_smoke_card")
+                || tags.contains("cs2_smoke_canister") || isGrenadeVisual(entity)) {
+            markOrphanDirty(level);
+        }
+    }
+
+    static void markOrphanDirty(ServerLevel level) {
+        if (level != null) {
+            DIRTY_ORPHAN_DIMS.add(level.dimension());
+        }
+    }
+
+    static boolean shouldRunSweep(boolean startup, boolean hasActive, boolean hasSmoke, boolean hasDirtyDims) {
+        return startup || hasActive || hasSmoke || hasDirtyDims;
+    }
+
+    static boolean shouldSweepDimension(boolean startup, boolean dirty, boolean hasActiveInDim) {
+        return startup || dirty || hasActiveInDim;
+    }
+
+    static void resetOrphanSweepState() {
+        sweepTimer = 0;
+        startupSweepPending = true;
+        DIRTY_ORPHAN_DIMS.clear();
+    }
+
     private static void sweepOrphans() {
+        if (serverRef == null) {
+            return;
+        }
+        boolean scanAll = startupSweepPending;
+        startupSweepPending = false;
+        if (!shouldRunSweep(scanAll, !ACTIVE.isEmpty(), !SMOKE_ZONES.isEmpty(), !DIRTY_ORPHAN_DIMS.isEmpty())) {
+            return;
+        }
         HashSet<UUID> alive = new HashSet<UUID>();
+        HashSet<ServerLevel> activeLevels = new HashSet<ServerLevel>();
         for (Grenade g : ACTIVE) {
+            activeLevels.add(g.level);
             if (g.display == null) continue;
             alive.add(g.display.getUUID());
         }
+        for (SmokeZone z : SMOKE_ZONES) {
+            activeLevels.add(z.level);
+        }
         alive.addAll(PERSIST_DISPLAYS);
         for (ServerLevel level : serverRef.getAllLevels()) {
+            ResourceKey<Level> dim = level.dimension();
+            boolean hasActiveInDim = activeLevels.contains(level);
+            boolean dirty = DIRTY_ORPHAN_DIMS.contains(dim);
+            if (!shouldSweepDimension(scanAll, dirty, hasActiveInDim)) {
+                continue;
+            }
             HashSet<String> activeSmoke = new HashSet<String>();
             HashSet<UUID> activeCanisters = new HashSet<UUID>();
             for (SmokeZone z : SMOKE_ZONES) {
@@ -833,7 +886,8 @@ public final class GrenadeManager {
                     if (java.util.Collections.disjoint(e.getTags(), activeSmoke)) doomed.add(e);
                     continue;
                 }
-                if (alive.contains(e.getUUID()) || !GrenadeManager.isGrenadeVisual(e)) continue;
+                if (alive.contains(e.getUUID())
+                        || (!e.getTags().contains(GRENADE_TAG) && !GrenadeManager.isGrenadeVisual(e))) continue;
                 doomed.add(e);
             }
             for (Entity e : doomed) {
@@ -841,6 +895,8 @@ public final class GrenadeManager {
             }
             if (!doomed.isEmpty()) {
                 Cs2Grenade.debug("清理无主手雷/烟片/罐体 {} 个", doomed.size());
+            } else if (!hasActiveInDim) {
+                DIRTY_ORPHAN_DIMS.remove(dim);
             }
         }
     }
@@ -1237,6 +1293,7 @@ public final class GrenadeManager {
                 display.setTransformationInterpolationDuration(SMOKE_KEYFRAME_TICKS);
                 scaleSmokeCard(display, scale * 0.35f);
                 if (level.addFreshEntity(display)) {
+                    markOrphanDirty(level);
                     cards.add(new SmokeCard(display.getUUID(), center, new Vec3(x, y, z), scale));
                 }
                 ++index;
@@ -2186,6 +2243,8 @@ public final class GrenadeManager {
     static {
         PENDING_MASKS = new HashMap<>();
         sweepTimer = 0;
+        startupSweepPending = true;
+        DIRTY_ORPHAN_DIMS = new HashSet<ResourceKey<Level>>();
         purgedAfterStart = false;
         DRAW_READY = new HashMap<UUID, Integer>();
         PENDING_THROW = new HashMap<UUID, PendingThrow>();

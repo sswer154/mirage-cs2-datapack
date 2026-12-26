@@ -4,8 +4,11 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.sandrone.cs2fairplay.FairPlayClient;
 import com.sandrone.cs2fairplay.SpectatorCamera;
+import com.sandrone.cs2fairplay.SpectatorHands;
 import net.minecraft.client.DeltaTracker;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
@@ -28,6 +31,7 @@ abstract class SpectatorCameraProjectionMixin {
     private void cs2fairplay$beginFrame(DeltaTracker delta, boolean renderLevel, CallbackInfo callback) {
         cs2fairplay$obstructed = false;
         cs2fairplay$nearWall = false;
+        FairPlayClient.beginRenderFrame();
     }
 
     @WrapOperation(method = "renderLevel", at = @At(value = "INVOKE", ordinal = 0,
@@ -59,7 +63,9 @@ abstract class SpectatorCameraProjectionMixin {
             target = "Lnet/minecraft/client/renderer/GameRenderer;bobView(Lcom/mojang/blaze3d/vertex/PoseStack;F)V"))
     private void cs2fairplay$keepBobbingOutsideWalls(GameRenderer renderer, PoseStack pose, float partialTick,
                                                     Operation<Void> original) {
-        if (!cs2fairplay$nearWall) original.call(renderer, pose, partialTick);
+        if (!cs2fairplay$nearWall && !SpectatorHands.isHoldingGun(Minecraft.getInstance())) {
+            original.call(renderer, pose, partialTick);
+        }
     }
 
     @ModifyArg(method = "render", at = @At(value = "INVOKE", ordinal = 0,

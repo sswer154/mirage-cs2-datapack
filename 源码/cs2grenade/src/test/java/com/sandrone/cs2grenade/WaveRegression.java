@@ -33,6 +33,19 @@ public final class WaveRegression {
                 || pair.separates("test","minecraft:overworld",a,a)
                 || pair.separates("other","minecraft:overworld",a,b)
                 || pair.separates("test","minecraft:the_nether",a,b)) throw new AssertionError("region isolation");
+        if (GrenadeManager.shouldRunSweep(false, false, false, false)
+                || !GrenadeManager.shouldRunSweep(true, false, false, false)
+                || !GrenadeManager.shouldRunSweep(false, true, false, false)
+                || !GrenadeManager.shouldRunSweep(false, false, true, false)
+                || !GrenadeManager.shouldRunSweep(false, false, false, true)) {
+            throw new AssertionError("shouldRunSweep rules");
+        }
+        if (GrenadeManager.shouldSweepDimension(false, false, false)
+                || !GrenadeManager.shouldSweepDimension(true, false, false)
+                || !GrenadeManager.shouldSweepDimension(false, true, false)
+                || !GrenadeManager.shouldSweepDimension(false, false, true)) {
+            throw new AssertionError("shouldSweepDimension rules");
+        }
         System.out.println("Wave regression passed");
         RaidGrenadeRegression.run();
     }
