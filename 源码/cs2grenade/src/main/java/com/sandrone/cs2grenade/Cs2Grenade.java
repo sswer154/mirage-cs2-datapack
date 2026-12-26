@@ -64,6 +64,7 @@ public class Cs2Grenade {
         NeoForge.EVENT_BUS.addListener(this::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(this::onReload);
         NeoForge.EVENT_BUS.addListener(this::onChunkLoad);
+        NeoForge.EVENT_BUS.addListener(this::onLoadVisual);
         NeoForge.EVENT_BUS.addListener(this::onServerStarted);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStoppingEvent event) -> {
             for (var level : event.getServer().getAllLevels()) GrenadeManager.clearRaid(level);
@@ -105,6 +106,13 @@ public class Cs2Grenade {
         if (event.getLevel() instanceof net.minecraft.server.level.ServerLevel level
                 && event.getChunk() instanceof net.minecraft.world.level.chunk.LevelChunk chunk) {
             GrenadeManager.cleanupChunk(level, chunk);
+        }
+    }
+
+    // Entity storage can finish after ChunkEvent.Load and after the startup sweep.
+    private void onLoadVisual(net.neoforged.neoforge.event.entity.EntityJoinLevelEvent event) {
+        if (event.loadedFromDisk() && event.getLevel() instanceof net.minecraft.server.level.ServerLevel level) {
+            GrenadeManager.onVisualLoaded(level, event.getEntity());
         }
     }
 

@@ -1,5 +1,6 @@
 package com.sandrone.cs2fairplay;
 
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Map;
@@ -18,7 +19,32 @@ public final class ProneTaCZ {
     private static final Map<UUID, Long> LAST_REBIND_DIAG = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> LAST_SHOOT_DIAG = new ConcurrentHashMap<>();
 
+    // A supplier that reads inventory[slot] also returns the replacement stack, even if its cache is stale.
+    private record Binding(WeakReference<ItemStack> stack, WeakReference<Object> cache) {}
+    private static final Map<UUID, Binding> BINDINGS = new ConcurrentHashMap<>();
+
     private ProneTaCZ() {}
+
+    private static Object suppliedStack(Supplier<?> supplier) {
+        if (supplier == null) return null;
+        try {
+            return supplier.get();
+        } catch (RuntimeException invalidSlot) {
+            return null;
+        }
+    }
+
+    private static boolean staleCache(ServerPlayer player, ItemStack stack, Object cache) {
+        Binding known = BINDINGS.get(player.getUUID());
+        return known != null && known.cache().get() == cache && known.stack().get() != stack;
+    }
+
+    private static void remember(ServerPlayer player, ItemStack stack, Object cache) {
+        if (cache == null) return;
+        Binding known = BINDINGS.get(player.getUUID());
+        if (known != null && known.stack().get() == stack && known.cache().get() == cache) return;
+        BINDINGS.put(player.getUUID(), new Binding(new WeakReference<>(stack), new WeakReference<>(cache)));
+    }
 
     static void serverAimOff(LivingEntity player) {
         if (ModList.get().isLoaded("tacz")) invoke(ServerOperator.AIM, player, false);
@@ -53,7 +79,6 @@ public final class ProneTaCZ {
     }
 
     public static void forceRebind(ServerPlayer player) {
-        clearSyncedCooldowns(player);
         if (player.getServer() == null || !player.isAlive() || player.isSpectator()
                 || player.getCamera() != player || !ModList.get().isLoaded("tacz")) {
             Cs2FairPlay.debug("[rebind] skip player={} alive={} spectator={} cameraSelf={} tacz={}",
@@ -68,6 +93,7 @@ public final class ProneTaCZ {
         }
         var inventory = player.getInventory();
         int slot = inventory.selected;
+        clearSyncedCooldowns(player);
         var draw = GunDraw.METHOD;
         if (draw == null || !draw.getDeclaringClass().isInstance(player)) {
             Cs2FairPlay.debug("[rebind] unavailable player={} draw={} holder={} field={}",
@@ -82,10 +108,7 @@ public final class ProneTaCZ {
                 GunDraw.CURRENT_GUN.set(holder, null);
             }
             draw.invoke(player, held);
-            if (holder != null && GunDraw.CACHE_PROPERTY != null && GunDraw.CACHE_PROPERTY.get(holder) == null
-                    && GunDraw.POST_CHANGE_EVENT != null) {
-                GunDraw.POST_CHANGE_EVENT.invoke(null, player, player.getMainHandItem());
-            }
+            if (holder != null) refreshBoundGun(player);
         } catch (ReflectiveOperationException error) {
             Cs2FairPlay.LOGGER.warn("Could not force rebind TaCZ held gun", error);
         }
@@ -144,10 +167,13 @@ public final class ProneTaCZ {
         try {
             Object holder = GunDraw.HOLDER.invoke(player);
             if (holder == null) return false;
-            boolean hasSupplier = GunDraw.CURRENT_GUN.get(holder) instanceof Supplier<?>;
-            boolean stackMatches = hasSupplier && ((Supplier<?>) GunDraw.CURRENT_GUN.get(holder)).get() == mainHand;
-            boolean hasCache = GunDraw.CACHE_PROPERTY == null || GunDraw.CACHE_PROPERTY.get(holder) != null;
-            return diagnoseBinding(hasSupplier, stackMatches, hasCache) == null;
+            if (!(GunDraw.CURRENT_GUN.get(holder) instanceof Supplier<?> current)
+                    || suppliedStack(current) != mainHand) return false;
+            if (GunDraw.CACHE_PROPERTY == null) return true;
+            Object cache = GunDraw.CACHE_PROPERTY.get(holder);
+            if (cache == null || staleCache(player, mainHand, cache)) return false;
+            remember(player, mainHand, cache);
+            return true;
         } catch (ReflectiveOperationException error) {
             return false;
         }
@@ -158,6 +184,10 @@ public final class ProneTaCZ {
      * 不调用 draw()，避免覆盖 drawTimestamp 导致当前一发被 IS_DRAWING 拦截，同时保留正常切枪冷却。
      */
     public static String ensureShootBinding(ServerPlayer player) {
+        return ensureShootBinding(player, false);
+    }
+
+    private static String ensureShootBinding(ServerPlayer player, boolean forceRefresh) {
         if (player == null || player.getServer() == null || !player.isAlive() || player.isSpectator()
                 || player.getCamera() != player || !ModList.get().isLoaded("tacz") || ProneServer.blocksHands(player)) {
             return null;
@@ -169,10 +199,15 @@ public final class ProneTaCZ {
             if (holder == null) return null;
             Object rawCurrent = GunDraw.CURRENT_GUN.get(holder);
             Supplier<?> current = rawCurrent instanceof Supplier<?> s ? s : null;
-            Object currentStack = current == null ? null : current.get();
-            boolean hasCache = GunDraw.CACHE_PROPERTY == null || GunDraw.CACHE_PROPERTY.get(holder) != null;
-            String reason = diagnoseBinding(current != null, currentStack == mainHand, hasCache);
-            if (reason == null) return null;
+            Object currentStack = suppliedStack(current);
+            Object previousCache = GunDraw.CACHE_PROPERTY == null ? null : GunDraw.CACHE_PROPERTY.get(holder);
+            String reason = diagnoseBinding(current != null, currentStack == mainHand,
+                    GunDraw.CACHE_PROPERTY == null || previousCache != null);
+            if (reason == null && staleCache(player, mainHand, previousCache)) reason = "stale_cache";
+            if (reason == null && !forceRefresh) {
+                remember(player, mainHand, previousCache);
+                return null;
+            }
             var inventory = player.getInventory();
             int slot = inventory.selected;
             if (current == null || currentStack != mainHand) {
@@ -182,13 +217,23 @@ public final class ProneTaCZ {
             if (GunDraw.POST_CHANGE_EVENT != null) {
                 GunDraw.POST_CHANGE_EVENT.invoke(null, player, mainHand);
             }
-            if (shouldLog(LAST_REBIND_DIAG, player.getUUID(), player.getServer().getTickCount())) {
+            // r6 allocates a new cache on a successful change event. Missing gun data leaves it untouched.
+            if ((GunDraw.CACHE_PROPERTY != null && GunDraw.CACHE_PROPERTY.get(holder) == previousCache)
+                    || !bound(player)) {
+                if (shouldLog(LAST_REBIND_DIAG, player.getUUID(), player.getServer().getTickCount())) {
+                    Cs2FairPlay.LOGGER.warn("[tacz-fix] binding still invalid player={} slot={}", player.getScoreboardName(), slot);
+                }
+                return null;
+            }
+            if (reason != null && shouldLog(LAST_REBIND_DIAG, player.getUUID(), player.getServer().getTickCount())) {
                 Cs2FairPlay.LOGGER.info("[tacz-fix] auto-rebound shoot player={} slot={} reason={}",
                         player.getScoreboardName(), slot, reason);
             }
             return reason;
         } catch (ReflectiveOperationException error) {
-            Cs2FairPlay.LOGGER.warn("Could not repair TaCZ shoot binding", error);
+            if (shouldLog(LAST_REBIND_DIAG, player.getUUID(), player.getServer().getTickCount())) {
+                Cs2FairPlay.LOGGER.warn("Could not repair TaCZ shoot binding", error);
+            }
             return null;
         }
     }
@@ -196,16 +241,7 @@ public final class ProneTaCZ {
     /** 服务端替换主手枪栈后主动刷新绑定与附件缓存，并立即按序刷出 NEB 队列中的槽位同步包。 */
     public static void refreshBoundGun(ServerPlayer player) {
         if (player == null || player.getServer() == null || !player.isAlive() || !ModList.get().isLoaded("tacz")) return;
-        if (holdingGun(player)) {
-            String repaired = ensureShootBinding(player);
-            if (repaired == null && GunDraw.POST_CHANGE_EVENT != null) {
-                try {
-                    GunDraw.POST_CHANGE_EVENT.invoke(null, player, player.getMainHandItem());
-                } catch (ReflectiveOperationException error) {
-                    Cs2FairPlay.LOGGER.warn("Could not refresh TaCZ attachment cache", error);
-                }
-            }
-        }
+        if (holdingGun(player)) ensureShootBinding(player, true);
         NebFlushBridge.flush(player);
     }
 
@@ -220,6 +256,7 @@ public final class ProneTaCZ {
 
     public static void forget(UUID playerId) {
         if (playerId == null) return;
+        BINDINGS.remove(playerId);
         LAST_REBIND_DIAG.remove(playerId);
         LAST_SHOOT_DIAG.remove(playerId);
     }

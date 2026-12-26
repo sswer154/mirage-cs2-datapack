@@ -224,6 +224,14 @@ public final class RaidTacticsRegression {
         safer.attacked(a, 100);
         check(safer.retaliate(a, 459) && !safer.retaliate(a, 460)
                 && !safer.retaliate(b, 100) && !board.retaliate(a, 100), "bounded zone retaliation");
+        for (var role : BotRole.values()) {
+            check(RaidCombat.hearingRange(role, Cs2Ai.NoiseKind.STEP, true) == 0, role + " silent crouch");
+            check(RaidCombat.hearingRange(role, Cs2Ai.NoiseKind.STEP, false) == role.stepHear, role + " footstep");
+            check(RaidCombat.hearingRange(role, Cs2Ai.NoiseKind.SHOT, true) == role.gunshotHear, role + " shot");
+            for (var blast : java.util.List.of(Cs2Ai.NoiseKind.EXPLOSION, Cs2Ai.NoiseKind.VANILLA_EXPLOSION))
+                check(RaidCombat.hearingRange(role, blast, false) == role.gunshotHear + 10, role + " blast");
+            check(RaidCombat.hearingRange(role, Cs2Ai.NoiseKind.DOOR, false) <= 18, role + " door");
+        }
         check(BotRole.ROGUE.visionRange < BotRole.KNIGHT.visionRange
                 && BotRole.KNIGHT.visionRange < BotRole.BLACK_DIV.visionRange
                 && BotRole.BLACK_DIV.visionRange < BotRole.BLACK_DIV_ELITE.visionRange
@@ -247,6 +255,8 @@ public final class RaidTacticsRegression {
         safer.report(b, new Vec3(1, 0, 0), 31);
         safer.report(c, new Vec3(15, 0, 0), 33);
         safer.report(d, new Vec3(25, 0, 0), 32);
+        check(new Vec3(15, 0, 0).equals(safer.recentIntel(193)) && safer.recentIntel(194) == null,
+                "newest squad sighting expires after eight seconds");
         safer.command(b, a, new Vec3(24, 0, 0), 33);
         check(safer.focus(33).equals(c), "newest isolated first");
         safer.report(c, new Vec3(15, 0, 0), 53);

@@ -4,7 +4,7 @@
   "package": "com.sandrone.cs2ai.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": ["BotDeathLogMixin"],
-  "server": ["TaCZSoundMixin", "RaidBulletAccess", "GrenadeProfileAccess", "GrenadeSoundMixin", "ChallengeVoiceMixin", "RaidAtmosphereMixin"],
+  "server": ["TaCZSoundMixin", "RaidBulletAccess", "GrenadeProfileAccess", "GrenadeSoundMixin", "RaidBlastSoundMixin", "ChallengeVoiceMixin", "RaidAtmosphereMixin"],
   "client": ["RaidSnowBiomeMixin"],
   "injectors": {"defaultRequire": 1}
 }

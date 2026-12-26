@@ -13,12 +13,12 @@ final class RaidRoam {
     private final BotProgress progress = new BotProgress();
     private List<Vec3> anchors = List.of();
     private Vec3 goal, blocked;
-    private int blockedUntil, dwellUntil, anchorCursor;
+    private int blockedUntil, dwellUntil, anchorCursor = -1;
     private int lastSample = Integer.MIN_VALUE;
 
     void setAnchors(List<Vec3> points) {
         anchors = points == null ? List.of() : List.copyOf(points);
-        anchorCursor = 0;
+        anchorCursor = -1;
     }
 
     Vec3 goal() { return goal; }
@@ -82,17 +82,19 @@ final class RaidRoam {
         if (!due) return null;
 
         // Authored room/cover anchors ignore wall line-of-sight so bots can patrol between connected rooms.
-        if (!anchors.isEmpty() && (random.nextInt(100) < 65 || paced)) {
+        if (!anchors.isEmpty() && (paced || random.nextInt(100) < 65)) {
             int count = Math.min(anchors.size(), 8);
-            int start = anchorCursor == 0 ? Math.floorMod(id + random.nextInt(anchors.size()), anchors.size())
+            int start = anchorCursor < 0 ? Math.floorMod(id + random.nextInt(anchors.size()), anchors.size())
                     : Math.floorMod(anchorCursor, anchors.size());
             for (int i = 0; i < count && remaining > 0; i++) {
                 remaining--;
+                // Always advance, including failed windows. Otherwise one blocked room can
+                // permanently starve the rest of a long authored route.
+                anchorCursor = (start + i + 1) % anchors.size();
                 var point = anchors.get((start + i) % anchors.size());
                 if (!area.contains(point) || RaidInvestigation.arrived(feet, point) || rejected.test(point)
                         || blocked != null && now < blockedUntil && blocked.distanceToSqr(point) < 9
                         || !clear.test(point)) continue;
-                anchorCursor = (start + i + 1) % anchors.size();
                 progress.advance(point, feet, now);
                 return goal = point;
             }
