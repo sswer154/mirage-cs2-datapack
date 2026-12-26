@@ -71,7 +71,7 @@ public final class RaidLoop {
     private static RaidRules run;
     private static RaidZones zones;
     private static boolean closing;
-    private static boolean sendingAtmosphere;
+    private static ServerPlayer sendingAtmosphere;
 
     // A null hand denotes the free bench. The exact held stack must survive the entire kit action.
     record Repair(Vec3 origin, InteractionHand hand, ItemStack kit) {
@@ -554,7 +554,6 @@ public final class RaidLoop {
                 player.removeTag(DOWN);
                 player.addTag("cs2_icebreaker");
                 RaidDoorWire.sync(player, true);
-                syncRaidAtmosphere(player, true, false);
                 player.sendSystemMessage(Component.literal("§b破冰船 · ")
                         .append(Component.keybind("key.cs2ai.raid.vote"))
                         .append(" 放弃投票 · /cs2raid status 任务 · /cs2raid leave 离队"));
@@ -562,6 +561,7 @@ public final class RaidLoop {
                 var v = spawn.getAsJsonArray("party").get(i++).getAsJsonArray();
                 player.teleportTo(level, v.get(0).getAsDouble(), v.get(1).getAsDouble(), v.get(2).getAsDouble(),
                         spawn.get("yaw").getAsFloat(), spawn.get("pitch").getAsFloat());
+                syncRaidAtmosphere(player, true, false);
                 player.fallDistance = 0;
                 player.inventoryMenu.broadcastChanges();
                 if (RaidKit.mask(t.cart)) player.sendSystemMessage(button("[切换防毒面具]", "mask"));
@@ -1064,7 +1064,7 @@ public final class RaidLoop {
         else if (!player.isInWater()) player.setPose(Pose.STANDING);
     }
 
-    static ClientboundSetTimePacket midnightPacket(long gameTime) {
+    public static ClientboundSetTimePacket midnightPacket(long gameTime) {
         return new ClientboundSetTimePacket(gameTime, 18000L, false);
     }
 
@@ -1090,14 +1090,14 @@ public final class RaidLoop {
     }
 
     public static boolean interceptAtmospherePacket(ServerPlayer player, Packet<?> packet) {
-        return !sendingAtmosphere && isAtmospherePacket(packet) && ownsAtmosphere(player);
+        return sendingAtmosphere != player && isAtmospherePacket(packet) && ownsAtmosphere(player);
     }
 
     static void syncRaidAtmosphere(ServerPlayer player, boolean active, boolean snow) {
         if (player == null || player.connection == null || player.hasDisconnected()) return;
         var lvl = player.serverLevel();
-        boolean prev = sendingAtmosphere;
-        sendingAtmosphere = true;
+        var prev = sendingAtmosphere;
+        sendingAtmosphere = player;
         try {
             if (active) {
                 player.connection.send(midnightPacket(lvl.getGameTime()));
@@ -1130,6 +1130,7 @@ public final class RaidLoop {
         expire(level.getServer().getTickCount());
         if (run == null) return;
         if (reconnect.paused()) {
+            syncViewers(false);
             if (ballot.id != null && ballot.remaining(level.getServer().getTickCount()) == 0) ballot.close();
             return;
         }
@@ -1174,19 +1175,24 @@ public final class RaidLoop {
                     || run.left % 5 == 0 && (m.noticeTicks == 0 || !m.up() || run.blast > 0))
                 m.player.displayClientMessage(Component.literal(status(m)), true);
         }
+        syncViewers(run.stage != stageAtStart || run.left % 5 == 0);
+        checkTeam();
+    }
+
+    private static void syncViewers(boolean showStatus) {
         boolean snow = shouldSnow(run.stage);
         var currentViewers = new HashSet<UUID>();
         for (var p : level.getServer().getPlayerList().getPlayers()) {
-            if (squad.containsKey(p.getUUID()) || !p.isSpectator()) continue;
+            if (p.level() != level || squad.containsKey(p.getUUID()) || !p.isSpectator()) continue;
             Member followed = p.getCamera() instanceof ServerPlayer cam ? squad.get(cam.getUUID()) : null;
             boolean castingRaid = followed != null
-                    || (p.level() == level && p.getTags().contains("cs2_pve_casting"));
+                    || p.getTags().contains("cs2_raid_casting");
             if (!castingRaid) continue;
             currentViewers.add(p.getUUID());
-            if (atmosphereViewers.add(p.getUUID()) && p.level() == level) {
+            if (atmosphereViewers.add(p.getUUID())) {
                 syncRaidAtmosphere(p, true, snow);
             }
-            if (run.stage != stageAtStart || run.left % 5 == 0) {
+            if (showStatus) {
                 p.displayClientMessage(Component.literal(followed != null ? status(followed) : casterStatus()), true);
             }
         }
@@ -1198,7 +1204,6 @@ public final class RaidLoop {
             var departed = level.getServer().getPlayerList().getPlayer(id);
             if (departed != null) syncRaidAtmosphere(departed, false, false);
         }
-        checkTeam();
     }
 
     private static String bar(String label, int elapsed, int ticks) {
@@ -1354,6 +1359,7 @@ public final class RaidLoop {
     }
 
     private static void disconnect(ServerPlayer p) {
+        atmosphereViewers.remove(p.getUUID());
         var m = squad.get(p.getUUID());
         if (closing || m == null || m.player != p) return;
         if (run == null) {
@@ -1501,11 +1507,6 @@ public final class RaidLoop {
                         viewer.displayClientMessage(Component.empty(), true);
                     }
                 }
-                for (var p : level.getServer().getPlayerList().getPlayers()) {
-                    if (p.level() == level && p.getTags().contains("cs2_pve_casting")) {
-                        p.displayClientMessage(Component.empty(), true);
-                    }
-                }
                 atmosphereViewers.clear();
                 if (zones != null) zones.clear();
                 var drops = new java.util.ArrayList<net.minecraft.world.entity.Entity>();
@@ -1522,7 +1523,7 @@ public final class RaidLoop {
     private static void resetSession() {
         squad.clear();
         atmosphereViewers.clear();
-        sendingAtmosphere = false;
+        sendingAtmosphere = null;
         ballot = new RaidBallot();
         reconnect.clear();
         run = null;

@@ -13,6 +13,42 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.entity.EquipmentSlot;
 
 public final class RaidZonesRegression {
+    private static void legacyTopDeck(JsonObject base) {
+        var offset = new BlockPos(1028, -19, -2912);
+        var old = JsonParser.parseString("""
+                {"zoneId":"BotZoneRooms","name":"会议室与船员舱","stage":6,"aabb":{"min":[-21,88,32],"max":[21,99,78]},"counts":[4,5,6,6],"selection":"first N positions including boss","spawns":[{"id":"BotZoneRooms_01","role":"black_division","feet":[11,88,49],"pos":[11.5,88,49.5],"yaw":180},
+                {"id":"BotZoneRooms_02","role":"black_division","feet":[-6,88,57],"pos":[-5.5,88,57.5],"yaw":-120},
+                {"id":"BotZoneRooms_03","role":"black_division","feet":[-11,92,53],"pos":[-10.5,92,53.5],"yaw":-170},
+                {"id":"BotZoneRooms_04","role":"black_division","feet":[11,96,57],"pos":[11.5,96,57.5],"yaw":180},
+                {"id":"BotZoneRooms_05","role":"black_division","feet":[11,92,63],"pos":[11.5,92,63.5],"yaw":130},
+                {"id":"BotZoneRooms_06","role":"black_division","feet":[-10,96,69],"pos":[-9.5,96,69.5],"yaw":-110}]}
+                """).getAsJsonObject();
+        var stock = base.getAsJsonArray("botZones").get(6).getAsJsonObject();
+        var expected = RaidZoneUpgrade.translated(stock, offset);
+        var preview = expected.deepCopy();
+        preview.add("counts", JsonParser.parseString("[4,5,6,6]"));
+        for (var source : List.of(RaidZoneUpgrade.translated(old, offset), preview)) {
+            var pack = base.deepCopy();
+            pack.getAsJsonArray("botZones").set(6, source);
+            pack.add("enemyTotals", JsonParser.parseString("[33,40,47,49]"));
+            var custom = pack.deepCopy();
+            custom.getAsJsonArray("botZones").get(6).getAsJsonObject().getAsJsonArray("spawns")
+                    .get(0).getAsJsonObject().addProperty("yaw", 42);
+            var saved = custom.deepCopy();
+            RaidZoneUpgrade.upgrade(custom, base, offset);
+            check(custom.equals(saved), "custom translated spawn preserved");
+            RaidZoneUpgrade.upgrade(pack, base, offset);
+            RaidZoneUpgrade.upgrade(pack, base, offset);
+            check(pack.getAsJsonArray("botZones").get(6).equals(expected), "translated rooms migrated once");
+            check(pack.get("enemyTotals").equals(base.get("enemyTotals")), "translated totals corrected once");
+            for (int p = 1; p <= 4; ++p) {
+                var team = RaidZones.read(pack, p).get(6);
+                check(team.placements().size() == 5 && team.placements().stream().allMatch(u -> u.pos().y == 77),
+                        "translated top floor party " + p);
+            }
+        }
+    }
+
     private static void check(boolean ok, String reason) {
         if (!ok) throw new AssertionError(reason);
     }
@@ -71,10 +107,11 @@ public final class RaidZonesRegression {
                 "../../数据包/cs2_bomb_datapack/data/cs2/icebreaker/raid_v3.json"))).getAsJsonObject();
         var names = List.of("BotZoneMash_t1", "BotZoneEngineCenter", "BotZoneStern", "BotZoneKorr_t2",
                 "BotZoneChain", "BotZoneWedge", "BotZoneRooms");
-        int[][] sizes = {{10, 4, 3, 5, 3, 4, 4}, {11, 6, 4, 6, 3, 5, 5},
-                         {12, 8, 5, 7, 3, 6, 6}, {13, 8, 5, 8, 3, 6, 6}};
+        legacyTopDeck(data);
+        int[][] sizes = {{10, 4, 3, 5, 3, 4, 5}, {11, 6, 4, 6, 3, 5, 5},
+                         {12, 8, 5, 7, 3, 6, 5}, {13, 8, 5, 8, 3, 6, 5}};
         int[] stages = {1, 2, 3, 4, 4, 5, 6};
-        int[] totals = {33, 40, 47, 49};
+        int[] totals = {34, 40, 46, 48};
         int[] knightHealth = {28, 32, 36, 41};
         for (int p = 1; p <= 4; p++) {
             int[] health = {20, knightHealth[p - 1], 24, 34, 140};

@@ -131,6 +131,7 @@ public final class MatchFairPlay {
     }
 
     static final String PVE_CAST_TAG = "cs2_pve_casting";
+    private static final String RAID_CAST_TAG = "cs2_raid_casting";
 
     private static boolean watchingPve(MinecraftServer server, ServerPlayer player) {
         var session = CAST_SESSIONS.get(player);
@@ -186,20 +187,27 @@ public final class MatchFairPlay {
                 && isWatchingPlayer(viewer, target) ? target : null;
     }
 
+    // A shared overworld is not a match identity. A free caster receives a HUD only when unambiguous.
+    private static SpectatorRules.Arena pveHudArena(MinecraftServer server, ServerPlayer player) {
+        if (!isCaster(player)) return SpectatorRules.Arena.NONE;
+        var session = CAST_SESSIONS.get(player);
+        if (session != null) return session.arena;
+        if (!team(player).equals("cs2_cast") || active(server) || Deathmatch.inProgress(server))
+            return SpectatorRules.Arena.NONE;
+        var result = SpectatorRules.Arena.NONE;
+        for (var member : server.getPlayerList().getPlayers()) {
+            if (member.level() != player.level()) continue;
+            var arena = pveSeat(member).arena();
+            if (arena == SpectatorRules.Arena.NONE) continue;
+            if (result != SpectatorRules.Arena.NONE && result != arena) return SpectatorRules.Arena.NONE;
+            result = arena;
+        }
+        return result;
+    }
+
     static List<ServerPlayer> pveHudViewers(MinecraftServer server, SpectatorRules.Arena arena) {
-        boolean competitiveActive = active(server) || Deathmatch.inProgress(server);
-        boolean arenaActive = pveRunning(server, arena);
         return server.getPlayerList().getPlayers().stream()
-                .filter(player -> {
-                    if (!isCaster(player)) return false;
-                    var session = CAST_SESSIONS.get(player);
-                    if (session != null && session.arena == arena) return true;
-                    if (!arenaActive || !team(player).equals("cs2_cast")) return false;
-                    if (!competitiveActive) return true;
-                    return server.getPlayerList().getPlayers().stream()
-                            .anyMatch(member -> pveSeat(member).arena() == arena && member.level() == player.level());
-                })
-                .toList();
+                .filter(player -> pveHudArena(server, player) == arena).toList();
     }
 
     private static final java.util.Set<ServerPlayer> OBSERVED = new java.util.HashSet<>();
@@ -209,6 +217,8 @@ public final class MatchFairPlay {
     }
 
     private static String castReadyFailure(ServerPlayer viewer) {
+        // A ready viewer failed the target/seat check, not a separate participant-only policy.
+        if (Cs2FairPlay.ready(viewer)) return null;
         return SpectatorRules.castReadyFailure(
                 Cs2FairPlay.installed(viewer),
                 Cs2FairPlay.versionMatches(viewer),
@@ -296,8 +306,9 @@ public final class MatchFairPlay {
     private static boolean skipDeadAndAttach(ServerPlayer viewer, ServerPlayer deadTarget, boolean announceSkip) {
         var arena = pveSeat(deadTarget).arena();
         if (arena == SpectatorRules.Arena.NONE && !team(viewer).equals("cs2_cast")) return false;
+        var existing = CAST_SESSIONS.get(viewer);
+        if (existing != null && existing.arena != arena) return false;
         var session = CAST_SESSIONS.computeIfAbsent(viewer, ignored -> new CastSession());
-        if (session.target != null && session.arena != arena) return false;
         session.arena = arena;
         var pool = castCandidates(viewer);
         if (pool.isEmpty()) {
@@ -344,10 +355,14 @@ public final class MatchFairPlay {
         player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetCameraPacket(player));
     }
 
+    static boolean competitiveCaster(ServerPlayer player) {
+        return team(player).equals("cs2_cast") && !player.getTags().contains(PVE_CAST_TAG);
+    }
+
     static int returnCast(MinecraftServer server) {
         int returned = 0;
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            if (team(player).equals("cs2_cast")) {
+            if (competitiveCaster(player)) {
                 // Keep the caster seat and inventory, but leave spectator controls in the lobby.
                 finishViewing(player);
                 player.setGameMode(GameType.ADVENTURE);
@@ -630,8 +645,11 @@ public final class MatchFairPlay {
                 }
             }
             boolean casting = session != null;
-            if (watchingPve(server, player)) player.addTag(PVE_CAST_TAG);
+            boolean pveCast = pveActive && watchingPve(server, player);
+            if (pveCast) player.addTag(PVE_CAST_TAG);
             else player.removeTag(PVE_CAST_TAG);
+            if (pveCast && pveHudArena(server, player) == SpectatorRules.Arena.RAID) player.addTag(RAID_CAST_TAG);
+            else player.removeTag(RAID_CAST_TAG);
             if (Cs2FairPlay.ready(player)) {
                 boolean waitingInLobby = WAITING.contains(player) && !player.isSpectator();
                 boolean sampleView = publishesSpectatorFov(player);
@@ -642,7 +660,7 @@ public final class MatchFairPlay {
                         || casting || watchingTeam || watchingBomb,
                         watchingTeam || watchingBomb, casting, inPreparation(player),
                         sampleView, watchingBomb, bombActive || dmActive,
-                        pveViewer || casting && session.arena != SpectatorRules.Arena.NONE);
+                        pveViewer || pveCast);
                 if (!policy.equals(SENT.put(player, policy))) {
                     PacketDistributor.sendToPlayer(player, policy);
                 }
@@ -885,6 +903,7 @@ public final class MatchFairPlay {
             PVE_CAST.remove(player);
             PVE_VIEWERS.remove(player);
             player.removeTag(PVE_CAST_TAG);
+            player.removeTag(RAID_CAST_TAG);
             REBINDS.remove(player.getUUID());
             BombSpectator.discard(player);
             SpectatorFov.forget(player);

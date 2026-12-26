@@ -82,7 +82,7 @@ public final class KillFeedHandler {
         Component message = buildMessage(source, victim, victimTeam, killer, killerTeam, selfKill,
                 source.is(Taser.DAMAGE) ? Component.literal("电击枪") : weaponLabel(source, weapon, gunId));
         for (ServerPlayer receiver : server.getPlayerList().getPlayers()) {
-            if (isInMatch(server, receiver) || "cs2_cast".equals(teamName(receiver))) {
+            if (isInMatch(server, receiver) || MatchFairPlay.competitiveCaster(receiver)) {
                 receiver.sendSystemMessage(message);
             }
         }
