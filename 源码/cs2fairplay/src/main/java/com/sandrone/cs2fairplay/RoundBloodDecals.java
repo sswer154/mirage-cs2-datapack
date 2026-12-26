@@ -36,14 +36,14 @@ public final class RoundBloodDecals {
     private static final int FACES_PER_TICK = 16;
 
     enum Bucket {
-        ROUND, DEATHMATCH, CHALLENGE, RAID, RAINPORT;
+        ROUND, DEATHMATCH, CHALLENGE, RAID, RAINPORT, HUNT;
 
         boolean timed() {
             return this != ROUND;
         }
 
         boolean pve() {
-            return this == CHALLENGE || this == RAID || this == RAINPORT;
+            return this == CHALLENGE || this == RAID || this == RAINPORT || this == HUNT;
         }
     }
 
@@ -51,11 +51,17 @@ public final class RoundBloodDecals {
 
     static Bucket classify(boolean spectator, boolean deathmatch, int phase, boolean formalBomb,
                            boolean bombDimension, boolean raidMember, boolean rainportMember) {
+        return classify(spectator, deathmatch, phase, formalBomb, bombDimension, raidMember, rainportMember, false);
+    }
+
+    static Bucket classify(boolean spectator, boolean deathmatch, int phase, boolean formalBomb,
+                           boolean bombDimension, boolean raidMember, boolean rainportMember, boolean huntMember) {
         if (spectator) return null;
         if (deathmatch) return Bucket.DEATHMATCH;
         if (phase == 9) return Bucket.CHALLENGE;
         if (raidMember) return Bucket.RAID;
         if (rainportMember) return Bucket.RAINPORT;
+        if (huntMember) return Bucket.HUNT;
         if ((phase == 3 || phase == 4) && formalBomb && bombDimension) return Bucket.ROUND;
         return null;
     }
@@ -69,7 +75,9 @@ public final class RoundBloodDecals {
         boolean bombDimension = formalBomb && onMapDimension(player);
         Bucket bucket = classify(player.isSpectator(), deathmatch, phase, formalBomb, bombDimension,
                 player.getTags().contains("cs2_icebreaker"),
-                player.getPersistentData().contains("cs2scorchwing:entry_inventory"));
+                player.getPersistentData().contains("cs2scorchwing:entry_inventory"),
+                player.getTags().contains("cs2_hunt_member")
+                        || player.getPersistentData().contains("cs2hunt:entry_inventory"));
         if (bucket == null) return null;
         if (Access.INSTANCE == null) return null;
         var face = new Face(player.serverLevel(), player.getOnPos().immutable());
@@ -269,6 +277,8 @@ public final class RoundBloodDecals {
         for (var player : server.getPlayerList().getPlayers()) {
             if (player.getTags().contains("cs2_icebreaker")) active.add(Bucket.RAID);
             if (player.getPersistentData().contains("cs2scorchwing:entry_inventory")) active.add(Bucket.RAINPORT);
+            if (player.getTags().contains("cs2_hunt_member")
+                    || player.getPersistentData().contains("cs2hunt:entry_inventory")) active.add(Bucket.HUNT);
         }
         var previous = ACTIVE_PVE.put(server, active);
         if (previous != null) {
@@ -295,6 +305,10 @@ public final class RoundBloodDecals {
             if (marks.isEmpty()) mapIt.remove();
         }
         if (buckets.isEmpty()) PVE.remove(server);
+    }
+
+    public static void clearHunt(MinecraftServer server) {
+        if (server != null) endPve(server, Bucket.HUNT);
     }
 
     static void endPve(MinecraftServer server, Bucket bucket) {

@@ -1,0 +1,57 @@
+package com.sandrone.cs2pve.hunt.client;
+
+import com.sandrone.cs2pve.hunt.HuntFrenzySpec;
+import com.sandrone.cs2pve.hunt.HuntWire;
+import net.minecraft.client.DeltaTracker;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
+
+/** Compact Hunt HUD showing objective, coins, upgrade summary, frenzy bar & real-time DPS %. */
+public final class HuntHudClient {
+    public static void render(RenderGuiEvent.Post event) {
+        HuntWire.HudPayload h = HuntClientState.hud();
+        if (!h.active()) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.options.hideGui) return;
+        GuiGraphics g = event.getGuiGraphics();
+        Font font = mc.font;
+        int w = g.guiWidth();
+        int height = g.guiHeight();
+
+        // Top-left stage card
+        int x = 10, y = 10;
+        g.fill(x - 3, y - 3, x + 190, y + 40, 0x9910141A);
+        g.drawString(font, "§6" + h.mapName() + " §7[" + h.stageIndex() + "/" + h.totalStages() + "]", x, y, 0xFFFFFF);
+        g.drawString(font, "§f" + h.stageName(), x, y + 11, 0xFFFFFF);
+        g.drawString(font, "§e" + h.objectiveText(), x, y + 22, 0xFFEE88);
+        if (h.inSafehouse()) {
+            g.drawString(font, "§a安全屋: /cs2hunt shop", x + 85, y + 32, 0x55FF88);
+        }
+
+        // Bottom-left economy + Frenzy bar + DPS %
+        int bx = 10, by = height - 54;
+        g.fill(bx - 3, by - 3, bx + 186, by + 44, 0x9910141A);
+        HuntFrenzySpec spec = HuntFrenzySpec.parse(h.frenzySpecId());
+        g.drawString(font, "§e金币 " + h.coins() + "  §bDPS " + String.format("%.1f%%", h.dpsSharePct()), bx, by, 0xFFFFFF);
+        g.drawString(font, "§7攻" + h.atkLv() + " 血" + h.hpLv() + " 速" + h.handLv() + " 弹" + h.logLv(), bx, by + 11, 0xCCCCCC);
+
+        int barW = 160;
+        int barY = by + 25;
+        g.fill(bx, barY, bx + barW, barY + 8, 0xFF222830);
+        float fill = h.frenzyActiveTicks() > 0
+                ? h.frenzyActiveTicks() / (float) spec.durationTicks
+                : h.frenzyCharge() / 100f;
+        int color = 0xFF000000 | spec.colorRgb;
+        g.fill(bx, barY, bx + Math.round(barW * Math.clamp(fill, 0f, 1f)), barY + 8, color);
+        String fLabel = h.frenzyActiveTicks() > 0
+                ? "狂热中 " + String.format("%.1fs", h.frenzyActiveTicks() / 20f)
+                : (h.frenzyCharge() >= 100 ? "按 [V] 释放 " + spec.label : spec.label + " " + h.frenzyCharge() + "%");
+        g.drawString(font, fLabel, bx + 2, barY + 10, 0xFFFFFF);
+        DeltaTracker unused = event.getPartialTick();
+        if (unused == null && w < 0) g.flush();
+    }
+
+    private HuntHudClient() {}
+}

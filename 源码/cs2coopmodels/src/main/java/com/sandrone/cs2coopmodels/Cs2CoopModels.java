@@ -21,8 +21,10 @@ public final class Cs2CoopModels {
         modBus.addListener(CoopSyncWire::register);
         CoopEnemyTracker.register(NeoForge.EVENT_BUS);
         NeoForge.EVENT_BUS.addListener(CoopCommands::register);
+        com.sandrone.cs2pve.hunt.HuntBootstrap.register(modBus);
         if (FMLEnvironment.dist == Dist.CLIENT) {
             com.sandrone.cs2coopmodels.client.CoopClientInit.register(modBus);
+            com.sandrone.cs2pve.hunt.client.HuntClientInit.register(modBus);
         }
     }
 }

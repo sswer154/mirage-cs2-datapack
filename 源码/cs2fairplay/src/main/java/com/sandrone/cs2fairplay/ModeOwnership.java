@@ -14,4 +14,9 @@ final class ModeOwnership {
         return player.getTags().contains("cs2_rainport_member")
                 || player.getPersistentData().contains("cs2scorchwing:entry_inventory");
     }
+
+    static boolean hunt(ServerPlayer player) {
+        return player.getTags().contains("cs2_hunt_member")
+                || player.getPersistentData().contains("cs2hunt:entry_inventory");
+    }
 }

@@ -1,0 +1,238 @@
+{
+  "id": "whitebox_test",
+  "name": "0 号封锁线 · 白盒验证图",
+  "parSeconds": 1080,
+  "anchorOrigin": [0, 0, 0],
+  "spawnOffset": [0, 0, 0],
+  "safehouses": [
+    {"id": "sh_start", "pos": [0, 0, 0], "radius": 6},
+    {"id": "sh_mid", "pos": [0, 0, 48], "radius": 6},
+    {"id": "sh_final", "pos": [0, 0, 96], "radius": 6}
+  ],
+  "destructibles": [
+    {
+      "id": "gate_flesh_1",
+      "name": "沦陷检票口血肉路障",
+      "kind": "BARRICADE",
+      "pos": [0, 0, 14],
+      "boxMin": [-2, 0, 14],
+      "boxMax": [2, 2, 14],
+      "maxHp": 400,
+      "coinReward": 200,
+      "frenzyReward": 10
+    },
+    {
+      "id": "nest_tunnel_1",
+      "name": "车厢感染母巢",
+      "kind": "NEST",
+      "pos": [-5, 0, 30],
+      "maxHp": 280,
+      "coinReward": 180,
+      "frenzyReward": 15,
+      "spawnPool": ["runner", "walker"],
+      "spawnIntervalTicks": 100
+    },
+    {
+      "id": "barrel_1",
+      "name": "燃料油桶",
+      "kind": "EXPLOSIVE_BARREL",
+      "pos": [4, 0, 26],
+      "maxHp": 30,
+      "aoeRadius": 5.5,
+      "aoeDamage": 55
+    },
+    {
+      "id": "cryo_1",
+      "name": "液氮罐",
+      "kind": "CRYO_CANISTER",
+      "pos": [-4, 0, 74],
+      "maxHp": 30,
+      "aoeRadius": 6.0,
+      "aoeDamage": 20
+    },
+    {
+      "id": "pillar_north",
+      "name": "冷却液能量柱 A",
+      "kind": "BOSS_PILLAR",
+      "pos": [-8, 0, 112],
+      "maxHp": 320,
+      "coinReward": 120,
+      "frenzyReward": 12
+    },
+    {
+      "id": "pillar_south",
+      "name": "冷却液能量柱 B",
+      "kind": "BOSS_PILLAR",
+      "pos": [8, 0, 112],
+      "maxHp": 320,
+      "coinReward": 120,
+      "frenzyReward": 12
+    }
+  ],
+  "traps": [
+    {
+      "id": "substation_grid",
+      "name": "变电室高压电网",
+      "type": "ELECTRIC_GRID",
+      "pos": [0, 0, 32],
+      "radius": 6.0,
+      "cost": 250,
+      "durationTicks": 200,
+      "cooldownTicks": 400,
+      "damagePerPulse": 7.0
+    },
+    {
+      "id": "purge_corridor",
+      "name": "消毒熔炎闸门",
+      "type": "PURGE_GATE",
+      "pos": [0, 0, 78],
+      "radius": 7.0,
+      "cost": 350,
+      "durationTicks": 40,
+      "cooldownTicks": 600,
+      "damagePerPulse": 90.0
+    },
+    {
+      "id": "reactor_crate",
+      "name": "限时重火力补给箱",
+      "type": "HEAVY_CRATE",
+      "pos": [0, 0, 98],
+      "radius": 3.0,
+      "cost": 400,
+      "durationTicks": 40,
+      "cooldownTicks": 900,
+      "weaponId": "tacz:rpg7"
+    }
+  ],
+  "bosses": [
+    {
+      "id": "shield_butcher",
+      "name": "重装盾锤屠夫",
+      "coopVariant": "elite",
+      "baseEntity": "minecraft:husk",
+      "baseHp": 1800,
+      "moveSpeed": 0.27,
+      "chargeSpeed": 0.90,
+      "stunTicks": 120,
+      "enragePct": 0.45,
+      "parts": [
+        {"id": "front_shield", "name": "正面巨盾", "min": [-0.8, 0.2, 0.45], "max": [0.8, 2.0, 1.0], "rotateWithBody": true, "damageMultiplier": 0.15},
+        {"id": "torso", "name": "躯干", "min": [-0.6, 0.2, -0.45], "max": [0.6, 2.0, 0.45], "rotateWithBody": true, "damageMultiplier": 1.0},
+        {"id": "back_core", "name": "背部核心", "min": [-0.45, 0.9, -1.0], "max": [0.45, 1.9, -0.45], "rotateWithBody": true, "damageMultiplier": 2.0, "breakHp": 500, "disablesSkill": "butcher_charge"}
+      ],
+      "skills": [
+        {"id": "butcher_charge", "name": "重装冲锋", "type": "CHARGE_WALL", "telegraphTicks": 35, "cooldownTicks": 140, "width": 3.0, "length": 14.0, "damage": 11, "lethal": false, "weight": 3},
+        {"id": "butcher_slam", "name": "震荡重锤", "type": "SHOCKWAVE_RING", "telegraphTicks": 30, "cooldownTicks": 110, "radius": 7.5, "damage": 8, "lethal": false, "weight": 3}
+      ]
+    },
+    {
+      "id": "crimson_archon",
+      "name": "猩红母巢执政官",
+      "coopVariant": "boss",
+      "baseEntity": "minecraft:husk",
+      "baseHp": 3200,
+      "moveSpeed": 0.29,
+      "chargeSpeed": 0.95,
+      "stunTicks": 120,
+      "enragePct": 0.40,
+      "channelTicks": 160,
+      "pillarIds": ["pillar_north", "pillar_south"],
+      "parts": [
+        {"id": "torso", "name": "执政官甲壳", "min": [-0.7, 0.2, -0.6], "max": [0.7, 2.2, 0.6], "rotateWithBody": true, "damageMultiplier": 1.0},
+        {"id": "head_core", "name": "猩红核冠", "min": [-0.45, 2.0, -0.45], "max": [0.45, 2.8, 0.45], "rotateWithBody": true, "damageMultiplier": 1.85},
+        {"id": "right_arm", "name": "裂隙炮臂", "min": [0.55, 0.9, -0.4], "max": [1.25, 1.9, 0.6], "rotateWithBody": true, "damageMultiplier": 1.2, "breakHp": 700, "disablesSkill": "archon_sweep"}
+      ],
+      "skills": [
+        {"id": "archon_sweep", "name": "血刃横扫", "type": "CONE_SWEEP", "telegraphTicks": 30, "cooldownTicks": 100, "radius": 8.0, "angleDeg": 110, "damage": 9, "lethal": false, "weight": 3},
+        {"id": "archon_ult", "name": "母巢共振冲击", "type": "PILLAR_ULTIMATE", "telegraphTicks": 40, "cooldownTicks": 260, "radius": 24.0, "damage": 20, "lethal": true, "weight": 2},
+        {"id": "archon_summon", "name": "唤潮增援", "type": "SUMMON_MINIONS", "telegraphTicks": 25, "cooldownTicks": 200, "damage": 1, "lethal": false, "phase2Only": true, "weight": 2},
+        {"id": "archon_hell_ring", "name": "裂隙喷发", "type": "SHOCKWAVE_RING", "telegraphTicks": 25, "cooldownTicks": 90, "radius": 10.0, "damage": 12, "lethal": true, "phase2Only": true, "hellOnly": true, "weight": 3}
+      ]
+    }
+  ],
+  "stages": [
+    {
+      "id": "act1_breach",
+      "name": "第一幕 · 沦陷检票口",
+      "type": "CLEAR_BREACH",
+      "next": ["act2_hold"],
+      "isCheckpoint": true,
+      "checkpointCoins": 200,
+      "destructibleIds": ["gate_flesh_1", "barrel_1"],
+      "waveBudget": 18,
+      "spawnIntervalTicks": 45,
+      "teleportOffset": [0, 0, 2],
+      "portals": [
+        {"id": "p1_l", "pos": [-6, 0, 12], "enemyPool": ["walker", "runner"], "weight": 2},
+        {"id": "p1_r", "pos": [6, 0, 12], "enemyPool": ["walker", "spitter"], "weight": 1}
+      ]
+    },
+    {
+      "id": "act2_hold",
+      "name": "第二幕 · 停电车厢与变电室",
+      "type": "HOLD_TIMER",
+      "next": ["act3_midboss"],
+      "durationSeconds": 60,
+      "destructibleIds": ["nest_tunnel_1"],
+      "trapIds": ["substation_grid"],
+      "waveBudget": 30,
+      "spawnIntervalTicks": 40,
+      "teleportOffset": [0, 0, 28],
+      "portals": [
+        {"id": "p2_front", "pos": [0, 0, 42], "enemyPool": ["walker", "runner", "brute"], "weight": 2}
+      ]
+    },
+    {
+      "id": "act3_midboss",
+      "name": "第三幕 · 重装盾锤屠夫",
+      "type": "BOSS_ARENA",
+      "next": ["act4_escape"],
+      "isCheckpoint": true,
+      "checkpointCoins": 400,
+      "bossId": "shield_butcher",
+      "objectivePos": [0, 0, 62],
+      "teleportOffset": [0, 0, 50],
+      "portals": [
+        {"id": "p3_side", "pos": [8, 0, 62], "enemyPool": ["runner"], "weight": 1}
+      ],
+      "waveBudget": 8,
+      "spawnIntervalTicks": 80
+    },
+    {
+      "id": "act4_escape",
+      "name": "第四幕 · 毒雾排水渠撤离",
+      "type": "ESCAPE_RUN",
+      "next": ["act5_finalboss"],
+      "durationSeconds": 90,
+      "objectivePos": [0, 0, 92],
+      "objectiveRadius": 5,
+      "destructibleIds": ["cryo_1"],
+      "trapIds": ["purge_corridor"],
+      "teleportOffset": [0, 0, 68],
+      "waveBudget": 24,
+      "spawnIntervalTicks": 35,
+      "portals": [
+        {"id": "p4_chase", "pos": [0, 0, 66], "enemyPool": ["runner", "boomer"], "weight": 2}
+      ]
+    },
+    {
+      "id": "act5_finalboss",
+      "name": "第五幕 · 0 号反应堆终战",
+      "type": "BOSS_ARENA",
+      "next": [],
+      "isCheckpoint": true,
+      "checkpointCoins": 600,
+      "bossId": "crimson_archon",
+      "objectivePos": [0, 0, 112],
+      "destructibleIds": ["pillar_north", "pillar_south"],
+      "trapIds": ["reactor_crate"],
+      "teleportOffset": [0, 0, 98],
+      "portals": [
+        {"id": "p5_l", "pos": [-10, 0, 116], "enemyPool": ["walker", "spitter"], "weight": 1},
+        {"id": "p5_r", "pos": [10, 0, 116], "enemyPool": ["runner", "boomer"], "weight": 1}
+      ],
+      "waveBudget": 12,
+      "spawnIntervalTicks": 90
+    }
+  ]
+}

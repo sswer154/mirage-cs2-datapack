@@ -1,0 +1,128 @@
+{
+  "startCoins": 600,
+  "starters": [
+    {
+      "id": "starter_glock",
+      "name": "初始手枪 Glock-17",
+      "kind": "gun",
+      "itemId": "tacz:glock_17",
+      "cost": 0,
+      "amount": 1,
+      "ammoAmount": 90,
+      "fallbackItem": "minecraft:iron_sword",
+      "tradeInEligible": false
+    }
+  ],
+  "items": [
+    {
+      "id": "mp5",
+      "name": "MP5A5 冲锋枪",
+      "kind": "gun",
+      "itemId": "tacz:hk_mp5a5",
+      "cost": 900,
+      "amount": 1,
+      "ammoAmount": 120,
+      "fallbackItem": "minecraft:iron_sword",
+      "tradeInEligible": true
+    },
+    {
+      "id": "m870",
+      "name": "M870 霰弹枪（拆障1.5×）",
+      "kind": "gun",
+      "itemId": "tacz:m870",
+      "cost": 1100,
+      "amount": 1,
+      "ammoAmount": 48,
+      "fallbackItem": "minecraft:iron_axe",
+      "tradeInEligible": true
+    },
+    {
+      "id": "ak47",
+      "name": "AK-47 步枪",
+      "kind": "gun",
+      "itemId": "tacz:ak47",
+      "cost": 1500,
+      "amount": 1,
+      "ammoAmount": 120,
+      "fallbackItem": "minecraft:diamond_sword",
+      "tradeInEligible": true
+    },
+    {
+      "id": "m4a1",
+      "name": "M4A1 步枪",
+      "kind": "gun",
+      "itemId": "tacz:m4a1",
+      "cost": 1600,
+      "amount": 1,
+      "ammoAmount": 120,
+      "fallbackItem": "minecraft:diamond_sword",
+      "tradeInEligible": true
+    },
+    {
+      "id": "m1014",
+      "name": "M1014 连喷（拆障1.5×）",
+      "kind": "gun",
+      "itemId": "tacz:m1014",
+      "cost": 2200,
+      "amount": 1,
+      "ammoAmount": 64,
+      "fallbackItem": "minecraft:diamond_axe",
+      "tradeInEligible": true
+    },
+    {
+      "id": "m249",
+      "name": "M249 轻机枪",
+      "kind": "gun",
+      "itemId": "tacz:m249",
+      "cost": 2800,
+      "amount": 1,
+      "ammoAmount": 200,
+      "fallbackItem": "minecraft:netherite_sword",
+      "tradeInEligible": true
+    },
+    {
+      "id": "awm",
+      "name": "AWM 狙击枪（弱点强化）",
+      "kind": "gun",
+      "itemId": "tacz:ai_awp",
+      "cost": 3000,
+      "amount": 1,
+      "ammoAmount": 40,
+      "fallbackItem": "minecraft:bow",
+      "tradeInEligible": true
+    },
+    {
+      "id": "ammo_refill",
+      "name": "战术补弹箱",
+      "kind": "ammo",
+      "itemId": "",
+      "cost": 250,
+      "amount": 1,
+      "ammoAmount": 90,
+      "fallbackItem": "minecraft:arrow",
+      "tradeInEligible": false
+    },
+    {
+      "id": "medkit",
+      "name": "急救针",
+      "kind": "heal",
+      "itemId": "minecraft:golden_apple",
+      "cost": 200,
+      "amount": 1,
+      "ammoAmount": 0,
+      "fallbackItem": "minecraft:golden_apple",
+      "tradeInEligible": false
+    },
+    {
+      "id": "vest",
+      "name": "防弹衣（铁胸甲）",
+      "kind": "armor",
+      "itemId": "minecraft:iron_chestplate",
+      "cost": 450,
+      "amount": 1,
+      "ammoAmount": 0,
+      "fallbackItem": "minecraft:iron_chestplate",
+      "tradeInEligible": false
+    }
+  ]
+}

@@ -4,7 +4,7 @@ license = "All rights reserved"
 
 [[mods]]
 modId = "cs2coopmodels"
-version = "0.2.1"
+version = "0.3.0"
 displayName = "CS2 Coop Models"
 description = "Optional dual-side custom 3D model, emissive glow, animation sync, and TaCZ hitbox alignment framework for CS2 Co-op Challenge enemies. Registers zero new entity types so non-installing clients can still join the server."
 displayTest = "IGNORE_ALL_VERSION"
@@ -32,3 +32,10 @@ type = "optional"
 versionRange = "[1.1.8-hotfix-r6,)"
 ordering = "AFTER"
 side = "SERVER"
+
+[[dependencies.cs2coopmodels]]
+modId = "cs2fairplay"
+type = "optional"
+versionRange = "[0.7.30,)"
+ordering = "AFTER"
+side = "BOTH"
