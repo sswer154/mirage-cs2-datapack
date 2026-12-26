@@ -1,0 +1,6 @@
+*.mcfunction text eol=lf
+*.json text eol=lf
+*.mcmeta text eol=lf
+*.mca binary
+*.dat binary
+*.zip binary
