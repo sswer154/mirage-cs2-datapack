@@ -22,6 +22,16 @@ public final class ShopCommand {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher, CommandBuildContext buildContext) {
         dispatcher.register(Commands.literal("cs2shop")
                 .requires(src -> src.hasPermission(2))
+                .then(Commands.literal("place")
+                        .then(place("secondary", MatchSlot.SECONDARY, buildContext))
+                        .then(Commands.literal("practice_secondary")
+                                .then(Commands.argument("item", ItemArgument.item(buildContext))
+                                        .executes(ctx -> GunPurchase.practiceSidearm(ctx.getSource().getPlayerOrException(),
+                                                ItemArgument.getItem(ctx, "item").createItemStack(1, true)))))
+                        .then(place("melee", MatchSlot.MELEE, buildContext))
+                        .then(place("shop", MatchSlot.SHOP, buildContext))
+                        .then(place("throwable", MatchSlot.THROWABLE, buildContext))
+                        .then(place("reserve", MatchSlot.RESERVE, buildContext)))
                 .then(Commands.literal("buy_gun")
                         .then(buyGun("primary", GunPurchase.Slot.PRIMARY, buildContext))
                         .then(buyGun("secondary", GunPurchase.Slot.SECONDARY, buildContext)))
@@ -93,6 +103,13 @@ public final class ShopCommand {
                     ctx.getSource().sendSuccess(() -> Component.literal("已重载数据包"), false);
                     return 1;
                 })));
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> place(
+            String name, MatchSlot slot, CommandBuildContext buildContext) {
+        return Commands.literal(name).then(Commands.argument("item", ItemArgument.item(buildContext))
+                .executes(ctx -> slot.place(ctx.getSource().getPlayerOrException(),
+                        ItemArgument.getItem(ctx, "item").createItemStack(1, true))));
     }
 
     private static LiteralArgumentBuilder<CommandSourceStack> buyGun(

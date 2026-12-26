@@ -16,9 +16,9 @@ execute if score @s cs2_team matches 1 if score @s cs2_money matches ..399 run t
 execute if score @s cs2_team matches 1 if score @s cs2_money matches ..399 run return 0
 execute if score @s cs2_team matches 2 if score @s cs2_money matches ..499 run tellraw @s "资金不足：燃烧弹需要 $500。"
 execute if score @s cs2_team matches 2 if score @s cs2_money matches ..499 run return 0
+execute unless function cs2:util/give_fire run return 0
 execute if score @s cs2_team matches 1 run scoreboard players remove @s cs2_money 400
 execute if score @s cs2_team matches 2 run scoreboard players remove @s cs2_money 500
-function cs2:util/give_fire
 tellraw @s [{"text":"已购买 ","color":"green"},{"text":"燃烧弹","color":"yellow"},{"text":"  余额 $","color":"gray"},{"score":{"name":"@s","objective":"cs2_money"},"color":"gold"}]
 scoreboard players set @s cs2_util_fire 1
 scoreboard players add @s cs2_item_count 1

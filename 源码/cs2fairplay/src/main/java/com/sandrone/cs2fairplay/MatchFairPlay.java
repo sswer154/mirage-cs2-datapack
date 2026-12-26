@@ -803,6 +803,21 @@ public final class MatchFairPlay {
         }
     }
 
+    static boolean competitiveOpponents(ServerPlayer shooter, ServerPlayer target) {
+        if (shooter == target || shooter.level() != target.level() || shooter.isFakePlayer() || target.isFakePlayer()
+                || !shooter.isAlive() || !target.isAlive() || shooter.isSpectator() || target.isSpectator()
+                || pveSeat(shooter).member() || pveSeat(target).member()) return false;
+        var server = shooter.server;
+        if (Deathmatch.inProgress(server)) {
+            if (!Deathmatch.canFight(shooter) || !Deathmatch.canFight(target)) return false;
+            int side = Deathmatch.boardSide(shooter);
+            return side == 0 || side != Deathmatch.boardSide(target); // Free-for-all has no sides.
+        }
+        int phase = score(server, STATE, "cs2_state");
+        return (phase == 3 || phase == 4) && score(server, SOLO, "cs2_counts") == 0
+                && livingParticipant(shooter) && livingParticipant(target) && !team(shooter).equals(team(target));
+    }
+
     public static boolean highRatePlayerSync(ServerPlayer player) {
         if (player == null || !player.isAlive() || player.isSpectator()) return false;
         var server = player.getServer();

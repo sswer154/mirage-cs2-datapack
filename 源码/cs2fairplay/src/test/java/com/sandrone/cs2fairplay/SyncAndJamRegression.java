@@ -24,6 +24,7 @@ public final class SyncAndJamRegression {
         testBindingDiagnosis();
         testNebFlushBuffer();
         testVelocityLead();
+        CoveredHitRegression.verify();
         System.out.println("SyncAndJamRegression passed");
     }
 
