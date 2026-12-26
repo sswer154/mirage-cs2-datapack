@@ -31,6 +31,7 @@ final class RaidZones {
     private final int partySize;
     final RaidThrowables throwables;
     private final List<Zone> zones;
+    private final List<AABB> wedgeRoamExcluded;
     private static final String CHAIN = "BotZoneChain";
     private final java.util.Map<java.util.UUID, Integer> bendProgress = new java.util.HashMap<>();
     private boolean bendPassed;
@@ -53,6 +54,17 @@ final class RaidZones {
         this.level = level;
         this.partySize = partySize;
         zones = read(map, partySize);
+        wedgeRoamExcluded = wedgeRoamExcluded(map);
+    }
+
+    static List<AABB> wedgeRoamExcluded(JsonObject map) {
+        var ship = RaidShipDoors.read(map);
+        return ship == null ? List.of() : ship.wedgeRoamExcluded();
+    }
+
+    static List<Vec3> filterWedgePatrol(List<Vec3> points, List<AABB> excluded) {
+        if (excluded == null || excluded.isEmpty()) return points;
+        return points.stream().filter(p -> excluded.stream().noneMatch(box -> box.contains(p))).toList();
     }
 
     // An early patrol cannot bypass the cap by surviving until the chain door opens.
@@ -149,7 +161,12 @@ final class RaidZones {
                     bot.raidMatch = this;
                     bot.brain.setExpeditionBounds(zone.bounds);
                     bot.configureRaid(config, partySize);
-                    bot.raid.setPatrolPoints(zone.patrolPoints);
+                    if (point.role == BotRole.WEDGE && !wedgeRoamExcluded.isEmpty()) {
+                        bot.brain.setRoamExcluded(wedgeRoamExcluded);
+                        bot.raid.setPatrolPoints(filterWedgePatrol(zone.patrolPoints, wedgeRoamExcluded));
+                    } else {
+                        bot.raid.setPatrolPoints(zone.patrolPoints);
+                    }
                     for (var slot : RaidArmor.SLOTS) {
                         var piece = spawnArmor(point.role, slot, level.registryAccess());
                         if (piece.isEmpty()) continue;

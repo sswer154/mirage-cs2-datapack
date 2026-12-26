@@ -102,6 +102,11 @@ public final class RaidRegression {
         check(!RaidCombat.inZone(List.of("cs2_zone.pad"), "hold"), "cross");
         check(!RaidCombat.inZone(List.of("cs2_zone.pad", "cs2_zone.hold"), "hold"), "ambiguous");
         check(!RaidCombat.inZone(List.of(), "hold") && !RaidCombat.validZone(""), "unassigned");
+        check(!RaidCombat.acceptsEnter(BotRole.WEDGE)
+                && RaidCombat.acceptsEnter(BotRole.BLACK_DIV)
+                && RaidCombat.acceptsEnter(BotRole.BLACK_DIV_ELITE)
+                && RaidCombat.acceptsEnter(BotRole.KNIGHT)
+                && RaidCombat.acceptsEnter(BotRole.ROGUE), "only Wedge ignores pure ENTER notice");
         check(RaidCombat.ignoresTeargas(BotRole.BLACK_DIV)
                 && RaidCombat.ignoresTeargas(BotRole.BLACK_DIV_ELITE)
                 && RaidCombat.ignoresTeargas(BotRole.WEDGE)

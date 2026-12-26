@@ -134,6 +134,8 @@ final class BotBrain {
     private static final int SUPPRESSION_TICKS = 120;
     private static final int MAX_SUPPRESSION_SHOTS = 6;
     private net.minecraft.world.phys.AABB expeditionBounds;
+    private List<net.minecraft.world.phys.AABB> roamExcluded = List.of();
+    private boolean avoidRoamExcluded;
     private boolean reachedRoute;
     private State state = State.IDLE;
     private LivingEntity candidate;
@@ -349,8 +351,41 @@ final class BotBrain {
         return expeditionBounds == null || expeditionBounds.contains(point);
     }
 
+    void setRoamExcluded(List<net.minecraft.world.phys.AABB> areas) {
+        roamExcluded = areas == null ? List.of() : List.copyOf(areas);
+    }
+
+    boolean inRoamExcluded(Vec3 point) {
+        return point != null && containsAny(roamExcluded, point.x, point.y, point.z);
+    }
+
+    boolean inRoamExcluded(int x, int y, int z) {
+        return containsAny(roamExcluded, x + .5, y, z + .5);
+    }
+
+    private static boolean containsAny(List<net.minecraft.world.phys.AABB> areas, double x, double y, double z) {
+        for (var area : areas) if (area.contains(x, y, z)) return true;
+        return false;
+    }
+
+    private boolean strictRoamExclusion() {
+        return avoidRoamExcluded && !roamExcluded.isEmpty() && !inRoamExcluded(bot.position());
+    }
+
+    boolean roamBlocksDoor(BlockPos pos) {
+        return strictRoamExclusion() && inRoamExcluded(pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    void clearRoamAvoidance() {
+        if (avoidRoamExcluded) {
+            avoidRoamExcluded = false;
+            raidRoute.reset();
+        }
+    }
+
     boolean insideRaidNode(int x, int y, int z) {
-        return expeditionBounds == null || expeditionBounds.contains(x + .5, y, z + .5);
+        if (expeditionBounds != null && !expeditionBounds.contains(x + .5, y, z + .5)) return false;
+        return !(strictRoamExclusion() && inRoamExcluded(x, y, z));
     }
 
     boolean inArea(Vec3 point) {
@@ -1889,11 +1924,14 @@ final class BotBrain {
         work.path(started);
         // During a detour, partial paths toward the goal often lead back to the same wall.
         if (path == null || path.getEndNode() == null || requireReachable && !path.canReach()
-                || !BotNavigation.fireSafePath(level, origin, path)) return null;
+                || !BotNavigation.fireSafePath(level, origin, path)
+                || (avoidRoamExcluded && !roamExcluded.isEmpty()
+                && !BotNavigation.roamSafePath(this::inRoamExcluded, origin, path, false))) return null;
         // Even an incomplete path can lead around a wall or up stairs to a useful intermediate node.
         Vec3 end = Vec3.atBottomCenterOf(path.getEndNode().asBlockPos());
         return origin.distanceToSqr(end) > 4 && end.distanceToSqr(goal) + 1 < origin.distanceToSqr(goal)
-                && inArea(end) && !wasRejected(end, now) ? end : null;
+                && inArea(end) && (!strictRoamExclusion() || !inRoamExcluded(end))
+                && !wasRejected(end, now) ? end : null;
     }
 
     private Vec3 approachMemory(Vec3 point, int now) {
@@ -2072,6 +2110,11 @@ final class BotBrain {
         work.path(started);
         if (path == null || !path.canReach()) { actions.path("不可达"); return null; }
         if (!BotNavigation.fireSafePath(level, bot.position(), path)) { actions.path("火区"); return null; }
+        if (avoidRoamExcluded && !roamExcluded.isEmpty()
+                && !BotNavigation.roamSafePath(this::inRoamExcluded, bot.position(), path, true)) {
+            actions.path("禁区");
+            return null;
+        }
         actions.path("可达");
         return path;
     }
@@ -2895,8 +2938,25 @@ final class BotBrain {
     }
 
     void moveRaid(Vec3 goal, int now) {
-        var step = raidRoute.next(bot.position(), goal, now, bot.getId(), this::inArea,
-                point -> wasRejected(point, now), work::canPath, point -> pathSegment(point, now));
+        moveRaid(goal, now, false);
+    }
+
+    void moveRaid(Vec3 goal, int now, boolean roaming) {
+        if (roaming != avoidRoamExcluded) {
+            avoidRoamExcluded = roaming;
+            raidRoute.reset();
+        }
+        if (roaming && inRoamExcluded(goal)) {
+            stop();
+            raidRoute.reset();
+            return;
+        }
+        java.util.function.Predicate<Vec3> inside = strictRoamExclusion()
+                ? p -> inArea(p) && !inRoamExcluded(p)
+                : this::inArea;
+        var step = raidRoute.next(bot.position(), goal, now, bot.getId(), inside,
+                point -> wasRejected(point, now) || strictRoamExclusion() && inRoamExcluded(point),
+                work::canPath, point -> pathSegment(point, now));
         if (step == null) {
             if (!bot.getNavigation().isDone()) stop();
             return;
@@ -2921,6 +2981,10 @@ final class BotBrain {
             tasks.path = now;
         }
         Vec3 point = escapeStep != null ? escapeStep : inArea(requested) ? requested : anchor;
+        if (strictRoamExclusion() && inRoamExcluded(point)) {
+            stop();
+            return;
+        }
         if (rejectedGoal != null && now < retryGoalAt && rejectedGoal.distanceToSqr(point) < 1.0) return;
         if (escapeStep == null && reached(point, 1.35)) {
             stop();
@@ -3014,9 +3078,12 @@ final class BotBrain {
             tasks.path = now + 5;
             return;
         }
-        if (runningPath != null && !runningPath.isDone() && now % 5 == Math.floorMod(bot.getId(), 5)
+        if (runningPath != null && !runningPath.isDone()
+                && ((now % 5 == Math.floorMod(bot.getId(), 5)
                 && (bot.distanceToSqr(runningPath.getNextEntityPos(bot)) > 4 * 4
-                || !BotNavigation.fireSafePath(level, bot.position(), runningPath))) {
+                || !BotNavigation.fireSafePath(level, bot.position(), runningPath)))
+                || (avoidRoamExcluded && !roamExcluded.isEmpty()
+                && !BotNavigation.roamSafePath(this::inRoamExcluded, bot.position(), runningPath, false)))) {
             stop();
             tasks.path = now;
             changed = true;
@@ -3048,7 +3115,8 @@ final class BotBrain {
             var nearbyPath = new net.minecraft.world.level.pathfinder.Path[1];
             actual = BotNavigation.nearby(point, adjacent -> {
                 if (!work.canPath() || attempts[0] >= 4 || failedBlock.equals(BlockPos.containing(adjacent))
-                        || !inArea(adjacent) || bot.mode == TrainingBot.Mode.EXPEDITION && reached(adjacent, 1.35)
+                        || !inArea(adjacent) || (avoidRoamExcluded && inRoamExcluded(adjacent))
+                        || bot.mode == TrainingBot.Mode.EXPEDITION && reached(adjacent, 1.35)
                         || !BotNavigation.standable(bot, adjacent)) return false;
                 attempts[0]++;
                 nearbyPath[0] = completePath(adjacent);
@@ -3065,7 +3133,8 @@ final class BotBrain {
             Vec3 side = new Vec3(-delta.z, 0, delta.x).normalize().scale(4);
             Vec3 middle = bot.position().add(delta.normalize().scale(4));
             for (Vec3 via : List.of(middle.add(side), middle.subtract(side))) {
-                if (!work.canPath() || !inArea(via) || !BotNavigation.standable(bot, via)
+                if (!work.canPath() || !inArea(via) || (strictRoamExclusion() && inRoamExcluded(via))
+                        || !BotNavigation.standable(bot, via)
                         || zones.cost(bot.position(), via, now) + zones.cost(via, point, now)
                         >= zones.cost(bot.position(), point, now)) continue;
                 var alternative = completePath(via);
@@ -3108,7 +3177,7 @@ final class BotBrain {
     private boolean relocateFromCollision(int now) {
         if (BotNavigation.standable(bot, bot.position())) return false;
         var landing = BotNavigation.spawnPosition(bot, bot.position());
-        if (landing == null || !inArea(landing)
+        if (landing == null || !inArea(landing) || (strictRoamExclusion() && inRoamExcluded(landing))
                 || !blocksClear(bot.getEyePosition(), landing.add(0, bot.getEyeHeight(), 0))) return false;
         bot.teleportTo(landing.x, landing.y, landing.z);
         stop();
@@ -3168,7 +3237,8 @@ final class BotBrain {
     }
 
     private boolean safeDetour(Vec3 step) {
-        return inArea(step) && !BotNavigation.fireDanger(level, step) && BotNavigation.standable(bot, step);
+        return inArea(step) && (!strictRoamExclusion() || !inRoamExcluded(step))
+                && !BotNavigation.fireDanger(level, step) && BotNavigation.standable(bot, step);
     }
 
     private void tryJumpGap(Vec3 target) {
@@ -3189,7 +3259,8 @@ final class BotBrain {
             // Gap impulses bypass the ordinary node evaluator. Never use one across a gate or a zone boundary.
             for (var cell : List.of(gap, landing)) {
                 Vec3 feet = Vec3.atBottomCenterOf(cell);
-                if (!withinExpeditionBounds(feet) || BotNavigation.fireDanger(level, feet)
+                if (!withinExpeditionBounds(feet) || (strictRoamExclusion() && inRoamExcluded(feet))
+                        || BotNavigation.fireDanger(level, feet)
                         || !BotNavigation.clears(bot, bot.getPose(), feet)
                         || !BotNavigation.clears(bot, bot.getPose(), feet.add(0, 1, 0))) return;
             }

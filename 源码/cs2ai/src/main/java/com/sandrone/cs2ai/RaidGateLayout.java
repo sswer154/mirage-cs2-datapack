@@ -98,6 +98,46 @@ final class RaidGateLayout {
         return result;
     }
 
+    // Replace the 3F D117 east-foyer waxed exposed copper double doors with solid birch doors
+    // so closed doors block sightlines into the corridor. Already-patched or custom worlds stay untouched.
+    static Map<BlockPos, BlockState> eastFoyerDoors(RaidWorldPlan plan, Function<BlockPos, BlockState> read,
+                                                    Predicate<BlockPos> hasBlockEntity) {
+        if (plan.ship() == null) return Map.of();
+        var feet = plan.ship().eastFoyerDoors();
+        if (feet.size() != 2) return Map.of();
+        var lowers = new BlockState[2];
+        var uppers = new BlockState[2];
+        for (int i = 0; i < 2; i++) {
+            var lowerPos = feet.get(i);
+            var upperPos = lowerPos.above();
+            if (hasBlockEntity.test(lowerPos) || hasBlockEntity.test(upperPos)) return Map.of();
+            if (plan.faces().stream().anyMatch(f -> f.pos().equals(lowerPos) || f.pos().equals(upperPos))
+                    || plan.caches().stream().anyMatch(c -> c.pos().equals(lowerPos) || c.pos().equals(upperPos))) {
+                return Map.of();
+            }
+            var lower = read.apply(lowerPos);
+            var upper = read.apply(upperPos);
+            if (!lower.is(Blocks.WAXED_EXPOSED_COPPER_DOOR) || !pair(lower, upper)
+                    || lower.getValue(DoorBlock.FACING).getAxis() != Direction.Axis.Z
+                    || lower.getValue(DoorBlock.POWERED)) {
+                return Map.of();
+            }
+            lowers[i] = lower;
+            uppers[i] = upper;
+        }
+        if (lowers[0].getValue(DoorBlock.FACING) != lowers[1].getValue(DoorBlock.FACING)
+                || lowers[0].getValue(DoorBlock.HINGE) == lowers[1].getValue(DoorBlock.HINGE)) {
+            return Map.of();
+        }
+        var result = new LinkedHashMap<BlockPos, BlockState>(4);
+        for (int i = 0; i < 2; i++) {
+            var lowerPos = feet.get(i);
+            result.put(lowerPos, Blocks.BIRCH_DOOR.withPropertiesOf(lowers[i]).setValue(DoorBlock.OPEN, false));
+            result.put(lowerPos.above(), Blocks.BIRCH_DOOR.withPropertiesOf(uppers[i]).setValue(DoorBlock.OPEN, false));
+        }
+        return result;
+    }
+
     // Only a complete pair of original panels may be temporarily cleared from the stairs.
     // Leave a current ship alone, and never guess which custom support blocks are expendable.
     static List<BlockPos> oldStairs(RaidWorldPlan plan, Function<BlockPos, BlockState> read,
