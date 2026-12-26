@@ -547,9 +547,10 @@ public final class RaidLoop {
                 squad.values().forEach(t -> t.cart.ready = false);
                 return;
             }
-            world.begin(level, party);
+            var supply = new RaidThrowables(RaidKit.limit(party.size()));
+            world.begin(level, party, supply);
             run = new RaidRules(world.map, reserve);
-            zones = new RaidZones(level, world.map, party.size());
+            zones = new RaidZones(level, world.map, party.size(), supply);
             var spawn = world.map.getAsJsonObject("spawn");
             int i = 0;
             for (var t : squad.values()) {
@@ -580,6 +581,8 @@ public final class RaidLoop {
             }
             stage(1);
             announce("B1 轮机舱东入口有弹药柜，每人免费一次");
+            announce("锁链门前全队最多搜到 " + supply.limit.damage() + " 枚伤害雷、"
+                    + supply.limit.tactical() + " 枚战术弹 · 自购不计入");
             RaidRecap.begin(run, level, squad.values());
         } catch (Exception error) {
             LogUtils.getLogger().warn("[cs2raid] rejected start", error);
@@ -698,6 +701,12 @@ public final class RaidLoop {
         boolean flare = "green_flare".equals(token(e.getItemStack()));
         if (m.up() && station == null && gate == null && lower == null && !flare) {
             if (run.caches.contains(pos)) {
+                if (zones.throwables.locked(pos, run.stage)) {
+                    e.setCanceled(true);
+                    e.setCancellationResult(InteractionResult.SUCCESS);
+                    if (e.getHand() == InteractionHand.MAIN_HAND) m.notice("炸开锁链门后才能搜刮此处");
+                    return;
+                }
                 if (m.target != null || m.door != null || m.repair != null) m.cancel();
                 return;
             }

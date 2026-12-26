@@ -154,6 +154,11 @@ final class RaidKitMenu extends ChestMenu {
         if (slot < 27) return RaidKit.unlocked(owner) < 0 ? "未启用锁格，当前可用 36 格" : "固定解锁格数，与护甲独立";
         if (slot == 27) return "出击时自动启用，/cs2raid mask 切换，不占头盔";
         if (slot == RaidKit.C4_SLOT) return "炸开锁链门，前往 Wedge 战区";
+        if (slot >= 29 && slot <= 33) {
+            var limit = RaidKit.limit(Math.max(1, seats.size()));
+            String group = slot <= 30 ? "伤害雷 " + limit.damage() : "战术弹 " + limit.tactical();
+            return "占 1 格 · 锁链门前全队最多搜到" + group + " 枚，自购不计入";
+        }
         if (slot < 36) return "每份占用 1 格";
         if (slot == RaidKit.REPAIR_SLOT) return "持续右键 10 秒修满全身护甲耐久 · 每份占用 1 格";
         return "先选对应武器，备弹并入随枪钻石盒";
