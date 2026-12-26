@@ -13,34 +13,6 @@
     {"offset": [-13, 17, -8], "state": "minecraft:iron_block"}
   ],
   "groups": {
-    "d044": {
-      "support": [
-        {"offset": [-17, 12, 7], "state": "minecraft:waxed_cut_copper"},
-        {"offset": [-17, 15, 7], "state": "minecraft:iron_block"},
-        {"offset": [-16, 12, 7], "state": "minecraft:waxed_cut_copper"},
-        {"offset": [-16, 15, 7], "state": "minecraft:iron_block"}
-      ],
-      "changes": [
-        {"offset": [-17, 13, 7], "before": "minecraft:waxed_oxidized_cut_copper", "after": "minecraft:waxed_copper_door[facing=north,half=lower,hinge=left,open=false,powered=false]"},
-        {"offset": [-17, 14, 7], "before": "minecraft:waxed_chiseled_copper", "after": "minecraft:waxed_copper_door[facing=north,half=upper,hinge=left,open=false,powered=false]"},
-        {"offset": [-16, 13, 7], "before": "minecraft:waxed_oxidized_cut_copper", "after": "minecraft:waxed_copper_door[facing=north,half=lower,hinge=right,open=false,powered=false]"},
-        {"offset": [-16, 14, 7], "before": "minecraft:yellow_concrete", "after": "minecraft:waxed_copper_door[facing=north,half=upper,hinge=right,open=false,powered=false]"}
-      ]
-    },
-    "d045": {
-      "support": [
-        {"offset": [16, 12, 7], "state": "minecraft:waxed_cut_copper"},
-        {"offset": [16, 15, 7], "state": "minecraft:iron_block"},
-        {"offset": [17, 12, 7], "state": "minecraft:waxed_cut_copper"},
-        {"offset": [17, 15, 7], "state": "minecraft:iron_block"}
-      ],
-      "changes": [
-        {"offset": [16, 13, 7], "before": "minecraft:waxed_oxidized_cut_copper", "after": "minecraft:waxed_copper_door[facing=north,half=lower,hinge=left,open=false,powered=false]"},
-        {"offset": [16, 14, 7], "before": "minecraft:waxed_chiseled_copper", "after": "minecraft:waxed_copper_door[facing=north,half=upper,hinge=left,open=false,powered=false]"},
-        {"offset": [17, 13, 7], "before": "minecraft:waxed_oxidized_cut_copper", "after": "minecraft:waxed_copper_door[facing=north,half=lower,hinge=right,open=false,powered=false]"},
-        {"offset": [17, 14, 7], "before": "minecraft:yellow_concrete", "after": "minecraft:waxed_copper_door[facing=north,half=upper,hinge=right,open=false,powered=false]"}
-      ]
-    },
     "d092": {
       "support": [
         {"offset": [-17, 16, 7], "state": "minecraft:waxed_cut_copper"},

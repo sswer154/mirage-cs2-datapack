@@ -66,6 +66,9 @@ public final class SpectatorHands {
             var hands = (SpectatorItemHandMixin) game.gameRenderer.itemInHandRenderer;
             if (holdingGun) {
                 if (drawMain) {
+                    buffers.endBatch();
+                    var mainBuffers = game.renderBuffers().bufferSource();
+                    if (mainBuffers != buffers) mainBuffers.endBatch();
                     SpectatorGunRenderer.render(target, proxy, main, pose, light, partialTick);
                 }
             } else {

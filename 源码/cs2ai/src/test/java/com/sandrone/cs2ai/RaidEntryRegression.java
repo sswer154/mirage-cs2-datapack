@@ -70,10 +70,13 @@ final class RaidEntryRegression {
             edited.put(foot, copper);
             edited.put(foot.above(), copper.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
         }
+        edited.put(new BlockPos(16, 68, 7), Blocks.IRON_BLOCK.defaultBlockState());
+        edited.put(new BlockPos(-17, 68, 7), Blocks.IRON_BLOCK.defaultBlockState());
         var copper = RaidGateLayout.doors(plan.faces(), edited::get, p -> false);
         check(copper.get(panel).is(Blocks.WAXED_COPPER_DOOR)
                 && copper.get(new BlockPos(-17, 73, 7)).is(Blocks.WAXED_COPPER_DOOR)
-                && copper.get(new BlockPos(16, 68, 7)).is(Blocks.WAXED_COPPER_DOOR), "1F copper plus old solid B1 panels");
+                && !copper.containsKey(new BlockPos(16, 68, 7))
+                && !copper.containsKey(new BlockPos(-17, 68, 7)), "1F copper ignores removed B1 engine doors");
         var old = map.deepCopy();
         old.getAsJsonArray("gates").remove(7);
         old.getAsJsonObject("interactions").getAsJsonObject("engine_keycard").addProperty("unlocks","engine");

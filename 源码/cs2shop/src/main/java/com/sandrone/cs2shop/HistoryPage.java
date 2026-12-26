@@ -232,7 +232,7 @@ final class HistoryPage {
             entries.add(card(24, Items.NETHER_STAR, "称号（二）· 模式独占", lore.toArray(String[]::new)));
         } else {
             entries.add(card(24, Items.NETHER_STAR, "称号（二）· 模式独占",
-                    mode == Mode.BOMB ? "爆破专属" : "总览：包含全部模式",
+                    mode == Mode.BOMB ? "爆破专属" : "总览：仅含竞技模式（不含 PvE）",
                     "爆破专家 " + stats.topPlant(), "拆弹专家 " + stats.topDefuse(),
                     "救火英雄 " + stats.clutchDefuses(),
                     "残局大师 " + stats.topClutch()));
@@ -259,9 +259,16 @@ final class HistoryPage {
         return got.isEmpty() ? "无" : String.join("、", got);
     }
 
-    private static Totals totals(Map<Mode, Totals> byMode, Mode mode) {
-        return mode == null ? byMode.values().stream().reduce(Totals.EMPTY, Totals::plus)
-                : byMode.getOrDefault(mode, Totals.EMPTY);
+    static Totals totals(Map<Mode, Totals> byMode, Mode mode) {
+        if (mode != null) return byMode.getOrDefault(mode, Totals.EMPTY);
+        return byMode.entrySet().stream()
+                .filter(entry -> entry.getKey().isCompetitive())
+                .map(Map.Entry::getValue)
+                .reduce(Totals.EMPTY, Totals::plus);
+    }
+
+    static boolean matchesFilter(Mode filter, Mode entryMode) {
+        return filter == null ? entryMode.isCompetitive() : entryMode == filter;
     }
 
     private static String ratio(Totals stats) {
@@ -298,7 +305,7 @@ final class HistoryPage {
         var all = MatchHistory.recentMatches(viewer.getServer(), target(viewer).uuid());
         var filtered = new ArrayList<Integer>();
         for (int i = 0; i < all.size(); i++) {
-            if (mode == null || all.get(i).mode() == mode) filtered.add(i);
+            if (matchesFilter(mode, all.get(i).mode())) filtered.add(i);
         }
         int page = RECENT_PAGE.getOrDefault(viewer.connection, 0);
         int from = page * 18;
@@ -544,6 +551,10 @@ final class HistoryPage {
         if (selected) display.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
         display.set(DataComponents.CUSTOM_NAME, Component.literal(label + (selected ? "（当前）" : ""))
                 .withStyle(selected ? ChatFormatting.GREEN : ChatFormatting.WHITE));
+        if ("all".equals(id)) {
+            display.set(DataComponents.LORE, new ItemLore(List.of(
+                    Component.literal("仅含爆破与死斗，不含 PvE").withStyle(ChatFormatting.GRAY))));
+        }
         return new ShopDefinition.ShopEntry(slot, display, List.of("cs2history mode " + id + " " + page), List.of(), 0, "");
     }
 

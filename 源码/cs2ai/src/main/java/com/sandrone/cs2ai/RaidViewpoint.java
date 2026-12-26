@@ -23,11 +23,12 @@ final class RaidViewpoint {
 
     Vec3 next(TrainingBot bot, RaidSquad squad, Vec3 expectedFeet, int now, boolean hold) {
         var level = (ServerLevel) bot.level();
+        boolean includeTeargas = bot.raid == null || !RaidCombat.ignoresTeargas(bot.raid.role);
         return next(bot.position(), bot.getEyeHeight(), expectedFeet, now, hold,
                 p -> bot.brain.withinExpeditionBounds(p) && RaidMovement.clear(bot, p),
                 p -> bot.brain.wasRejected(p, now) || squad.occupied(bot.getUUID(), p),
                 (eye, exit) -> bot.brain.blocksClear(eye, exit)
-                        && !GrenadeManager.isRayOccludedBySmoke(level, eye, exit));
+                        && !GrenadeManager.isRayOccludedBySmoke(level, eye, exit, includeTeargas));
     }
 
     Vec3 next(Vec3 feet, double eyeHeight, Vec3 expectedFeet, int now, boolean hold,

@@ -22,9 +22,10 @@ final class RaidShipDoorsRegression {
         var rules = new RaidRules(map, 0);
         var engine = rules.gates.get("engine");
         check(engine.faces().size() == 2 && engine.buttons().size() == 2, "service pair only");
-        check(plan.faces().stream().filter(RaidWorldPlan.Face::ordinary).count() == 24, "four ordinary panels");
+        check(plan.faces().stream().filter(RaidWorldPlan.Face::ordinary).count() == 12, "two 1F ordinary panels");
         for (var face : plan.faces()) {
             if (face.gate().equals("engine")) {
+                check(face.pos().getY() >= 72, "B1 engine doors removed");
                 check(face.ordinary() == (face.pos().getZ() == 7), "only outer panels are ordinary");
                 check(engine.matches(face.pos()) != face.ordinary(), "linked switch excludes ordinary panels");
             }
@@ -34,8 +35,61 @@ final class RaidShipDoorsRegression {
                 && !rules.gates.get("code_2").matches(new BlockPos(14, 98, 33)), "D167 and D168 replace stair gate");
         check(RaidShipDoors.read(RaidWorldRegression.v3(map)) == null, "custom geometry left alone");
         legacyLocker(map);
+        legacyLowerEngineRemoved(map);
         stairs(plan);
         journal();
+    }
+
+    private static void legacyLowerEngineRemoved(JsonObject map) {
+        var old = map.deepCopy();
+        var engine = RaidWorldRegression.gate(old, "engine");
+        engine.getAsJsonArray("faces").add(JsonParser.parseString("{\"min\":[16,68,7],\"max\":[17,70,7]}"));
+        engine.getAsJsonArray("faces").add(JsonParser.parseString("{\"min\":[-17,68,7],\"max\":[-16,70,7]}"));
+        var blocks = engine.getAsJsonArray("blocks");
+        for (int x : new int[]{16, -17}) {
+            blocks.add(JsonParser.parseString("{\"block\":[" + x + ",68,7],\"state\":\"minecraft:waxed_oxidized_cut_copper\"}"));
+            blocks.add(JsonParser.parseString("{\"block\":[" + (x + 1) + ",68,7],\"state\":\"minecraft:waxed_oxidized_cut_copper\"}"));
+            blocks.add(JsonParser.parseString("{\"block\":[" + x + ",69,7],\"state\":\"minecraft:waxed_chiseled_copper\"}"));
+            blocks.add(JsonParser.parseString("{\"block\":[" + (x + 1) + ",69,7],\"state\":\"minecraft:yellow_concrete\"}"));
+            blocks.add(JsonParser.parseString("{\"block\":[" + x + ",70,7],\"state\":\"minecraft:iron_block\"}"));
+            blocks.add(JsonParser.parseString("{\"block\":[" + (x + 1) + ",70,7],\"state\":\"minecraft:iron_block\"}"));
+        }
+        engine.addProperty("blockCount", blocks.size());
+        shift(old.getAsJsonArray("gates"));
+        shift(old.getAsJsonObject("interactions").getAsJsonObject("engine_keycard"));
+        check(RaidShipDoors.read(old) != null, "legacy 32-cell ship recognized");
+        RaidGateLayout.upgrade(old);
+        var upgraded = old.deepCopy();
+        RaidGateLayout.upgrade(old);
+        check(old.equals(upgraded), "idempotent lower engine door strip");
+        var upgradedEngine = RaidWorldRegression.gate(old, "engine");
+        check(upgradedEngine.getAsJsonArray("faces").size() == 4
+                && upgradedEngine.getAsJsonArray("blocks").size() == 20
+                && upgradedEngine.get("blockCount").getAsInt() == 20, "stripped to 4 faces and 20 blocks");
+        var loot = JsonParser.parseString("{\"minRolls\":1,\"maxRolls\":1,\"pools\":{\"supply\":[\"ammo\"],\"medical\":[\"medkit\"],\"potion\":[\"speed\"]}}").getAsJsonObject();
+        var plan = RaidWorldPlan.parse(old, loot);
+        var states = new HashMap<BlockPos, BlockState>();
+        for (var face : plan.faces()) {
+            var block = net.minecraft.core.registries.BuiltInRegistries.BLOCK
+                    .get(net.minecraft.resources.ResourceLocation.parse(face.state())).defaultBlockState();
+            if (block.getBlock() instanceof net.minecraft.world.level.block.DoorBlock) {
+                var dir = face.box().min().getX() == face.box().max().getX()
+                        ? net.minecraft.core.Direction.WEST : net.minecraft.core.Direction.SOUTH;
+                block = block.setValue(net.minecraft.world.level.block.DoorBlock.FACING, dir)
+                        .setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+                                face.pos().getY() == face.box().min().getY()
+                                        ? net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER
+                                        : net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER);
+            }
+            states.put(face.pos(), block);
+        }
+        var eastLower = new BlockPos(112, 60, 167);
+        var westLower = new BlockPos(79, 60, 167);
+        states.put(eastLower, Blocks.IRON_BLOCK.defaultBlockState());
+        states.put(westLower, Blocks.IRON_BLOCK.defaultBlockState());
+        var leaves = RaidGateLayout.doors(plan.faces(), p -> states.getOrDefault(p, Blocks.AIR.defaultBlockState()), p -> false);
+        check(!leaves.containsKey(eastLower) && !leaves.containsKey(westLower),
+                "iron_block at removed B1 positions accepted and untouched");
     }
 
     private static void shift(JsonElement node) {

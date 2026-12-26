@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.gradle.userdev' version '7.1.39'
 }
 
-version = '0.7.18'
+version = '0.7.29'
 group = 'com.sandrone.cs2fairplay'
 
 apply from: '../cs2-config-layout.gradle'
@@ -35,7 +35,7 @@ def taczJar = providers.gradleProperty('taczJar').orElse(providers.environmentVa
 dependencies {
     compileOnly files(taczJar)
     testImplementation files(taczJar)
-    compileOnly files("../../模组/mods/服务端模组/cs2grenade-0.3.2.jar")
+    compileOnly files("../../模组/mods/服务端模组/cs2grenade-0.3.5.jar")
     implementation "net.neoforged:neoforge:21.1.250"
 }
 
@@ -54,4 +54,19 @@ def admissionRegression = tasks.register('admissionRegression', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'com.sandrone.cs2fairplay.ModAdmissionRegression'
 }
-tasks.named('check') { dependsOn challengeRegression, admissionRegression }
+def syncAndJamRegression = tasks.register('syncAndJamRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2fairplay.SyncAndJamRegression'
+}
+def observerRegistryRegression = tasks.register('observerRegistryRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2fairplay.ObserverRegistryRegression'
+}
+def spectatorTimelineRegression = tasks.register('spectatorTimelineRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2fairplay.SpectatorTimelineRegression'
+}
+tasks.named('check') { dependsOn challengeRegression, admissionRegression, syncAndJamRegression, observerRegistryRegression, spectatorTimelineRegression }

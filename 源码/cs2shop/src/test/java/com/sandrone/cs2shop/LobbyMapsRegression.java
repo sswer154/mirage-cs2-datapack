@@ -132,9 +132,31 @@ public final class LobbyMapsRegression {
         }
     }
 
+    private static void historyFilter() {
+        var byMode = new java.util.EnumMap<MatchHistory.Mode, MatchHistory.Totals>(MatchHistory.Mode.class);
+        byMode.put(MatchHistory.Mode.BOMB, MatchHistory.Totals.basic(2, 10, 5, 16, 10, 1));
+        byMode.put(MatchHistory.Mode.TEAM_DEATHMATCH, MatchHistory.Totals.basic(1, 15, 8, 0, 0, 0));
+        byMode.put(MatchHistory.Mode.DEATHMATCH, MatchHistory.Totals.basic(3, 40, 20, 0, 0, 1));
+        byMode.put(MatchHistory.Mode.CHALLENGE, MatchHistory.Totals.basic(5, 200, 3, 0, 0, 4));
+        var all = HistoryPage.totals(byMode, null);
+        check(all.matches() == 6 && all.kills() == 65 && all.deaths() == 33 && all.topKills() == 2,
+                "all totals exclude PvE: " + all);
+        var pve = HistoryPage.totals(byMode, MatchHistory.Mode.CHALLENGE);
+        check(pve.matches() == 5 && pve.kills() == 200 && pve.deaths() == 3 && pve.topKills() == 4,
+                "PvE tab retains standalone stats: " + pve);
+        check(HistoryPage.matchesFilter(null, MatchHistory.Mode.BOMB)
+                && HistoryPage.matchesFilter(null, MatchHistory.Mode.TEAM_DEATHMATCH)
+                && HistoryPage.matchesFilter(null, MatchHistory.Mode.DEATHMATCH)
+                && !HistoryPage.matchesFilter(null, MatchHistory.Mode.CHALLENGE)
+                && HistoryPage.matchesFilter(MatchHistory.Mode.CHALLENGE, MatchHistory.Mode.CHALLENGE)
+                && !HistoryPage.matchesFilter(MatchHistory.Mode.BOMB, MatchHistory.Mode.CHALLENGE),
+                "recent match filter separates PvE from competitive totals");
+    }
+
     public static void main(String[] args) throws IOException {
         campaign();
         edits();
+        historyFilter();
         System.out.println("Lobby map regression passed");
     }
 }

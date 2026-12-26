@@ -61,9 +61,12 @@ class DoorOverrides(unittest.TestCase):
         cells, _ = index_gates(updated)
         old, _ = index_gates(self.data)
         self.assertEqual({p for p in cells if cells[p] != old[p]}, {(16, 72, 7), (16, 73, 7)})
-        for y in (70, 74):
+        for pos in ((16, 74, 7), (-17, 74, 7)):
             with self.assertRaisesRegex(ValueError, "门楣"):
-                patch(self.data, [(16, y, 7, IRON)])
+                patch(self.data, [(*pos, IRON)])
+        for pos in ((16, 68, 7), (-17, 68, 7)):
+            with self.assertRaisesRegex(ValueError, "不在 gates 中"):
+                patch(self.data, [(*pos, IRON)])
 
     def test_single_face_and_adjacent_separate_boxes(self):
         # The return gate has a two-block-high face next to a one-block-high horizontal beam.

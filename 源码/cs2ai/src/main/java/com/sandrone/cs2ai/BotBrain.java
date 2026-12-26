@@ -2869,9 +2869,10 @@ final class BotBrain {
     }
 
     private boolean canSee(Vec3 origin, Vec3 target) {
+        boolean includeTeargas = bot.raid == null || !RaidCombat.ignoresTeargas(bot.raid.role);
         return knownChunks(origin, target)
                 && !com.sandrone.cs2grenade.VisibilityGeometry.solidWallBetween(bot, origin, target, false)
-                && !GrenadeManager.isRayOccludedBySmoke(level, origin, target);
+                && !GrenadeManager.isRayOccludedBySmoke(level, origin, target, includeTeargas);
     }
 
     private boolean knownChunks(Vec3 origin, Vec3 target) {

@@ -25,10 +25,18 @@ final class RaidOrders {
     private final ArrayDeque<Contact> losses = new ArrayDeque<>();
     private final ArrayDeque<Contact> hazards = new ArrayDeque<>();
 
-    void attacked(UUID attacker, int now) { attackers.put(attacker, now + 100); }
+    void attacked(UUID attacker, int now) { attackers.put(attacker, now + 360); }
 
     boolean retaliate(UUID attacker, int now) {
         return now < attackers.getOrDefault(attacker, 0);
+    }
+
+    Vec3 recentIntel(int now) {
+        Contact newest = null;
+        for (var c : contacts.values()) {
+            if (now - c.tick <= 160 && (newest == null || c.tick > newest.tick)) newest = c;
+        }
+        return newest == null ? null : newest.point;
     }
 
     boolean loss(Vec3 origin, int now) {

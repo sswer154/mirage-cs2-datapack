@@ -102,6 +102,12 @@ public final class RaidRegression {
         check(!RaidCombat.inZone(List.of("cs2_zone.pad"), "hold"), "cross");
         check(!RaidCombat.inZone(List.of("cs2_zone.pad", "cs2_zone.hold"), "hold"), "ambiguous");
         check(!RaidCombat.inZone(List.of(), "hold") && !RaidCombat.validZone(""), "unassigned");
+        check(RaidCombat.ignoresTeargas(BotRole.BLACK_DIV)
+                && RaidCombat.ignoresTeargas(BotRole.BLACK_DIV_ELITE)
+                && RaidCombat.ignoresTeargas(BotRole.WEDGE)
+                && !RaidCombat.ignoresTeargas(BotRole.ROGUE)
+                && !RaidCombat.ignoresTeargas(BotRole.KNIGHT)
+                && !RaidCombat.ignoresTeargas(null), "blackfox teargas immunity");
         var rifle = ResourceLocation.parse("tacz:m4a1");
         var awm = ResourceLocation.parse("tacz:ai_awp");
         for (int n = 1; n <= 4; n++)

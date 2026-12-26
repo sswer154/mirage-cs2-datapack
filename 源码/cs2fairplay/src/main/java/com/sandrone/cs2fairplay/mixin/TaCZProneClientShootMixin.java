@@ -46,7 +46,16 @@ abstract class TaCZProneClientShootMixin {
 
     @Inject(method = "shoot()Lcom/tacz/guns/api/entity/ShootResult;", at = @At("RETURN"))
     private void cs2fairplay$lockMovementOnShot(CallbackInfoReturnable<Object> ci) {
-        if (ci.getReturnValue() instanceof Enum<?> result && result.name().equals("SUCCESS")) ProneClient.fired(player);
+        if (ci.getReturnValue() instanceof Enum<?> result && result.name().equals("SUCCESS")) {
+            ProneClient.fired(player);
+        }
+    }
+
+    // TaCZ r6 queues shots (including burst follow-ups) on a scheduled executor after shoot() returns.
+    @Inject(method = "lambda$doShoot$2", at = @At(value = "INVOKE", shift = At.Shift.AFTER,
+            target = "Lnet/neoforged/neoforge/network/PacketDistributor;sendToServer(Lnet/minecraft/network/protocol/common/custom/CustomPacketPayload;[Lnet/minecraft/network/protocol/common/custom/CustomPacketPayload;)V"), require = 0)
+    private void cs2fairplay$afterShotSent(CallbackInfo ci) {
+        FairPlayClient.afterShotSent(player);
     }
 
     @Inject(method = "shoot()Lcom/tacz/guns/api/entity/ShootResult;", at = @At("RETURN"))

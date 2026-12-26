@@ -56,7 +56,13 @@ public final class ChallengeGuns {
         available = ModList.get().isLoaded("tacz");
         if (available) {
             ChallengeGunTaCZ.register();
-            NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedOutEvent event) -> forget(event.getEntity()));
+            NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedOutEvent event) -> {
+                if (event.getEntity() instanceof ServerPlayer player) forgetObserverOnly(player);
+                forget(event.getEntity());
+            });
+            NeoForge.EVENT_BUS.addListener((PlayerEvent.Clone event) -> {
+                if (event.getOriginal() instanceof ServerPlayer player) forgetObserverOnly(player);
+            });
         }
     }
 
@@ -111,6 +117,14 @@ public final class ChallengeGuns {
                 && hasChannel(viewer, ObservedUpdate.TYPE.id())) {
             PacketDistributor.sendToPlayer(viewer, ObservedUpdate.CLEAR);
         }
+    }
+
+    static void forgetObserverOnly(ServerPlayer viewer) {
+        if (viewer != null) OBSERVED_SENT.remove(viewer);
+    }
+
+    static void prune(net.minecraft.server.players.PlayerList players) {
+        OBSERVED_SENT.keySet().removeIf(p -> players.getPlayer(p.getUUID()) != p);
     }
 
     static void stopServer() {

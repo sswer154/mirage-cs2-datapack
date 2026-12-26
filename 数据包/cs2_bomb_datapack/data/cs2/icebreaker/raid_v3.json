@@ -92,7 +92,18 @@
     "repair_bench": {
       "name": "机库护甲检修台（免费修补 1 次）",
       "stage": 2,
-      "blocks": [[-5, 76, -56], [-5, 77, -56]],
+      "blocks": [
+        [
+          -5,
+          76,
+          -56
+        ],
+        [
+          -5,
+          77,
+          -56
+        ]
+      ],
       "usesPerPlayerPerRaid": 1,
       "cost": 0,
       "repairTicks": 200
@@ -405,44 +416,44 @@
           "id": "BotZoneEngineCenter_01",
           "role": "black_division",
           "feet": [
-            10,
-            68,
-            -10
+            -16,
+            72,
+            -32
           ],
           "pos": [
-            10.5,
-            68,
-            -9.5
+            -15.5,
+            72.0,
+            -31.5
           ],
-          "yaw": 5
+          "yaw": -90
         },
         {
           "id": "BotZoneEngineCenter_02",
           "role": "black_division",
           "feet": [
-            -10,
-            64,
-            -19
+            16,
+            72,
+            -32
           ],
           "pos": [
-            -9.5,
-            64,
-            -18.5
+            16.5,
+            72.0,
+            -31.5
           ],
-          "yaw": -10
+          "yaw": 90
         },
         {
           "id": "BotZoneEngineCenter_03",
           "role": "black_division",
           "feet": [
-            0,
-            60,
-            -16
+            -5,
+            68,
+            -36
           ],
           "pos": [
-            0.5,
-            60,
-            -15.5
+            -4.5,
+            68.0,
+            -35.5
           ],
           "yaw": 0
         },
@@ -450,44 +461,44 @@
           "id": "BotZoneEngineCenter_04",
           "role": "black_division",
           "feet": [
-            -6,
+            5,
             68,
-            -32
+            -36
           ],
           "pos": [
-            -5.5,
-            68,
-            -31.5
+            5.5,
+            68.0,
+            -35.5
           ],
-          "yaw": -40
+          "yaw": 0
         },
         {
           "id": "BotZoneEngineCenter_05",
           "role": "black_division",
           "feet": [
-            10,
-            64,
-            -19
+            16,
+            72,
+            -24
           ],
           "pos": [
-            10.5,
-            64,
-            -18.5
+            16.5,
+            72.0,
+            -23.5
           ],
-          "yaw": 5
+          "yaw": 0
         },
         {
           "id": "BotZoneEngineCenter_06",
           "role": "black_division",
           "feet": [
-            -9,
-            60,
-            -9
+            -5,
+            72,
+            -36
           ],
           "pos": [
-            -8.5,
-            60,
-            -8.5
+            -4.5,
+            72.0,
+            -35.5
           ],
           "yaw": 0
         },
@@ -495,32 +506,94 @@
           "id": "BotZoneEngineCenter_07",
           "role": "black_division",
           "feet": [
-            -10,
+            -4,
             68,
-            -19
+            -38
           ],
           "pos": [
-            -9.5,
-            68,
-            -18.5
+            -3.5,
+            68.0,
+            -37.5
           ],
-          "yaw": -5
+          "yaw": 0
         },
         {
           "id": "BotZoneEngineCenter_08",
           "role": "black_division",
           "feet": [
-            10,
-            60,
-            -29
+            3,
+            68,
+            -38
           ],
           "pos": [
-            10.5,
-            60,
-            -28.5
+            3.5,
+            68.0,
+            -37.5
           ],
           "yaw": 0
         }
+      ],
+      "patrolPoints": [
+        [
+          -16,
+          72,
+          -32
+        ],
+        [
+          16,
+          72,
+          -32
+        ],
+        [
+          -5,
+          72,
+          -36
+        ],
+        [
+          5,
+          72,
+          -36
+        ],
+        [
+          16,
+          72,
+          -24
+        ],
+        [
+          -16,
+          72,
+          -24
+        ],
+        [
+          -5,
+          68,
+          -36
+        ],
+        [
+          5,
+          68,
+          -36
+        ],
+        [
+          10,
+          68,
+          -10
+        ],
+        [
+          -10,
+          64,
+          -19
+        ],
+        [
+          0,
+          60,
+          -16
+        ],
+        [
+          10,
+          64,
+          -19
+        ]
       ]
     },
     {
@@ -535,7 +608,7 @@
         ],
         "max": [
           23,
-          79,
+          84,
           -64
         ]
       },
@@ -622,6 +695,58 @@
           ],
           "yaw": 40
         }
+      ],
+      "patrolPoints": [
+        [
+          -5,
+          76,
+          -88
+        ],
+        [
+          14,
+          76,
+          -96
+        ],
+        [
+          -11,
+          76,
+          -109
+        ],
+        [
+          5,
+          76,
+          -114
+        ],
+        [
+          8,
+          76,
+          -83
+        ],
+        [
+          -10,
+          76,
+          -82
+        ],
+        [
+          10,
+          76,
+          -82
+        ],
+        [
+          0,
+          76,
+          -100
+        ],
+        [
+          -16,
+          76,
+          -102
+        ],
+        [
+          16,
+          76,
+          -102
+        ]
       ]
     },
     {
@@ -875,7 +1000,7 @@
           ],
           "pos": [
             0.5,
-            80,
+            80.0,
             50.5
           ],
           "yaw": -60
@@ -884,16 +1009,16 @@
           "id": "BotZoneWedge_02",
           "role": "elite",
           "feet": [
-            11,
+            0,
             80,
-            46
+            71
           ],
           "pos": [
-            11.5,
-            80,
-            46.5
+            0.5,
+            80.0,
+            71.5
           ],
-          "yaw": 170
+          "yaw": 180
         },
         {
           "id": "BotZoneWedge_03",
@@ -901,29 +1026,29 @@
           "feet": [
             -5,
             80,
-            56
+            64
           ],
           "pos": [
             -4.5,
-            80,
-            56.5
+            80.0,
+            64.5
           ],
-          "yaw": -100
+          "yaw": -90
         },
         {
           "id": "BotZoneWedge_04",
           "role": "elite",
           "feet": [
-            10,
+            11,
             80,
-            76
+            46
           ],
           "pos": [
-            10.5,
-            80,
-            76.5
+            11.5,
+            80.0,
+            46.5
           ],
-          "yaw": 180
+          "yaw": 170
         },
         {
           "id": "BotZoneWedge_05",
@@ -935,7 +1060,7 @@
           ],
           "pos": [
             -10.5,
-            84,
+            84.0,
             58.5
           ],
           "yaw": -10
@@ -950,21 +1075,123 @@
           ],
           "pos": [
             4.5,
-            84,
+            84.0,
             74.5
           ],
           "yaw": 130
         }
+      ],
+      "patrolPoints": [
+        [
+          0,
+          80,
+          50
+        ],
+        [
+          -5,
+          80,
+          56
+        ],
+        [
+          5,
+          80,
+          54
+        ],
+        [
+          11,
+          80,
+          46
+        ],
+        [
+          -11,
+          80,
+          46
+        ],
+        [
+          -5,
+          80,
+          64
+        ],
+        [
+          5,
+          80,
+          64
+        ],
+        [
+          -4,
+          80,
+          62
+        ],
+        [
+          4,
+          80,
+          62
+        ],
+        [
+          0,
+          80,
+          71
+        ],
+        [
+          -4,
+          80,
+          71
+        ],
+        [
+          4,
+          80,
+          71
+        ],
+        [
+          0,
+          80,
+          76
+        ],
+        [
+          -10,
+          80,
+          76
+        ],
+        [
+          10,
+          80,
+          76
+        ],
+        [
+          -11,
+          84,
+          58
+        ],
+        [
+          11,
+          84,
+          58
+        ],
+        [
+          4,
+          84,
+          74
+        ],
+        [
+          -5,
+          84,
+          64
+        ],
+        [
+          5,
+          84,
+          64
+        ]
       ]
     },
     {
       "zoneId": "BotZoneRooms",
-      "name": "会议室与船员舱",
+      "name": "上层甲板与船员顶层",
       "stage": 6,
       "aabb": {
         "min": [
           -21,
-          88,
+          96,
           32
         ],
         "max": [
@@ -974,10 +1201,10 @@
         ]
       },
       "counts": [
-        4,
         5,
-        6,
-        6
+        5,
+        5,
+        5
       ],
       "selection": "first N positions including boss",
       "spawns": [
@@ -986,78 +1213,18 @@
           "role": "black_division",
           "feet": [
             11,
-            88,
-            49
+            96,
+            57
           ],
           "pos": [
             11.5,
-            88,
-            49.5
+            96,
+            57.5
           ],
           "yaw": 180
         },
         {
           "id": "BotZoneRooms_02",
-          "role": "black_division",
-          "feet": [
-            -6,
-            88,
-            57
-          ],
-          "pos": [
-            -5.5,
-            88,
-            57.5
-          ],
-          "yaw": -120
-        },
-        {
-          "id": "BotZoneRooms_03",
-          "role": "black_division",
-          "feet": [
-            -11,
-            92,
-            53
-          ],
-          "pos": [
-            -10.5,
-            92,
-            53.5
-          ],
-          "yaw": -170
-        },
-        {
-          "id": "BotZoneRooms_04",
-          "role": "black_division",
-          "feet": [
-            11,
-            96,
-            57
-          ],
-          "pos": [
-            11.5,
-            96,
-            57.5
-          ],
-          "yaw": 180
-        },
-        {
-          "id": "BotZoneRooms_05",
-          "role": "black_division",
-          "feet": [
-            11,
-            92,
-            63
-          ],
-          "pos": [
-            11.5,
-            92,
-            63.5
-          ],
-          "yaw": 130
-        },
-        {
-          "id": "BotZoneRooms_06",
           "role": "black_division",
           "feet": [
             -10,
@@ -1070,15 +1237,75 @@
             69.5
           ],
           "yaw": -110
+        },
+        {
+          "id": "BotZoneRooms_03",
+          "role": "black_division",
+          "feet": [
+            -11,
+            96,
+            50
+          ],
+          "pos": [
+            -10.5,
+            96,
+            50.5
+          ],
+          "yaw": 180
+        },
+        {
+          "id": "BotZoneRooms_04",
+          "role": "black_division",
+          "feet": [
+            0,
+            96,
+            61
+          ],
+          "pos": [
+            0.5,
+            96,
+            61.5
+          ],
+          "yaw": 180
+        },
+        {
+          "id": "BotZoneRooms_05",
+          "role": "black_division",
+          "feet": [
+            0,
+            96,
+            70
+          ],
+          "pos": [
+            0.5,
+            96,
+            70.5
+          ],
+          "yaw": 180
+        },
+        {
+          "id": "BotZoneRooms_06",
+          "role": "black_division",
+          "feet": [
+            11,
+            96,
+            66
+          ],
+          "pos": [
+            11.5,
+            96,
+            66.5
+          ],
+          "yaw": 180
         }
       ]
     }
   ],
   "enemyTotals": [
-    33,
+    34,
     40,
-    47,
-    49
+    46,
+    48
   ],
   "loot": [
     {
@@ -1757,102 +1984,6 @@
         },
         {
           "block": [
-            16,
-            68,
-            7
-          ],
-          "state": "minecraft:waxed_oxidized_cut_copper"
-        },
-        {
-          "block": [
-            17,
-            68,
-            7
-          ],
-          "state": "minecraft:waxed_oxidized_cut_copper"
-        },
-        {
-          "block": [
-            16,
-            69,
-            7
-          ],
-          "state": "minecraft:waxed_chiseled_copper"
-        },
-        {
-          "block": [
-            17,
-            69,
-            7
-          ],
-          "state": "minecraft:yellow_concrete"
-        },
-        {
-          "block": [
-            16,
-            70,
-            7
-          ],
-          "state": "minecraft:iron_block"
-        },
-        {
-          "block": [
-            17,
-            70,
-            7
-          ],
-          "state": "minecraft:iron_block"
-        },
-        {
-          "block": [
-            -17,
-            68,
-            7
-          ],
-          "state": "minecraft:waxed_oxidized_cut_copper"
-        },
-        {
-          "block": [
-            -16,
-            68,
-            7
-          ],
-          "state": "minecraft:waxed_oxidized_cut_copper"
-        },
-        {
-          "block": [
-            -17,
-            69,
-            7
-          ],
-          "state": "minecraft:waxed_chiseled_copper"
-        },
-        {
-          "block": [
-            -16,
-            69,
-            7
-          ],
-          "state": "minecraft:yellow_concrete"
-        },
-        {
-          "block": [
-            -17,
-            70,
-            7
-          ],
-          "state": "minecraft:iron_block"
-        },
-        {
-          "block": [
-            -16,
-            70,
-            7
-          ],
-          "state": "minecraft:iron_block"
-        },
-        {
-          "block": [
             -13,
             72,
             -9
@@ -1943,30 +2074,6 @@
         },
         {
           "min": [
-            16,
-            68,
-            7
-          ],
-          "max": [
-            17,
-            70,
-            7
-          ]
-        },
-        {
-          "min": [
-            -17,
-            68,
-            7
-          ],
-          "max": [
-            -16,
-            70,
-            7
-          ]
-        },
-        {
-          "min": [
             -13,
             72,
             -9
@@ -2002,7 +2109,7 @@
           -9
         ]
       ],
-      "blockCount": 32
+      "blockCount": 20
     },
     {
       "id": "chain",

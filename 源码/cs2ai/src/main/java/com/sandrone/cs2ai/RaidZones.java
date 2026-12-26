@@ -26,8 +26,10 @@ final class RaidZones {
     static final String SHOT = "cs2_raid_bot_shot";
     private static final String BOT = "cs2_raid_bot";
     private static final String ROOMS = "BotZoneRooms";
+    private static final String ENGINE = "BotZoneEngineCenter";
     private final ServerLevel level;
     private final int partySize;
+    final RaidThrowables throwables;
     private final List<Zone> zones;
     private static final String CHAIN = "BotZoneChain";
     private final java.util.Map<java.util.UUID, Integer> bendProgress = new java.util.HashMap<>();
@@ -44,12 +46,19 @@ final class RaidZones {
     final java.util.Map<String, RaidSquad> squads = new java.util.HashMap<>();
 
     record Placement(BotRole role, Vec3 pos, float yaw) {}
-    record Zone(String id, int stage, AABB bounds, List<Placement> placements) {}
+    record Zone(String id, int stage, AABB bounds, List<Placement> placements, List<Vec3> patrolPoints) {}
 
-    RaidZones(ServerLevel level, JsonObject map, int partySize) {
+    RaidZones(ServerLevel level, JsonObject map, int partySize, RaidThrowables throwables) {
+        this.throwables = throwables;
         this.level = level;
         this.partySize = partySize;
         zones = read(map, partySize);
+    }
+
+    // An early patrol cannot bypass the cap by surviving until the chain door opens.
+    boolean beforeWedge(String zoneId) {
+        for (var zone : zones) if (zone.id.equals(zoneId)) return zone.stage < RaidThrowables.WEDGE_STAGE;
+        return false;
     }
 
     private static Vec3 xyz(JsonArray coords) {
@@ -90,7 +99,18 @@ final class RaidZones {
                 if (!bounds.contains(pos) || !points.add(pos)) throw new IllegalArgumentException("无效生成点 " + entry);
                 selected.add(new Placement(role, pos, entry.get("yaw").getAsFloat()));
             }
-            zones.add(new Zone(id, stage, bounds, List.copyOf(selected)));
+            var patrol = new ArrayList<Vec3>();
+            if (zone.has("patrolPoints")) {
+                for (var rawPoint : zone.getAsJsonArray("patrolPoints")) {
+                    var coords = rawPoint.getAsJsonArray();
+                    var pt = new Vec3(coords.get(0).getAsDouble() + .5, coords.get(1).getAsDouble(), coords.get(2).getAsDouble() + .5);
+                    if (!bounds.contains(pt)) throw new IllegalArgumentException("无效巡逻点 " + id + " " + pt);
+                    patrol.add(pt);
+                }
+            } else {
+                for (var entry : spawns) patrol.add(xyz(entry.getAsJsonObject().getAsJsonArray("pos")));
+            }
+            zones.add(new Zone(id, stage, bounds, List.copyOf(selected), List.copyOf(patrol)));
         }
         if (!ids.contains(ROOMS) || bosses != 1
                 || points.size() != map.getAsJsonArray("enemyTotals").get(partySize - 1).getAsInt()) {
@@ -129,6 +149,7 @@ final class RaidZones {
                     bot.raidMatch = this;
                     bot.brain.setExpeditionBounds(zone.bounds);
                     bot.configureRaid(config, partySize);
+                    bot.raid.setPatrolPoints(zone.patrolPoints);
                     for (var slot : RaidArmor.SLOTS) {
                         var piece = spawnArmor(point.role, slot, level.registryAccess());
                         if (piece.isEmpty()) continue;
@@ -209,6 +230,27 @@ final class RaidZones {
         return !exit ? progress : progress == -2 * side ? 3 : 0;
     }
 
+    static boolean engineMidpoint(AABB engine, Vec3 feet) {
+        return engine.contains(feet) && feet.z <= engine.minZ + engine.getZsize() * 0.55;
+    }
+
+    private void checkEngineMid(ServerPlayer player) {
+        if (spawned.contains(2)) return;
+        for (var zone : zones) {
+            if (!ENGINE.equals(zone.id)) continue;
+            if (engineMidpoint(zone.bounds, player.position())) {
+                spawn(2);
+                int now = level.getServer().getTickCount();
+                for (var bot : units) {
+                    if (!bot.isAlive() || !ENGINE.equals(bot.raid.zoneId)) continue;
+                    bot.raid.wake();
+                    bot.raid.offerEnter(player.position(), now);
+                }
+            }
+            break;
+        }
+    }
+
     private void checkBend(ServerPlayer player) {
         if (bendPassed || !spawned.contains(4)) return;
         for (var zone : zones) {
@@ -250,10 +292,11 @@ final class RaidZones {
         players.remove(player);
     }
 
-    void update(ServerPlayer player) {
+    void update(ServerPlayer player, int stage) {
         players.add(player);
         String current = "";
         if (player.level() == level && standing(player)) {
+            if (stage >= 2) checkEngineMid(player);
             checkBend(player);
             for (var zone : zones) {
                 if (spawned.contains(zone.stage) && zone.bounds.contains(player.position())) {
@@ -265,9 +308,12 @@ final class RaidZones {
         String wanted = current;
         player.getTags().removeIf(tag -> tag.startsWith(RaidCombat.PREFIX) && !tag.equals(wanted));
         if (!wanted.isEmpty() && player.addTag(wanted)) {
+            int now = level.getServer().getTickCount();
             for (var bot : units) {
-                if (bot.isAlive() && bot.raid.role.blackFox() && wanted.equals(RaidCombat.PREFIX + bot.raid.zoneId))
+                if (bot.isAlive() && bot.raid.role.blackFox() && wanted.equals(RaidCombat.PREFIX + bot.raid.zoneId)) {
                     bot.raid.wake();
+                    bot.raid.offerEnter(player.position(), now);
+                }
             }
             RaidCombat.enterZone(units, player);
         }

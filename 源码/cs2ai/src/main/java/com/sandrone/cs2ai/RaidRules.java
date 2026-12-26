@@ -191,7 +191,9 @@ final class RaidRules {
             if (!id.equals("Icebreaker-Raid-V3-Doors") && !id.equals("Icebreaker-Raid-V3")) return List.of();
             offset = slopeFeet.offset(12, -72, 69);
             if (!new Box(offset.offset(-18, 56, -39), offset.offset(18, 75, 6)).equals(engineRoom)
-                    || !new Box(offset.offset(-23, 76, -125), offset.offset(23, 79, -64)).equals(stern))
+                    || stern == null || !stern.min().equals(offset.offset(-23, 76, -125))
+                    || stern.max().getX() != offset.getX() + 23 || stern.max().getZ() != offset.getZ() - 64
+                    || (stern.max().getY() != offset.getY() + 79 && stern.max().getY() != offset.getY() + 84))
                 return List.of();
         }
         // Feet at the upper tread or the first landing, including a jump on the last step.
@@ -234,8 +236,9 @@ final class RaidRules {
             case "chain" -> stage < 3 ? objective() : stage < 4 ? "先前往外舷或 B1 U 形弯"
                     : blast > 0 ? "倒计时中，请后退" : c4 ? null : "需要 C4";
             case "code_1" -> reward ? null : "先击败 Wedge";
-            case "code_2" -> opened.contains("code_1") && clear ? null : "先清空船员舱";
-            case "frozen" -> !opened.contains("code_2") ? "先开启二道密码门" : torch ? null : "需要酒精喷灯";
+            case "code_2" -> opened.contains("code_1") ? null : "先开启第一道密码门";
+            case "frozen" -> !opened.contains("code_2") ? "先开启二道密码门"
+                    : !clear ? "先清空顶层黑狐" : torch ? null : "需要酒精喷灯";
             case "captain", "return" -> opened.contains("frozen") ? null : "先融化冻结舱口";
             default -> "无效门禁";
         };
@@ -263,9 +266,9 @@ final class RaidRules {
             case 2 -> engineExits.isEmpty() ? "穿过轮机舱，前往停机坪" : "从轮机舱楼梯上到 2F";
             case 3 -> "H 区撤离 · 探索 B1 U 形弯 · 沿外舷前往锁链门";
             case 4 -> "开启锁链门或返回 H 区";
-            case 5 -> reward ? "开启第一道密码门" : "击败 Wedge";
-            case 6 -> !opened.contains("code_2") ? "清空船员舱，开启二道密码门"
-                    : !opened.contains("frozen") ? "用喷灯融化船顶舱口" : "探索船长室，从舰桥开启返程门";
+            case 5 -> reward ? (opened.contains("code_1") ? "穿过船员舱，开启二道密码门" : "开启第一道密码门") : "击败 Wedge";
+            case 6 -> !opened.contains("frozen") ? "清空顶层黑狐，用喷灯融化船顶舱口"
+                    : "探索船长室，从舰桥开启返程门";
             default -> "沿捷径返回 H 区撤离";
         };
     }

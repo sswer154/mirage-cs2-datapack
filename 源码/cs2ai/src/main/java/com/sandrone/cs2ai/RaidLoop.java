@@ -3,9 +3,11 @@ package com.sandrone.cs2ai;
 import com.mojang.logging.LogUtils;
 import com.tacz.guns.api.event.common.GunFireEvent;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -16,6 +18,8 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTimePacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -56,16 +60,20 @@ import net.neoforged.neoforge.event.tick.EntityTickEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 /** One physical ship per overworld. All transitions, including menu callbacks, run on its server thread. */
-final class RaidLoop {
+public final class RaidLoop {
     private static final String MASK = "cs2_gasmask_active", DOWN = "cs2_raid_down", TOKEN = "cs2ai_raid_item";
     private static final String STOCK = "cs2ai_raid_station";
     private static final Map<UUID, Member> squad = new LinkedHashMap<>();
+    // Outlives a spectator leaving the squad. The next raid must never inherit these boxes.
+    private static final Map<UUID, CorpseLoot.PlayerBox> fallen = new LinkedHashMap<>();
+    private static final Set<UUID> atmosphereViewers = new HashSet<>();
     private static final ReconnectWindow reconnect = new ReconnectWindow();
     private static ServerLevel level;
     private static RaidWorld world;
     private static RaidRules run;
     private static RaidZones zones;
     private static boolean closing;
+    private static ServerPlayer sendingAtmosphere;
 
     // A null hand denotes the free bench. The exact held stack must survive the entire kit action.
     record Repair(Vec3 origin, InteractionHand hand, ItemStack kit) {
@@ -79,7 +87,7 @@ final class RaidLoop {
         final String name;
         ServerPlayer player;
         InventorySnapshot.Menu detached;
-        List<ItemStack> heldTokens = List.of();
+        List<ItemStack> offlineGear = List.of();
         int rescues, downs;
         final RaidKit.Cart cart = new RaidKit.Cart();
         boolean supplied, repaired, dead;
@@ -360,6 +368,11 @@ final class RaidLoop {
         });
     }
 
+    static boolean canLoot(ServerPlayer p, RaidRules raid) {
+        var m = member(p);
+        return run == raid && m != null && m.up() && !p.hasDisconnected() && RaidZones.standing(p);
+    }
+
     private static Member member(Object entity) {
         if (run == null || closing || !(entity instanceof ServerPlayer p)) return null;
         var m = squad.get(p.getUUID());
@@ -436,12 +449,17 @@ final class RaidLoop {
         }
         if (run == null) {
             if (action.equals("ready")) ready(p);
-            else m.tell("准备中 " + squad.size() + " 人 · 每人 " + RaidRules.budget(squad.size()) + " 分");
+            else {
+                m.tell("准备中 " + squad.size() + " 人 · 每人 " + RaidRules.budget(squad.size()) + " 分");
+                if (action.equals("status")) {
+                    for (var line : RaidKitMenu.withBuyers(seats())) m.tell(line);
+                }
+            }
             return 1;
         }
         if (action.equals("forfeit")) return openVote(p);
         if (action.equals("status")) {
-            RaidSupplies.describe(run, p, squad.values());
+            RaidSupplies.describe(run, p, squad.values(), fallen.values());
             if (ballot.id != null && !m.dead) votePrompt(p);
         }
         if (!m.up() || action.equals("status")) m.tell(status(m));
@@ -472,7 +490,7 @@ final class RaidLoop {
     }
 
     static List<RaidKitMenu.Seat> seats() {
-        return squad.values().stream().map(m -> new RaidKitMenu.Seat(m.name, m.cart.ready)).toList();
+        return squad.values().stream().map(m -> RaidKitMenu.Seat.from(m.name, m.cart)).toList();
     }
 
     static boolean staging() { return run == null && !closing; }
@@ -529,9 +547,10 @@ final class RaidLoop {
                 squad.values().forEach(t -> t.cart.ready = false);
                 return;
             }
-            world.begin(level, party);
+            var supply = new RaidThrowables(RaidKit.limit(party.size()));
+            world.begin(level, party, supply);
             run = new RaidRules(world.map, reserve);
-            zones = new RaidZones(level, world.map, party.size());
+            zones = new RaidZones(level, world.map, party.size(), supply);
             var spawn = world.map.getAsJsonObject("spawn");
             int i = 0;
             for (var t : squad.values()) {
@@ -548,7 +567,6 @@ final class RaidLoop {
                 player.removeTag(DOWN);
                 player.addTag("cs2_icebreaker");
                 RaidDoorWire.sync(player, true);
-                syncRaidTime(player, true);
                 player.sendSystemMessage(Component.literal("§b破冰船 · ")
                         .append(Component.keybind("key.cs2ai.raid.vote"))
                         .append(" 放弃投票 · /cs2raid status 任务 · /cs2raid leave 离队"));
@@ -556,12 +574,15 @@ final class RaidLoop {
                 var v = spawn.getAsJsonArray("party").get(i++).getAsJsonArray();
                 player.teleportTo(level, v.get(0).getAsDouble(), v.get(1).getAsDouble(), v.get(2).getAsDouble(),
                         spawn.get("yaw").getAsFloat(), spawn.get("pitch").getAsFloat());
+                syncRaidAtmosphere(player, true, false);
                 player.fallDistance = 0;
                 player.inventoryMenu.broadcastChanges();
                 if (RaidKit.mask(t.cart)) player.sendSystemMessage(button("[切换防毒面具]", "mask"));
             }
             stage(1);
             announce("B1 轮机舱东入口有弹药柜，每人免费一次");
+            announce("锁链门前全队最多搜到 " + supply.limit.damage() + " 枚伤害雷、"
+                    + supply.limit.tactical() + " 枚战术弹 · 自购不计入");
             RaidRecap.begin(run, level, squad.values());
         } catch (Exception error) {
             LogUtils.getLogger().warn("[cs2raid] rejected start", error);
@@ -680,6 +701,12 @@ final class RaidLoop {
         boolean flare = "green_flare".equals(token(e.getItemStack()));
         if (m.up() && station == null && gate == null && lower == null && !flare) {
             if (run.caches.contains(pos)) {
+                if (zones.throwables.locked(pos, run.stage)) {
+                    e.setCanceled(true);
+                    e.setCancellationResult(InteractionResult.SUCCESS);
+                    if (e.getHand() == InteractionHand.MAIN_HAND) m.notice("炸开锁链门后才能搜刮此处");
+                    return;
+                }
                 if (m.target != null || m.door != null || m.repair != null) m.cancel();
                 return;
             }
@@ -818,7 +845,7 @@ final class RaidLoop {
     static List<Integer> stagesToSpawn(int stage) {
         return switch (stage) {
             case 1, 4, 5, 6 -> List.of(stage);
-            case 2 -> List.of(2, 3);
+            case 2 -> List.of();
             case 3 -> List.of(3, 4);
             default -> List.of();
         };
@@ -839,9 +866,19 @@ final class RaidLoop {
 
     private static void stage(int n) {
         cleanBlood();
+        int previous = run.stage;
         for (int s : stagesToSpawn(n)) zones.spawn(s);
         run.stage = n;
         zones.activateStage(n);
+        if (shouldSnow(n) && !shouldSnow(previous)) {
+            for (var m : squad.values()) {
+                if (m.player != null) syncRaidAtmosphere(m.player, true, true);
+            }
+            for (var id : atmosphereViewers) {
+                var viewer = level.getServer().getPlayerList().getPlayer(id);
+                if (viewer != null && viewer.level() == level) syncRaidAtmosphere(viewer, true, true);
+            }
+        }
         announce("阶段 " + n + " · " + run.objective());
     }
 
@@ -852,7 +889,7 @@ final class RaidLoop {
         switch (id) {
             case "engine" -> { if (run.stage == 1) stage(2); }
             case "chain" -> stage(5);
-            case "code_1" -> stage(6);
+            case "code_2" -> stage(6);
             case "return" -> stage(7);
         }
     }
@@ -903,15 +940,19 @@ final class RaidLoop {
         m.startBleed(p.position(), pose -> applyDownedPose(p, pose));
         p.setSprinting(false);
         p.stopUsingItem();
-        p.closeContainer();
         p.stopRiding();
         zones.onDown(p);
         if (m.dead) {
-            spectate(m);
+            onCasualty(m);
         } else {
+            // Closing a menu with a full pack can otherwise toss the cursor stack on the floor.
+            var menu = InventorySnapshot.detachMenu(p);
+            p.closeContainer();
+            menu.apply(p);
+            InventorySnapshot.sync(p);
             p.addTag(DOWN);
         }
-        zones.update(p);
+        zones.update(p, run.stage);
         Component message = casualty(m.name, cause, m.dead);
         for (var member : squad.values()) {
             if (member.player != null) member.player.sendSystemMessage(message);
@@ -959,6 +1000,7 @@ final class RaidLoop {
             if (action != null) {
                 RaidDoors.setOpen(level, action.pos(), action.targetOpen(),
                         (pos, initial) -> world.recordDoor(level, pos, initial));
+                Cs2Ai.raidDoor(m.player, action.pos());
             } else if (m.door == null) m.tell("交互中断，进度已清零");
             return;
         }
@@ -987,40 +1029,62 @@ final class RaidLoop {
         p.setDeltaMovement(Vec3.ZERO);
         if (m.anchor.distanceToSqr(p.position()) > .01) p.teleportTo(m.anchor.x, m.anchor.y, m.anchor.z);
         p.setHealth(1);
-        if (m.stepBleed(squad.values(), pose -> applyDownedPose(p, pose))) spectate(m);
+        if (m.stepBleed(squad.values(), pose -> applyDownedPose(p, pose))) onCasualty(m);
+    }
+
+    // Only the transition to permanent death transfers ownership. Login can re-enter spectate().
+    private static void onCasualty(Member m) {
+        var p = m.player;
+        Vec3 position = p == null ? m.anchor : p.position();
+        var gear = p == null ? m.offlineGear : carried(p).stream().map(ItemStack::copy).toList();
+        m.offlineGear = List.of();
+        m.detached = null;
+        if (p != null) spectate(m);
+        if (gear.isEmpty() || fallen.containsKey(m.id)) return;
+        String c4 = gear.stream().anyMatch(item -> token(item).equals("c4")) ? " §6· 含 C4" : "";
+        var box = new CorpseLoot.PlayerBox(run, m.name, position, gear);
+        fallen.put(m.id, box);
+        box.show(level);
+        announce("§e" + m.name + " 的遗物箱 · " + BlockPos.containing(position).toShortString()
+                + c4 + " §f· 右键搜刮");
     }
 
     private static void spectate(Member m) {
         var p = m.player;
+        // A reconnect after offline bleed-out still has the old vanilla inventory on disk.
+        // Discard only the raid inventory. RaidWorld owns the separate pre-entry snapshot.
+        InventorySnapshot.detachMenu(p);
+        p.closeContainer();
+        p.getInventory().clearContent();
+        p.getInventory().setChanged();
         p.removeTag(DOWN);
+        p.removeTag(MASK);
         p.setGameMode(GameType.SPECTATOR);
-        transfer(m);
+        InventorySnapshot.sync(p);
         p.sendSystemMessage(button("阵亡 [退出返回大厅]", "leave"));
     }
 
-    // Include both independently claimed torches even when they belong to a single member.
-    private static List<ItemStack> missionItems(ServerPlayer p) {
+    // Inventory includes worn armor and offhand. Never take the contents of a chest being viewed.
+    private static List<ItemStack> carried(ServerPlayer p) {
         var items = new ArrayList<ItemStack>();
         var inv = p.getInventory();
         for (int i = 0; i < inv.getContainerSize(); i++) {
             var stack = inv.getItem(i);
-            if (!token(stack).isEmpty()) items.add(stack);
+            if (!stack.isEmpty()) items.add(stack);
         }
         var carried = p.containerMenu.getCarried();
-        if (!token(carried).isEmpty()) items.add(carried);
+        if (!carried.isEmpty()) items.add(carried);
         var grid = p.inventoryMenu.getCraftSlots();
         for (int i = 0; i < grid.getContainerSize(); i++) {
             var stack = grid.getItem(i);
-            if (!token(stack).isEmpty()) items.add(stack);
+            if (!stack.isEmpty()) items.add(stack);
         }
         return items;
     }
 
-    private static void transfer(Member m) {
-        for (var item : missionItems(m.player)) transfer(m, item);
-    }
-
+    // Leaving alive retains the previous mission-only handoff. A death box is never handed off again.
     private static void transfer(Member m, ItemStack item) {
+        if (m.dead || token(item).isEmpty()) return;
         for (var other : squad.values()) {
             if (other != m && other.player != null && other.up() && RaidKit.give(other.player, item.copy())) {
                 other.tell("收到队友移交的 " + item.getHoverName().getString());
@@ -1048,31 +1112,78 @@ final class RaidLoop {
         else if (!player.isInWater()) player.setPose(Pose.STANDING);
     }
 
-    static ClientboundSetTimePacket midnightPacket(long gameTime) {
+    public static ClientboundSetTimePacket midnightPacket(long gameTime) {
         return new ClientboundSetTimePacket(gameTime, 18000L, false);
     }
 
-    static void syncRaidTime(ServerPlayer player, boolean midnight) {
+    static boolean shouldSnow(int stage) {
+        return stage >= 2;
+    }
+
+    static boolean isAtmospherePacket(Packet<?> packet) {
+        if (packet instanceof ClientboundSetTimePacket) return true;
+        if (packet instanceof ClientboundGameEventPacket gameEvent) {
+            var type = gameEvent.getEvent();
+            return type == ClientboundGameEventPacket.START_RAINING
+                    || type == ClientboundGameEventPacket.STOP_RAINING
+                    || type == ClientboundGameEventPacket.RAIN_LEVEL_CHANGE
+                    || type == ClientboundGameEventPacket.THUNDER_LEVEL_CHANGE;
+        }
+        return false;
+    }
+
+    private static boolean ownsAtmosphere(ServerPlayer player) {
+        return run != null && player != null && player.level() == level
+                && (squad.containsKey(player.getUUID()) || atmosphereViewers.contains(player.getUUID()));
+    }
+
+    public static boolean interceptAtmospherePacket(ServerPlayer player, Packet<?> packet) {
+        return sendingAtmosphere != player && isAtmospherePacket(packet) && ownsAtmosphere(player);
+    }
+
+    static void syncRaidAtmosphere(ServerPlayer player, boolean active, boolean snow) {
         if (player == null || player.connection == null || player.hasDisconnected()) return;
         var lvl = player.serverLevel();
-        var packet = midnight
-                ? midnightPacket(lvl.getGameTime())
-                : new ClientboundSetTimePacket(lvl.getGameTime(), lvl.getDayTime(),
-                        lvl.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT));
-        player.connection.send(packet);
+        var prev = sendingAtmosphere;
+        sendingAtmosphere = player;
+        try {
+            if (active) {
+                player.connection.send(midnightPacket(lvl.getGameTime()));
+                player.connection.send(new ClientboundGameEventPacket(
+                        snow ? ClientboundGameEventPacket.START_RAINING : ClientboundGameEventPacket.STOP_RAINING, 0.0F));
+                player.connection.send(new ClientboundGameEventPacket(
+                        ClientboundGameEventPacket.RAIN_LEVEL_CHANGE, snow ? 1.0F : 0.0F));
+                player.connection.send(new ClientboundGameEventPacket(
+                        ClientboundGameEventPacket.THUNDER_LEVEL_CHANGE, 0.0F));
+                RaidAtmosphereWire.sync(player, snow);
+            } else {
+                player.connection.send(new ClientboundSetTimePacket(
+                        lvl.getGameTime(), lvl.getDayTime(),
+                        lvl.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT)));
+                boolean raining = lvl.isRaining();
+                player.connection.send(new ClientboundGameEventPacket(
+                        raining ? ClientboundGameEventPacket.START_RAINING : ClientboundGameEventPacket.STOP_RAINING, 0.0F));
+                player.connection.send(new ClientboundGameEventPacket(
+                        ClientboundGameEventPacket.RAIN_LEVEL_CHANGE, lvl.getRainLevel(1.0F)));
+                player.connection.send(new ClientboundGameEventPacket(
+                        ClientboundGameEventPacket.THUNDER_LEVEL_CHANGE, lvl.getThunderLevel(1.0F)));
+                RaidAtmosphereWire.sync(player, false);
+            }
+        } finally {
+            sendingAtmosphere = prev;
+        }
     }
 
     private static void tick() {
-        if (level.getServer().getTickCount() % 20 == 0) {
-            for (var m : squad.values()) syncRaidTime(m.player, true);
-        }
         expire(level.getServer().getTickCount());
         if (run == null) return;
         if (reconnect.paused()) {
+            syncViewers(false);
             if (ballot.id != null && ballot.remaining(level.getServer().getTickCount()) == 0) ballot.close();
             return;
         }
         if (--run.left <= 0) { finish("50 分钟超时，撤离失败"); return; }
+        if (run.left % 20 == 0) for (var box : fallen.values()) box.show(level);
         if (run.blast > 0) countdown();
         if (!run.reward && zones.wedgeDead()) {
             run.award(true);
@@ -1093,7 +1204,7 @@ final class RaidLoop {
                     if (next == 2 && run.stage == 1) open("engine");
                     else if (next != run.stage) stage(next);
                 }
-                zones.update(p);
+                zones.update(p, run.stage);
                 channel(m);
                 if (run.left % 8 == 0) markDoor(p);
                 if (run.paid && run.pad.has(p.blockPosition())) {
@@ -1104,7 +1215,7 @@ final class RaidLoop {
         // Resolve every helper's channel first, independent of squad insertion order.
         for (var m : squad.values()) {
             if (m.player == null) {
-                if (m.bleed > 0) m.stepBleed(squad.values(), ignored -> {});
+                if (m.stepBleed(squad.values(), ignored -> {})) onCasualty(m);
                 continue;
             }
             if (m.bleed > 0) bleed(m);
@@ -1113,7 +1224,35 @@ final class RaidLoop {
                     || run.left % 5 == 0 && (m.noticeTicks == 0 || !m.up() || run.blast > 0))
                 m.player.displayClientMessage(Component.literal(status(m)), true);
         }
+        syncViewers(run.stage != stageAtStart || run.left % 5 == 0);
         checkTeam();
+    }
+
+    private static void syncViewers(boolean showStatus) {
+        boolean snow = shouldSnow(run.stage);
+        var currentViewers = new HashSet<UUID>();
+        for (var p : level.getServer().getPlayerList().getPlayers()) {
+            if (p.level() != level || squad.containsKey(p.getUUID()) || !p.isSpectator()) continue;
+            Member followed = p.getCamera() instanceof ServerPlayer cam ? squad.get(cam.getUUID()) : null;
+            boolean castingRaid = followed != null
+                    || p.getTags().contains("cs2_raid_casting");
+            if (!castingRaid) continue;
+            currentViewers.add(p.getUUID());
+            if (atmosphereViewers.add(p.getUUID())) {
+                syncRaidAtmosphere(p, true, snow);
+            }
+            if (showStatus) {
+                p.displayClientMessage(Component.literal(followed != null ? status(followed) : casterStatus()), true);
+            }
+        }
+        var viewerIt = atmosphereViewers.iterator();
+        while (viewerIt.hasNext()) {
+            UUID id = viewerIt.next();
+            if (currentViewers.contains(id)) continue;
+            viewerIt.remove();
+            var departed = level.getServer().getPlayerList().getPlayer(id);
+            if (departed != null) syncRaidAtmosphere(departed, false, false);
+        }
     }
 
     private static String bar(String label, int elapsed, int ticks) {
@@ -1136,6 +1275,12 @@ final class RaidLoop {
                 : m.gate != null ? bar(m.gate.name(), m.progress, m.gate.ticks())
                 : m.stay > 0 ? bar("撤离", m.stay, run.extractTicks) : gateHint(m);
         return "%02d:%02d · 共享 %d 分 · %s".formatted(sec / 60, sec % 60, run.points, goal);
+    }
+
+    private static String casterStatus() {
+        int sec = (run.left + 19) / 20;
+        String goal = run.blast > 0 ? "§cC4 倒计时 " + Math.ceilDiv(run.blast, 20) + "s" : run.objective();
+        return "%02d:%02d · 阶段 %d/7 · 共享 %d 分 · %s".formatted(sec / 60, sec % 60, run.stage, run.points, goal);
     }
 
     private static int openVote(ServerPlayer p) {
@@ -1263,6 +1408,7 @@ final class RaidLoop {
     }
 
     private static void disconnect(ServerPlayer p) {
+        atmosphereViewers.remove(p.getUUID());
         var m = squad.get(p.getUUID());
         if (closing || m == null || m.player != p) return;
         if (run == null) {
@@ -1273,9 +1419,10 @@ final class RaidLoop {
         for (var other : squad.values()) if (other.target == m) other.cancel();
         ballot.votes.remove(m.id);
         zones.disconnect(p);
-        // Vanilla saves the live raid inventory. Only retain copies of objective items for a
-        // possible timeout transfer; never give these copies to a returning player.
-        m.heldTokens = missionItems(p).stream().map(ItemStack::copy).toList();
+        // A disconnected downed member can bleed out while teammates are still fighting.
+        // These copies are only for that death or a timeout, never for restoring a live player.
+        m.offlineGear = carried(p).stream().filter(item -> m.bleed > 0 || !token(item).isEmpty())
+                .map(ItemStack::copy).toList();
         m.detached = InventorySnapshot.detachMenu(p);
         m.player = null;
         reconnect.disconnect(m.id, squad.size(), p.server.getTickCount());
@@ -1293,8 +1440,10 @@ final class RaidLoop {
             reconnect.remove(id);
             var m = squad.remove(id);
             if (m == null) continue;
+            // The personal reconnect and bleed timers can both end on this tick.
+            if (!reconnect.paused() && m.bleed == 1 && m.stepBleed(squad.values(), ignored -> {})) onCasualty(m);
             RaidRecap.leave(run, m);
-            for (var item : m.heldTokens) transfer(m, item);
+            for (var item : m.offlineGear) transfer(m, item);
             announce(m.name + " 重连超时，已离队。");
         }
         if (squad.isEmpty()) finish("重连超时，突袭中止");
@@ -1312,7 +1461,7 @@ final class RaidLoop {
         }
         if (run == null || !reconnect.reconnect(m.id, tick)) return;
         m.player = p;
-        m.heldTokens = List.of();
+        m.offlineGear = List.of();
         if (ballot.remaining(tick) > 0 && !m.dead) {
             votePrompt(p);
             syncVote(tick);
@@ -1333,9 +1482,9 @@ final class RaidLoop {
             p.setHealth(1);
         }
         if (!m.dead) saturate(p);
-        zones.update(p);
+        zones.update(p, run.stage);
         RaidDoorWire.sync(p, true);
-        syncRaidTime(p, true);
+        syncRaidAtmosphere(p, true, shouldSnow(run.stage));
         announce(m.name + " 已重连，继续突袭。");
         if (!m.dead && m.downs >= RaidRules.MAX_DOWNS && m.bleed == 0)
             m.tell("§e救援已用完，下次致命伤将直接阵亡。");
@@ -1356,7 +1505,7 @@ final class RaidLoop {
             zones.disconnect(p);
             RaidRecap.leave(run, m);
             try {
-                transfer(m);
+                for (var item : carried(p)) transfer(m, item);
             } finally {
                 restore(p);
                 reconnect.checkRoster(squad.size(), p.server.getTickCount());
@@ -1371,7 +1520,8 @@ final class RaidLoop {
             if (!world.pending(p.getUUID())) RaidOwnership.release(p);
             if (!p.hasDisconnected()) {
                 RaidDoorWire.sync(p, false);
-                syncRaidTime(p, false);
+                atmosphereViewers.remove(p.getUUID());
+                syncRaidAtmosphere(p, false, false);
             }
         } catch (RuntimeException ex) {
             LogUtils.getLogger().error("[cs2raid] pending login recovery for {}", p.getUUID(), ex);
@@ -1402,11 +1552,20 @@ final class RaidLoop {
                     }
                     restore(m.player);
                 }
+                for (var id : new ArrayList<>(atmosphereViewers)) {
+                    var viewer = level.getServer().getPlayerList().getPlayer(id);
+                    if (viewer != null) {
+                        syncRaidAtmosphere(viewer, false, false);
+                        viewer.displayClientMessage(Component.empty(), true);
+                    }
+                }
+                atmosphereViewers.clear();
                 if (zones != null) zones.clear();
                 var drops = new java.util.ArrayList<net.minecraft.world.entity.Entity>();
                 for (var entity : level.getAllEntities()) if (entity.getTags().contains("cs2_raid_drop")) drops.add(entity);
                 drops.forEach(net.minecraft.world.entity.Entity::discard);
             } finally {
+                for (var box : fallen.values()) box.clear();
                 if (world.active()) world.reset(level);
             }
         } finally {
@@ -1415,7 +1574,10 @@ final class RaidLoop {
     }
 
     private static void resetSession() {
+        fallen.clear();
         squad.clear();
+        atmosphereViewers.clear();
+        sendingAtmosphere = null;
         ballot = new RaidBallot();
         reconnect.clear();
         run = null;

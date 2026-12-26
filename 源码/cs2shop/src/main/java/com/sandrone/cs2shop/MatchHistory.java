@@ -500,6 +500,10 @@ final class MatchHistory extends SavedData {
             return this == TEAM_DEATHMATCH || this == DEATHMATCH;
         }
 
+        boolean isCompetitive() {
+            return this != CHALLENGE;
+        }
+
         static Mode read(String id) {
             for (var mode : values()) {
                 if (mode.id.equals(id)) return mode;

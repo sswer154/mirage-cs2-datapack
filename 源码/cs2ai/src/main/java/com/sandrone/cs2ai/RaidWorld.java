@@ -2,6 +2,7 @@ package com.sandrone.cs2ai;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.tacz.guns.api.item.builder.AmmoItemBuilder;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -33,7 +34,9 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
+import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.ResourceProvider;
+import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
@@ -187,6 +190,7 @@ final class RaidWorld extends SavedData {
         // A present but malformed V3 must fail before acquiring tickets or writing the world.
         var map = read(resources, resources.getResource(v3).isPresent() ? v3 : key("raid_v4"));
         RaidGateLayout.upgrade(map);
+        if (resources instanceof ResourceManager manager) RaidZoneUpgrade.apply(manager, v3, map);
         return map;
     }
 
@@ -236,6 +240,13 @@ final class RaidWorld extends SavedData {
             if (barrel.getLootTable() != null || !barrel.isEmpty()) {
                 throw new IllegalStateException("Raid barrel already occupied " + pos);
             }
+            // A menu opened before the raid never fires the in-match right-click check.
+            // Close only this cache before taking its snapshot and stocking it.
+            for (var viewer : level.players()) {
+                if (viewer.containerMenu instanceof ChestMenu menu && menu.getContainer() == barrel) {
+                    viewer.closeContainer();
+                }
+            }
             var data = cell(level, pos);
             data.put("barrel", barrel.saveWithoutMetadata(level.registryAccess()));
             result.add(data);
@@ -249,6 +260,10 @@ final class RaidWorld extends SavedData {
     }
 
     private static ItemStack supply(String id, RaidCollectibles.Stock collectibles) {
+        if (id.equals(RaidThrowables.LOOSE_AMMO)) {
+            // Eight loose rounds of the same caliber as the regular supply box.
+            return AmmoItemBuilder.create().setId(ResourceLocation.parse("tacz:58x42")).build().copyWithCount(8);
+        }
         var tier = RaidCollectibles.tier(id);
         if (tier != null) return collectibles.next(tier);
         if (!id.equals("speed") && !id.equals("regeneration")) return RaidKit.supply(id);
@@ -258,22 +273,22 @@ final class RaidWorld extends SavedData {
         return potion;
     }
 
-    private void stock(ServerLevel level, RaidWorldPlan plan) {
+    private void stock(ServerLevel level, RaidWorldPlan plan, RaidThrowables supply) {
         var random = new Random(level.getRandom().nextLong());
         var collectibles = new RaidCollectibles.Stock(lootRun);
-        for (var cache : plan.caches()) {
+        for (var entry : plan.stock(random, supply).entrySet()) {
+            var cache = entry.getKey();
             if (cache.temporary()) {
                 if (!vacant(level, cache.pos())) throw new IllegalStateException("Captain cache occupied " + cache.pos());
                 write(level, cache.pos(), Blocks.BARREL.defaultBlockState());
                 barrel(level, cache.pos()).getPersistentData().putUUID(TEMP_BARREL, lootRun);
             }
             var barrel = barrel(level, cache.pos());
-            for (var id : plan.roll(cache, random)) {
+            for (var slot : entry.getValue().entrySet()) {
+                var id = slot.getValue();
                 var item = supply(id, collectibles);
                 if (item.isEmpty()) throw new IllegalStateException("Missing raid supply " + id);
-                int slot = random.nextInt(barrel.getContainerSize());
-                while (!barrel.getItem(slot).isEmpty()) slot = (slot + 1) % barrel.getContainerSize();
-                barrel.setItem(slot, item);
+                barrel.setItem(slot.getKey(), item);
             }
             barrel.setChanged();
         }
@@ -291,7 +306,7 @@ final class RaidWorld extends SavedData {
         }
     }
 
-    void begin(ServerLevel level, List<ServerPlayer> party) {
+    void begin(ServerLevel level, List<ServerPlayer> party, RaidThrowables supply) {
         if (level.dimension() != Level.OVERWORLD || active()) throw new IllegalStateException("Raid unavailable");
         var resources = level.getServer().getResourceManager();
         map = manifest(resources);
@@ -322,7 +337,7 @@ final class RaidWorld extends SavedData {
         // Both real replacements and temporary door leaves are written only after the durable journal.
         leaves.forEach((p, state) -> write(level, p, state));
         for (var pos : oldStairs) write(level, pos, Blocks.AIR.defaultBlockState());
-        stock(level, plan);
+        stock(level, plan, supply);
     }
 
     void recordTime(Time time, Runnable checkpoint) {

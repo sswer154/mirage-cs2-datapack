@@ -96,7 +96,7 @@ public final class RaidLoopRegression {
                 {"zoneId":"BotZoneExtra","stage":1,"aabb":{"min":[19,68,61],"max":[20,71,62]},
                  "counts":[1,1,1,1],"spawns":[{"role":"rogue","pos":[19.5,68,61.5],"yaw":90}]}
                 """));
-        split.add("enemyTotals", JsonParser.parseString("[34,41,48,50]"));
+        split.add("enemyTotals", JsonParser.parseString("[35,41,47,49]"));
         check(RaidZones.read(split, 1).size() == 8, "manifest controls zone count");
         var invalid = map.deepCopy();
         invalid.getAsJsonObject("doors").addProperty("interactReach", 0);
@@ -130,6 +130,8 @@ public final class RaidLoopRegression {
             for (var key : List.of("gates", "interactions", "checkpoints", "botZones", "extraction"))
                 shiftRoute(map.get(key), offset);
             var rules = new RaidRules(map, 1500);
+            check(RaidLoop.stagesToSpawn(2).isEmpty(), "stage 2 waits for engine midpoint");
+            check(RaidLoop.stagesToSpawn(3).containsAll(List.of(3, 4)), "stage 3 spawns stern and bend");
             for (int size = 1; size <= 4; size++) {
                 int activated = 0;
                 for (var zone : RaidZones.read(map, size)) {
@@ -381,7 +383,18 @@ public final class RaidLoopRegression {
         check(r.walk(new BlockPos(16,68,6)) == 2 && r.walk(new BlockPos(-13,68,39)) == 1
                 && r.walk(new BlockPos(0,76,-101)) == 1, "engine zone only, no skipping stages");
         check(r.denied(r.gates.get("chain"),p,false,true,true,true) != null, "no skip");
-        check(r.denied(r.gates.get("code_2"),p,true,true,true,true) != null, "crew");
+        check(r.denied(r.gates.get("code_2"),p,true,true,true,false) != null, "code_2 requires code_1");
+        r.opened.add("code_1");
+        check(r.denied(r.gates.get("code_2"),p,true,true,true,false) == null, "code_2 opens without rooms clear");
+        r.opened.remove("frozen");
+        check(r.denied(r.gates.get("frozen"),p,true,true,true,false) != null, "frozen requires code_2 and rooms clear");
+        r.opened.add("code_2");
+        check(r.denied(r.gates.get("frozen"),p,true,true,true,false) != null, "frozen waits for rooms clear");
+        check(r.denied(r.gates.get("frozen"),p,true,true,false,true) != null, "frozen requires blowtorch");
+        check(r.denied(r.gates.get("frozen"),p,true,true,true,true) == null, "frozen opens when clear and torch held");
+        r.opened.remove("code_1");
+        r.opened.remove("code_2");
+        r.opened.add("frozen");
         check(!r.stations.containsKey(new BlockPos(-7,61,-26))
                 && r.stations.values().stream().noneMatch(s -> s.id().equals("blowtorch_engine"))
                 && r.stations.values().stream().filter(s -> s.item().equals("blowtorch")).count() == 2,
@@ -392,7 +405,7 @@ public final class RaidLoopRegression {
         r.stage = 3;
         check(r.walk(new BlockPos(0,76,-101))==3 && r.walk(new BlockPos(-12,72,-69))==4, "fork");
         check(RaidLoop.stagesToSpawn(1).equals(List.of(1)), "stage 1 spawns deck");
-        check(RaidLoop.stagesToSpawn(2).equals(List.of(2, 3)), "stage 2 pre-spawns helipad");
+        check(RaidLoop.stagesToSpawn(2).isEmpty(), "stage 2 waits for engine midpoint without pre-spawning helipad");
         check(RaidLoop.stagesToSpawn(3).equals(List.of(3, 4)), "stage 3 pre-spawns uturn and chain");
         check(RaidLoop.stagesToSpawn(4).equals(List.of(4)), "stage 4 fallback spawn");
         check(RaidLoop.stagesToSpawn(5).equals(List.of(5)), "stage 5 spawns wedge");

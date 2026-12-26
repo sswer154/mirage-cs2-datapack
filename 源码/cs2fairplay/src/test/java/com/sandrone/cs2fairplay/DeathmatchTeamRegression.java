@@ -43,7 +43,37 @@ public final class DeathmatchTeamRegression {
                 "legacy orphaned score");
         check(Deathmatch.Recovery.plan(false, false, false, false, false) == Deathmatch.Recovery.NONE,
                 "ordinary players and completed recovery untouched");
-        System.out.println("DeathmatchTeamRegression PASS (admission, stale teams, reconnect, return ownership)");
+        // Deathmatch K/D settlement summary (#1268)
+        check("0.00".equals(Deathmatch.formatKd(0, 0)), "0/0 KD");
+        check("5.00".equals(Deathmatch.formatKd(5, 0)), "zero death KD");
+        check("1.50".equals(Deathmatch.formatKd(3, 2)), "fractional KD");
+        var soloLines = Deathmatch.buildKdSummary(false, null, "死斗结束 · Alice 获胜 · 20 分", List.of(
+                new Deathmatch.KdRow("Bob", null, 4, 2, 2, 10, false, false),
+                new Deathmatch.KdRow("Alice", null, 6, 0, 0, 20, false, true),
+                new Deathmatch.KdRow("Bot1", null, 2, 0, 4, 5, true, false)))
+                .stream().map(net.minecraft.network.chat.Component::getString).toList();
+        check(soloLines.getFirst().contains("死斗 K/D 结算"), "solo header");
+        check(soloLines.get(2).startsWith("#1 Alice") && soloLines.get(2).contains("K/D 6.00"), "solo rank 1");
+        check(soloLines.get(3).startsWith("#2 Bob") && soloLines.get(3).contains("AI杀 2"), "solo separates AI kills");
+        check(soloLines.get(4).startsWith("#3 Bot1 [AI]"), "solo bot tag");
+        var tickets = Deathmatch.buildKdSummary(false, null, null, List.of(
+                new Deathmatch.KdRow("Out", null, 8, 1, 4, 12, false, false),
+                new Deathmatch.KdRow("Survivor", null, 1, 0, 0, 1, false, true)));
+        check(tickets.get(1).getString().startsWith("#1 Survivor"), "last survivor wins even with fewer points");
+        var tied = Deathmatch.buildKdSummary(false, null, null, List.of(
+                new Deathmatch.KdRow("A", null, 3, 1, 4, 6, false, true),
+                new Deathmatch.KdRow("B", null, 6, 0, 1, 6, false, true),
+                new Deathmatch.KdRow("C", null, 2, 1, 2, 4, false, false)));
+        check(tied.get(1).getString().startsWith("#1 ") && tied.get(2).getString().startsWith("#1 ")
+                && tied.get(3).getString().startsWith("#3 "), "joint score winners");
+        var teamLines = Deathmatch.buildKdSummary(true, Deathmatch.Side.CT, "团队死斗结束 · CT 获胜", List.of(
+                new Deathmatch.KdRow("T1", Deathmatch.Side.T, 3, 1, 5, 6, false, false),
+                new Deathmatch.KdRow("CT1", Deathmatch.Side.CT, 8, 0, 2, 16, false, true)))
+                .stream().map(net.minecraft.network.chat.Component::getString).toList();
+        check(teamLines.getFirst().contains("团队死斗 K/D 结算"), "team header");
+        check(teamLines.get(2).startsWith("[CT 队]") && teamLines.get(4).startsWith("[T 队]"), "winning team first");
+        check(teamLines.get(4).contains("AI 击杀 1"), "team summary includes AI kills separately");
+        System.out.println("DeathmatchTeamRegression PASS (admission, stale teams, reconnect, return ownership, KD summary)");
     }
 
     public static void main(String[] args) { run(); }

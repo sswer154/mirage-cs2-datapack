@@ -229,7 +229,7 @@ public final class RaidWorldRegression {
         repairBench(map);
         var loot = read("loot.json");
         var plan = RaidWorldPlan.parse(map, loot);
-        check(plan.faces().size() == 120 && plan.caches().size() == 33, "V3-Doors coverage including locker");
+        check(plan.faces().size() == 108 && plan.caches().size() == 33, "V3-Doors coverage including locker without B1 engine doors");
         check(plan.chunkTickets().equals(new RaidWorldPlan.ChunkTickets(-2, 1, -9, 8)), "default ticket range");
         check(plan.faces().stream().filter(f -> f.gate().equals("frozen")
                 && (f.state().equals("minecraft:blue_ice") || f.state().equals("minecraft:packed_ice"))).count() == 12,
@@ -269,6 +269,7 @@ public final class RaidWorldRegression {
         reject(map, invalid, "collectible rates exceed 100 percent");
         RaidDoorRegression.bootstrap();
         RaidCollectiblesRegression.verify(map, loot);
+        RaidThrowablesRegression.verify(map, loot, read("loadout.json"));
         RaidShipDoorsRegression.verify(map, plan);
         RaidEntryRegression.verify(map, plan);
         RaidInventoryRegression.verify();
@@ -278,6 +279,19 @@ public final class RaidWorldRegression {
         new RaidWorld(new CompoundTag()).restoreTime(t -> { throw new AssertionError("legacy time mutation"); });
         var midnight = RaidLoop.midnightPacket(1234L);
         check(midnight.getGameTime() == 1234L && midnight.getDayTime() == -18000L, "per-player frozen midnight packet");
+        check(!RaidLoop.shouldSnow(1) && RaidLoop.shouldSnow(2) && RaidLoop.shouldSnow(7), "snow starts at engine stage");
+        check(RaidLoop.isAtmospherePacket(midnight)
+                && RaidLoop.isAtmospherePacket(new net.minecraft.network.protocol.game.ClientboundGameEventPacket(
+                        net.minecraft.network.protocol.game.ClientboundGameEventPacket.START_RAINING, 0f))
+                && RaidLoop.isAtmospherePacket(new net.minecraft.network.protocol.game.ClientboundGameEventPacket(
+                        net.minecraft.network.protocol.game.ClientboundGameEventPacket.STOP_RAINING, 0f))
+                && RaidLoop.isAtmospherePacket(new net.minecraft.network.protocol.game.ClientboundGameEventPacket(
+                        net.minecraft.network.protocol.game.ClientboundGameEventPacket.RAIN_LEVEL_CHANGE, 1f))
+                && RaidLoop.isAtmospherePacket(new net.minecraft.network.protocol.game.ClientboundGameEventPacket(
+                        net.minecraft.network.protocol.game.ClientboundGameEventPacket.THUNDER_LEVEL_CHANGE, 0f))
+                && !RaidLoop.isAtmospherePacket(new net.minecraft.network.protocol.game.ClientboundGameEventPacket(
+                        net.minecraft.network.protocol.game.ClientboundGameEventPacket.CHANGE_GAME_MODE, 0f)),
+                "atmosphere packet filter");
         System.out.println("RaidWorldRegression passed (shipped V3-Doors and synthetic variants)");
     }
 }

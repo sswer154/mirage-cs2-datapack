@@ -70,8 +70,10 @@ final class RaidGrenadeRegression {
                 "starts inside");
 
         var gas = read("teargas");
-        check("teargas".equals(gas.effect()) && gas.fuse() == 32 && gas.cloudSeconds() == 8
+        check("teargas".equals(gas.effect()) && gas.fuse() == 32 && gas.cloudSeconds() == 30
                 && gas.cloudRadius() == 3.5 && gas.pierceDamage() == 0, "teargas profile");
+        check(!GrenadeManager.isRayOccludedBySmoke(null, start, end, false)
+                && !GrenadeManager.isRayOccludedBySmoke(null, start, end, true), "smoke occlusion overload");
         Vec3 top = new Vec3(0, 5, 0);
         check(RaidGrenadeRules.obscures(start, 3.5, top, top.reverse()), "vertical through cloud");
         check(RaidGrenadeRules.obscures(start, 3.5, start, end), "inside cloud");

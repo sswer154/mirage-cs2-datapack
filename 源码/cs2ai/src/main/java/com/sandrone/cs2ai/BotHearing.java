@@ -45,8 +45,8 @@ final class BotHearing {
             if (bot == source || bot.level() != level || !bot.isAlive() || source != null && bot.isAlliedTo(source)
                     || source instanceof TrainingBot other && (other.mode != bot.mode || bot.mode != TrainingBot.Mode.DEATHMATCH)
                     || !level.isPositionEntityTicking(bot.blockPosition())) continue;
-            if (bot.raid != null && !bot.raid.hearsFight(source, origin, kind)
-                    && (kind != NoiseKind.SHOT || source == null || !bot.raid.accepts(source))) continue;
+            // Check the listener at emission. A same-zone shot still has to be audible.
+            if (bot.raid != null && !bot.raid.hearsFight(source, origin, kind)) continue;
             Vec3 eye = bot.getEyePosition();
             Vec3 listener = switch (kind) {
                 case SHOT, RELOAD, VANILLA_EXPLOSION, DOOR -> bot.position();

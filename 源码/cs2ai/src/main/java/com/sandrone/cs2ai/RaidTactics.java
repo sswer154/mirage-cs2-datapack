@@ -49,6 +49,16 @@ final class RaidTactics {
     boolean canPatrol(int now) { return state == Phase.IDLE && now >= forcedHideUntil; }
     String phase() { return state.name(); }
 
+    Vec3 moveGoal() {
+        return switch (state) {
+            case FLANK -> flank;
+            case TAKE_COVER, RETURN -> post == null ? null : post.hide();
+            case SLIDE -> post == null ? null : post.peek();
+            case PRESS -> sweep.activeGoal();
+            default -> null;
+        };
+    }
+
     boolean onPost(TrainingBot bot, int now) {
         return state == Phase.PEEK && duty == RaidPairs.Duty.HOLD && !defending
                 && post != null && cycle.mayFire(now) && bot.distanceToSqr(post.peek()) <= .25
