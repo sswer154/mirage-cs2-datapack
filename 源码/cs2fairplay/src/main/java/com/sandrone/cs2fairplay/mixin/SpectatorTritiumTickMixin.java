@@ -14,7 +14,7 @@ abstract class SpectatorTritiumTickMixin {
     @Inject(method = "shouldSkipTick(Lnet/minecraft/world/entity/Entity;)Z", at = @At("HEAD"),
             cancellable = true, require = 0)
     private static void cs2fairplay$keepHighlightedTicking(Entity entity, CallbackInfoReturnable<Boolean> cir) {
-        if (entity != null && entity.level().isClientSide() && FairPlayClient.shouldHighlightMatchPlayer(entity)) {
+        if (FairPlayClient.shouldHighlightMatchPlayer(entity)) {
             cir.setReturnValue(false);
         }
     }

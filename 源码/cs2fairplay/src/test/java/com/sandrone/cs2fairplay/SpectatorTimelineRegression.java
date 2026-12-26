@@ -356,6 +356,17 @@ public final class SpectatorTimelineRegression {
                 SpectatorViewTimeline.quantizeFov(70f), SpectatorViewTimeline.quantizeFov(55f),
                 SpectatorViewTimeline.quantizeAspect(16f / 9f));
         check(receiver.accept(1, 10, a1, t0), "target A rev 10 accepted");
+        check(!receiver.accept(2, 10, a1, t0 + 1L), "same revision cannot swap target");
+        check(!receiver.acceptMetadata(2, 10) && !receiver.acceptMetadata(1, 0), "metadata binding guard");
+        var actions = new SpectatorViewTimeline.Receiver();
+        check(actions.acceptMetadata(1, 10) && actions.accept(1, 10, a1, t0), "motion before initial view");
+        check(actions.acceptMetadata(2, 11) && actions.sampleAt(1, t0) == null, "new action retires old view");
+        check(actions.acceptMetadata(1, 12) && !actions.acceptMetadata(1, 10)
+                && !actions.accept(1, 10, a1, t0), "ABA rejects old action and sample");
+        check(!receiver.accept(1, 10, a1, t0 + 11_000_000_000L), "idle replay is stale");
+        check(SpectatorViewTimeline.newerSourceTick(0, 65535, 2)
+                && !SpectatorViewTimeline.newerSourceTick(65535, 0, 1)
+                && SpectatorViewTimeline.newerSourceTick(0, 0, 65536), "source tick wrap and long idle");
         receiver.recordRenderedWorldFov(70.0);
         receiver.recordRenderedHandsFov(55.0);
 

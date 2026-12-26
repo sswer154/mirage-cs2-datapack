@@ -43,6 +43,7 @@ final class SpectatorGunRenderer {
     private static final SpectatorPlayback.ShotTracker shots = new SpectatorPlayback.ShotTracker();
     private static AbstractClientPlayer shotActor;
     private static Object shotGunId;
+    private static int shotSlot = -1;
     private static final float[] activeShots = new float[SpectatorPlayback.ShotTracker.MAX_ACTIVE];
     private static MeleeSwing meleeSwing;
     private static float previousAim;
@@ -126,6 +127,17 @@ final class SpectatorGunRenderer {
         }
     }
 
+    static void forgetMotion() {
+        observed = null;
+        observedAt = 0;
+        observedSequence = -1;
+    }
+
+    static void rebind() {
+        forgetMotion();
+        reset();
+    }
+
     static void observeMotion(SpectatorFov.ObservedMotion sample) {
         observed = sample;
         observedAt = System.nanoTime();
@@ -174,12 +186,18 @@ final class SpectatorGunRenderer {
             return;
         }
         Object id = adapter.gunId.invoke(stack.getItem(), stack);
-        if (shotActor != target || !Objects.equals(shotGunId, id)) {
+        bindShotWeapon(target, id);
+        shots.record(source, System.nanoTime());
+    }
+
+    private static void bindShotWeapon(AbstractClientPlayer target, Object id) {
+        int slot = target.getInventory().selected;
+        if (shotActor != target || shotSlot != slot || !Objects.equals(shotGunId, id)) {
             shots.clear();
             shotActor = target;
+            shotSlot = slot;
             shotGunId = id;
         }
-        shots.record(source, System.nanoTime());
     }
 
     static float fallbackHandsFov(AbstractClientPlayer target) {
@@ -308,6 +326,7 @@ final class SpectatorGunRenderer {
         shots.clear();
         shotActor = null;
         shotGunId = null;
+        shotSlot = -1;
         meleeSwing = null;
         action = null;
         lastDrawRemaining = 0;
@@ -480,11 +499,7 @@ final class SpectatorGunRenderer {
             Object viewModel = model.invoke(data);
             if (viewModel == null) return false;
             var observedGunId = (ResourceLocation) gunId.invoke(stack.getItem(), stack);
-            if (shotActor != target || !Objects.equals(shotGunId, observedGunId)) {
-                shots.clear();
-                shotActor = target;
-                shotGunId = observedGunId;
-            }
+            bindShotWeapon(target, observedGunId);
             if (meleeSwing != null && meleeSwing.actor != target) {
                 meleeSwing = null;
             }
@@ -504,9 +519,7 @@ final class SpectatorGunRenderer {
                 idleStart = System.nanoTime();
                 action = null;
                 observedSequence = -1;
-                shots.clear();
-                shotActor = target;
-                shotGunId = observedGunId;
+                // A fire action can precede this weapon's first render. bindShotWeapon already reset old tracks.
                 stride.reset();
                 sightSwitch.reset();
                 clipCatchup.reset();
@@ -555,7 +568,11 @@ final class SpectatorGunRenderer {
                             for (int i = 0; i < count; i++) {
                                 animation.blend(shooting, activeShots[i]);
                             }
+                        } else {
+                            shots.clearActiveShotsOnly();
                         }
+                    } else if (animation == null) {
+                        shots.clearActiveShotsOnly();
                     }
                     float swing = target.getAttackAnim(partialTick);
                     if (meleeSwing != null) {
@@ -934,7 +951,7 @@ final class SpectatorGunRenderer {
                 viewPath = (List<?>) scopePath.invoke(scopeMesh, 0);
             } else {
                 zoomIndex = Math.floorMod((int) zoom.invoke(null, tag.invoke(stack.getItem(), stack, scope)), viewNumbers.length);
-                viewPath = (List<?>) scopePath.invoke(scopeMesh, viewNumbers[zoomIndex] - 1);
+                viewPath = (List<?>) scopePath.invoke(scopeMesh, Math.max(0, viewNumbers[zoomIndex] - 1));
             }
             if (viewPath == null || viewPath.isEmpty()) return new SightInfo(id, zoomIndex, mountPath);
             var path = new ArrayList<Object>(mountPath);

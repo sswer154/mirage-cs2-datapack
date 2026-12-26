@@ -59,6 +59,15 @@ final class RaidRoamRegression {
         check(anchored.next(DECK, chosen, 1, 6, random, OPEN, p -> true, p -> false, true) == null
                 && anchored.dwelling(10), "paced roam dwells on arrival");
         check(!anchored.dwelling(100), "paced roam dwell expires");
+        var longRoute = new RaidRoam();
+        var route = java.util.stream.IntStream.range(0, 20).mapToObj(i -> new Vec3(7.5, 68, 20.5 + i)).toList();
+        longRoute.setAnchors(route);
+        var startAnchor = longRoute.next(DECK, START, 1, 1, random, OPEN, route::contains, p -> false, true);
+        var valid = route.get((route.indexOf(startAnchor) + 11) % route.size());
+        check(startAnchor != null && longRoute.next(DECK, START, 1, 4, random, OPEN, valid::equals, p -> false, true) == null,
+                "first window after blocked goal is bounded");
+        check(valid.equals(longRoute.next(DECK, START, 1, 9, random, OPEN, valid::equals, p -> false, true)),
+                "unreachable first eight anchors do not hide the rest of the route");
 
         var gun = new Object();
         var target = new Object();

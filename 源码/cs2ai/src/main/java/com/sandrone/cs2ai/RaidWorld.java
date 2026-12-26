@@ -33,6 +33,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
+import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.ResourceProvider;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -187,6 +188,7 @@ final class RaidWorld extends SavedData {
         // A present but malformed V3 must fail before acquiring tickets or writing the world.
         var map = read(resources, resources.getResource(v3).isPresent() ? v3 : key("raid_v4"));
         RaidGateLayout.upgrade(map);
+        if (resources instanceof ResourceManager manager) RaidZoneUpgrade.apply(manager, v3, map);
         return map;
     }
 

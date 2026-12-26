@@ -197,6 +197,10 @@ final class SpectatorPlayback {
         private long lastClientEventNanos = Long.MIN_VALUE;
         private long lastSoundNanos = Long.MIN_VALUE;
         private long lastAcceptedNanos = Long.MIN_VALUE;
+        // A main-thread stall can deliver several confirmed packets in the same frame.
+        // Match each confirmed action to at most one early client/sound prediction.
+        private final long[] pendingStarts = new long[6];
+        private int pendingCount;
         private final long[] activeStarts = new long[MAX_ACTIVE];
         private int activeCount;
 
@@ -209,16 +213,11 @@ final class SpectatorPlayback {
         }
 
         private boolean recordServer(long nowNanos) {
-            if (lastServerNanos != Long.MIN_VALUE && nowNanos - lastServerNanos < MIN_PRIMARY_INTERVAL_NANOS) {
-                return false;
-            }
-            boolean matchedRecentClient = lastClientEventNanos != Long.MIN_VALUE
-                    && nowNanos - lastClientEventNanos >= 0L
-                    && nowNanos - lastClientEventNanos < CROSS_SOURCE_DEDUP_NANOS
-                    && (lastServerNanos == Long.MIN_VALUE || lastClientEventNanos > lastServerNanos);
             lastServerNanos = nowNanos;
-            if (matchedRecentClient) {
-                return false;
+            while (pendingCount > 0) {
+                long age = nowNanos - pendingStarts[0];
+                System.arraycopy(pendingStarts, 1, pendingStarts, 0, --pendingCount);
+                if (age >= 0 && age < CROSS_SOURCE_DEDUP_NANOS) return false;
             }
             pushStart(nowNanos);
             lastAcceptedNanos = nowNanos;
@@ -240,7 +239,7 @@ final class SpectatorPlayback {
             }
             lastClientEventNanos = nowNanos;
             lastAcceptedNanos = nowNanos;
-            pushStart(nowNanos);
+            predict(nowNanos);
             return true;
         }
 
@@ -255,13 +254,18 @@ final class SpectatorPlayback {
             if (lastSoundNanos != Long.MIN_VALUE && nowNanos - lastSoundNanos < MIN_SOUND_INTERVAL_NANOS) {
                 return false;
             }
-            if (lastAcceptedNanos != Long.MIN_VALUE && nowNanos - lastAcceptedNanos < CROSS_SOURCE_DEDUP_NANOS) {
-                return false;
-            }
             lastSoundNanos = nowNanos;
             lastAcceptedNanos = nowNanos;
-            pushStart(nowNanos);
+            predict(nowNanos);
             return true;
+        }
+
+        private void predict(long nowNanos) {
+            if (pendingCount == pendingStarts.length) {
+                System.arraycopy(pendingStarts, 1, pendingStarts, 0, --pendingCount);
+            }
+            pendingStarts[pendingCount++] = nowNanos;
+            pushStart(nowNanos);
         }
 
         private void pushStart(long nowNanos) {
@@ -274,7 +278,7 @@ final class SpectatorPlayback {
         }
 
         int activeElapsedSeconds(long nowNanos, float duration, float rateScale, float[] out) {
-            if (duration <= 0f || activeCount == 0 || out == null || out.length == 0) {
+            if (!Float.isFinite(duration) || duration <= 0f || activeCount == 0 || out == null || out.length == 0) {
                 activeCount = 0;
                 return 0;
             }
@@ -306,6 +310,7 @@ final class SpectatorPlayback {
             lastClientEventNanos = Long.MIN_VALUE;
             lastSoundNanos = Long.MIN_VALUE;
             lastAcceptedNanos = Long.MIN_VALUE;
+            pendingCount = 0;
             activeCount = 0;
         }
     }

@@ -12,7 +12,7 @@ abstract class SpectatorEntityGlowMixin {
     @Inject(method = "isCurrentlyGlowing", at = @At("HEAD"), cancellable = true)
     private void cs2fairplay$keepHighlightedEntityGlowing(CallbackInfoReturnable<Boolean> cir) {
         var self = (Entity) (Object) this;
-        if (self.level().isClientSide() && FairPlayClient.shouldHighlightMatchPlayer(self)) {
+        if (FairPlayClient.shouldHighlightMatchPlayer(self)) {
             cir.setReturnValue(true);
         }
     }

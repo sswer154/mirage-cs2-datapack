@@ -38,14 +38,15 @@ import org.lwjgl.glfw.GLFW;
 public final class FairPlayClient {
     private static boolean locked;
     private static boolean matchActive;
-    private static volatile boolean watchingTeam;
+    private static boolean watchingTeam;
     private static boolean watchingCast;
     private static boolean watchingBomb;
-    private static volatile boolean pveView;
-    private static volatile boolean dmCaster;
-    private static volatile java.util.Set<Integer> dmOutlines = java.util.Set.of();
+    private static boolean pveView;
+    private static boolean dmCaster;
+    private static java.util.Set<Integer> dmOutlines = java.util.Set.of();
     private static SpectatorFov.Motion lastMotion = SpectatorFov.Motion.IDLE;
-    private static volatile boolean castHighlight;
+    private static int lastMotionTick;
+    private static boolean castHighlight;
     private static float bombYaw;
     private static float bombPitch = 50f;
     private static boolean preparing;
@@ -139,6 +140,8 @@ public final class FairPlayClient {
             castHighlight = false;
             dmCaster = false;
             dmOutlines = java.util.Set.of();
+            HIGHLIGHTS.clear();
+            highlightCamera = null;
         }
         if (bombViewChanged) {
             bombYaw = 0;
@@ -153,6 +156,7 @@ public final class FairPlayClient {
             SpectatorHands.reset();
             SpectatorFlashClient.clear();
             VIEW_TIMELINE.clearAll();
+            SpectatorGunRenderer.forgetMotion();
         }
         if (endingView && !activeMatch) {
             var mc = Minecraft.getInstance();
@@ -192,6 +196,13 @@ public final class FairPlayClient {
         return locked || isCompetitiveTeam(player);
     }
 
+    public static void afterShotSent(net.minecraft.client.player.LocalPlayer player) {
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        mc.execute(() -> {
+            if (mc.player == player) afterSendPosition(player);
+        });
+    }
+
     public static void afterSendPosition(net.minecraft.client.player.LocalPlayer player) {
         if (shouldFlushLowLatency(player) && player.connection != null) {
             NebFlushBridge.flush(player.connection.getConnection());
@@ -207,26 +218,44 @@ public final class FairPlayClient {
     }
 
     static void outlines(SpectatorFov.Outlines message) {
-        var prev = dmOutlines;
         dmCaster = message.active();
         dmOutlines = dmCaster ? java.util.Set.copyOf(message.entities()) : java.util.Set.of();
         if (!dmCaster) castHighlight = false;
-        else if (castHighlight && !dmOutlines.equals(prev)) TritiumCullBridge.clearCache();
+        refreshHighlights(Minecraft.getInstance());
     }
 
+    // Tritium may ask on a worker thread. Only publish a completed, identity-based set from the client thread.
+    private static final SpectatorHighlights<Entity> HIGHLIGHTS = new SpectatorHighlights<>();
+    private static Entity highlightCamera;
+
     public static boolean shouldHighlightMatchPlayer(Entity entity) {
-        if (entity == null || !castHighlight || watchingTeam) return false;
-        var mc = Minecraft.getInstance();
-        if (mc.player == null || !isCasterClient(mc.player)) return false;
-        if (entity == mc.player || entity == mc.getCameraEntity() || !entity.isAlive() || entity.isSpectator()) return false;
-        if (dmCaster) return dmOutlines.contains(entity.getId());
-        var team = entity.getTeam();
-        if (team == null) return false;
-        String name = team.getName();
-        if (name.startsWith("cs2dm_t_") || name.startsWith("cs2dm_ct_") || name.startsWith("cs2dm_s_")) {
-            return entity instanceof Player || entity instanceof net.minecraft.world.entity.monster.Vindicator;
+        return HIGHLIGHTS.contains(entity);
+    }
+
+    private static void refreshHighlights(Minecraft mc) {
+        if (!castHighlight || !matchActive || watchingTeam || !isCasterClient(mc.player) || mc.level == null) {
+            highlightCamera = null;
+            HIGHLIGHTS.clear();
+            return;
         }
-        return entity instanceof Player && ("cs2_t".equals(name) || "cs2_ct".equals(name));
+        highlightCamera = mc.getCameraEntity();
+        var visible = new java.util.ArrayList<Entity>();
+        if (dmCaster) {
+            for (int id : dmOutlines) {
+                var entity = mc.level.getEntity(id);
+                if (entity != null && entity.isAlive() && !entity.isSpectator()
+                        && (entity instanceof Player || entity instanceof net.minecraft.world.entity.monster.Vindicator)) {
+                    visible.add(entity);
+                }
+            }
+        } else {
+            for (var player : mc.level.players()) {
+                if (!player.isAlive() || player.isSpectator() || player.getTeam() == null) continue;
+                String team = player.getTeam().getName();
+                if ("cs2_t".equals(team) || "cs2_ct".equals(team)) visible.add(player);
+            }
+        }
+        HIGHLIGHTS.publish(visible, mc.player, highlightCamera);
     }
 
     private static boolean isCasterClient(Player player) {
@@ -237,7 +266,7 @@ public final class FairPlayClient {
     }
 
     private static boolean casterHighlightContextActive(Minecraft mc) {
-        return mc.screen == null && mc.getOverlay() == null && mc.mouseHandler.isMouseGrabbed()
+        return matchActive && mc.screen == null && mc.getOverlay() == null && mc.mouseHandler.isMouseGrabbed()
                 && !watchingTeam && mc.player != null && isCasterClient(mc.player);
     }
 
@@ -302,6 +331,7 @@ public final class FairPlayClient {
         if (castHighlight && (watchingTeam || mc.player == null || !isCasterClient(mc.player))) {
             castHighlight = false;
         }
+        refreshHighlights(mc);
         if (locked && mc.options.getCameraType() != lockedCameraType()) {
             mc.options.setCameraType(lockedCameraType());
         }
@@ -310,7 +340,8 @@ public final class FairPlayClient {
                 && NetworkRegistry.hasChannel(connection, SpectatorFov.Sample.TYPE.id())) {
             if (NetworkRegistry.hasChannel(connection, SpectatorFov.Motion.TYPE.id())) {
                 var motion = SpectatorGunRenderer.localMotion(mc.player);
-                if (!motion.equals(lastMotion)) {
+                if (motion.shouldPublish(lastMotion, mc.player.tickCount - lastMotionTick)) {
+                    lastMotionTick = mc.player.tickCount;
                     PacketDistributor.sendToServer(motion);
                     lastMotion = motion;
                 }
@@ -338,6 +369,10 @@ public final class FairPlayClient {
 
     public static void beginRenderFrame() {
         VIEW_TIMELINE.beginFrame(System.nanoTime());
+        var mc = Minecraft.getInstance();
+        if (castHighlight && (mc.getCameraEntity() != highlightCamera || !isCasterClient(mc.player))) {
+            refreshHighlights(mc);
+        }
     }
 
     static void markLocalViewUrgent() {
@@ -352,18 +387,31 @@ public final class FairPlayClient {
     }
 
     static void acceptMotion(SpectatorFov.ObservedMotion sample) {
-        if (sample.motion().valid()) SpectatorGunRenderer.observeMotion(sample);
+        if (sample.motion().valid() && acceptMetadata(sample.target(), sample.revision())) {
+            SpectatorGunRenderer.observeMotion(sample);
+        }
     }
 
     static void acceptFov(SpectatorFov.Observed observed) {
         if (observed == null || !observed.valid()) return;
-        VIEW_TIMELINE.accept(observed.target(), observed.revision(), observed.sample().frame(), System.nanoTime());
+        boolean rebound = !VIEW_TIMELINE.current(observed.target(), observed.revision());
+        if (VIEW_TIMELINE.accept(observed.target(), observed.revision(), observed.sample().frame(), System.nanoTime())
+                && rebound) SpectatorGunRenderer.rebind();
+    }
+
+    private static boolean acceptMetadata(int targetId, int revision) {
+        boolean rebound = !VIEW_TIMELINE.current(targetId, revision);
+        if (!VIEW_TIMELINE.acceptMetadata(targetId, revision)) return false;
+        if (rebound) SpectatorGunRenderer.rebind();
+        return true;
     }
 
     static void acceptAction(SpectatorFov.Action action) {
         var mc = Minecraft.getInstance();
         var target = watchedPlayer(mc);
-        if (target instanceof AbstractClientPlayer clientTarget && target.getId() == action.target()) {
+        if (target instanceof AbstractClientPlayer clientTarget && target.getId() == action.target()
+                && action.kind() >= SpectatorFov.ACTION_FIRE && action.kind() <= SpectatorFov.ACTION_SWING_OFF
+                && acceptMetadata(action.target(), action.revision())) {
             switch (action.kind()) {
                 case SpectatorFov.ACTION_SWING_MAIN -> clientTarget.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
                 case SpectatorFov.ACTION_SWING_OFF -> clientTarget.swing(net.minecraft.world.InteractionHand.OFF_HAND);
@@ -431,13 +479,12 @@ public final class FairPlayClient {
                 double aimWorld = target instanceof AbstractClientPlayer clientTarget
                         ? SpectatorGunRenderer.fallbackWorldFov(clientTarget, mc.options.fov().get())
                         : Double.NaN;
-                if (Double.isFinite(aimWorld)) {
-                    event.setFOV(aimWorld);
-                } else {
-                    double lastWorld = VIEW_TIMELINE.lastRenderedWorldFov();
-                    double fallback = lastWorld >= 1.0 ? lastWorld : mc.options.fov().get();
-                    event.setFOV(fallback);
+                // Never retain another player's magnification if this target lacks a view channel.
+                double fallback = Double.isFinite(aimWorld) ? aimWorld : mc.options.fov().get();
+                if (watchingTeam && !watchingCast) {
+                    fallback = Math.min(fallback, SpectatorViewTimeline.worldForAspect(70f, 16f / 9f, aspect(mc), true));
                 }
+                event.setFOV(fallback);
             } else {
                 float aimHands = target instanceof AbstractClientPlayer clientTarget
                         ? SpectatorGunRenderer.fallbackHandsFov(clientTarget)
@@ -445,9 +492,7 @@ public final class FairPlayClient {
                 if (Float.isFinite(aimHands)) {
                     event.setFOV(aimHands);
                 } else {
-                    double lastHands = VIEW_TIMELINE.lastRenderedHandsFov();
-                    double fallback = lastHands >= 1.0 ? lastHands : 70.0;
-                    event.setFOV(fallback);
+                    event.setFOV(70.0);
                 }
             }
         }
@@ -529,7 +574,7 @@ public final class FairPlayClient {
     private static boolean toggleCasterHighlight(Minecraft mc, InputConstants.Key key) {
         if (!casterHighlightContextActive(mc) || !CAST_HIGHLIGHT.isActiveAndMatches(key)) return false;
         castHighlight = !castHighlight;
-        if (castHighlight) TritiumCullBridge.clearCache();
+        refreshHighlights(mc);
         if (mc.player != null) {
             mc.player.displayClientMessage(Component.translatable(
                     castHighlight ? "hud.cs2fairplay.cast_highlight_enabled" : "hud.cs2fairplay.cast_highlight_disabled"), true);
@@ -632,9 +677,9 @@ public final class FairPlayClient {
         var mc = Minecraft.getInstance();
         if (mc.player == null || !mc.player.isSpectator() || mc.options.hideGui
                 || mc.screen instanceof ChatScreen) return;
-        if (isCasterClient(mc.player) && !watchingTeam) CastBoardClient.render(graphics);
+        if (!pveView && isCasterClient(mc.player) && !watchingTeam) CastBoardClient.render(graphics);
         if (!followingPlayer()) {
-            if (castHighlight && isCasterClient(mc.player)) {
+            if (!pveView && castHighlight && isCasterClient(mc.player)) {
                 var badge = Component.translatable("hud.cs2fairplay.cast_highlight_badge",
                         CAST_HIGHLIGHT.getTranslatedKeyMessage());
                 int width = mc.font.width(badge);

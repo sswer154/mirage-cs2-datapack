@@ -96,7 +96,7 @@ public final class RaidLoopRegression {
                 {"zoneId":"BotZoneExtra","stage":1,"aabb":{"min":[19,68,61],"max":[20,71,62]},
                  "counts":[1,1,1,1],"spawns":[{"role":"rogue","pos":[19.5,68,61.5],"yaw":90}]}
                 """));
-        split.add("enemyTotals", JsonParser.parseString("[34,41,48,50]"));
+        split.add("enemyTotals", JsonParser.parseString("[35,41,47,49]"));
         check(RaidZones.read(split, 1).size() == 8, "manifest controls zone count");
         var invalid = map.deepCopy();
         invalid.getAsJsonObject("doors").addProperty("interactReach", 0);

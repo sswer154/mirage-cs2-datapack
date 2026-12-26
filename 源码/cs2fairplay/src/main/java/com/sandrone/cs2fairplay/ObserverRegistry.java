@@ -33,6 +33,8 @@ final class ObserverRegistry {
 
     private final Map<UUID, ObserverSession> sessions = new HashMap<>();
     private final Map<UUID, Integer> observedCounts = new HashMap<>();
+    // Removing a seat does not end the connection. Never reuse that seat's revision on immediate re-entry.
+    private final Map<UUID, Integer> previousRevisions = new HashMap<>();
     private long nextSessionId = 1L;
 
     static int nextRevision(int current) {
@@ -61,7 +63,11 @@ final class ObserverRegistry {
 
     ObserverSession getOrCreate(UUID viewer) {
         Objects.requireNonNull(viewer, "viewer");
-        return sessions.computeIfAbsent(viewer, id -> new ObserverSession(id, nextSessionId++));
+        return sessions.computeIfAbsent(viewer, id -> {
+            var next = new ObserverSession(id, nextSessionId++);
+            next.revision = previousRevisions.getOrDefault(id, 0);
+            return next;
+        });
     }
 
     int revision(UUID viewer) {
@@ -87,7 +93,7 @@ final class ObserverRegistry {
         if (!isObserved(target)) return List.of();
         List<UUID> viewers = new ArrayList<>();
         for (ObserverSession s : sessions.values()) {
-            if (s.isActiveInEye() && target.equals(s.targetUuid)) {
+            if (s.subscribedView && s.isActiveInEye() && target.equals(s.targetUuid)) {
                 viewers.add(s.viewerUuid);
             }
         }
@@ -229,12 +235,22 @@ final class ObserverRegistry {
         if (viewer == null) return NOOP;
         ObserverSession s = sessions.remove(viewer);
         if (s == null) return NOOP;
+        if (s.revision != 0) previousRevisions.put(viewer, s.revision);
         UUID prevTarget = s.targetUuid;
         boolean lastLeft = releaseSubscription(s);
         return new Transition(true, false, lastLeft, prevTarget, null, s.revision);
     }
 
+    // Vanilla can reuse the same entity id on respawn. Require a fresh bind even in that case.
+    void invalidateTarget(UUID target) {
+        if (target == null) return;
+        for (var s : sessions.values()) {
+            if (target.equals(s.targetUuid)) enterWaiting(s.viewerUuid, s.role, s.arena, s.matchId);
+        }
+    }
+
     void prune(Predicate<UUID> isOnline) {
+        previousRevisions.keySet().removeIf(id -> !isOnline.test(id));
         var it = sessions.entrySet().iterator();
         while (it.hasNext()) {
             var entry = it.next();
@@ -248,6 +264,7 @@ final class ObserverRegistry {
     void clear() {
         sessions.clear();
         observedCounts.clear();
+        previousRevisions.clear();
     }
 
     CycleOutcome cycle(UUID viewer, Role role, SpectatorRules.Arena arena, String matchId,
@@ -287,8 +304,12 @@ final class ObserverRegistry {
             return new CycleOutcome(Mode.IN_EYE, requested, t, false, false);
         }
         if (requested != null && requestedIsDeadParticipant) {
-            if (candidates == null || candidates.isEmpty()) {
+            candidates = candidates == null ? List.of() : candidates.stream()
+                    .filter(t -> t.arena() == requested.arena() && t.matchId().equals(requested.matchId()))
+                    .toList();
+            if (candidates.isEmpty()) {
                 Transition t = enterWaiting(viewer, role, requested.arena(), requested.matchId());
+                getOrCreate(viewer).preferredTargetUuid = requested.uuid();
                 return new CycleOutcome(Mode.WAITING, null, t, false, true);
             }
             TargetRef next = nextAfterUuid(candidates, requested.uuid());
@@ -300,6 +321,10 @@ final class ObserverRegistry {
             TargetRef kept = new TargetRef(s.targetUuid, s.targetEntityId, s.arena, s.matchId);
             return new CycleOutcome(Mode.IN_EYE, kept,
                     new Transition(false, false, false, s.targetUuid, s.targetUuid, s.revision), true, false);
+        }
+        // Invalid clicks in free camera must not subscribe the viewer to a random participant.
+        if (s == null || s.role != role || (!s.isActiveInEye() && s.mode != Mode.WAITING)) {
+            return new CycleOutcome(s == null ? Mode.NONE : s.mode, null, NOOP, false, false);
         }
         if (candidates != null && !candidates.isEmpty()) {
             UUID anchor = s == null ? null : (s.targetUuid != null ? s.targetUuid : s.preferredTargetUuid);

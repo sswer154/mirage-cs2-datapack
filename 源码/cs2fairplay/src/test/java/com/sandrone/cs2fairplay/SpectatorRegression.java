@@ -76,9 +76,19 @@ final class SpectatorRegression {
             SpectatorFov.Outlines.CODEC.encode(wire, roster);
             check(SpectatorFov.Outlines.CODEC.decode(wire).equals(roster), "caster roster survives packet roundtrip");
             var motion = new SpectatorFov.Motion(30, "reload_loop_2", 430, 18);
-            var actual = new SpectatorFov.ObservedMotion(51, motion);
+            var actual = new SpectatorFov.ObservedMotion(51, 65535, motion);
             SpectatorFov.ObservedMotion.CODEC.encode(wire, actual);
             check(SpectatorFov.ObservedMotion.CODEC.decode(wire).equals(actual), "multi-stage reload wire timing");
+            var later = new SpectatorFov.Motion(30, "reload_loop_2", 480, 18);
+            check(!later.shouldPublish(motion, 1) && later.shouldPublish(motion, 2)
+                    && SpectatorFov.Motion.IDLE.shouldPublish(later, 1)
+                    && motion.shouldPublish(later, 1), "coalesce clip clock only, preserve stop/restart");
+            for (int rev : new int[]{1, 15, 16, 2048, 65535}) {
+                var action = new SpectatorFov.Action(51, rev, SpectatorFov.ACTION_FIRE);
+                SpectatorFov.Action.CODEC.encode(wire, action);
+                check(wire.readableBytes() == (rev < 16 ? 2 : rev < 2048 ? 3 : 4), "compact action size");
+                check(SpectatorFov.Action.CODEC.decode(wire).equals(action), "action binding roundtrip");
+            }
             check(motion.valid() && SpectatorFov.Motion.IDLE.valid() && SpectatorFov.Motion.supported("bolt_scope")
                     && SpectatorFov.Motion.supported("tactical_reload")
                     && SpectatorFov.Motion.supported("empty_reload")
@@ -190,6 +200,35 @@ final class SpectatorRegression {
         check(tracker.activeElapsedSeconds(s0 + 125_000_000L, 0.25f, 1.0f, elapsedOut) == 2,
                 "both distinct shots stay active for additive blend");
 
+        tracker.clear();
+        check(tracker.record(SpectatorPlayback.ShotSource.SOUND_FALLBACK, s0), "sound-first fallback");
+        check(!tracker.record(SpectatorPlayback.ShotSource.CLIENT_EVENT, s0 + 5_000_000L)
+                && !tracker.record(SpectatorPlayback.ShotSource.SERVER_ACTION, s0 + 20_000_000L),
+                "audio before client event and server action still counts once");
+        check(tracker.activeElapsedSeconds(s0 + 25_000_000L, 0.5f, 1.0f, elapsedOut) == 1, "one audio recoil");
+        tracker.clear();
+        check(tracker.record(SpectatorPlayback.ShotSource.CLIENT_EVENT, s0)
+                && tracker.record(SpectatorPlayback.ShotSource.CLIENT_EVENT, s0 + 25_000_000L), "two fast client shots");
+        check(!tracker.record(SpectatorPlayback.ShotSource.SERVER_ACTION, s0 + 65_000_000L)
+                && !tracker.record(SpectatorPlayback.ShotSource.SERVER_ACTION, s0 + 65_000_000L)
+                && tracker.record(SpectatorPlayback.ShotSource.SERVER_ACTION, s0 + 65_000_000L),
+                "batched server events confirm predictions once each and retain the third shot");
+        check(tracker.activeElapsedSeconds(s0 + 66_000_000L, 0.5f, 1.0f, elapsedOut) == 3,
+                "three distinct shots survive a single frame");
+        tracker.clear();
+        check(tracker.record(SpectatorPlayback.ShotSource.SOUND_FALLBACK, s0)
+                && tracker.record(SpectatorPlayback.ShotSource.SOUND_FALLBACK, s0 + 60_000_000L),
+                "sound-only automatic fire is not subject to cross-source dedup");
+
+        var highlights = new SpectatorHighlights<String>();
+        String self = "self", camera = "camera", entity = new String("entity");
+        highlights.publish(java.util.List.of(self, camera, entity), self, camera);
+        check(highlights.contains(entity) && !highlights.contains(camera) && !highlights.contains(self)
+                && !highlights.contains(new String("entity")) && !highlights.contains(null),
+                "only the live entity identity is highlighted");
+        highlights.clear();
+        check(!highlights.contains(entity), "revoked highlight snapshot");
+
         // 1000 RPM rapid fire (60ms interval) never drops shots and caps concurrency at MAX_ACTIVE=4.
         tracker.clear();
         for (int i = 0; i < 10; i++) {
@@ -244,7 +283,7 @@ final class SpectatorRegression {
 
         check(SpectatorFov.Sample.TYPE.id().toString().equals("cs2fairplay:view_sample_v3")
                 && SpectatorFov.Observed.TYPE.id().toString().equals("cs2fairplay:observed_view_v3")
-                && SpectatorFov.Action.TYPE.id().toString().equals("cs2fairplay:observed_action_v1"),
+                && SpectatorFov.Action.TYPE.id().toString().equals("cs2fairplay:observed_action_v2"),
                 "optional spectator payload ids");
         System.out.println("SpectatorRegression passed (PvE roster, caster mode, pose sync, sound and sprint)");
     }

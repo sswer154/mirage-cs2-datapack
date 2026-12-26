@@ -1,21 +1,27 @@
 package com.sandrone.cs2fairplay.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.sandrone.cs2fairplay.FairPlayClient;
+import net.minecraft.client.renderer.culling.Frustum;
+import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.world.entity.Entity;
+import net.neoforged.fml.ModList;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Pseudo;
-import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Pseudo
-@Mixin(targets = "org.craftamethyst.tritium.cull.CullCache", remap = false)
+/**
+ * Tritium checks RENDER_CACHE before shouldSkipTick and CullCache. For a roster-approved
+ * entity only, fall back to the vanilla renderer's distance and frustum check on a cached miss.
+ * Do not clear the shared caches while the culling worker can still be writing to them.
+ */
+@Mixin(EntityRenderDispatcher.class)
 abstract class SpectatorTritiumCullMixin {
-    @Inject(method = "cacheEntity(Lnet/minecraft/world/entity/Entity;Z)V", at = @At("HEAD"),
-            cancellable = true, require = 0)
-    private void cs2fairplay$skipCachingHighlightedAsCulled(Entity entity, boolean culled, CallbackInfo ci) {
-        if (culled && entity != null && FairPlayClient.shouldHighlightMatchPlayer(entity)) {
-            ci.cancel();
-        }
+    @WrapMethod(method = "shouldRender")
+    private boolean cs2fairplay$retryHighlighted(Entity entity, Frustum frustum, double x, double y, double z,
+                                                Operation<Boolean> original) {
+        if (original.call(entity, frustum, x, y, z)) return true;
+        if (!FairPlayClient.shouldHighlightMatchPlayer(entity) || !ModList.get().isLoaded("tritium")) return false;
+        var dispatcher = (EntityRenderDispatcher) (Object) this;
+        return dispatcher.getRenderer(entity).shouldRender(entity, frustum, x, y, z);
     }
 }
