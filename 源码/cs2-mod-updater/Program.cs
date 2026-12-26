@@ -121,7 +121,7 @@ namespace CS2ModUpdater
                 TargetPaths p3 = PathResolver.ResolveTarget(fakeMods);
                 Assert(p3.Valid && string.Equals(p3.ModsDir, fakeMods, StringComparison.OrdinalIgnoreCase), "Resolve mods dir");
 
-                // 5. Same-modId old JAR cleanup + manifest cleanup without touching third-party mods
+                // 5. Same-modId old JAR cleanup + manifest cleanup + multi-mod bundle cleanup without touching third-party mods
                 string oldRadar = Path.Combine(fakeMods, "cs2-team-radar-1.21.1-neoforge-2.1.0.jar");
                 string newRadar = Path.Combine(fakeMods, "cs2-team-radar-1.21.1-neoforge-2.1.1.jar");
                 string thirdParty = Path.Combine(fakeMods, "tacz-1.1.8.jar");
@@ -144,6 +144,34 @@ namespace CS2ModUpdater
                 Assert(obsolete.Contains("cs2old-0.1.0.jar"), "Manifest-tracked removed jar detected");
                 Assert(!obsolete.Contains("tacz-1.1.8.jar"), "Third-party jar must be preserved");
                 Assert(!obsolete.Contains("cs2-team-radar-1.21.1-neoforge-2.1.1.jar"), "Current jar must be preserved");
+
+                // 5b. Consolidated multi-mod bundle cleanup (cs2pve -> cs2coopmodels + cs2scorchwing, cs2fairplay -> nearbyradar)
+                string bundleDir = Path.Combine(tempRoot, "bundle_mods");
+                Directory.CreateDirectory(bundleDir);
+                string bundlePve = Path.Combine(bundleDir, "cs2pve-1.0.0.jar");
+                string bundleFp = Path.Combine(bundleDir, "cs2fairplay-0.8.0.jar");
+                string legacyCoop = Path.Combine(bundleDir, "cs2coopmodels-0.2.1.jar");
+                string legacyScorch = Path.Combine(bundleDir, "cs2scorchwing-0.10.2.jar");
+                string legacyRadar = Path.Combine(bundleDir, "cs2-team-radar-1.21.1-neoforge-2.1.2.jar");
+                string keepThird = Path.Combine(bundleDir, "sodium-0.6.0.jar");
+                CreateFakeMultiModJar(bundlePve, new string[] { "cs2pve", "cs2coopmodels", "cs2scorchwing" }, "1.0.0");
+                CreateFakeJar(bundleFp, "cs2fairplay", "0.8.0");
+                CreateFakeJar(legacyCoop, "cs2coopmodels", "0.2.1");
+                CreateFakeJar(legacyScorch, "cs2scorchwing", "0.10.2");
+                CreateFakeJar(legacyRadar, "nearbyradar", "2.1.2");
+                CreateFakeJar(keepThird, "sodium", "0.6.0");
+
+                List<string> pveIds = GitHubSyncEngine.ExtractModIdsFromJar(bundlePve);
+                Assert(pveIds.Count == 3 && pveIds.Contains("cs2pve") && pveIds.Contains("cs2coopmodels") && pveIds.Contains("cs2scorchwing"),
+                    "Multi-mod TOML ids parsed");
+                HashSet<string> bundleRemoteNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "cs2pve-1.0.0.jar", "cs2fairplay-0.8.0.jar" };
+                HashSet<string> bundleRemoteIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "cs2pve", "cs2coopmodels", "cs2scorchwing", "cs2fairplay", "nearbyradar" };
+                List<string> bundleObsolete = GitHubSyncEngine.FindObsoleteFiles(bundleDir, GitHubSyncEngine.ModsManifestName, bundleRemoteNames, bundleRemoteIds, ".jar");
+                Assert(bundleObsolete.Contains("cs2coopmodels-0.2.1.jar"), "Legacy cs2coopmodels cleaned by cs2pve bundle");
+                Assert(bundleObsolete.Contains("cs2scorchwing-0.10.2.jar"), "Legacy cs2scorchwing cleaned by cs2pve bundle");
+                Assert(bundleObsolete.Contains("cs2-team-radar-1.21.1-neoforge-2.1.2.jar"), "Legacy radar cleaned by cs2fairplay alias");
+                Assert(!bundleObsolete.Contains("sodium-0.6.0.jar"), "Unrelated third-party jar must stay");
+                Assert(!bundleObsolete.Contains("cs2pve-1.0.0.jar") && !bundleObsolete.Contains("cs2fairplay-0.8.0.jar"), "New bundles must stay");
 
                 // 6. Real EncodeRepoPath with Chinese segments
                 string encoded = GitHubSyncEngine.EncodeRepoPath(GitHubSyncEngine.RemoteClientMods);
@@ -529,13 +557,22 @@ namespace CS2ModUpdater
 
         private static void CreateFakeJar(string path, string modId, string version)
         {
+            CreateFakeMultiModJar(path, new string[] { modId }, version);
+        }
+
+        private static void CreateFakeMultiModJar(string path, string[] modIds, string version)
+        {
             using (FileStream fs = new FileStream(path, FileMode.Create, FileAccess.Write))
             using (ZipArchive zip = new ZipArchive(fs, ZipArchiveMode.Create))
             {
                 ZipArchiveEntry entry = zip.CreateEntry("META-INF/neoforge.mods.toml");
                 using (StreamWriter writer = new StreamWriter(entry.Open(), new UTF8Encoding(false)))
                 {
-                    writer.Write("modLoader=\"javafml\"\n[[mods]]\nmodId=\"" + modId + "\"\nversion=\"" + version + "\"\n");
+                    writer.Write("modLoader=\"javafml\"\n");
+                    for (int i = 0; i < modIds.Length; i++)
+                    {
+                        writer.Write("[[mods]]\nmodId=\"" + modIds[i] + "\"\nversion=\"" + version + "\"\n");
+                    }
                 }
             }
         }

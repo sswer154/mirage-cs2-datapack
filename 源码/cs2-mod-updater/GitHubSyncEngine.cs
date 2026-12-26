@@ -47,7 +47,7 @@ namespace CS2ModUpdater
 
     public static class GitHubSyncEngine
     {
-        public const string AppVersion = "1.2.0";
+        public const string AppVersion = "1.3.0";
         public const string RepoOwner = "sswer154";
         public const string RepoName = "mirage-cs2-datapack";
         public const string Branch = "master";
@@ -332,30 +332,44 @@ namespace CS2ModUpdater
 
         public static string ExtractModIdFromJar(string jarPath)
         {
+            List<string> ids = ExtractModIdsFromJar(jarPath);
+            return ids.Count > 0 ? ids[0] : null;
+        }
+
+        public static List<string> ExtractModIdsFromJar(string jarPath)
+        {
+            List<string> empty = new List<string>();
             try
             {
                 using (ZipArchive zip = ZipFile.OpenRead(jarPath))
                 {
                     ZipArchiveEntry entry = zip.GetEntry("META-INF/neoforge.mods.toml");
                     if (entry == null) entry = zip.GetEntry("META-INF/mods.toml");
-                    if (entry == null) return null;
+                    if (entry == null) return empty;
                     using (Stream stream = entry.Open())
                     using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
                     {
                         string content = reader.ReadToEnd();
-                        return ParseModIdFromToml(content);
+                        return ParseModIdsFromToml(content);
                     }
                 }
             }
             catch
             {
-                return null;
+                return empty;
             }
         }
 
         public static string ParseModIdFromToml(string toml)
         {
-            if (string.IsNullOrEmpty(toml)) return null;
+            List<string> ids = ParseModIdsFromToml(toml);
+            return ids.Count > 0 ? ids[0] : null;
+        }
+
+        public static List<string> ParseModIdsFromToml(string toml)
+        {
+            List<string> ids = new List<string>();
+            if (string.IsNullOrEmpty(toml)) return ids;
             bool inModsSection = false;
             string[] lines = toml.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
             for (int i = 0; i < lines.Length; i++)
@@ -371,10 +385,14 @@ namespace CS2ModUpdater
                 if (inModsSection)
                 {
                     Match m = Regex.Match(line, "^modId\\s*=\\s*[\"']([^\"']+)[\"']");
-                    if (m.Success) return m.Groups[1].Value.Trim();
+                    if (m.Success)
+                    {
+                        string id = m.Groups[1].Value.Trim();
+                        if (!string.IsNullOrEmpty(id) && !ids.Contains(id)) ids.Add(id);
+                    }
                 }
             }
-            return null;
+            return ids;
         }
 
         public static async Task<List<RemoteEntry>> FetchRemoteEntriesAsync(
@@ -592,7 +610,7 @@ namespace CS2ModUpdater
 
             ct.ThrowIfCancellationRequested();
 
-            // Collect remote mod IDs for duplicate-version cleanup on first run.
+            // Collect all remote mod IDs (including multi-mod bundles and legacy absorbed IDs) for cleanup.
             HashSet<string> remoteModIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (isModDir && Directory.Exists(localDir))
             {
@@ -602,9 +620,13 @@ namespace CS2ModUpdater
                     string remoteLocal = Path.Combine(localDir, remoteEntries[i].Name);
                     if (File.Exists(remoteLocal))
                     {
-                        string modId = ExtractModIdFromJar(remoteLocal);
-                        if (!string.IsNullOrEmpty(modId)) remoteModIds.Add(modId);
+                        List<string> modIds = ExtractModIdsFromJar(remoteLocal);
+                        for (int j = 0; j < modIds.Count; j++) remoteModIds.Add(modIds[j]);
                     }
+                }
+                if (remoteModIds.Contains("cs2fairplay"))
+                {
+                    remoteModIds.Add("nearbyradar");
                 }
             }
 
@@ -681,7 +703,7 @@ namespace CS2ModUpdater
                 }
             }
 
-            // 2. First-run protection: remove older local JARs sharing the exact modId of a remote mod.
+            // 2. Remove older local JARs sharing any modId declared inside a remote mod or bundle.
             if (remoteModIds != null && remoteModIds.Count > 0)
             {
                 string[] localFiles = Directory.GetFiles(localDir, "*" + extensionFilter);
@@ -689,10 +711,14 @@ namespace CS2ModUpdater
                 {
                     string fileName = Path.GetFileName(localFiles[i]);
                     if (remoteNames.Contains(fileName)) continue;
-                    string modId = ExtractModIdFromJar(localFiles[i]);
-                    if (!string.IsNullOrEmpty(modId) && remoteModIds.Contains(modId))
+                    List<string> modIds = ExtractModIdsFromJar(localFiles[i]);
+                    for (int j = 0; j < modIds.Count; j++)
                     {
-                        if (added.Add(fileName)) obsolete.Add(fileName);
+                        if (remoteModIds.Contains(modIds[j]))
+                        {
+                            if (added.Add(fileName)) obsolete.Add(fileName);
+                            break;
+                        }
                     }
                 }
             }

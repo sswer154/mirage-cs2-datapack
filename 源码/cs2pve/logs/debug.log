@@ -1,0 +1,16 @@
+[2712月2026 01:11:52.251] [main/WARN] [com.sandrone.scorchwing.PortHints/]: Invalid rainport-hints.json, using defaults
+com.google.gson.JsonSyntaxException: java.io.EOFException: End of input at line 1 column 10 path $.bad-json
+	at com.google.gson.internal.Streams.parse(Streams.java:59) ~[gson-2.10.1.jar:?]
+	at com.google.gson.JsonParser.parseReader(JsonParser.java:102) ~[gson-2.10.1.jar:?]
+	at com.google.gson.JsonParser.parseReader(JsonParser.java:70) ~[gson-2.10.1.jar:?]
+	at com.google.gson.JsonParser.parseString(JsonParser.java:51) ~[gson-2.10.1.jar:?]
+	at com.sandrone.scorchwing.PortHints.parse(PortHints.java:41) [main/:?]
+	at com.sandrone.scorchwing.ScorchwingRegression.main(ScorchwingRegression.java:123) [test/:?]
+Caused by: java.io.EOFException: End of input at line 1 column 10 path $.bad-json
+	at com.google.gson.stream.JsonReader.nextNonWhitespace(JsonReader.java:1457) ~[gson-2.10.1.jar:?]
+	at com.google.gson.stream.JsonReader.doPeek(JsonReader.java:528) ~[gson-2.10.1.jar:?]
+	at com.google.gson.stream.JsonReader.peek(JsonReader.java:433) ~[gson-2.10.1.jar:?]
+	at com.google.gson.internal.bind.TypeAdapters$28.read(TypeAdapters.java:786) ~[gson-2.10.1.jar:?]
+	at com.google.gson.internal.bind.TypeAdapters$28.read(TypeAdapters.java:725) ~[gson-2.10.1.jar:?]
+	at com.google.gson.internal.Streams.parse(Streams.java:49) ~[gson-2.10.1.jar:?]
+	... 5 more

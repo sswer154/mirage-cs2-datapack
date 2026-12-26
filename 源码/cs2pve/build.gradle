@@ -1,0 +1,72 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.gradle.userdev' version '7.1.39'
+}
+
+version = '1.0.0'
+group = 'com.sandrone.cs2pve'
+
+ext.cs2ConfigPackages = ['com.sandrone.cs2coopmodels']
+apply from: '../cs2-config-layout.gradle'
+
+base {
+    archivesName = 'cs2pve'
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+}
+
+repositories {
+    maven {
+        name = 'CleanroomMC'
+        url = 'https://maven.cleanroommc.com'
+    }
+    mavenCentral()
+    maven {
+        name = 'Aliyun'
+        url = 'https://maven.aliyun.com/repository/public'
+    }
+    maven {
+        name = 'NeoForgeReleases'
+        url = 'https://maven.neoforged.net/releases'
+        content { includeGroupByRegex('net[.]neoforged([.].*)?') }
+    }
+}
+
+def taczJar = providers.gradleProperty('taczJar').orElse(providers.environmentVariable('TACZ_JAR'))
+        .getOrElse('../../模组/mods/服务端模组/tacz-neoforge-1.21.1-1.1.8-hotfix-r6.jar')
+dependencies {
+    compileOnly files(taczJar)
+    compileOnly files('../../模组/mods/服务端模组/cs2fairplay-0.8.0.jar')
+    implementation 'net.neoforged:neoforge:21.1.250'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+tasks.withType(Jar).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
+def coopRegression = tasks.register('coopRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2coopmodels.CoopModelsRegression'
+}
+def huntRegression = tasks.register('huntRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2pve.hunt.HuntFoundationRegression'
+    args file('../../数据包/cs2_bomb_datapack/data/cs2/hunt').absolutePath
+}
+def scorchwingRegression = tasks.register('scorchwingRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.scorchwing.ScorchwingRegression'
+}
+tasks.named('check') {
+    dependsOn coopRegression, huntRegression, scorchwingRegression
+}

@@ -27,12 +27,8 @@ META = "src/main/resources/META-INF/neoforge.mods.toml"
 MODULES = {
     "cs2ai": ("cs2ai", "SC", "cs2ai"),
     "cs2fairplay": ("cs2fairplay", "SC", "cs2fairplay"),
-    "cs2coopmodels": ("cs2coopmodels", "SC", "cs2coopmodels"),
-    "cs2scorchwing": ("cs2scorchwing", "SC", "cs2scorchwing"),
-    "cs2-team-radar": ("nearbyradar", "SC", "cs2-team-radar-1.21.1-neoforge"),
-    "cs2shop": ("cs2shop", "S", "cs2shop"),
-    "cs2grenade": ("cs2grenade", "S", "cs2grenade"),
-    "cs2taczcompat": ("cs2taczcompat", "S", "cs2taczcompat"),
+    "cs2pve": ("cs2pve", "SC", "cs2pve"),
+    "cs2server": ("cs2server", "S", "cs2server"),
     "cs2footsteps": ("cs2footsteps", "C", "cs2footsteps"),
 }
 SIDES = {"S": "服务端", "C": "客户端"}

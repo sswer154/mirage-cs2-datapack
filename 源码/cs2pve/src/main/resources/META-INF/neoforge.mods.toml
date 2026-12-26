@@ -1,0 +1,83 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "All rights reserved"
+
+[[mixins]]
+config = "cs2coopmodels.mixins.json"
+
+[[mods]]
+modId = "cs2pve"
+version = "1.0.0"
+displayName = "CS2 PvE Core"
+description = "Unified PvE mod containing CS2 Coop Models, Hunt / Zombie Scenario Foundation, and Mirage Rainport & Scorchwing."
+displayTest = "IGNORE_ALL_VERSION"
+
+[[mods]]
+modId = "cs2coopmodels"
+version = "0.3.0"
+displayName = "CS2 Coop Models"
+description = "Optional dual-side custom 3D model, emissive glow, animation sync, TaCZ hitbox alignment, and Hunt foundation."
+displayTest = "IGNORE_ALL_VERSION"
+
+[[mods]]
+modId = "cs2scorchwing"
+version = "0.10.2"
+displayName = "Mirage · 雨港与灼翼"
+description = "Rainport campaign with squad recovery, field stores, Scorchwing, after-action reports and difficulty records."
+displayTest = "IGNORE_ALL_VERSION"
+
+[[dependencies.cs2pve]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1.250,21.2)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.cs2pve]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1]"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.cs2coopmodels]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1.250,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.cs2coopmodels]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1]"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.cs2coopmodels]]
+modId = "tacz"
+type = "optional"
+versionRange = "[1.1.8-hotfix-r6,)"
+ordering = "AFTER"
+side = "SERVER"
+
+[[dependencies.cs2coopmodels]]
+modId = "cs2fairplay"
+type = "optional"
+versionRange = "[0.8.0,)"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.cs2scorchwing]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1.250,21.2)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.cs2scorchwing]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1]"
+ordering = "NONE"
+side = "BOTH"
