@@ -488,8 +488,11 @@ final class Campaign extends CampaignTeam {
         if(level.getServer()!=null){
             for(var p:level.getServer().getPlayerList().getPlayers()){
                 if(!p.isSpectator())continue;
+                if(p.level()!=level)continue;
+                // In a shared overworld only an actual follow or an unambiguous Rainport seat gets this bar.
                 boolean watchingMember=p.getCamera() instanceof ServerPlayer w && member(w);
-                boolean caster=p.getTeam()!=null && "cs2_cast".equals(p.getTeam().getName()) && p.level()==level;
+                boolean caster=p.getCamera()==p && p.getTeam()!=null && "cs2_cast".equals(p.getTeam().getName())
+                        && p.getTags().contains("cs2_rainport_casting");
                 if(watchingMember || caster)viewers.add(p);
             }
         }

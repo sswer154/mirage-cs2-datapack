@@ -44,7 +44,8 @@ final class RaidInvestigation {
     }
 
     boolean offerSearch(Vec3 lastPos, Vec3 moveDir, int now, int duration) {
-        if (origin != null && now < expiresAt && event == Event.LOSS && now < nextReport) return false;
+        if (origin != null && now < expiresAt && (event == Event.LOSS || event == Event.FIGHT)
+                && now < nextReport) return false;
         origin = lastPos;
         point = null;
         if (moveDir != null) {
@@ -56,7 +57,7 @@ final class RaidInvestigation {
         event = Event.SEARCH;
         index = 0;
         dwellUntil = 0;
-        expiresAt = now + Math.max(LIFETIME, duration);
+        expiresAt = now + Math.max(1, duration);
         nextReport = now + 40;
         return true;
     }

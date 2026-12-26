@@ -181,6 +181,7 @@ public final class Cs2Ai {
         });
         bus.addListener(EventPriority.LOWEST, this::gunshot);
         bus.addListener(EventPriority.LOWEST, this::door);
+        bus.addListener(EventPriority.LOWEST, this::raidPlayerDoor);
         bus.addListener(this::explosion);
         bus.addListener((com.sandrone.cs2grenade.GrenadeImpactEvent event) -> {
             impact = event;
@@ -781,9 +782,23 @@ public final class Cs2Ai {
         if (kind != null) instance.queueNoise(level, Vec3.atLowerCornerOf(source.blockPosition()), radius, source, kind);
     }
 
+    // GrenadeAudio has no thrower parameter. Scope attribution to this synchronous blast only.
+    private static final ThreadLocal<LivingEntity> RAID_THROWER = new ThreadLocal<>();
+
+    public static void withRaidThrower(LivingEntity thrower, Runnable play) {
+        var previous = RAID_THROWER.get();
+        RAID_THROWER.set(thrower);
+        try {
+            play.run();
+        } finally {
+            if (previous == null) RAID_THROWER.remove();
+            else RAID_THROWER.set(previous);
+        }
+    }
+
     public static void grenadeSound(ServerLevel level, Vec3 origin, float radius, String event) {
         if (instance == null || !level.getServer().isSameThread() || instance.bots.isEmpty()) return;
-        LivingEntity source = null;
+        LivingEntity source = event == null ? RAID_THROWER.get() : null;
         if (event != null) {
             if (event.startsWith("grenade.collide_") || event.startsWith("grenade.impact_")) {
                 var impact = instance.impact;
@@ -809,10 +824,36 @@ public final class Cs2Ai {
         }
     }
 
+    // Position-only level sounds lack the actor. Keep them for ordinary bots, and attribute
+    // raid door interactions to the player only, never to a nearby guest or an automatic door.
+    private void raidPlayerDoor(net.neoforged.neoforge.event.VanillaGameEvent event) {
+        if (event.isCanceled() || bots.isEmpty() || !(event.getCause() instanceof ServerPlayer player)) return;
+        var kind = event.getVanillaEvent();
+        if (!kind.is(net.minecraft.world.level.gameevent.GameEvent.BLOCK_OPEN)
+                && !kind.is(net.minecraft.world.level.gameevent.GameEvent.BLOCK_CLOSE)) return;
+        var pos = BlockPos.containing(event.getEventPosition());
+        if (player.level().getBlockState(pos).getBlock() instanceof net.minecraft.world.level.block.DoorBlock)
+            raidDoor(player, pos);
+    }
+
+    static void raidDoor(ServerPlayer player, BlockPos position) {
+        if (instance == null || instance.bots.isEmpty()) return;
+        instance.raidNoise(player.serverLevel(), Vec3.atCenterOf(position), 16, player, NoiseKind.DOOR);
+    }
+
+    private void raidNoise(ServerLevel level, Vec3 point, double range, LivingEntity source, NoiseKind kind) {
+        if (!(source instanceof ServerPlayer) || !level.getServer().isSameThread() || bots.isEmpty()) return;
+        noises.offer(level, point, range, source, kind, level.getServer().getTickCount(),
+                bots.stream().filter(bot -> bot.raid != null).toList());
+    }
+
     private void explosion(ExplosionEvent.Detonate event) {
         // Vanilla ClientboundExplodePacket is sent within 64 blocks.
-        if (event.getLevel() instanceof ServerLevel level)
-            queueNoise(level, event.getExplosion().center(), 64, null, NoiseKind.VANILLA_EXPLOSION);
+        if (event.getLevel() instanceof ServerLevel level) {
+            var blast = event.getExplosion();
+            queueNoise(level, blast.center(), 64, null, NoiseKind.VANILLA_EXPLOSION);
+            raidNoise(level, blast.center(), 64, blast.getIndirectSourceEntity(), NoiseKind.VANILLA_EXPLOSION);
+        }
     }
 
     private void queueNoise(ServerLevel level, Vec3 origin, double range, LivingEntity source, NoiseKind kind) {

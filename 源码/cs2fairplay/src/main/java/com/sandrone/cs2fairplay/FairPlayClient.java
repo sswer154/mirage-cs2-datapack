@@ -45,6 +45,7 @@ public final class FairPlayClient {
     private static boolean dmCaster;
     private static java.util.Set<Integer> dmOutlines = java.util.Set.of();
     private static SpectatorFov.Motion lastMotion = SpectatorFov.Motion.IDLE;
+    private static int lastMotionTick;
     private static boolean castHighlight;
     private static float bombYaw;
     private static float bombPitch = 50f;
@@ -153,6 +154,7 @@ public final class FairPlayClient {
             SpectatorHands.reset();
             SpectatorFlashClient.clear();
             VIEW_TIMELINE.clearAll();
+            SpectatorGunRenderer.forgetMotion();
         }
         if (endingView && !activeMatch) {
             var mc = Minecraft.getInstance();
@@ -190,6 +192,13 @@ public final class FairPlayClient {
             return false;
         }
         return locked || isCompetitiveTeam(player);
+    }
+
+    public static void afterShotSent(net.minecraft.client.player.LocalPlayer player) {
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        mc.execute(() -> {
+            if (mc.player == player) afterSendPosition(player);
+        });
     }
 
     public static void afterSendPosition(net.minecraft.client.player.LocalPlayer player) {
@@ -308,7 +317,8 @@ public final class FairPlayClient {
                 && NetworkRegistry.hasChannel(connection, SpectatorFov.Sample.TYPE.id())) {
             if (NetworkRegistry.hasChannel(connection, SpectatorFov.Motion.TYPE.id())) {
                 var motion = SpectatorGunRenderer.localMotion(mc.player);
-                if (!motion.equals(lastMotion)) {
+                if (motion.shouldPublish(lastMotion, mc.player.tickCount - lastMotionTick)) {
+                    lastMotionTick = mc.player.tickCount;
                     PacketDistributor.sendToServer(motion);
                     lastMotion = motion;
                 }
@@ -350,18 +360,31 @@ public final class FairPlayClient {
     }
 
     static void acceptMotion(SpectatorFov.ObservedMotion sample) {
-        if (sample.motion().valid()) SpectatorGunRenderer.observeMotion(sample);
+        if (sample.motion().valid() && acceptMetadata(sample.target(), sample.revision())) {
+            SpectatorGunRenderer.observeMotion(sample);
+        }
     }
 
     static void acceptFov(SpectatorFov.Observed observed) {
         if (observed == null || !observed.valid()) return;
-        VIEW_TIMELINE.accept(observed.target(), observed.revision(), observed.sample().frame(), System.nanoTime());
+        boolean rebound = !VIEW_TIMELINE.current(observed.target(), observed.revision());
+        if (VIEW_TIMELINE.accept(observed.target(), observed.revision(), observed.sample().frame(), System.nanoTime())
+                && rebound) SpectatorGunRenderer.rebind();
+    }
+
+    private static boolean acceptMetadata(int targetId, int revision) {
+        boolean rebound = !VIEW_TIMELINE.current(targetId, revision);
+        if (!VIEW_TIMELINE.acceptMetadata(targetId, revision)) return false;
+        if (rebound) SpectatorGunRenderer.rebind();
+        return true;
     }
 
     static void acceptAction(SpectatorFov.Action action) {
         var mc = Minecraft.getInstance();
         var target = watchedPlayer(mc);
-        if (target instanceof AbstractClientPlayer clientTarget && target.getId() == action.target()) {
+        if (target instanceof AbstractClientPlayer clientTarget && target.getId() == action.target()
+                && action.kind() >= SpectatorFov.ACTION_FIRE && action.kind() <= SpectatorFov.ACTION_SWING_OFF
+                && acceptMetadata(action.target(), action.revision())) {
             switch (action.kind()) {
                 case SpectatorFov.ACTION_SWING_MAIN -> clientTarget.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
                 case SpectatorFov.ACTION_SWING_OFF -> clientTarget.swing(net.minecraft.world.InteractionHand.OFF_HAND);
@@ -428,6 +451,9 @@ public final class FairPlayClient {
             if (event.usedConfiguredFov()) {
                 double lastWorld = VIEW_TIMELINE.lastRenderedWorldFov();
                 double fallback = lastWorld >= 1.0 ? lastWorld : mc.options.fov().get();
+                if (watchingTeam && !watchingCast) {
+                    fallback = Math.min(fallback, SpectatorViewTimeline.worldForAspect(70f, 16f / 9f, aspect(mc), true));
+                }
                 event.setFOV(fallback);
             } else {
                 double lastHands = VIEW_TIMELINE.lastRenderedHandsFov();
@@ -615,9 +641,9 @@ public final class FairPlayClient {
         var mc = Minecraft.getInstance();
         if (mc.player == null || !mc.player.isSpectator() || mc.options.hideGui
                 || mc.screen instanceof ChatScreen) return;
-        if (isCasterClient(mc.player) && !watchingTeam) CastBoardClient.render(graphics);
+        if (!pveView && isCasterClient(mc.player) && !watchingTeam) CastBoardClient.render(graphics);
         if (!followingPlayer()) {
-            if (castHighlight && isCasterClient(mc.player)) {
+            if (!pveView && castHighlight && isCasterClient(mc.player)) {
                 var badge = Component.translatable("hud.cs2fairplay.cast_highlight_badge",
                         CAST_HIGHLIGHT.getTranslatedKeyMessage());
                 int width = mc.font.width(badge);

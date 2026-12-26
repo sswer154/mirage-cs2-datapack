@@ -65,7 +65,7 @@ enum MatchAward {
 
     static void broadcast(MinecraftServer server, Predicate<ServerPlayer> participant, Component message) {
         for (var player : server.getPlayerList().getPlayers()) {
-            if (participant.test(player) || player.getTeam() != null && "cs2_cast".equals(player.getTeam().getName())) {
+            if (participant.test(player) || MatchFairPlay.competitiveCaster(player)) {
                 player.sendSystemMessage(message);
             }
         }

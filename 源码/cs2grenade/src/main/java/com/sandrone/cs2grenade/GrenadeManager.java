@@ -811,6 +811,14 @@ public final class GrenadeManager {
         stopAllSmokeHiss(server);
     }
 
+    static void onVisualLoaded(ServerLevel level, Entity entity) {
+        var tags = entity.getTags();
+        if (tags.contains(GRENADE_TAG) || tags.contains("cs2_smoke_card")
+                || tags.contains("cs2_smoke_canister") || isGrenadeVisual(entity)) {
+            markOrphanDirty(level);
+        }
+    }
+
     static void markOrphanDirty(ServerLevel level) {
         if (level != null) {
             DIRTY_ORPHAN_DIMS.add(level.dimension());
@@ -878,7 +886,8 @@ public final class GrenadeManager {
                     if (java.util.Collections.disjoint(e.getTags(), activeSmoke)) doomed.add(e);
                     continue;
                 }
-                if (alive.contains(e.getUUID()) || !GrenadeManager.isGrenadeVisual(e)) continue;
+                if (alive.contains(e.getUUID())
+                        || (!e.getTags().contains(GRENADE_TAG) && !GrenadeManager.isGrenadeVisual(e))) continue;
                 doomed.add(e);
             }
             for (Entity e : doomed) {

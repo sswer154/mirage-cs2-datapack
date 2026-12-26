@@ -76,9 +76,19 @@ final class SpectatorRegression {
             SpectatorFov.Outlines.CODEC.encode(wire, roster);
             check(SpectatorFov.Outlines.CODEC.decode(wire).equals(roster), "caster roster survives packet roundtrip");
             var motion = new SpectatorFov.Motion(30, "reload_loop_2", 430, 18);
-            var actual = new SpectatorFov.ObservedMotion(51, motion);
+            var actual = new SpectatorFov.ObservedMotion(51, 65535, motion);
             SpectatorFov.ObservedMotion.CODEC.encode(wire, actual);
             check(SpectatorFov.ObservedMotion.CODEC.decode(wire).equals(actual), "multi-stage reload wire timing");
+            var later = new SpectatorFov.Motion(30, "reload_loop_2", 480, 18);
+            check(!later.shouldPublish(motion, 1) && later.shouldPublish(motion, 2)
+                    && SpectatorFov.Motion.IDLE.shouldPublish(later, 1)
+                    && motion.shouldPublish(later, 1), "coalesce clip clock only, preserve stop/restart");
+            for (int rev : new int[]{1, 15, 16, 2048, 65535}) {
+                var action = new SpectatorFov.Action(51, rev, SpectatorFov.ACTION_FIRE);
+                SpectatorFov.Action.CODEC.encode(wire, action);
+                check(wire.readableBytes() == (rev < 16 ? 2 : rev < 2048 ? 3 : 4), "compact action size");
+                check(SpectatorFov.Action.CODEC.decode(wire).equals(action), "action binding roundtrip");
+            }
             check(motion.valid() && SpectatorFov.Motion.IDLE.valid() && SpectatorFov.Motion.supported("bolt_scope")
                     && SpectatorFov.Motion.supported("tactical_reload")
                     && SpectatorFov.Motion.supported("empty_reload")
@@ -170,7 +180,7 @@ final class SpectatorRegression {
                 "catchup disabled jumps straight to live time");
         check(SpectatorFov.Sample.TYPE.id().toString().equals("cs2fairplay:view_sample_v3")
                 && SpectatorFov.Observed.TYPE.id().toString().equals("cs2fairplay:observed_view_v3")
-                && SpectatorFov.Action.TYPE.id().toString().equals("cs2fairplay:observed_action_v1"),
+                && SpectatorFov.Action.TYPE.id().toString().equals("cs2fairplay:observed_action_v2"),
                 "optional spectator payload ids");
         System.out.println("SpectatorRegression passed (PvE roster, caster mode, pose sync, sound and sprint)");
     }

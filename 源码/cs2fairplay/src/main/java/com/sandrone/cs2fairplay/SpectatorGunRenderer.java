@@ -123,6 +123,17 @@ final class SpectatorGunRenderer {
         }
     }
 
+    static void forgetMotion() {
+        observed = null;
+        observedAt = 0;
+        observedSequence = -1;
+    }
+
+    static void rebind() {
+        forgetMotion();
+        reset();
+    }
+
     static void observeMotion(SpectatorFov.ObservedMotion sample) {
         observed = sample;
         observedAt = System.nanoTime();

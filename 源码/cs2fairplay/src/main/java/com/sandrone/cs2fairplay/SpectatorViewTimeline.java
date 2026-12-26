@@ -117,6 +117,11 @@ final class SpectatorViewTimeline {
         return (short) ((newerU16 - olderU16) & 0xFFFF);
     }
 
+    static boolean newerSourceTick(int next, int last, long elapsedTicks) {
+        // Silence is legitimate. Only an idle interval spanning half the u16 range is ambiguous.
+        return elapsedTicks >= 0x8000L || tickDelta(next, last) > 0;
+    }
+
     static int revisionDelta(int newerRev, int olderRev) {
         int diff = newerRev - olderRev;
         if (diff > 32767) diff -= 65535;
@@ -228,12 +233,12 @@ final class SpectatorViewTimeline {
             int handsQ = quantizeFov(handsFov);
             int aspectQ = quantizeAspect(aspect);
 
-            if ((hasPending && t16 == pendingTick) || (!hasPending && hasSent && t16 == lastSentTick)) {
+            if ((hasPending && tickCount == pendingTick) || (!hasPending && hasSent && tickCount == lastSentTick)) {
                 return null;
             }
 
             if (!hasSent) {
-                recordSent(t16, yawQ, pitchQ, aimQ, worldQ, handsQ, aspectQ);
+                recordSent(tickCount, yawQ, pitchQ, aimQ, worldQ, handsQ, aspectQ);
                 hasSent = true;
                 hasPending = false;
                 return new WireFrame(t16, FLAG_URGENT, yawQ, pitchQ, aimQ, yawQ, pitchQ, aimQ,
@@ -245,11 +250,11 @@ final class SpectatorViewTimeline {
                     return null;
                 }
                 if (forceFlush || urgentChange(aimQ, worldQ, handsQ, aspectQ)) {
-                    recordSent(t16, yawQ, pitchQ, aimQ, worldQ, handsQ, aspectQ);
+                    recordSent(tickCount, yawQ, pitchQ, aimQ, worldQ, handsQ, aspectQ);
                     return new WireFrame(t16, FLAG_URGENT, yawQ, pitchQ, aimQ, yawQ, pitchQ, aimQ,
                             worldQ, handsQ, aspectQ);
                 }
-                pendingTick = t16;
+                pendingTick = tickCount;
                 pendingYawQ = yawQ;
                 pendingPitchQ = pitchQ;
                 pendingAimQ = aimQ;
@@ -260,7 +265,7 @@ final class SpectatorViewTimeline {
                 return null;
             }
 
-            boolean consecutive = tickDelta(t16, pendingTick) == 1;
+            boolean consecutive = tickCount - pendingTick == 1;
             if (consecutive) {
                 boolean stopTurn = yawQ == pendingYawQ && pitchQ == pendingPitchQ && aimQ == pendingAimQ
                         && Math.abs(worldQ - pendingWorldFovQ) < FOV_DIRTY_Q
@@ -272,12 +277,12 @@ final class SpectatorViewTimeline {
                         pendingYawQ, pendingPitchQ, pendingAimQ,
                         yawQ, pitchQ, aimQ,
                         worldQ, handsQ, aspectQ);
-                recordSent(t16, yawQ, pitchQ, aimQ, worldQ, handsQ, aspectQ);
+                recordSent(tickCount, yawQ, pitchQ, aimQ, worldQ, handsQ, aspectQ);
                 hasPending = false;
                 return frame;
             }
 
-            recordSent(t16, yawQ, pitchQ, aimQ, worldQ, handsQ, aspectQ);
+            recordSent(tickCount, yawQ, pitchQ, aimQ, worldQ, handsQ, aspectQ);
             hasPending = false;
             return new WireFrame(t16, FLAG_URGENT, yawQ, pitchQ, aimQ, yawQ, pitchQ, aimQ,
                     worldQ, handsQ, aspectQ);
@@ -368,11 +373,30 @@ final class SpectatorViewTimeline {
             return frameNanos != 0L ? frameNanos : fallbackNowNanos;
         }
 
-        boolean accept(int targetId, int revision, WireFrame frame, long nowNanos) {
-            if (frame == null || !frame.valid() || revision <= 0 || revision > 0xFFFF) {
-                return false;
+        boolean current(int targetId, int revision) {
+            return activeRevision != 0 && revision == activeRevision && targetId == activeTargetId;
+        }
+
+        private boolean allowed(int targetId, int revision) {
+            return revision > 0 && revision <= 0xFFFF && (activeRevision == 0 || current(targetId, revision)
+                    || revisionDelta(revision, activeRevision) > 0);
+        }
+
+        boolean acceptMetadata(int targetId, int revision) {
+            if (!allowed(targetId, revision)) return false;
+            if (!current(targetId, revision)) {
+                // An urgent action can precede the target's first full sample.
+                points.clear();
+                cachedFrameTargetId = Integer.MIN_VALUE;
+                cachedFrameSnapshot = null;
+                activeTargetId = targetId;
+                activeRevision = revision;
             }
-            if (activeRevision != 0 && revisionDelta(revision, activeRevision) < 0) {
+            return true;
+        }
+
+        boolean accept(int targetId, int revision, WireFrame frame, long nowNanos) {
+            if (frame == null || !frame.valid() || !allowed(targetId, revision)) {
                 return false;
             }
 
@@ -383,7 +407,7 @@ final class SpectatorViewTimeline {
             float currHands = dequantizeFov(frame.handsFovQ());
             float currAspect = dequantizeAspect(frame.aspectQ());
 
-            if (targetId != activeTargetId || revision != activeRevision) {
+            if (points.isEmpty() || !current(targetId, revision)) {
                 points.clear();
                 activeTargetId = targetId;
                 activeRevision = revision;
@@ -424,6 +448,7 @@ final class SpectatorViewTimeline {
             }
 
             long delta;
+            if (!newerSourceTick(frame.latestTick(), lastRawTick, (nowNanos - lastArrivalNanos) / TICK_NANOS)) return false;
             if (nowNanos - lastArrivalNanos > SILENCE_RESET_NANOS) {
                 delta = frame.hasPrev() ? 2L : 1L;
             } else {
@@ -484,8 +509,8 @@ final class SpectatorViewTimeline {
             lastUnpackedTick = newLatestTick;
             lastRawTick = frame.latestTick();
             lastArrivalNanos = nowNanos;
-            cachedFrameTargetId = Integer.MIN_VALUE;
-            cachedFrameSnapshot = null;
+            // Keep the current frame immutable once any consumer has sampled it.
+            if (frameNanos == 0) cachedFrameSnapshot = null;
             return true;
         }
 
@@ -593,7 +618,7 @@ final class SpectatorViewTimeline {
 
         private void advancePlayTime(long nowNanos) {
             long dt = Math.max(0L, Math.min(MAX_DT_NANOS, nowNanos - lastAdvanceNanos));
-            lastAdvanceNanos = nowNanos;
+            lastAdvanceNanos = Math.max(lastAdvanceNanos, nowNanos);
             if (points.isEmpty() || dt == 0L) return;
             long step = Math.round(dt * playbackRate);
             long headTime = points.getLast().tick * TICK_NANOS;
