@@ -3,7 +3,9 @@ package com.sandrone.cs2ai;
 import com.google.gson.JsonObject;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.random.RandomGenerator;
@@ -38,7 +40,7 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
     record Face(String gate, BlockPos pos, String state, RaidRules.Box box, Use use) {
         boolean ordinary() { return use == Use.ORDINARY; }
     }
-    record Cache(BlockPos pos, List<String> pool, boolean temporary) {}
+    record Cache(BlockPos pos, List<String> pool, boolean temporary, boolean behindChain) {}
 
     record Odds(int low, int medium, int high) {
         static final Odds NONE = new Odds(0, 0, 0);
@@ -126,7 +128,9 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
             if (!occupied.add(point) || pool.isEmpty() || !SUPPLIES.containsAll(pool)) {
                 throw new IllegalArgumentException("Invalid loot cache " + point);
             }
-            caches.add(new Cache(point, List.copyOf(pool), false));
+            // Legacy maps without stage metadata use the limited early pool.
+            int stage = cache.has("stage") ? RaidRules.integer(cache.get("stage")) : 1;
+            caches.add(new Cache(point, List.copyOf(pool), false, stage >= RaidThrowables.WEDGE_STAGE));
         }
         if (caches.isEmpty()) throw new IllegalArgumentException("Missing loot caches");
         if (loot.has("collectibles") && !loot.get("collectibles").isJsonObject())
@@ -156,7 +160,7 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
             row.add("block", coords(target));
             row.add("feet", coords(target.north()));
             var moved = new ArrayList<>(caches);
-            moved.set(i, new Cache(target, cache.pool, true));
+            moved.set(i, new Cache(target, cache.pool, true, cache.behindChain));
             return new RaidWorldPlan(faces, List.copyOf(moved), minRolls, maxRolls, chunkTickets, ship, ordinary, captain);
         }
         return this;
@@ -168,6 +172,22 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
         xyz.add(pos.getY());
         xyz.add(pos.getZ());
         return xyz;
+    }
+
+    // Draw all slots before applying limits. Keep the original RNG sequence, including collisions.
+    Map<Cache, Map<Integer, String>> stock(RandomGenerator random, RaidThrowables supply) {
+        var result = new LinkedHashMap<Cache, Map<Integer, String>>();
+        for (var cache : caches) {
+            var slots = new LinkedHashMap<Integer, String>();
+            for (var id : roll(cache, random)) {
+                int slot = random.nextInt(27);
+                while (slots.containsKey(slot)) slot = (slot + 1) % 27;
+                slots.put(slot, id);
+            }
+            result.put(cache, slots);
+        }
+        supply.limitCaches(result, random);
+        return result;
     }
 
     List<String> roll(Cache cache, RandomGenerator random) {

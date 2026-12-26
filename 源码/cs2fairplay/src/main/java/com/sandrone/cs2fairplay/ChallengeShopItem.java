@@ -40,7 +40,7 @@ final class ChallengeShopItem {
         if (matches(player.containerMenu.getCarried())) return;
         for (var slot : player.inventoryMenu.slots) if (matches(slot.getItem())) return;
         int limit = ChallengeAmmo.availableSlots(player);
-        int slot = limit > 8 && bag.getItem(8).isEmpty() ? 8 : bag.getFreeSlot();
+        int slot = limit > 3 && bag.getItem(3).isEmpty() ? 3 : bag.getFreeSlot();
         if (slot >= 0 && slot < limit) {
             bag.setItem(slot, diamond());
             bag.setChanged();

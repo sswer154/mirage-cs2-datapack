@@ -23,7 +23,7 @@ final class ShopEntryRegression {
     }
 
     static ItemStack verify(ChallengeCatalog.Resources files, RegistryAccess registries) throws Exception {
-        var prefix = "item replace entity @s hotbar.8 with ";
+        var prefix = "item replace entity @s hotbar.3 with ";
         var line = files.read("function/challenge/equip.mcfunction").lines()
                 .filter(row -> row.startsWith(prefix)).findFirst().orElseThrow();
         var reader = new StringReader(line.substring(prefix.length()));

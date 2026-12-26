@@ -2,6 +2,7 @@ package com.sandrone.cs2fairplay.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.sandrone.cs2fairplay.CoveredHit;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
@@ -21,8 +22,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Pseudo
 @Mixin(targets = "com.tacz.guns.entity.EntityKineticBullet", remap = false)
-abstract class TaCZFakeHitMarkerMixin {
+abstract class TaCZFakeHitMarkerMixin implements CoveredHit.Bullet {
     @Shadow(remap = false) private boolean explosion;
+    @Override
+    public boolean cs2fairplay$explosive() {
+        return explosion;
+    }
+
     @Unique private boolean cs2fairplay$lastAttackHurt;
     @Unique private boolean cs2fairplay$observedHurt;
 

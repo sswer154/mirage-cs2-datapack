@@ -52,7 +52,24 @@ final class CastBoard {
         }
     }
     static final Frame CLEAR = new Frame(0, 0, 0, List.of());
+    static final int REFRESH_INTERVAL = 5;
     private static final Map<ServerPlayer, Frame> sent = new IdentityHashMap<>();
+    private static List<Row> cachedRoster = List.of();
+    private static int cachedTick = Integer.MIN_VALUE;
+    private static int cachedPhase = -1;
+    private static int cachedBomb = -1;
+    private static boolean dirty = true;
+
+    static void markDirty() {
+        dirty = true;
+    }
+
+    static boolean shouldRebuild(boolean dirtyFlag, int lastTick, int nowTick,
+                                 int lastPhase, int phase, int lastBomb, int bomb) {
+        return dirtyFlag || lastPhase != phase || lastBomb != bomb
+                || nowTick < lastTick || nowTick - lastTick >= REFRESH_INTERVAL
+                || (nowTick != lastTick && nowTick % REFRESH_INTERVAL == 0);
+    }
 
     static void register(PayloadRegistrar protocol) {
         protocol.playToClient(Frame.TYPE, Frame.CODEC, (frame, ctx) -> CastBoardClient.accept(frame));
@@ -78,9 +95,10 @@ final class CastBoard {
             var stack = inv.getItem(i);
             var custom = stack.get(DataComponents.CUSTOM_DATA);
             if (custom == null) continue;
-            if (canCarry && stack.is(Items.NAUTILUS_SHELL) && custom.copyTag().getBoolean("cs2_bomb")) flags |= BOMB;
-            if (!custom.contains("cs2_util")) continue;
-            int index = UTIL.indexOf(custom.copyTag().getString("cs2_util"));
+            var tag = custom.copyTag();
+            if (canCarry && stack.is(Items.NAUTILUS_SHELL) && tag.getBoolean("cs2_bomb")) flags |= BOMB;
+            if (!tag.contains("cs2_util")) continue;
+            int index = UTIL.indexOf(tag.getString("cs2_util"));
             if (index >= 0) items = add(items, index, stack.getCount());
         }
         var hand = p.getMainHandItem();
@@ -108,7 +126,9 @@ final class CastBoard {
         sent.keySet().removeIf(p -> server.getPlayerList().getPlayer(p.getUUID()) != p);
         int phase = MatchFairPlay.state(server, "#state", "cs2_state");
         boolean active = phase == 8 ? Deathmatch.inProgress(server) : phase >= 1 && phase <= 6;
+        if (!active && sent.isEmpty()) return;
         int bomb = active && phase != 8 ? MatchFairPlay.state(server, "#bomb", "cs2_bomb_state") : 0;
+        int now = server.getTickCount();
         List<Row> roster = null;
         for (var viewer : players) {
             boolean allowed = active && MatchFairPlay.boardCaster(viewer) && Cs2FairPlay.ready(viewer);
@@ -118,11 +138,20 @@ final class CastBoard {
                 if (sent.remove(viewer) != null && channel) PacketDistributor.sendToPlayer(viewer, CLEAR);
                 continue;
             }
-            if (roster == null) roster = players.stream().map(p -> member(p, phase, bomb))
-                    .filter(Objects::nonNull).limit(128).toList();
+            if (roster == null) {
+                if (shouldRebuild(dirty, cachedTick, now, cachedPhase, phase, cachedBomb, bomb)) {
+                    cachedRoster = players.stream().map(p -> member(p, phase, bomb))
+                            .filter(Objects::nonNull).limit(128).toList();
+                    cachedTick = now;
+                    cachedPhase = phase;
+                    cachedBomb = bomb;
+                    dirty = false;
+                }
+                roster = cachedRoster;
+            }
             int target = viewer.getCamera() == viewer ? 0 : viewer.getCamera().getId();
             Frame next = new Frame(phase, bomb, target, roster), old = sent.get(viewer);
-            if (next.urgent(old) || server.getTickCount() % 5 == 0 && !next.equals(old)) {
+            if (next.urgent(old) || now % REFRESH_INTERVAL == 0 && !next.equals(old)) {
                 PacketDistributor.sendToPlayer(viewer, next);
                 sent.put(viewer, next);
             }
@@ -131,5 +160,12 @@ final class CastBoard {
 
     static void forget(ServerPlayer viewer) { sent.remove(viewer); }
 
-    static void stop() { sent.clear(); }
+    static void stop() {
+        sent.clear();
+        cachedRoster = List.of();
+        cachedTick = Integer.MIN_VALUE;
+        cachedPhase = -1;
+        cachedBomb = -1;
+        dirty = true;
+    }
 }
