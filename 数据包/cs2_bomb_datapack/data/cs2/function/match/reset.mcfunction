@@ -1,6 +1,7 @@
 execute if score #state cs2_state matches 9 run return run cs2challenge stop
 execute if score #state cs2_state matches 8 run return run cs2dm stop
 # 只重置比赛状态，不动地图 marker 和配置
+cs2cover finish
 scoreboard players set #state cs2_state 0
 schedule clear cs2:round/play_ct_win
 kill @e[type=item,tag=cs2_match_loot]

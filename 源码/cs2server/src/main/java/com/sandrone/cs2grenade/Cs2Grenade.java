@@ -1,6 +1,8 @@
 package com.sandrone.cs2grenade;
 
 import com.mojang.logging.LogUtils;
+import com.sandrone.cs2taczcompat.CoverRules;
+import com.sandrone.cs2taczcompat.DoorRecovery;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
@@ -67,9 +69,11 @@ public class Cs2Grenade {
         NeoForge.EVENT_BUS.addListener(this::onLoadVisual);
         NeoForge.EVENT_BUS.addListener(this::onServerStarted);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStoppingEvent event) -> {
+            DoorRecovery.finish(event.getServer());
             for (var level : event.getServer().getAllLevels()) GrenadeManager.clearRaid(level);
             GrenadeManager.resetOrphanSweepState();
         });
+        NeoForge.EVENT_BUS.addListener(DoorRecovery::commands);
         NeoForge.EVENT_BUS.addListener(PracticeGrenadeReplay::register);
         NeoForge.EVENT_BUS.addListener(GrenadeAudioConfig::register);
         LOGGER.info("[cs2] CS2 投掷物已加载（服务端专用）");
@@ -87,11 +91,13 @@ public class Cs2Grenade {
         C4Plant.clearAll();
         C4Defuse.clearAll();
         event.addListener(new GrenadeLoader());
+        event.addListener((net.minecraft.server.packs.resources.ResourceManagerReloadListener) CoverRules::reload);
         event.addListener((net.minecraft.server.packs.resources.ResourceManagerReloadListener) WaveRules::reload);
         GrenadeManager.purgeTransientVisuals(net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer());
     }
 
     private void onServerStarted(net.neoforged.neoforge.event.server.ServerStartedEvent event) {
+        DoorRecovery.start(event.getServer());
         GrenadeAudioConfig.load();
         roundWasLive = false;
         practiceWasActive = false;
@@ -159,6 +165,7 @@ public class Cs2Grenade {
         var counts = scoreboard.getObjective("cs2_counts");
         var pause = counts == null ? null : scoreboard.getPlayerScoreInfo(ScoreHolder.forNameOnly("#paused"), counts);
         boolean paused = pause != null && pause.value() == 1;
+        DoorRecovery.tick(server);
         GrenadeManager.tick(paused);
         if (event.getServer() != null) {
             c4Sfx.tick(server, bombPlanted && state != null && state.value() >= 4 && state.value() <= 6, paused);

@@ -318,6 +318,11 @@ public final class LobbyMaps {
         return List.copyOf(supported);
     }
 
+    public static Region coverBoundary(MinecraftServer server, String key) {
+        var map = all(server).get(key);
+        return map == null ? null : boundary(map);
+    }
+
     static Region boundary(MapEntry map) {
         return map.regions().stream().filter(Region::boundary).findFirst().orElse(null);
     }

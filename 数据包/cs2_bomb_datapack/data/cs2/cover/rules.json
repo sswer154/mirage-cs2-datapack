@@ -1,0 +1,24 @@
+{
+  "strippedLogs": true,
+  "heDoors": true,
+  "disabledMaps": [],
+  "doors": {
+    "nuke": [
+      {"x": 491, "y": 61, "z": -4305, "block": "minecraft:birch_door", "facing": "north", "hinge": "left", "breakable": true},
+      {"x": 492, "y": 61, "z": -4305, "block": "minecraft:birch_door", "facing": "north", "hinge": "right", "breakable": true},
+      {"x": 493, "y": 50, "z": -4303, "block": "minecraft:birch_door", "facing": "south", "hinge": "left", "breakable": true},
+      {"x": 501, "y": 50, "z": -4283, "block": "minecraft:birch_door", "facing": "south", "hinge": "right", "breakable": true},
+      {"x": 502, "y": 50, "z": -4283, "block": "minecraft:birch_door", "facing": "south", "hinge": "left", "breakable": true}
+    ],
+    "inferno": [
+      {"x": 658, "y": 40, "z": -3557, "block": "minecraft:mangrove_door", "facing": "north", "hinge": "left", "breakable": true},
+      {"x": 659, "y": 40, "z": -3557, "block": "minecraft:mangrove_door", "facing": "north", "hinge": "right", "breakable": true}
+    ],
+    "overpass": [
+      {"x": 575, "y": 41, "z": -4584, "block": "minecraft:warped_door", "facing": "north", "hinge": "right", "breakable": true}
+    ],
+    "cache": [
+      {"x": 1100, "y": 39, "z": -4344, "block": "minecraft:warped_door", "facing": "south", "hinge": "right", "breakable": true}
+    ]
+  }
+}

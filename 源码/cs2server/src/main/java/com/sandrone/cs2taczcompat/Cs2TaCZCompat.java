@@ -36,6 +36,7 @@ public final class Cs2TaCZCompat {
         try {
             // Resolve the target before logins so the required injection is checked at startup.
             Class.forName(TACZ_GUN_SCRIPT, false, Cs2TaCZCompat.class.getClassLoader());
+            Class.forName("com.tacz.guns.entity.EntityKineticBullet", false, Cs2TaCZCompat.class.getClassLoader());
             Class.forName(TACZ_ENTITY_UTIL, false, Cs2TaCZCompat.class.getClassLoader());
         } catch (ClassNotFoundException exception) {
             throw new IllegalStateException("Cannot load TaCZ compatibility targets", exception);

@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.gradle.userdev' version '7.1.39'
 }
 
-version = '1.0.0'
+version = '1.0.1'
 group = 'com.sandrone.cs2server'
 
 ext.cs2ConfigPackages = ['com.sandrone.cs2shop', 'com.sandrone.cs2grenade', 'com.sandrone.cs2taczcompat']
@@ -44,7 +44,12 @@ repositories {
     }
 }
 
+// Compile against the server's TaCZ, never embed it in the server bundle.
+def taczJar = providers.gradleProperty('taczJar').orElse(providers.environmentVariable('TACZ_JAR'))
+        .getOrElse('../../模组/mods/服务端模组/tacz-neoforge-1.21.1-1.1.8-hotfix-r6.jar')
 dependencies {
+    compileOnly files(taczJar)
+    testImplementation files(taczJar)
     implementation 'net.neoforged:neoforge:21.1.250'
 }
 
@@ -83,6 +88,13 @@ def hitQueryRegression = tasks.register('hitQueryRegression', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'com.sandrone.cs2taczcompat.HitQueryRegression'
 }
+def coverRegression = tasks.register('coverRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2taczcompat.CoverRegression'
+    args file('../../数据包/cs2_bomb_datapack/data/cs2/cover/rules.json').absolutePath
+}
 tasks.named('check') {
+    dependsOn coverRegression
     dependsOn lobbyMapsRegression, challengeShopRegression, rainportLobbyRegression, waveRegression, hitQueryRegression
 }

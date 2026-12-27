@@ -118,6 +118,8 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
+import com.sandrone.cs2taczcompat.Arena;
+import com.sandrone.cs2taczcompat.DoorRecovery;
 import net.minecraft.world.scores.Objective;
 import net.minecraft.world.scores.ScoreHolder;
 
@@ -2234,6 +2236,8 @@ public final class GrenadeManager {
             level.sendParticles(p, (ParticleOptions)ParticleTypes.EXPLOSION, true, pos.x, pos.y, pos.z, 4, 0.6, 0.6, 0.6, 0.05);
         }
         level.sendParticles((ParticleOptions)ParticleTypes.EXPLOSION_EMITTER, pos.x, pos.y, pos.z, 1, 0.0, 0.0, 0.0, 0.0);
+        // Damage and fragmentation still see the doors as they stood at detonation.
+        if (g.breach != null) DoorRecovery.blast(level, pos, g.breach);
         GrenadeAudio.explosion(level, pos, g.type.id(), "impact".equals(g.type.effect()));
         if (g.display != null) {
             g.display.discard();
@@ -2262,6 +2266,7 @@ public final class GrenadeManager {
         final LivingEntity thrower;
         final GrenadeType type;
         final boolean raid;
+        final Arena breach;
         Vec3 vel;
         Vec3 lastPos;
         int fuse;
@@ -2282,6 +2287,7 @@ public final class GrenadeManager {
             this.thrower = thrower;
             this.type = type;
             this.raid = RaidGrenades.participant(thrower);
+            this.breach = DoorRecovery.arm(level, thrower, type.effect(), raid);
             this.vel = vel;
             this.lastPos = display == null ? Vec3.ZERO : display.position();
             this.fuse = fuse;
