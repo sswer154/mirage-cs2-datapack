@@ -45,6 +45,12 @@ public final class HuntCheckpoint {
         }
     }
 
+    public void remove(UUID id) {
+        playerSnapshots.remove(id);
+        retryVotes.remove(id);
+        quitVotes.remove(id);
+    }
+
     public void vote(UUID player, boolean retry) {
         if (!voting) return;
         if (retry) {

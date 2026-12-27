@@ -32,6 +32,25 @@ public final class HuntDestructible {
         }
     }
 
+    /** A half-block-thick target immediately in front of the configured sealed plane.
+     * The position marker selects the accessible face. Older maps put it inside the wall,
+     * in which case the face nearest the entry anchor is used. */
+    public record Panel(double x, double y, double z, float yaw, float width, float height) {
+        static Panel at(HuntMapDef.Vec3i min, HuntMapDef.Vec3i max, HuntMapDef.Vec3i marker, HuntMapDef.Vec3i entry) {
+            int x0 = Math.min(min.x(), max.x()), x1 = Math.max(min.x(), max.x()) + 1;
+            int z0 = Math.min(min.z(), max.z()), z1 = Math.max(min.z(), max.z()) + 1;
+            int y0 = Math.min(min.y(), max.y()), height = 1 + Math.abs(min.y() - max.y());
+            if (x1 - x0 <= z1 - z0) {
+                boolean low = marker.x() < x0 || (marker.x() < x1 && entry.x() < x0);
+                return new Panel(low ? x0 - 0.26 : x1 + 0.26, y0, (z0 + z1) * 0.5,
+                        low ? 90f : -90f, z1 - z0, height);
+            }
+            boolean low = marker.z() < z0 || (marker.z() < z1 && entry.z() < z0);
+            return new Panel((x0 + x1) * 0.5, y0, low ? z0 - 0.26 : z1 + 0.26,
+                    low ? 180f : 0f, x1 - x0, height);
+        }
+    }
+
     public record HitResult(boolean accepted, float appliedDamage, boolean destroyed, float remainingHp) {
         public static final HitResult IGNORED = new HitResult(false, 0f, false, 0f);
     }
@@ -61,7 +80,7 @@ public final class HuntDestructible {
         public float ratio() { return maxHp <= 0f ? 0f : Math.clamp(hp / maxHp, 0f, 1f); }
         public boolean isDestroyed() { return destroyed; }
         public boolean isVulnerable() { return vulnerable; }
-        public void setVulnerable(boolean vulnerable) { this.vulnerable = vulnerable; }
+        public void setVulnerable(boolean vulnerable) { this.vulnerable = !destroyed && vulnerable; }
 
         public void reset(boolean vulnerable) {
             this.hp = this.maxHp;
@@ -83,11 +102,12 @@ public final class HuntDestructible {
                 }
             }
             float mult = weaponMultiplier(kind, category, isExplosive);
-            float applied = rawAmount * mult;
+            float applied = Math.min(hp, rawAmount * mult);
             hp = Math.max(0f, hp - applied);
             if (hp <= 0.001f) {
                 hp = 0f;
                 destroyed = true;
+                vulnerable = false;
                 return new HitResult(true, applied, true, 0f);
             }
             return new HitResult(true, applied, false, hp);

@@ -9,11 +9,11 @@
       "sha256": "56febeb9394dd40d4c67fc404abd55c20f61bc34252d9e22bd08f961802b2bee"
     },
     {
-      "path": "模组/mods/客户端模组/cs2fairplay-0.8.0.jar",
-      "size": 1160803,
-      "version": "0.8.0",
-      "sha": "0ea749267b0940a40030d92e8a37140005d8e201",
-      "sha256": "082b33278df97e701db92da2d82c2c8c15f253915dba488f2322b641aaa023bf"
+      "path": "模组/mods/客户端模组/cs2fairplay-0.8.1.jar",
+      "size": 1160858,
+      "version": "0.8.1",
+      "sha": "5a6edbbc8ba4f946e0779004ae288e0bf57d590e",
+      "sha256": "2e6c0568025deb65e1a8bd6961a48857817f48bc9afe9aea6219c4b812c5dd59"
     },
     {
       "path": "模组/mods/客户端模组/cs2footsteps-0.3.7.jar",
@@ -23,11 +23,11 @@
       "sha256": "66baa335c80fa244b6bfc7a19882fdbeb1a132b9f6879cdddd109a7979f5fe28"
     },
     {
-      "path": "模组/mods/客户端模组/cs2pve-1.0.0.jar",
-      "size": 3347003,
-      "version": "1.0.0",
-      "sha": "f72f8dcf6b88a98be1bacd5f70e58d4672f728d7",
-      "sha256": "4cd6f9344206c7f458535d426c796d4b7786ebdd12e4c97be931660676946271"
+      "path": "模组/mods/客户端模组/cs2pve-1.1.0.jar",
+      "size": 3519775,
+      "version": "1.1.0",
+      "sha": "39bc16d9cc591923c022624d050e07b236b20a23",
+      "sha256": "7f5a7c2f06164ddd230199fea4e8d0b363074d25f4bc5e63440d8d130daa8c28"
     },
     {
       "path": "资源包/Icebreaker-Voice-Pack.zip",

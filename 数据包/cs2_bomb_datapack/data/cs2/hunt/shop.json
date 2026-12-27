@@ -8,7 +8,7 @@
       "itemId": "tacz:glock_17",
       "cost": 0,
       "amount": 1,
-      "ammoAmount": 90,
+      "ammoAmount": 180,
       "fallbackItem": "minecraft:iron_sword",
       "tradeInEligible": false
     }

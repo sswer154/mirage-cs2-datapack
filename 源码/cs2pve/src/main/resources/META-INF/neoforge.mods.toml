@@ -7,16 +7,16 @@ config = "cs2coopmodels.mixins.json"
 
 [[mods]]
 modId = "cs2pve"
-version = "1.0.0"
+version = "1.1.0"
 displayName = "CS2 PvE Core"
-description = "Unified PvE mod containing CS2 Coop Models, Hunt / Zombie Scenario Foundation, and Mirage Rainport & Scorchwing."
+description = "Unified PvE mod containing CS2 Coop Models, Metro Zero Hunt, and Mirage Rainport & Scorchwing."
 displayTest = "IGNORE_ALL_VERSION"
 
 [[mods]]
 modId = "cs2coopmodels"
-version = "0.3.0"
+version = "0.4.0"
 displayName = "CS2 Coop Models"
-description = "Optional dual-side custom 3D model, emissive glow, animation sync, TaCZ hitbox alignment, and Hunt foundation."
+description = "Optional dual-side custom 3D model, emissive glow, animation sync, TaCZ hitbox alignment, and Metro Zero."
 displayTest = "IGNORE_ALL_VERSION"
 
 [[mods]]
@@ -64,7 +64,7 @@ side = "SERVER"
 [[dependencies.cs2coopmodels]]
 modId = "cs2fairplay"
 type = "optional"
-versionRange = "[0.8.0,)"
+versionRange = "[0.8.1,)"
 ordering = "AFTER"
 side = "BOTH"
 

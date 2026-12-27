@@ -32,6 +32,40 @@ public record HuntTelegraph(
         return lethal || difficulty == null || difficulty.showNonLethalTelegraphs;
     }
 
+    /** Minecraft yaw zero faces +Z, yaw 90 faces -X. Used by casting, damage and rendering. */
+    public static float yawTo(double dx, double dz) {
+        return (float) Math.toDegrees(Math.atan2(-dx, dz));
+    }
+
+    public static double forwardX(double yaw) { return -Math.sin(Math.toRadians(yaw)); }
+    public static double forwardZ(double yaw) { return Math.cos(Math.toRadians(yaw)); }
+
+    public double forwardDistance(double px, double pz) {
+        return (px - x) * forwardX(yawDeg) + (pz - z) * forwardZ(yawDeg);
+    }
+
+    public boolean covers(double px, double pz) {
+        double dx = px - x, dz = pz - z;
+        double distanceSquared = dx * dx + dz * dz;
+        return switch (shape) {
+            case CIRCLE, SAFE_ZONE -> distanceSquared <= radius * radius + 1e-6;
+            case CONE -> distanceSquared <= radius * radius + 1e-6
+                    && forwardDistance(px, pz) >= Math.sqrt(distanceSquared)
+                            * Math.cos(Math.toRadians(angleDeg * 0.5)) - 1e-6;
+            case RECT -> {
+                double along = forwardDistance(px, pz);
+                double lateral = dx * forwardZ(yawDeg) - dz * forwardX(yawDeg);
+                yield along >= -1e-6 && along <= length + 1e-6 && Math.abs(lateral) <= width * 0.5 + 1e-6;
+            }
+            case BEAM -> false; // Link indicator only, never a damage line.
+        };
+    }
+
+    public HuntTelegraph withTimeLeft(int ticks) {
+        return new HuntTelegraph(id, shape, x, y, z, endX, endY, endZ, yawDeg, radius, width, length,
+                angleDeg, totalTicks, Math.clamp(ticks, 0, totalTicks), lethal, colorRgb);
+    }
+
     public float progress() {
         if (totalTicks <= 0) return 1f;
         return Math.clamp(1f - remainingTicks / (float) totalTicks, 0f, 1f);

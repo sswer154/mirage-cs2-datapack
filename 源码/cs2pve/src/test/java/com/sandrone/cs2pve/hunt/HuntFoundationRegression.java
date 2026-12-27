@@ -143,6 +143,8 @@ public final class HuntFoundationRegression {
             check(map.stages().size() == 5 && map.bosses().size() == 2, "whitebox_test has 5 acts & 2 bosses");
         }
 
+        HuntRouteRegression.main(args);
+        HuntBossRegression.main(new String[0]);
         System.out.println("HuntFoundationRegression PASSED");
     }
 }

@@ -14,6 +14,7 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.MenuType;
@@ -23,13 +24,23 @@ import net.minecraft.world.item.component.ItemLore;
 
 /** Option-1 Safehouse Shop & Linear Upgrade Station (2-tab ChestMenu: 军械购枪 / 属性成长). */
 public final class HuntShop {
-    public static void giveStarterLoadout(ServerPlayer player) {
+    public static boolean isShop(AbstractContainerMenu menu) {
+        return menu instanceof ShopMenu;
+    }
+
+    public static boolean giveStarterLoadout(ServerPlayer player) {
         for (HuntConfig.ShopItemDef starter : HuntLoader.shop().starters()) {
-            grantShopItem(player, starter, 1.0f);
+            if (!grantShopItem(player, starter, 1.0f)) return false;
         }
+        var inv = player.getInventory();
+        if (HuntTaCZBridge.available() && inv.getItem(2).isEmpty()) inv.setItem(2, new ItemStack(Items.IRON_SWORD));
+        inv.selected = inv.getItem(0).isEmpty() ? 1 : 0;
+        HuntLoadout.sync(player);
+        return true;
     }
 
     public static void open(ServerPlayer player, HuntPlayerState ps, HuntSession session, boolean upgradeTab) {
+        if (!session.isInSafehouse(player) || session.stateOf(player.getUUID()) != ps) return;
         player.openMenu(new SimpleMenuProvider(
                 (syncId, inv, p) -> new ShopMenu(syncId, inv, player, ps, session, upgradeTab),
                 Component.literal(upgradeTab
@@ -60,28 +71,32 @@ public final class HuntShop {
 
     public static boolean buyItem(ServerPlayer player, HuntPlayerState ps, HuntConfig.ShopItemDef item) {
         if (item == null) return false;
-        int refund = 0;
-        if (item.isGun() && item.tradeInEligible() && ps.lastShopSlot >= 0) {
-            // Optional 70% trade-in against last purchased item cost tracked on item list
-            List<HuntConfig.ShopItemDef> catalog = HuntLoader.shop().items();
-            if (ps.lastShopSlot < catalog.size()) {
-                HuntConfig.ShopItemDef prev = catalog.get(ps.lastShopSlot);
-                if (prev.isGun() && !prev.id().equals(item.id())) {
-                    refund = prev.tradeInRefund();
-                }
-            }
+        int oldSlot = item.isGun() && item.tradeInEligible()
+                ? HuntTaCZBridge.findGun(player, ps.tradeGun) : -1;
+        if (oldSlot >= 0 && ps.tradeGun.equals(item.itemId())) {
+            player.sendSystemMessage(Component.literal("§e已装备这把枪，需要子弹请购买战术补弹箱。"));
+            return false;
         }
-        int netCost = Math.max(0, item.cost() - refund);
+        int refund = oldSlot < 0 ? 0 : Math.min(ps.tradeCredit, item.cost());
+        int netCost = item.cost() - refund;
         if (ps.coins < netCost) {
             player.sendSystemMessage(Component.literal("§c金币不足，需要 " + netCost + "（当前 " + ps.coins + "）。"));
             return false;
         }
-        ps.coins -= netCost;
-        float logMult = HuntUpgrades.ammoRefillMultiplier(ps.logisticsLv);
-        grantShopItem(player, item, logMult);
-        if (item.isGun()) {
-            ps.lastShopSlot = HuntLoader.shop().items().indexOf(item);
+        var before = HuntLoadout.capture(player);
+        if (oldSlot >= 0) player.getInventory().setItem(oldSlot, ItemStack.EMPTY);
+        if (!grantShopItem(player, item, HuntUpgrades.ammoRefillMultiplier(ps.logisticsLv))) {
+            before.restore(player);
+            player.sendSystemMessage(Component.literal("§c发放失败，未扣金币。请检查背包空间、武器和弹药类型。"));
+            return false;
         }
+        ps.coins -= netCost;
+        if (item.isGun()) {
+            ps.tradeGun = item.itemId();
+            ps.tradeCredit = item.tradeInRefund();
+            player.getInventory().selected = gunSlot(item);
+        }
+        HuntLoadout.sync(player);
         player.playNotifySound(SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.9f, 1.2f);
         player.sendSystemMessage(Component.literal("§a[购买] " + item.name()
                 + (refund > 0 ? "（含旧枪折抵 -" + refund + "）" : "")));
@@ -101,18 +116,24 @@ public final class HuntShop {
         }
     }
 
-    private static void grantShopItem(ServerPlayer player, HuntConfig.ShopItemDef item, float logisticsMult) {
+    private static int gunSlot(HuntConfig.ShopItemDef item) {
+        return HuntConfig.WeaponCategory.classifyGunId(item.itemId()) == HuntConfig.WeaponCategory.PISTOL ? 1 : 0;
+    }
+
+    private static boolean grantShopItem(ServerPlayer player, HuntConfig.ShopItemDef item, float logisticsMult) {
         if (item.isGun()) {
-            HuntTaCZBridge.giveGun(player, item.itemId(), Math.round(item.ammoAmount() * logisticsMult), item.fallbackItem());
-        } else if (item.isAmmo()) {
-            HuntTaCZBridge.refillAmmo(player, logisticsMult, Math.max(60, item.ammoAmount()));
-        } else if (item.isHeal()) {
-            HuntTaCZBridge.giveItem(player, item.itemId().isEmpty() ? "minecraft:golden_apple" : item.itemId(), item.amount());
-        } else if (item.isArmor()) {
-            player.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
-        } else {
-            HuntTaCZBridge.giveItem(player, item.itemId(), item.amount());
+            return HuntTaCZBridge.giveGun(player, item.itemId(), Math.round(item.ammoAmount() * logisticsMult),
+                    item.fallbackItem(), gunSlot(item));
         }
+        if (item.isAmmo()) return HuntTaCZBridge.refillAmmo(player, logisticsMult, Math.max(60, item.ammoAmount()));
+        if (item.isArmor()) {
+            var chest = player.getItemBySlot(EquipmentSlot.CHEST);
+            if (!chest.isEmpty() && !chest.isDamaged()) return false;
+            player.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+            return true;
+        }
+        return HuntTaCZBridge.giveItem(player, item.itemId().isEmpty() && item.isHeal()
+                ? "minecraft:golden_apple" : item.itemId(), item.amount());
     }
 
     private static final class ShopMenu extends ChestMenu {
@@ -152,7 +173,8 @@ public final class HuntShop {
                             it.isGun() ? Items.CROSSBOW : it.isAmmo() ? Items.ARROW : it.isHeal() ? Items.GOLDEN_APPLE : Items.IRON_CHESTPLATE,
                             "§f" + it.name(),
                             List.of("§e价格: " + it.cost() + " 金币",
-                                    it.tradeInEligible() ? "§7同栏位换购享旧枪7折折抵" : "§7消耗品/补给"));
+                                    it.tradeInEligible() ? "§7换购将收回旧枪，抵扣原价七成"
+                                            : it.isAmmo() ? "§7优先补充手持枪械，不含火箭" : "§7消耗品/补给"));
                     container.setItem(9 + i, stack);
                 }
             } else {
@@ -182,7 +204,8 @@ public final class HuntShop {
 
         @Override
         public void clicked(int slotId, int button, ClickType clickType, Player player) {
-            if (slotId < 0 || slotId >= 27) return;
+            if (!stillValid(player) || owner.containerMenu != this || clickType != ClickType.PICKUP
+                    || button != 0 || slotId < 0 || slotId >= 27) return;
             if (slotId == 0 && upgradeTab) {
                 open(owner, state, session, false);
                 return;
@@ -217,7 +240,9 @@ public final class HuntShop {
         public ItemStack quickMoveStack(Player player, int index) { return ItemStack.EMPTY; }
 
         @Override
-        public boolean stillValid(Player player) { return true; }
+        public boolean stillValid(Player player) {
+            return player == owner && state == session.stateOf(owner.getUUID()) && session.isInSafehouse(owner);
+        }
 
         private static ItemStack icon(net.minecraft.world.item.Item item, String name, List<String> lore) {
             ItemStack s = new ItemStack(item);

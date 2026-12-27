@@ -146,16 +146,20 @@ public final class MatchInventory {
         return RestoreResult.RESTORED;
     }
 
+    private static boolean freeForHunt(ServerPlayer player) {
+        // The attachment is shared with Bomb and Deathmatch. Never adopt another match's snapshot.
+        return player != null && player.isAlive() && !player.hasDisconnected()
+                && !player.hasData(SAVED) && !ChallengeMode.hasReturn(player)
+                && !ModeOwnership.raid(player) && !ModeOwnership.rainport(player) && !ModeOwnership.hunt(player)
+                && !Deathmatch.hasPendingReturn(player) && ActivityTeams.compatible(player);
+    }
+
     public static boolean preflightExternal(ServerPlayer player) {
-        if (player == null || ChallengeMode.hasReturn(player) || ModeOwnership.raid(player)
-                || ModeOwnership.rainport(player) || Deathmatch.hasPendingReturn(player)) return false;
+        if (!freeForHunt(player)) return false;
         try {
-            if (player.hasData(SAVED)) prepare(player, player.getData(SAVED));
-            else {
-                var snapshot = new CompoundTag();
-                InventorySnapshot.captureItems(player, snapshot);
-                prepare(player, snapshot);
-            }
+            var snapshot = new CompoundTag();
+            InventorySnapshot.captureItems(player, snapshot);
+            prepare(player, snapshot);
             return true;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
             report(player, failure);
@@ -164,9 +168,7 @@ public final class MatchInventory {
     }
 
     public static boolean saveExternal(ServerPlayer player) {
-        if (player == null || ChallengeMode.hasReturn(player) || ModeOwnership.raid(player)
-                || ModeOwnership.rainport(player) || Deathmatch.hasPendingReturn(player)) return false;
-        if (player.hasData(SAVED)) return preflightExternal(player);
+        if (!freeForHunt(player)) return false;
         try {
             var snapshot = new CompoundTag();
             InventorySnapshot.captureItems(player, snapshot);
@@ -178,15 +180,16 @@ public final class MatchInventory {
             return true;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
             report(player, failure);
+            if (player.hasData(SAVED)) restoreInternal(player);
             return false;
         }
     }
 
     public static boolean restoreExternal(ServerPlayer player) {
-        if (player == null || ChallengeMode.hasReturn(player) || ModeOwnership.raid(player)
-                || ModeOwnership.rainport(player)) return false;
-        RestoreResult result = restoreInternal(player);
-        return result == RestoreResult.RESTORED || result == RestoreResult.NO_SAVED;
+        if (player == null || !ModeOwnership.hunt(player) || ChallengeMode.hasReturn(player)
+                || ModeOwnership.raid(player) || ModeOwnership.rainport(player)
+                || Deathmatch.hasPendingReturn(player)) return false;
+        return restoreInternal(player) == RestoreResult.RESTORED;
     }
 
     private static RestoreResult restoreInternal(ServerPlayer player) {

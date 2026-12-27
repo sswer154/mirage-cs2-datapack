@@ -54,7 +54,39 @@ public record HuntMapDef(
         }
     }
 
-    public record PortalDef(String id, Vec3i pos, List<String> enemyPool, int weight) {}
+    /** Inclusive map-space block/foot coordinates, before applying the deployment anchor. */
+    public record Box(Vec3i min, Vec3i max) {
+        public Box {
+            if (max.x < min.x || max.y < min.y || max.z < min.z) {
+                throw new IllegalArgumentException("区域坐标逆序 " + min + " ~ " + max);
+            }
+        }
+
+        public boolean contains(Vec3i p) {
+            return p.x >= min.x && p.x <= max.x && p.y >= min.y && p.y <= max.y && p.z >= min.z && p.z <= max.z;
+        }
+
+        public boolean intersects(Box other) {
+            return max.x >= other.min.x && min.x <= other.max.x
+                    && max.y >= other.min.y && min.y <= other.max.y
+                    && max.z >= other.min.z && min.z <= other.max.z;
+        }
+
+        public long volume() {
+            return Math.multiplyExact(Math.multiplyExact(max.x - (long) min.x + 1,
+                    max.y - (long) min.y + 1), max.z - (long) min.z + 1);
+        }
+
+        public Vec3i floorCenter() {
+            return new Vec3i(min.x + (max.x - min.x) / 2, min.y, min.z + (max.z - min.z) / 2);
+        }
+    }
+
+    public record PortalDef(String id, Vec3i pos, List<String> enemyPool, int weight, String requiresNest) {
+        public PortalDef(String id, Vec3i pos, List<String> enemyPool, int weight) {
+            this(id, pos, enemyPool, weight, "");
+        }
+    }
 
     public record StageDef(
             String id,
@@ -73,7 +105,23 @@ public record HuntMapDef(
             int waveBudget,
             int spawnIntervalTicks,
             String branchPrompt,
-            Vec3i teleportOffset) {}
+            Vec3i teleportOffset,
+            int act,
+            Box arrival,
+            boolean assembly,
+            boolean confirm,
+            List<Box> gates,
+            List<Box> entryGates,
+            Box arena,
+            int supplyRounds,
+            String briefing) {
+        /** Boss fights transfer the whole squad through a still-solid wall; charges must hit it too. */
+        public boolean openEntryOnActivation() { return arena == null; }
+
+        public Vec3i regroupPoint() {
+            return arena != null && arrival != null ? arrival.floorCenter() : teleportOffset;
+        }
+    }
 
     public record DestructibleDef(
             String id,
@@ -161,7 +209,9 @@ public record HuntMapDef(
         if (root.has("bosses") && root.get("bosses").isJsonArray()) {
             for (JsonElement el : root.getAsJsonArray("bosses")) {
                 HuntBossDef b = HuntBossDef.fromJson(el.getAsJsonObject());
-                if (!b.id().isEmpty()) bosses.put(b.id(), b);
+                if (b.id().isBlank() || bosses.putIfAbsent(b.id(), b) != null) {
+                    throw new IllegalArgumentException("Boss ID 为空或重复 " + b.id());
+                }
             }
         }
 
@@ -188,7 +238,8 @@ public record HuntMapDef(
                                 HuntConfig.str(po, "id", "p"),
                                 readVec(po, "pos", Vec3i.ZERO),
                                 readStrings(po, "enemyPool"),
-                                Math.max(1, HuntConfig.intVal(po, "weight", 1))));
+                                Math.clamp(HuntConfig.intVal(po, "weight", 1), 1, 10000),
+                                HuntConfig.str(po, "requiresNest", "")));
                     }
                 }
                 stages.add(new StageDef(
@@ -208,7 +259,16 @@ public record HuntMapDef(
                         Math.max(0, HuntConfig.intVal(o, "waveBudget", 0)),
                         Math.max(10, HuntConfig.intVal(o, "spawnIntervalTicks", 40)),
                         HuntConfig.str(o, "branchPrompt", ""),
-                        readVec(o, "teleportOffset", spawnOffset)));
+                        readVec(o, "teleportOffset", spawnOffset),
+                        HuntConfig.intVal(o, "act", 0),
+                        o.has("arrival") ? readBox(o.get("arrival")) : null,
+                        HuntConfig.boolVal(o, "assembly", false),
+                        HuntConfig.boolVal(o, "confirm", false),
+                        readBoxes(o, "gates"),
+                        readBoxes(o, "entryGates"),
+                        o.has("arena") ? readBox(o.get("arena")) : null,
+                        Math.clamp(HuntConfig.intVal(o, "supplyRounds", 0), 0, 500),
+                        HuntConfig.str(o, "briefing", "")));
             }
         }
 
@@ -218,10 +278,29 @@ public record HuntMapDef(
     }
 
     static Vec3i readVec(JsonObject o, String key, Vec3i fallback) {
-        if (!o.has(key) || !o.get(key).isJsonArray()) return fallback;
+        if (!o.has(key)) return fallback;
         JsonArray a = o.getAsJsonArray(key);
-        if (a.size() != 3) return fallback;
-        return new Vec3i(a.get(0).getAsInt(), a.get(1).getAsInt(), a.get(2).getAsInt());
+        if (a.size() != 3) throw new IllegalArgumentException(key + " 需要三个整数坐标");
+        return readPoint(a, 0);
+    }
+
+    private static Vec3i readPoint(JsonArray a, int start) {
+        return new Vec3i(a.get(start).getAsBigDecimal().intValueExact(),
+                a.get(start + 1).getAsBigDecimal().intValueExact(),
+                a.get(start + 2).getAsBigDecimal().intValueExact());
+    }
+
+    private static Box readBox(JsonElement el) {
+        JsonArray a = el.getAsJsonArray();
+        if (a.size() != 6) throw new IllegalArgumentException("区域需要六个整数坐标");
+        return new Box(readPoint(a, 0), readPoint(a, 3));
+    }
+
+    private static List<Box> readBoxes(JsonObject o, String key) {
+        if (!o.has(key)) return List.of();
+        List<Box> boxes = new ArrayList<>();
+        for (JsonElement el : o.getAsJsonArray(key)) boxes.add(readBox(el));
+        return List.copyOf(boxes);
     }
 
     static List<String> readStrings(JsonObject o, String key) {

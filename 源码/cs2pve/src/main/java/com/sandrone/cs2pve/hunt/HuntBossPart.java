@@ -39,6 +39,25 @@ public final class HuntBossPart {
             this.broken = false;
         }
 
+        private static final double EPSILON = 1.0e-6;
+
+        /** A severed cannon leaves a real gap. A cracked core remains a normal part. */
+        private boolean isPresent() {
+            return !(broken && def.id().equals("right_arm"));
+        }
+
+        private AABB localBox() {
+            return new AABB(def.minX(), def.minY(), def.minZ(), def.maxX(), def.maxY(), def.maxZ());
+        }
+
+        private Vec3 local(Vec3 point, Vec3 origin, float yaw) {
+            Vec3 v = point.subtract(origin);
+            if (!def.rotateWithBody()) return v;
+            double angle = Math.toRadians(yaw);
+            double c = Math.cos(angle), s = Math.sin(angle);
+            return new Vec3(c * v.x + s * v.z, v.y, -s * v.x + c * v.z);
+        }
+
         /** Compute world AABB matching CoopHitboxResolver rotation convention (+Z forward, yaw deg). */
         public AABB worldBox(Vec3 origin, float bodyYawDeg) {
             double cx = (def.minX() + def.maxX()) * 0.5;
@@ -47,7 +66,7 @@ public final class HuntBossPart {
             double hz = Math.abs(def.maxZ() - def.minZ()) * 0.5;
             double wx = cx;
             double wz = cz;
-            if (def.rotateWithBody() && (Math.abs(cx) > 1e-6 || Math.abs(cz) > 1e-6)) {
+            if (def.rotateWithBody()) {
                 double rad = Math.toRadians(bodyYawDeg);
                 double sin = Math.sin(rad);
                 double cos = Math.cos(rad);
@@ -64,12 +83,14 @@ public final class HuntBossPart {
         }
     }
 
+    public record Hit(PartState part, Vec3 point) {}
+
     /** Tracks all parts of one Boss plus projectile dual-channel deduplication. */
     public static final class Rig {
         private final List<PartState> parts = new ArrayList<>();
         private final Map<Object, Contact> contacts = new WeakHashMap<>();
 
-        private record Contact(String firstPartId, Set<String> channels) {}
+        private record Contact(String firstPartId, float multiplier, Set<String> channels) {}
 
         public Rig(List<HuntBossDef.PartDef> defs, float hpScale) {
             for (HuntBossDef.PartDef def : defs) {
@@ -84,49 +105,64 @@ public final class HuntBossPart {
             for (PartState p : parts) p.reset();
         }
 
-        public PartState pickPart(Vec3 bossOrigin, float bodyYawDeg, Vec3 hitPos) {
-            if (parts.isEmpty() || hitPos == null) return null;
-            PartState best = null;
-            double bestScore = Double.POSITIVE_INFINITY;
+        public PartState pickPart(Vec3 origin, float yaw, Vec3 hitPos) {
+            if (hitPos == null) return null;
             for (PartState part : parts) {
-                AABB box = part.worldBox(bossOrigin, bodyYawDeg);
-                if (box.inflate(0.18).contains(hitPos)) {
-                    double dist = box.getCenter().distanceToSqr(hitPos);
-                    if (dist < bestScore) {
-                        bestScore = dist;
-                        best = part;
-                    }
+                if (part.isPresent() && part.localBox().inflate(PartState.EPSILON).contains(part.local(hitPos, origin, yaw))) {
+                    return part;
                 }
             }
-            if (best != null) return best;
-            // Fallback to nearest part center if impact clipped outside rotated bounds
+            return null;
+        }
+
+        /** Clip in the actual oriented boxes, not the empty corners of their broad-phase AABBs. */
+        public Hit trace(Vec3 origin, float yaw, Vec3 start, Vec3 end) {
+            double nearest = Double.POSITIVE_INFINITY;
+            Hit hit = null;
+            Vec3 delta = end.subtract(start);
             for (PartState part : parts) {
-                double dist = part.worldBox(bossOrigin, bodyYawDeg).getCenter().distanceToSqr(hitPos);
-                if (dist < bestScore) {
-                    bestScore = dist;
-                    best = part;
+                if (!part.isPresent()) continue;
+                Vec3 from = part.local(start, origin, yaw);
+                Vec3 to = part.local(end, origin, yaw);
+                AABB box = part.localBox().inflate(PartState.EPSILON);
+                if (box.contains(from)) return new Hit(part, start);
+                var contact = box.clip(from, to);
+                if (contact.isEmpty()) continue;
+                double distance = contact.get().distanceToSqr(from);
+                if (distance < nearest) {
+                    nearest = distance;
+                    double fraction = Math.sqrt(distance / delta.lengthSqr());
+                    hit = new Hit(part, start.add(delta.scale(fraction)));
                 }
             }
-            return best;
+            return hit;
         }
 
         public HitOutcome applyHit(Object projectileKey, String damageChannel,
                                    Vec3 bossOrigin, float bodyYawDeg, Vec3 hitPos,
                                    float rawAmount, boolean vulnerableMark) {
-            if (rawAmount <= 0f || !Float.isFinite(rawAmount)) return HitOutcome.IGNORED;
             PartState part = pickPart(bossOrigin, bodyYawDeg, hitPos);
+            if (part == null && !parts.isEmpty()) return HitOutcome.IGNORED;
+            return applyContact(projectileKey, damageChannel, part, rawAmount, vulnerableMark);
+        }
+
+        public HitOutcome applyContact(Object projectileKey, String damageChannel, PartState part,
+                                       float rawAmount, boolean vulnerableMark) {
+            if (rawAmount <= 0f || !Float.isFinite(rawAmount)) return HitOutcome.IGNORED;
             String partId = part == null ? "body" : part.def.id();
+            float base = part == null || part.isBroken() ? 1.0f : part.def.damageMultiplier();
+            float mult = base * (vulnerableMark ? 1.25f : 1f);
             if (projectileKey != null && damageChannel != null) {
-                final String hitPartId = partId;
-                Contact existing = contacts.computeIfAbsent(projectileKey, k -> new Contact(hitPartId, new HashSet<>()));
-                if (!existing.firstPartId.equals(hitPartId) || !existing.channels.add(damageChannel)) {
+                // AP follows the ordinary hit even if it just broke the part or triggered a stun.
+                final float initial = mult;
+                Contact existing = contacts.computeIfAbsent(projectileKey, k -> new Contact(partId, initial, new HashSet<>()));
+                if (!existing.firstPartId.equals(partId) || !existing.channels.add(damageChannel)) {
                     return HitOutcome.IGNORED;
                 }
-                partId = existing.firstPartId;
+                mult = existing.multiplier;
             }
-            float mult = part == null ? 1.0f : (part.isBroken() ? Math.max(1.0f, part.def.damageMultiplier()) : part.def.damageMultiplier());
-            if (vulnerableMark) mult *= 1.25f;
             float applied = rawAmount * mult;
+            if (!Float.isFinite(applied)) return HitOutcome.IGNORED;
             boolean justBroken = false;
             String disabledSkill = "";
             if (part != null && part.breakable() && !part.broken) {

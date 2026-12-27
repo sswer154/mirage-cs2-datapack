@@ -54,7 +54,7 @@ public final class HuntConfig {
             return new ShopConfig(
                     600,
                     List.of(new ShopItemDef("starter_pistol", "初始手枪 Glock-17", "gun", "tacz:glock_17",
-                            0, 1, 90, "minecraft:iron_sword", false)),
+                            0, 1, 180, "minecraft:iron_sword", false)),
                     List.of(
                             new ShopItemDef("mp5", "MP5A5 冲锋枪", "gun", "tacz:hk_mp5a5", 900, 1, 120, "minecraft:iron_sword", true),
                             new ShopItemDef("m870", "M870 霰弹枪（拆障1.5×）", "gun", "tacz:m870", 1100, 1, 48, "minecraft:iron_axe", true),

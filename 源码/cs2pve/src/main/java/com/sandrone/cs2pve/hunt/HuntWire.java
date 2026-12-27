@@ -33,6 +33,7 @@ public final class HuntWire {
 
     public static void register(RegisterPayloadHandlersEvent event) {
         PayloadRegistrar reg = event.registrar("1").optional();
+        HuntBossWire.register(reg);
         reg.playToClient(HudPayload.TYPE, HudPayload.CODEC, (payload, ctx) -> {
             if (ctx.player().level().isClientSide() && clientHudHandler != null) {
                 clientHudHandler.accept(payload);
