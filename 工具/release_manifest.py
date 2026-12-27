@@ -147,6 +147,20 @@ def validate(files, sha=None):
     return {"commit": sha, "files": rows}
 
 
+def client_manifest(report, files):
+    """Keep only validated client assets. Never publish a server path or a caller-supplied URL."""
+    entries = []
+    for row in sorted(report["files"], key=lambda item: item["path"]):
+        if row["side"] != SIDES["C"]:
+            continue
+        path = row["path"]
+        data = files[path]
+        header = f"blob {len(data)}\0".encode("ascii")
+        entries.append(dict(path=path, size=row["size"], version=row["version"],
+                            sha=hashlib.sha1(header + data).hexdigest(), sha256=row["sha256"]))
+    return json.dumps({"schema": 1, "files": entries}, ensure_ascii=False, indent=2) + "\n"
+
+
 def verify_links(readme, manifest):
     # Validate against the deployed snapshot, not the versions on the development branch.
     links = re.findall(r"\]\(([^)]+\.(?:jar|zip))\)", readme)
@@ -160,11 +174,22 @@ def main():
     parser.add_argument("--ref", help="在本地 Git 对象库中读取该提交，不使用工作区文件")
     parser.add_argument("--manifest", type=Path, help="输出固定到 --ref 提交的 JSON 文件")
     parser.add_argument("--check-readme", action="store_true", help="按 README 固定的正式部署提交复核下载目标")
+    parser.add_argument("--client-manifest", type=Path, help="生成更新器使用的纯客户端清单")
+    parser.add_argument("--check-client", action="store_true", help="校验工作区更新器清单与待发布文件一致")
     args = parser.parse_args()
     if args.manifest and not args.ref:
         parser.error("导出清单必须用 --ref 指定已提交的版本")
     sha, files = commit_files(args.ref) if args.ref else (None, local_files())
     report = validate(files, sha)
+    if args.client_manifest or args.check_client:
+        text = client_manifest(report, files)
+        if args.check_client:
+            snapshot = (git("show", f"{sha}:更新器/client-manifest.json").decode("utf-8") if sha
+                        else (ROOT / "更新器/client-manifest.json").read_text(encoding="utf-8"))
+            require(snapshot.replace("\r\n", "\n") == text,
+                    "客户端清单与分发文件不一致，请用 --client-manifest 更新器/client-manifest.json 重新生成")
+        if args.client_manifest:
+            args.client_manifest.write_bytes(text.encode("utf-8"))
     if args.check_readme:
         doc = files["README.md"].decode("utf-8-sig")
         refs = set(re.findall(re.escape(PREFIX) + r"([a-f0-9]{40})/", doc))

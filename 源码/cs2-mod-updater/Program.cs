@@ -12,7 +12,7 @@ using System.Windows.Forms;
 
 namespace CS2ModUpdater
 {
-    static class Program
+    static partial class Program
     {
         [DllImport("user32.dll")]
         private static extern bool SetProcessDPIAware();
@@ -76,7 +76,7 @@ namespace CS2ModUpdater
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm());
+            Application.Run(new MainForm(true));
             return 0;
         }
 
@@ -174,6 +174,7 @@ namespace CS2ModUpdater
                 Assert(!bundleObsolete.Contains("cs2pve-1.0.0.jar") && !bundleObsolete.Contains("cs2fairplay-0.8.0.jar"), "New bundles must stay");
 
                 RunMigrationTests(bundleDir, bundlePve, bundleFp, keepThird);
+                RunRecoveryTests(Path.Combine(tempRoot, "startup"));
                 // 6. Real EncodeRepoPath with Chinese segments
                 string encoded = GitHubSyncEngine.EncodeRepoPath(GitHubSyncEngine.RemoteClientMods);
                 Assert(!encoded.Contains("模组") && encoded.Contains("/mods/"), "Encoded Chinese path: " + encoded);
@@ -216,6 +217,8 @@ namespace CS2ModUpdater
                 Assert(parsed[6].Kind == AnnouncementLineKind.SubBullet && parsed[6].Spans[0].Kind == InlineKind.Italic, "Parse SubBullet italic");
                 Assert(parsed[7].Kind == AnnouncementLineKind.Paragraph, "Parse Paragraph");
 
+                RunListingTests();
+
                 // 10. Cancel stalled HTTP body download immediately without replacing files, deleting old mods, or writing manifest
                 long cancelMs = RunStalledDownloadCancelTest(tempRoot);
 
@@ -231,7 +234,7 @@ namespace CS2ModUpdater
                 // 14. End-to-end --apply-update replacement in Chinese path via child process
                 RunSelfUpdateApplyProcessTest(tempRoot);
 
-                Console.WriteLine("SELF_TEST_PASSED (SHA-1, MirrorURL, TOML modId, PathResolver, Cleanup, Encoding, AnnouncementURL, LocalFallback, MarkdownParser, CancelStalled=" + cancelMs + "ms, PreCancel, SelfUpdateMeta, SelfUpdateDownload, SelfUpdateApply)");
+                Console.WriteLine("SELF_TEST_PASSED (SHA-1, MirrorURL, ClientManifest, TOML modId, PathResolver, Cleanup, BundleRecovery, Encoding, AnnouncementURL, LocalFallback, MarkdownParser, CancelStalled=" + cancelMs + "ms, PreCancel, SelfUpdateMeta, SelfUpdateDownload, SelfUpdateApply)");
                 return 0;
             }
             catch (Exception ex)
@@ -249,6 +252,85 @@ namespace CS2ModUpdater
                 {
                 }
             }
+        }
+
+        private static void ExpectRecoveryStop(Action action, string scenario)
+        {
+            try { action(); }
+            catch (IOException) { return; }
+            Assert(false, "Recovery must stop: " + scenario);
+        }
+
+        private static void RunRecoveryTests(string dir)
+        {
+            Directory.CreateDirectory(dir);
+            string radar = Path.Combine(dir, "cs2-team-radar-1.21.1-neoforge-2.1.2.jar");
+            string coop = Path.Combine(dir, "cs2coopmodels-0.2.1.jar");
+            string scorch = Path.Combine(dir, "cs2scorchwing-0.10.2.jar");
+            string third = Path.Combine(dir, "user.jar");
+            string manifest = Path.Combine(dir, GitHubSyncEngine.ModsManifestName);
+            CreateFakeJar(radar, "nearbyradar", "2.1.2");
+            CreateFakeJar(coop, "cs2coopmodels", "0.2.1");
+            CreateFakeJar(scorch, "cs2scorchwing", "0.10.2");
+            CreateFakeJar(third, "sodium", "1.0");
+            CreateFakeJar(Path.Combine(dir, "cs2ai-0.5.23.jar"), "cs2ai", "0.5.23");
+            CreateFakeJar(Path.Combine(dir, "cs2fairplay-0.7.29.jar"), "cs2fairplay", "0.7.29");
+            var listing = new List<RemoteEntry>();
+            int calls = 0;
+            Func<GitHubSyncEngine.RecoveryPlan> inspect = () =>
+                GitHubSyncEngine.InspectRecoveryAsync(dir, token => { calls++; return Task.FromResult(listing); },
+                    CancellationToken.None).GetAwaiter().GetResult();
+            Assert(inspect() == null && calls == 0, "Old-only release must stay offline and unchanged");
+            string pve = Path.Combine(dir, "cs2pve-1.1.0.jar");
+            CreateFakeMultiModJar(pve, new string[] { "cs2pve", "cs2coopmodels", "cs2scorchwing" }, "1.1.0");
+            ExpectRecoveryStop(() => inspect(), "partial installation");
+            var names = new string[] { "cs2ai-0.5.27.jar", "cs2fairplay-0.8.1.jar", "cs2footsteps-0.3.8.jar", Path.GetFileName(pve) };
+            foreach (string name in names)
+            {
+                string path = Path.Combine(dir, name);
+                if (path != pve) CreateFakeJar(path, name.Split('-')[0], "1.0");
+                listing.Add(new RemoteEntry { Name = name, Sha = GitHubSyncEngine.ComputeGitBlobSha1(path) });
+            }
+            string sha = listing[0].Sha;
+            listing[0].Sha = "wrong";
+            ExpectRecoveryStop(() => inspect(), "unverified new release");
+            listing[0].Sha = sha;
+            Assert(!inspect().PreviouslySynced, "No silent recovery without a matching sync record");
+            File.WriteAllText(manifest, "../outside.jar\nuser.jar\n");
+            Assert(!inspect().PreviouslySynced, "Stale manifest requires confirmation");
+            File.WriteAllLines(manifest, names);
+            string before = File.ReadAllText(manifest);
+            string mixed = Path.Combine(dir, "mixed.jar");
+            CreateFakeMultiModJar(mixed, new string[] { "sodium", "nearbyradar" }, "1");
+            ExpectRecoveryStop(() => inspect(), "user repack");
+            File.Move(mixed, mixed + ".disabled");
+            var plan = inspect();
+            Assert(plan.PreviouslySynced && plan.Retire.Count == 5 && plan.Keep.Count == 4,
+                   "1.2.0 manifest with leftover standalone and same-ID jars");
+            bool cancelled = false;
+            try { GitHubSyncEngine.ApplyRecovery(plan, new CancellationToken(true)); }
+            catch (OperationCanceledException) { cancelled = true; }
+            Assert(cancelled, "Cancel before moving any files");
+            using (File.Open(radar, FileMode.Open, FileAccess.Read, FileShare.None))
+                ExpectRecoveryStop(() => GitHubSyncEngine.ApplyRecovery(plan, CancellationToken.None), "locked JAR");
+            foreach (string changed in new string[] { pve, coop })
+            {
+                byte[] original = File.ReadAllBytes(changed);
+                File.AppendAllText(changed, "changed");
+                ExpectRecoveryStop(() => GitHubSyncEngine.ApplyRecovery(plan, CancellationToken.None), "changed JAR");
+                File.WriteAllBytes(changed, original);
+            }
+            Assert(Directory.GetFiles(dir, "*.jar").Length == 10 && Directory.GetDirectories(dir).Length == 0,
+                   "Blocked recovery cannot alter the installation");
+            string backup = GitHubSyncEngine.ApplyRecovery(plan, CancellationToken.None);
+            foreach (var file in plan.Retire)
+                Assert(!File.Exists(Path.Combine(dir, file.Key))
+                    && GitHubSyncEngine.ComputeGitBlobSha1(Path.Combine(backup, file.Key + ".bak")) == file.Value,
+                    "Lossless recovery backup: " + file.Key);
+            int doneCalls = calls;
+            Assert(inspect() == null && calls == doneCalls && File.Exists(third)
+                   && File.ReadAllText(manifest) == before && Directory.GetDirectories(dir).Length == 1,
+                   "Second launch is a no-op and leaves manifest and third-party JARs alone");
         }
 
         private static void RunMigrationTests(string dir, string pve, string fp, string third)
@@ -647,17 +729,16 @@ namespace CS2ModUpdater
                 Console.WriteLine("TARGET_MODS=" + paths.ModsDir);
                 Console.WriteLine("TARGET_RP=" + paths.ResourcePacksDir);
 
-                List<RemoteEntry> mods = GitHubSyncEngine.FetchRemoteEntriesAsync(
-                    GitHubSyncEngine.RemoteClientMods, ".jar", Console.WriteLine, CancellationToken.None).GetAwaiter().GetResult();
+                UpdaterConfig cfg = UpdaterConfig.Load();
+                ClientListing listing = GitHubSyncEngine.FetchClientListingAsync(cfg.MirrorMode, cfg.CustomMirrorPrefix,
+                    true, Console.WriteLine, CancellationToken.None).GetAwaiter().GetResult();
                 FolderSyncResult modRes = GitHubSyncEngine.SyncFolderAsync(
-                    "客户端模组", paths.ModsDir, GitHubSyncEngine.ModsManifestName, mods, true, true, 0, "",
+                    "客户端模组", paths.ModsDir, GitHubSyncEngine.ModsManifestName, listing.Mods, true, true, listing.DownloadMirror, cfg.CustomMirrorPrefix,
                     Console.WriteLine, null, 0, 50, CancellationToken.None).GetAwaiter().GetResult();
                 for (int i = 0; i < modRes.Details.Count; i++) Console.WriteLine("  MOD " + modRes.Details[i]);
 
-                List<RemoteEntry> rps = GitHubSyncEngine.FetchRemoteEntriesAsync(
-                    GitHubSyncEngine.RemoteResourcePacks, ".zip", Console.WriteLine, CancellationToken.None).GetAwaiter().GetResult();
                 FolderSyncResult rpRes = GitHubSyncEngine.SyncFolderAsync(
-                    "资源包", paths.ResourcePacksDir, GitHubSyncEngine.ResourcePackManifestName, rps, false, true, 0, "",
+                    "资源包", paths.ResourcePacksDir, GitHubSyncEngine.ResourcePackManifestName, listing.Packs, false, true, listing.DownloadMirror, cfg.CustomMirrorPrefix,
                     Console.WriteLine, null, 50, 50, CancellationToken.None).GetAwaiter().GetResult();
                 for (int i = 0; i < rpRes.Details.Count; i++) Console.WriteLine("  RP  " + rpRes.Details[i]);
 
