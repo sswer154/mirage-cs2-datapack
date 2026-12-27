@@ -97,6 +97,8 @@ public final class RaidLoop {
         RaidRules.Gate gate;
         RaidDoors.Action door;
         Repair repair;
+        BlockPos signal;
+        Vec3 signalFrom;
         Member target;
         Member(ServerPlayer player) {
             this.player = player;
@@ -104,10 +106,12 @@ public final class RaidLoop {
             name = player == null ? "" : player.getScoreboardName();
         }
         boolean up() { return !dead && bleed == 0; }
-        boolean usingDoor(long tick) { return doorClick == tick || gate != null || door != null; }
+        boolean usingDoor(long tick) { return doorClick == tick || gate != null || door != null || signal != null; }
         void cancel() {
             var active = repair;
             progress = 0;
+            signal = null;
+            signalFrom = null;
             gate = null;
             door = null;
             target = null;
@@ -278,6 +282,12 @@ public final class RaidLoop {
                     "rescue", "cancel", "extract", "forfeit")) {
                 root.then(Commands.literal(action).executes(c -> command(c.getSource().getPlayerOrException(), action)));
             }
+            root.then(Commands.literal("encounter").requires(c -> c.hasPermission(2)).executes(c -> {
+                if (zones == null) return 0;
+                String report = zones.deployment.describe() + " " + zones.events.status();
+                c.getSource().sendSuccess(() -> Component.literal(report), false);
+                return 1;
+            }));
             root.then(Commands.literal("vote")
                     .then(Commands.argument("round", net.minecraft.commands.arguments.UuidArgument.uuid())
                             .then(Commands.argument("choice", com.mojang.brigadier.arguments.StringArgumentType.word())
@@ -460,6 +470,8 @@ public final class RaidLoop {
         if (action.equals("forfeit")) return openVote(p);
         if (action.equals("status")) {
             RaidSupplies.describe(run, p, squad.values(), fallen.values());
+            String optional = zones.events.status();
+            if (!optional.isEmpty()) m.tell("§b" + optional);
             if (ballot.id != null && !m.dead) votePrompt(p);
         }
         if (!m.up() || action.equals("status")) m.tell(status(m));
@@ -680,6 +692,13 @@ public final class RaidLoop {
         var pos = e.getPos();
         var state = level.getBlockState(pos);
         var station = run.stations.get(pos);
+        if (station == null && zones.events.terminal(pos)) {
+            e.setCanceled(true);
+            e.setCancellationResult(InteractionResult.SUCCESS);
+            m.doorClick = level.getGameTime();
+            if (e.getHand() == InteractionHand.MAIN_HAND) zones.events.use(m, pos);
+            return;
+        }
         boolean bench = station != null && station.id().equals("repair_bench");
         if (bench || RaidKit.isRepairKit(e.getItemStack())) {
             if (bench) m.benchClick = level.getGameTime();
@@ -707,7 +726,7 @@ public final class RaidLoop {
                     if (e.getHand() == InteractionHand.MAIN_HAND) m.notice("炸开锁链门后才能搜刮此处");
                     return;
                 }
-                if (m.target != null || m.door != null || m.repair != null) m.cancel();
+                if (m.target != null || m.door != null || m.repair != null || m.signal != null) m.cancel();
                 return;
             }
             if (level.getBlockEntity(pos) == null && token(e.getItemStack()).isEmpty()) return;
@@ -758,6 +777,7 @@ public final class RaidLoop {
         }
         if (gate != null) startGate(m, gate);
         else if (station != null) collect(m, station);
+        else if (zones.events.use(m, null)) return;
         else {
             // Only scan on explicit /use. Never load chunks or search beyond the player's use range.
             double reach = Math.min(run.interactReach, p.blockInteractionRange() + 1);
@@ -880,6 +900,7 @@ public final class RaidLoop {
             }
         }
         announce("阶段 " + n + " · " + run.objective());
+        zones.enterStage(n, world);
     }
 
     private static void open(String id) {
@@ -981,6 +1002,10 @@ public final class RaidLoop {
     }
 
     private static void channel(Member m) {
+        if (m.signal != null) {
+            zones.events.channel(m);
+            return;
+        }
         if (m.repair != null) {
             var p = m.player;
             var action = m.repair;
@@ -1183,6 +1208,7 @@ public final class RaidLoop {
             return;
         }
         if (--run.left <= 0) { finish("50 分钟超时，撤离失败"); return; }
+        zones.events.tick();
         if (run.left % 20 == 0) for (var box : fallen.values()) box.show(level);
         if (run.blast > 0) countdown();
         if (!run.reward && zones.wedgeDead()) {
@@ -1206,7 +1232,10 @@ public final class RaidLoop {
                 }
                 zones.update(p, run.stage);
                 channel(m);
-                if (run.left % 8 == 0) markDoor(p);
+                if (run.left % 8 == 0) {
+                    markDoor(p);
+                    zones.events.mark(p);
+                }
                 if (run.paid && run.pad.has(p.blockPosition())) {
                     if (++m.stay >= run.extractTicks) { finish("撤离成功，破冰船通关！", true); return; }
                 } else m.stay = 0;
@@ -1220,7 +1249,7 @@ public final class RaidLoop {
             }
             if (m.bleed > 0) bleed(m);
             if (m.noticeTicks > 0) m.noticeTicks--;
-            if (run.stage != stageAtStart || m.door != null || m.repair != null || m.target != null || m.bleed > 0
+            if (run.stage != stageAtStart || m.signal != null || m.door != null || m.repair != null || m.target != null || m.bleed > 0
                     || run.left % 5 == 0 && (m.noticeTicks == 0 || !m.up() || run.blast > 0))
                 m.player.displayClientMessage(Component.literal(status(m)), true);
         }
@@ -1271,6 +1300,7 @@ public final class RaidLoop {
                 : m.door != null ? bar(m.door.label(), m.progress, m.door.ticks())
                 : m.repair != null ? bar("修补护甲", m.progress, RaidRules.REPAIR_TICKS)
                 : run.blast > 0 ? "§c立即后退！" + Math.ceilDiv(run.blast, 20) + "s"
+                : m.signal != null ? bar(zones.events.action(), m.progress, RaidEvents.CHANNEL)
                 : m.target != null ? bar("救援 · 流血倒计时已锁定", m.progress, RaidRules.RESCUE)
                 : m.gate != null ? bar(m.gate.name(), m.progress, m.gate.ticks())
                 : m.stay > 0 ? bar("撤离", m.stay, run.extractTicks) : gateHint(m);
@@ -1403,7 +1433,12 @@ public final class RaidLoop {
         }
     }
 
-    private static void announce(String message) {
+    static void radio(net.minecraft.sounds.SoundEvent sound) {
+        for (var m : squad.values()) if (m.player != null && m.player.level() == level)
+            m.player.playNotifySound(sound, SoundSource.PLAYERS, .65f, 1);
+    }
+
+    static void announce(String message) {
         for (var m : squad.values()) m.tell(message);
     }
 
@@ -1486,6 +1521,7 @@ public final class RaidLoop {
         RaidDoorWire.sync(p, true);
         syncRaidAtmosphere(p, true, shouldSnow(run.stage));
         announce(m.name + " 已重连，继续突袭。");
+        if (!zones.events.status().isEmpty()) m.tell("§b" + zones.events.status());
         if (!m.dead && m.downs >= RaidRules.MAX_DOWNS && m.bleed == 0)
             m.tell("§e救援已用完，下次致命伤将直接阵亡。");
         m.tell(status(m));

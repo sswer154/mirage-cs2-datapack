@@ -733,7 +733,8 @@ final class TrainingBot extends Vindicator {
     @Override protected boolean shouldDespawnInPeaceful() { return false; }
     @Override protected void dropAllDeathLoot(ServerLevel level, DamageSource source) {
         if (raid != null) {
-            CorpseLoot.onDeath(this, raid.role, raid.zoneId, utilities, ammoId(getMainHandItem()), reserve(getMainHandItem()));
+            CorpseLoot.onDeath(this, raid.role, raid.zoneId, utilities, ammoId(getMainHandItem()),
+                    reserve(getMainHandItem()), source.getEntity());
         }
     }
 }

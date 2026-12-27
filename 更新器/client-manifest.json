@@ -2,11 +2,11 @@
   "schema": 1,
   "files": [
     {
-      "path": "模组/mods/客户端模组/cs2ai-0.5.24.jar",
-      "size": 900087,
-      "version": "0.5.24",
-      "sha": "663ac1cd3472c7860bf98a1fb2f83c33a704a3a7",
-      "sha256": "972eef5b567d263896ae4ed98c358a227ce82c34ddfda0e67249a6f688316f03"
+      "path": "模组/mods/客户端模组/cs2ai-0.5.25.jar",
+      "size": 924556,
+      "version": "0.5.25",
+      "sha": "ac0fb16033f19cfa5356e9e3be0d603ee9974d6d",
+      "sha256": "4e687d830e8afd0e19526f3ef0ad6bb41ccaecefa7f5854aa502b0c0bb7bd8c9"
     },
     {
       "path": "模组/mods/客户端模组/cs2fairplay-0.8.0.jar",

@@ -115,7 +115,7 @@ final class CorpseLoot {
 
     /** Called inside TrainingBot.dropAllDeathLoot, after NeoForge's cancellable death event. */
     static void onDeath(TrainingBot bot, BotRole role, String zoneId, List<ItemStack> utilities,
-                        ResourceLocation ammoId, int reserve) {
+                        ResourceLocation ammoId, int reserve, net.minecraft.world.entity.Entity attacker) {
         if (bot.raid == null || !(bot.level() instanceof ServerLevel level)) return;
         BotVoice.emit(bot, zoneId, BotVoice.deathCue(role));
         if (!role.blackFox()) return;
@@ -140,8 +140,13 @@ final class CorpseLoot {
         if (bot.raidMatch != null && role == BotRole.BLACK_DIV && bot.raidMatch.beforeWedge(zoneId)) {
             bot.raidMatch.throwables.limitDrops(stock);
         }
+        // Cargo is not a rolled weapon drop. Keep its original per-raid serial and extraction checks.
+        var cargo = bot.raidMatch == null ? ItemStack.EMPTY
+                : bot.raidMatch.events.cargo(bot, attacker, RaidWorld.get(level).lootRun());
+        if (!cargo.isEmpty()) stock.addFirst(cargo);
         if (stock.isEmpty()) return;
-        new Marker(level, bot.position(), bot.getDisplayName(), zoneId, new Bag(null, stock)).show(level);
+        var bag = new Bag(null, stock, cargo.isEmpty() ? null : bot.raidMatch);
+        new Marker(level, bot.position(), bot.getDisplayName(), zoneId, bag).show(level);
     }
 
     /** The raid owns the contents, even if the dead player leaves or a display cannot spawn. */
@@ -267,13 +272,20 @@ final class CorpseLoot {
 
     private static final class Bag extends SimpleContainer {
         private final RaidRules raid;
+        // Cargo stays a disposable bot crate, but cannot be opened by another expedition.
+        private final RaidZones cargoSquad;
         private Marker owner;
         private final ArrayDeque<ItemStack> stock;
         private boolean filling;
 
         Bag(RaidRules raid, ArrayDeque<ItemStack> stock) {
+            this(raid, stock, null);
+        }
+
+        Bag(RaidRules raid, ArrayDeque<ItemStack> stock, RaidZones cargoSquad) {
             super(SIZE);
             this.raid = raid;
+            this.cargoSquad = cargoSquad;
             this.stock = stock;
             fill();
             addListener(container -> {
@@ -302,6 +314,7 @@ final class CorpseLoot {
             if (owner == null || !owner.isAlive() || isEmpty() || !player.isAlive() || player.isSpectator()
                     || player.level() != owner.level() || player.distanceToSqr(owner) > 36) return false;
             if (raid != null) return player instanceof ServerPlayer p && RaidLoop.canLoot(p, raid);
+            if (cargoSquad != null) return player instanceof ServerPlayer p && cargoSquad.participating(p);
             return player.getTags().contains("cs2_icebreaker") || player.getTags().contains("cs2_exploration");
         }
 

@@ -13,8 +13,17 @@ final class RaidRoam {
     private final BotProgress progress = new BotProgress();
     private List<Vec3> anchors = List.of();
     private Vec3 goal, blocked;
+    private List<Vec3> opening = List.of();
+    private int nextPost;
     private int blockedUntil, dwellUntil, anchorCursor = -1;
     private int lastSample = Integer.MIN_VALUE;
+
+    // Combat and evasion still own movement. Resume an unfinished opening only while idle.
+    void opening(List<Vec3> path) {
+        opening = List.copyOf(path);
+        nextPost = 0;
+        reset();
+    }
 
     void setAnchors(List<Vec3> points) {
         anchors = points == null ? List.of() : List.copyOf(points);
@@ -69,17 +78,35 @@ final class RaidRoam {
                     // A blocked doorway or an unreachable floor should not immediately attract us again.
                     blocked = goal;
                     blockedUntil = now + 100;
-                } else if (paced) {
-                    goal = null;
-                    progress.clear();
-                    dwellUntil = now + 45 + random.nextInt(35);
-                    return null;
+                } else {
+                    // Consume the post before dwelling. Combat can pull us away during this pause.
+                    if (nextPost < opening.size() && opening.get(nextPost).equals(goal)) nextPost++;
+                    if (paced) {
+                        goal = null;
+                        progress.clear();
+                        dwellUntil = now + 45 + random.nextInt(35);
+                        return null;
+                    }
                 }
             }
             goal = null;
             progress.clear();
         }
         if (!due) return null;
+
+        // An assigned first leg has priority over the random patrol. Skip a blocked leg
+        // instead of forcing a teleport, crossing a forbidden corridor or stalling forever.
+        while (nextPost < opening.size() && remaining > 0) {
+            var point = opening.get(nextPost);
+            remaining--;
+            if (area.contains(point) && !RaidInvestigation.arrived(feet, point) && !rejected.test(point)
+                    && !(blocked != null && now < blockedUntil && blocked.distanceToSqr(point) < 9)
+                    && clear.test(point)) {
+                progress.advance(point, feet, now);
+                return goal = point;
+            }
+            nextPost++;
+        }
 
         // Authored room/cover anchors ignore wall line-of-sight so bots can patrol between connected rooms.
         if (!anchors.isEmpty() && (paced || random.nextInt(100) < 65)) {

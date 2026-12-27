@@ -30,6 +30,8 @@ final class RaidZones {
     private final ServerLevel level;
     private final int partySize;
     final RaidThrowables throwables;
+    final RaidDeployment deployment;
+    final RaidEvents events;
     private final List<Zone> zones;
     private final List<AABB> wedgeRoamExcluded;
     private static final String CHAIN = "BotZoneChain";
@@ -55,6 +57,9 @@ final class RaidZones {
         this.partySize = partySize;
         zones = read(map, partySize);
         wedgeRoamExcluded = wedgeRoamExcluded(map);
+        deployment = RaidDeployment.load(level, map, zones, RaidWorld.get(level).lootRun());
+        events = new RaidEvents(level, deployment.signals());
+        com.mojang.logging.LogUtils.getLogger().info("[cs2raid] {}", deployment.describe());
     }
 
     static List<AABB> wedgeRoamExcluded(JsonObject map) {
@@ -144,7 +149,9 @@ final class RaidZones {
         try {
             for (var zone : zones) {
                 if (zone.stage != stage) continue;
-                for (var point : zone.placements) {
+                var line = deployment.resolve(level, zone);
+                for (int index = 0; index < line.units().size(); index++) {
+                    var point = line.units().get(index);
                     level.getChunkAt(BlockPos.containing(point.pos));
                     var source = level.getServer().createCommandSourceStack().withLevel(level)
                             .withRotation(new Vec2(0, point.yaw)).withSuppressedOutput();
@@ -167,6 +174,8 @@ final class RaidZones {
                     } else {
                         bot.raid.setPatrolPoints(zone.patrolPoints);
                     }
+                    var post = line.first().get(index);
+                    if (post != null) bot.raid.opening(List.of(post));
                     for (var slot : RaidArmor.SLOTS) {
                         var piece = spawnArmor(point.role, slot, level.registryAccess());
                         if (piece.isEmpty()) continue;
@@ -257,6 +266,7 @@ final class RaidZones {
             if (!ENGINE.equals(zone.id)) continue;
             if (engineMidpoint(zone.bounds, player.position())) {
                 spawn(2);
+                events.cover(units);
                 int now = level.getServer().getTickCount();
                 for (var bot : units) {
                     if (!bot.isAlive() || !ENGINE.equals(bot.raid.zoneId)) continue;
@@ -282,6 +292,10 @@ final class RaidZones {
             }
             break;
         }
+    }
+
+    void enterStage(int stage, RaidWorld world) {
+        events.enter(stage, world, units);
     }
 
     void activateStage(int stage) {
