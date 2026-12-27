@@ -139,7 +139,7 @@ public record HuntMapDef(
             int spawnIntervalTicks) {}
 
     public enum TrapType {
-        ELECTRIC_GRID, PURGE_GATE, JUMP_PAD, HEAVY_CRATE;
+        ELECTRIC_GRID, PURGE_GATE, JUMP_PAD, HEAVY_CRATE, AMMO_STATION;
 
         public static TrapType parse(String raw) {
             if (raw == null) return ELECTRIC_GRID;

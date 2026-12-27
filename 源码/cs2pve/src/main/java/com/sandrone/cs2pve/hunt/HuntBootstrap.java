@@ -94,9 +94,16 @@ public final class HuntBootstrap {
         if (!(e.getEntity() instanceof ServerPlayer p) || !member(p)) return;
         e.setUseBlock(TriState.FALSE);
         var s = HuntCommands.active();
-        if (s == null || !s.isCombatant(p) || e.getHand() != InteractionHand.MAIN_HAND
-                || !HuntDeployment.METRO.equals(s.map.id())) return;
+        if (s == null || !s.isCombatant(p) || e.getHand() != InteractionHand.MAIN_HAND) return;
         var pos = e.getPos();
+        String ammoTrap = s.traps.nearestAmmoStation(p, pos, 3.5);
+        if (ammoTrap != null) {
+            s.traps.activate(s.level, p, s.stateOf(p.getUUID()), ammoTrap, s);
+            e.setCancellationResult(InteractionResult.SUCCESS);
+            e.setCanceled(true);
+            return;
+        }
+        if (!HuntDeployment.METRO.equals(s.map.id())) return;
         var state = s.level.getBlockState(pos);
         int x = pos.getX() - s.anchor.x(), y = pos.getY() - s.anchor.y(), z = pos.getZ() - s.anchor.z();
         if (state.is(Blocks.LEVER) && ((x == 356 && y == -3 && z == 8) || (x == 22 && y == -9 && z == 94))) {

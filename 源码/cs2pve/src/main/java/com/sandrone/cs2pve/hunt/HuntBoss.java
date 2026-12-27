@@ -134,7 +134,8 @@ public final class HuntBoss {
             if (melee != null) part = melee.part();
         }
         var result = rig.applyContact(projectile, source.typeHolder().getRegisteredName(), part,
-                rawAmount, vulnerableMarkTicks > 0 || stunTicks > 0);
+                rawAmount, vulnerableMarkTicks > 0 || stunTicks > 0,
+                HuntTaCZBridge.classifyHeld(shooter).bonusAgainstBossWeakpoint());
         if (!result.accepted()) return true;
         float applied = Math.min(hp, result.appliedDamage());
         hp -= applied;

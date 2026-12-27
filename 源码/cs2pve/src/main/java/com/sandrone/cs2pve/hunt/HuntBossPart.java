@@ -148,10 +148,15 @@ public final class HuntBossPart {
 
         public HitOutcome applyContact(Object projectileKey, String damageChannel, PartState part,
                                        float rawAmount, boolean vulnerableMark) {
+            return applyContact(projectileKey, damageChannel, part, rawAmount, vulnerableMark, false);
+        }
+
+        public HitOutcome applyContact(Object projectileKey, String damageChannel, PartState part,
+                                       float rawAmount, boolean vulnerableMark, boolean sniperWeakpointBonus) {
             if (rawAmount <= 0f || !Float.isFinite(rawAmount)) return HitOutcome.IGNORED;
             String partId = part == null ? "body" : part.def.id();
             float base = part == null || part.isBroken() ? 1.0f : part.def.damageMultiplier();
-            float mult = base * (vulnerableMark ? 1.25f : 1f);
+            float mult = base * (vulnerableMark ? 1.25f : 1f) * (sniperWeakpointBonus && base > 1.0f ? 1.25f : 1f);
             if (projectileKey != null && damageChannel != null) {
                 // AP follows the ordinary hit even if it just broke the part or triggered a stun.
                 final float initial = mult;

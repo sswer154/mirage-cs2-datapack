@@ -72,6 +72,56 @@ def make(whitebox):
     traps.insert(1, dict(traps[0], id="lock_grid", name="泄压阀电网", pos=P["lockGrid"], radius=8))
     traps[2].update(pos=P["purge"], cost=220, radius=10, damagePerPulse=180)
     traps[3].update(pos=P["heavy"], cost=400, durationTicks=1200, cooldownTicks=1200)
+    traps.extend([
+        dict(
+            id="ammo_substation",
+            name="变电室弹药补给点",
+            type="AMMO_STATION",
+            pos=[346, -6, -1],
+            radius=5.0,
+            cost=90,
+            durationTicks=20,
+            cooldownTicks=100,
+            damagePerPulse=0,
+            weaponId="",
+        ),
+        dict(
+            id="ammo_pump",
+            name="泵房入口弹药补给点",
+            type="AMMO_STATION",
+            pos=[176, -6, 72],
+            radius=5.0,
+            cost=90,
+            durationTicks=20,
+            cooldownTicks=100,
+            damagePerPulse=0,
+            weaponId="",
+        ),
+        dict(
+            id="ammo_locks",
+            name="泄压阀弹药补给点",
+            type="AMMO_STATION",
+            pos=[25, -12, 86],
+            radius=5.0,
+            cost=90,
+            durationTicks=20,
+            cooldownTicks=100,
+            damagePerPulse=0,
+            weaponId="",
+        ),
+        dict(
+            id="ammo_reactor",
+            name="反应堆应急弹药点",
+            type="AMMO_STATION",
+            pos=[341, -12, 157],
+            radius=5.0,
+            cost=100,
+            durationTicks=20,
+            cooldownTicks=900,
+            damagePerPulse=0,
+            weaponId="",
+        ),
+    ])
     bosses = whitebox["bosses"]
     butcher, archon = bosses
     butcher["baseHp"] = 2600
@@ -266,7 +316,7 @@ def make(whitebox):
         78,
         "walker runner brute runner spitter",
         "nest",
-        "substation_grid",
+        "substation_grid ammo_substation",
         radius=16,
         confirm=True,
         duration=60,
@@ -318,6 +368,7 @@ def make(whitebox):
         78,
         "walker runner brute spitter runner boomer",
         "pumpNest",
+        "ammo_pump",
     )
     stage(
         clear,
@@ -340,7 +391,7 @@ def make(whitebox):
         84,
         "runner walker spitter runner brute elite",
         "",
-        "lock_grid",
+        "lock_grid ammo_locks",
         radius=22,
         confirm=True,
         duration=65,
@@ -395,7 +446,7 @@ def make(whitebox):
         220,
         "walker runner spitter runner",
         "pillar_north pillar_south",
-        "reactor_crate",
+        "reactor_crate ammo_reactor",
         coins=500,
         confirm=True,
         arena="reactor",

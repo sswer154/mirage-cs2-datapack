@@ -15,6 +15,17 @@
   ],
   "items": [
     {
+      "id": "ump45",
+      "name": "UMP45 冲锋枪",
+      "kind": "gun",
+      "itemId": "tacz:ump45",
+      "cost": 850,
+      "amount": 1,
+      "ammoAmount": 120,
+      "fallbackItem": "minecraft:iron_sword",
+      "tradeInEligible": true
+    },
+    {
       "id": "mp5",
       "name": "MP5A5 冲锋枪",
       "kind": "gun",
@@ -22,6 +33,28 @@
       "cost": 900,
       "amount": 1,
       "ammoAmount": 120,
+      "fallbackItem": "minecraft:iron_sword",
+      "tradeInEligible": true
+    },
+    {
+      "id": "vector45",
+      "name": "Vector .45 冲锋枪",
+      "kind": "gun",
+      "itemId": "tacz:vector45",
+      "cost": 1350,
+      "amount": 1,
+      "ammoAmount": 120,
+      "fallbackItem": "minecraft:iron_sword",
+      "tradeInEligible": true
+    },
+    {
+      "id": "p90",
+      "name": "P90 冲锋枪",
+      "kind": "gun",
+      "itemId": "tacz:p90",
+      "cost": 1550,
+      "amount": 1,
+      "ammoAmount": 180,
       "fallbackItem": "minecraft:iron_sword",
       "tradeInEligible": true
     },
@@ -34,6 +67,39 @@
       "amount": 1,
       "ammoAmount": 48,
       "fallbackItem": "minecraft:iron_axe",
+      "tradeInEligible": true
+    },
+    {
+      "id": "spas12",
+      "name": "SPAS-12 霰弹枪（拆障1.5×）",
+      "kind": "gun",
+      "itemId": "tacz:spas_12",
+      "cost": 1650,
+      "amount": 1,
+      "ammoAmount": 48,
+      "fallbackItem": "minecraft:iron_axe",
+      "tradeInEligible": true
+    },
+    {
+      "id": "m1014",
+      "name": "M1014 连喷（拆障1.5×）",
+      "kind": "gun",
+      "itemId": "tacz:m1014",
+      "cost": 2200,
+      "amount": 1,
+      "ammoAmount": 64,
+      "fallbackItem": "minecraft:diamond_axe",
+      "tradeInEligible": true
+    },
+    {
+      "id": "aa12",
+      "name": "AA-12 自动霰弹（拆障1.5×）",
+      "kind": "gun",
+      "itemId": "tacz:aa12",
+      "cost": 2900,
+      "amount": 1,
+      "ammoAmount": 72,
+      "fallbackItem": "minecraft:diamond_axe",
       "tradeInEligible": true
     },
     {
@@ -59,14 +125,69 @@
       "tradeInEligible": true
     },
     {
-      "id": "m1014",
-      "name": "M1014 连喷（拆障1.5×）",
+      "id": "aug",
+      "name": "AUG 步枪",
       "kind": "gun",
-      "itemId": "tacz:m1014",
-      "cost": 2200,
+      "itemId": "tacz:aug",
+      "cost": 1750,
       "amount": 1,
-      "ammoAmount": 64,
-      "fallbackItem": "minecraft:diamond_axe",
+      "ammoAmount": 120,
+      "fallbackItem": "minecraft:diamond_sword",
+      "tradeInEligible": true
+    },
+    {
+      "id": "qbz191",
+      "name": "QBZ-191 步枪",
+      "kind": "gun",
+      "itemId": "tacz:qbz_191",
+      "cost": 1850,
+      "amount": 1,
+      "ammoAmount": 120,
+      "fallbackItem": "minecraft:diamond_sword",
+      "tradeInEligible": true
+    },
+    {
+      "id": "hk416d",
+      "name": "HK416D 步枪",
+      "kind": "gun",
+      "itemId": "tacz:hk416d",
+      "cost": 2000,
+      "amount": 1,
+      "ammoAmount": 120,
+      "fallbackItem": "minecraft:diamond_sword",
+      "tradeInEligible": true
+    },
+    {
+      "id": "scar_h",
+      "name": "SCAR-H 战斗步枪",
+      "kind": "gun",
+      "itemId": "tacz:scar_h",
+      "cost": 2350,
+      "amount": 1,
+      "ammoAmount": 96,
+      "fallbackItem": "minecraft:diamond_sword",
+      "tradeInEligible": true
+    },
+    {
+      "id": "rpk",
+      "name": "RPK 轻机枪",
+      "kind": "gun",
+      "itemId": "tacz:rpk",
+      "cost": 2300,
+      "amount": 1,
+      "ammoAmount": 180,
+      "fallbackItem": "minecraft:netherite_sword",
+      "tradeInEligible": true
+    },
+    {
+      "id": "fn_evolys",
+      "name": "FN Evolys 轻机枪",
+      "kind": "gun",
+      "itemId": "tacz:fn_evolys",
+      "cost": 2650,
+      "amount": 1,
+      "ammoAmount": 192,
+      "fallbackItem": "minecraft:netherite_sword",
       "tradeInEligible": true
     },
     {
@@ -81,8 +202,30 @@
       "tradeInEligible": true
     },
     {
+      "id": "minigun",
+      "name": "Minigun 加特林",
+      "kind": "gun",
+      "itemId": "tacz:minigun",
+      "cost": 4200,
+      "amount": 1,
+      "ammoAmount": 288,
+      "fallbackItem": "minecraft:netherite_sword",
+      "tradeInEligible": true
+    },
+    {
+      "id": "mk14",
+      "name": "MK14 EBR 连狙（弱点1.25×）",
+      "kind": "gun",
+      "itemId": "tacz:mk14",
+      "cost": 2200,
+      "amount": 1,
+      "ammoAmount": 60,
+      "fallbackItem": "minecraft:bow",
+      "tradeInEligible": true
+    },
+    {
       "id": "awm",
-      "name": "AWM 狙击枪（弱点强化）",
+      "name": "AWM 狙击枪（弱点1.25×）",
       "kind": "gun",
       "itemId": "tacz:ai_awp",
       "cost": 3000,
@@ -92,11 +235,44 @@
       "tradeInEligible": true
     },
     {
+      "id": "m107",
+      "name": "M107 反器材（弱点1.25×）",
+      "kind": "gun",
+      "itemId": "tacz:m107",
+      "cost": 3800,
+      "amount": 1,
+      "ammoAmount": 40,
+      "fallbackItem": "minecraft:bow",
+      "tradeInEligible": true
+    },
+    {
+      "id": "deagle",
+      "name": "Deagle 沙鹰（副武器）",
+      "kind": "gun",
+      "itemId": "tacz:deagle",
+      "cost": 650,
+      "amount": 1,
+      "ammoAmount": 96,
+      "fallbackItem": "minecraft:iron_sword",
+      "tradeInEligible": true
+    },
+    {
+      "id": "b93r",
+      "name": "B93R 连发手枪（副武器）",
+      "kind": "gun",
+      "itemId": "tacz:b93r",
+      "cost": 700,
+      "amount": 1,
+      "ammoAmount": 120,
+      "fallbackItem": "minecraft:iron_sword",
+      "tradeInEligible": true
+    },
+    {
       "id": "ammo_refill",
-      "name": "战术补弹箱",
+      "name": "主弹药盒满补",
       "kind": "ammo",
       "itemId": "",
-      "cost": 250,
+      "cost": 90,
       "amount": 1,
       "ammoAmount": 90,
       "fallbackItem": "minecraft:arrow",

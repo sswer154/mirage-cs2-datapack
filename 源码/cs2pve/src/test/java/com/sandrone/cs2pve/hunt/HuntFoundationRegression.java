@@ -32,7 +32,44 @@ public final class HuntFoundationRegression {
         check(HuntUpgrades.maxHealth(0) == 20 && HuntUpgrades.maxHealth(6) == 44, "HP Lv0-6 = 20-44");
         check(HuntUpgrades.reloadBonusPct(5) == 40 && HuntUpgrades.rateBonusPct(5) == 20, "Handling Lv5");
         check(Math.abs(HuntUpgrades.ammoRefillMultiplier(3) - 1.75f) < 1e-4f, "Logistics Lv3");
+        check(HuntUpgrades.ammoBoxLevel(0) == 0 && HuntUpgrades.ammoBoxLevel(1) == 1
+                && HuntUpgrades.ammoBoxLevel(2) == 2 && HuntUpgrades.ammoBoxLevel(3) == 2,
+                "Ammo box tiers iron/gold/diamond");
+        check(HuntUpgrades.magazineBonusPct(0) == 0 && HuntUpgrades.magazineBonusPct(1) == 50
+                && HuntUpgrades.magazineBonusPct(2) == 100 && HuntUpgrades.magazineBonusPct(3) == 100,
+                "Logistics magazine bonus Lv0=0 Lv1=50 Lv2/3=100");
+        check(HuntUpgrades.reloadMoveBonusPct(0) == 0 && HuntUpgrades.reloadMoveBonusPct(2) == 0
+                && HuntUpgrades.reloadMoveBonusPct(3) == 30,
+                "Logistics Lv3 mobility reload +30%");
         check(up.nextCost(HuntUpgrades.Track.ATTACK, 10) == -1, "Maxed track returns -1");
+
+        // 2b. WeaponCategory classification for full arsenal
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:ump45") == HuntConfig.WeaponCategory.SMG, "ump45 SMG");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:hk_mp5a5") == HuntConfig.WeaponCategory.SMG, "mp5 SMG");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:vector45") == HuntConfig.WeaponCategory.SMG, "vector45 SMG");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:p90") == HuntConfig.WeaponCategory.SMG, "p90 SMG");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:m870") == HuntConfig.WeaponCategory.SHOTGUN, "m870 SHOTGUN");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:spas_12") == HuntConfig.WeaponCategory.SHOTGUN, "spas_12 SHOTGUN");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:m1014") == HuntConfig.WeaponCategory.SHOTGUN, "m1014 SHOTGUN");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:aa12") == HuntConfig.WeaponCategory.SHOTGUN, "aa12 SHOTGUN");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:db_long") == HuntConfig.WeaponCategory.SHOTGUN, "db_long SHOTGUN");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:ak47") == HuntConfig.WeaponCategory.RIFLE, "ak47 RIFLE");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:m4a1") == HuntConfig.WeaponCategory.RIFLE, "m4a1 RIFLE");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:aug") == HuntConfig.WeaponCategory.RIFLE, "aug RIFLE");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:qbz_191") == HuntConfig.WeaponCategory.RIFLE, "qbz_191 RIFLE");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:hk416d") == HuntConfig.WeaponCategory.RIFLE, "hk416d RIFLE");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:scar_h") == HuntConfig.WeaponCategory.RIFLE, "scar_h RIFLE");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:rpk") == HuntConfig.WeaponCategory.MG, "rpk MG");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:fn_evolys") == HuntConfig.WeaponCategory.MG, "fn_evolys MG");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:m249") == HuntConfig.WeaponCategory.MG, "m249 MG");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:minigun") == HuntConfig.WeaponCategory.MG, "minigun MG");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:mk14") == HuntConfig.WeaponCategory.SNIPER, "mk14 SNIPER");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:ai_awp") == HuntConfig.WeaponCategory.SNIPER, "ai_awp SNIPER");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:m107") == HuntConfig.WeaponCategory.SNIPER, "m107 SNIPER");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:deagle") == HuntConfig.WeaponCategory.PISTOL, "deagle PISTOL");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:b93r") == HuntConfig.WeaponCategory.PISTOL, "b93r PISTOL");
+        check(HuntConfig.WeaponCategory.SNIPER.bonusAgainstBossWeakpoint()
+                && !HuntConfig.WeaponCategory.RIFLE.bonusAgainstBossWeakpoint(), "SNIPER weakpoint flag");
 
         // 3. Frenzy 3-choice specs
         UUID p1 = UUID.randomUUID(), p2 = UUID.randomUUID();
@@ -80,6 +117,19 @@ public final class HuntFoundationRegression {
         // Verify rotated yaw=180 swaps front/back Z axis
         var rotBox = rig.parts().get(0).worldBox(Vec3.ZERO, 180f);
         check(rotBox.maxZ < -0.4, "yaw=180 rotates front shield to negative Z");
+        // Verify SNIPER weakpoint 1.25x bonus applies only to unbroken weakpoints (> 1.0x)
+        var weakRig = new HuntBossPart.Rig(List.of(
+                new HuntBossDef.PartDef("shield", "巨盾", -0.8f, 0f, 0.45f, 0.8f, 2f, 1.0f, true, 0.15f, 0f, ""),
+                new HuntBossDef.PartDef("torso", "躯干", -0.6f, 0f, -0.45f, 0.6f, 2f, 0.45f, true, 1.0f, 0f, ""),
+                new HuntBossDef.PartDef("head", "弱点", -0.5f, 2.0f, -0.5f, 0.5f, 2.8f, 0.5f, true, 2.0f, 0f, "")), 1.0f);
+        var sniperWeak = weakRig.applyContact(new Object(), "normal", weakRig.parts().get(2), 100f, false, true);
+        var sniperBody = weakRig.applyContact(new Object(), "normal", weakRig.parts().get(1), 100f, false, true);
+        var sniperShield = weakRig.applyContact(new Object(), "normal", weakRig.parts().get(0), 100f, false, true);
+        var rifleWeak = weakRig.applyContact(new Object(), "normal", weakRig.parts().get(2), 100f, false, false);
+        check(Math.abs(sniperWeak.appliedDamage() - 250f) < 1e-3f, "SNIPER weakpoint 2.0 * 1.25 = 250");
+        check(Math.abs(sniperBody.appliedDamage() - 100f) < 1e-3f, "SNIPER torso no weakpoint bonus");
+        check(Math.abs(sniperShield.appliedDamage() - 15f) < 1e-3f, "SNIPER shield no weakpoint bonus");
+        check(Math.abs(rifleWeak.appliedDamage() - 200f) < 1e-3f, "RIFLE weakpoint no sniper bonus");
 
         // 6. Telegraph wire round-trip & HELL filter
         HuntTelegraph nonLethal = HuntTelegraph.cone(7, 1, 2, 3, 45f, 8f, 90f, 40, false, 0xFF2255);
@@ -132,7 +182,9 @@ public final class HuntFoundationRegression {
         if (args.length >= 1) {
             Path huntDir = Path.of(args[0]);
             var shop = HuntConfig.ShopConfig.fromJson(Files.readString(huntDir.resolve("shop.json"), StandardCharsets.UTF_8));
-            check(!shop.starters().isEmpty() && shop.items().size() >= 8, "Real shop.json valid");
+            check(!shop.starters().isEmpty() && shop.items().size() >= 22, "Real shop.json expanded arsenal valid");
+            check(shop.items().stream().anyMatch(i -> "ammo_refill".equals(i.id()) && i.isAmmo() && i.cost() == 90),
+                    "ammo_refill priced at 90");
             var realUp = HuntUpgrades.fromJson(Files.readString(huntDir.resolve("upgrades.json"), StandardCharsets.UTF_8));
             check(realUp.nextCost(HuntUpgrades.Track.ATTACK, 0) == 300, "Real upgrades.json valid");
             var enemies = HuntConfig.EnemyDef.fromJson(Files.readString(huntDir.resolve("enemies.json"), StandardCharsets.UTF_8));

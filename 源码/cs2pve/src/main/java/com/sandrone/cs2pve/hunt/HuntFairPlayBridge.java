@@ -19,13 +19,25 @@ public final class HuntFairPlayBridge {
         if (!PRESENT || player == null || state == null) return;
         try {
             Class<?> modCls = Class.forName("com.sandrone.cs2fairplay.PveGunModifier");
-            Object mod = modCls.getConstructor(int.class, int.class, int.class, int.class, boolean.class)
-                    .newInstance(
-                            state.effectiveDamageBonusPct(),
-                            0,
-                            state.effectiveRateBonusPct(),
-                            state.effectiveReloadBonusPct(),
-                            state.effectiveNoAmmoConsume());
+            Object mod;
+            try {
+                mod = modCls.getConstructor(int.class, int.class, int.class, int.class, boolean.class, int.class)
+                        .newInstance(
+                                state.effectiveDamageBonusPct(),
+                                0,
+                                state.effectiveRateBonusPct(),
+                                state.effectiveReloadBonusPct(),
+                                state.effectiveNoAmmoConsume(),
+                                state.effectiveReloadMoveBonusPct());
+            } catch (NoSuchMethodException legacy) {
+                mod = modCls.getConstructor(int.class, int.class, int.class, int.class, boolean.class)
+                        .newInstance(
+                                state.effectiveDamageBonusPct(),
+                                0,
+                                state.effectiveRateBonusPct(),
+                                state.effectiveReloadBonusPct(),
+                                state.effectiveNoAmmoConsume());
+            }
             Method sync = modCls.getMethod("syncExternal", ServerPlayer.class, modCls);
             sync.invoke(null, player, mod);
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {

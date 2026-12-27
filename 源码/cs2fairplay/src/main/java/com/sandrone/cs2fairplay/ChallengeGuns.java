@@ -30,7 +30,7 @@ public final class ChallengeGuns {
     private static final DeferredHolder<AttachmentType<?>, AttachmentType<State>> CURRENT =
             ATTACHMENTS.register("challenge_guns", () -> AttachmentType.builder(
                     () -> new State(ChallengeGunRules.NONE)).build());
-    private static final Map<ServerPlayer, ObservedUpdateV2> OBSERVED_SENT = new IdentityHashMap<>();
+    private static final Map<ServerPlayer, ObservedUpdateV3> OBSERVED_SENT = new IdentityHashMap<>();
     private static int observedTargetId = -1;
     private static ChallengeGunRules observedRules = ChallengeGunRules.NONE;
     private static boolean available;
@@ -89,6 +89,13 @@ public final class ChallengeGuns {
         protocol.playToClient(ObservedUpdateV2.TYPE, ObservedUpdateV2.CODEC, (payload, context) -> {
             if (context.player().level().isClientSide()) acceptObserved(payload.targetId(), payload.rules());
         });
+        protocol.playToClient(UpdateV3.TYPE, UpdateV3.CODEC, (payload, context) -> {
+            Player player = context.player();
+            if (player.level().isClientSide()) install(player, payload.rules());
+        });
+        protocol.playToClient(ObservedUpdateV3.TYPE, ObservedUpdateV3.CODEC, (payload, context) -> {
+            if (context.player().level().isClientSide()) acceptObserved(payload.targetId(), payload.rules());
+        });
     }
 
     private static void acceptObserved(int targetId, ChallengeGunRules rules) {
@@ -118,11 +125,14 @@ public final class ChallengeGuns {
 
     static void syncObserver(ServerPlayer viewer, ServerPlayer target) {
         if (!available || viewer == null || target == null) return;
-        var next = new ObservedUpdateV2(target.getId(), rules(target));
+        var next = new ObservedUpdateV3(target.getId(), rules(target));
         if (next.equals(OBSERVED_SENT.get(viewer))) return;
-        if (hasChannel(viewer, ObservedUpdateV2.TYPE.id())) {
+        if (hasChannel(viewer, ObservedUpdateV3.TYPE.id())) {
             OBSERVED_SENT.put(viewer, next);
             PacketDistributor.sendToPlayer(viewer, next);
+        } else if (hasChannel(viewer, ObservedUpdateV2.TYPE.id())) {
+            OBSERVED_SENT.put(viewer, next);
+            PacketDistributor.sendToPlayer(viewer, new ObservedUpdateV2(next.targetId(), next.rules()));
         } else if (hasChannel(viewer, ObservedUpdate.TYPE.id())) {
             OBSERVED_SENT.put(viewer, next);
             PacketDistributor.sendToPlayer(viewer, new ObservedUpdate(next.targetId(), next.rules()));
@@ -132,7 +142,9 @@ public final class ChallengeGuns {
     static void clearObserver(ServerPlayer viewer) {
         var previous = OBSERVED_SENT.remove(viewer);
         if (previous != null && !previous.rules().equals(ChallengeGunRules.NONE)) {
-            if (hasChannel(viewer, ObservedUpdateV2.TYPE.id())) {
+            if (hasChannel(viewer, ObservedUpdateV3.TYPE.id())) {
+                PacketDistributor.sendToPlayer(viewer, ObservedUpdateV3.CLEAR);
+            } else if (hasChannel(viewer, ObservedUpdateV2.TYPE.id())) {
                 PacketDistributor.sendToPlayer(viewer, ObservedUpdateV2.CLEAR);
             } else if (hasChannel(viewer, ObservedUpdate.TYPE.id())) {
                 PacketDistributor.sendToPlayer(viewer, ObservedUpdate.CLEAR);
@@ -226,7 +238,9 @@ public final class ChallengeGuns {
     }
 
     private static void send(ServerPlayer player, ChallengeGunRules rules) {
-        if (hasChannel(player, UpdateV2.TYPE.id())) {
+        if (hasChannel(player, UpdateV3.TYPE.id())) {
+            PacketDistributor.sendToPlayer(player, new UpdateV3(rules));
+        } else if (hasChannel(player, UpdateV2.TYPE.id())) {
             PacketDistributor.sendToPlayer(player, new UpdateV2(rules));
         } else if (hasChannel(player, Update.TYPE.id())) {
             PacketDistributor.sendToPlayer(player, new Update(rules));
@@ -287,5 +301,33 @@ public final class ChallengeGuns {
 
         @Override
         public Type<ObservedUpdateV2> type() { return TYPE; }
+    }
+
+    record UpdateV3(ChallengeGunRules rules) implements CustomPacketPayload {
+        static final Type<UpdateV3> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(
+                Cs2FairPlay.MOD_ID, "pve_guns_v3"));
+        static final StreamCodec<ByteBuf, UpdateV3> CODEC = StreamCodec.of(
+                (buffer, packet) -> packet.rules().writeV3(buffer),
+                buffer -> new UpdateV3(ChallengeGunRules.readV3(buffer)));
+
+        @Override
+        public Type<UpdateV3> type() { return TYPE; }
+    }
+
+    record ObservedUpdateV3(int targetId, ChallengeGunRules rules) implements CustomPacketPayload {
+        static final Type<ObservedUpdateV3> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(
+                Cs2FairPlay.MOD_ID, "pve_guns_observed_v3"));
+        static final ObservedUpdateV3 CLEAR = new ObservedUpdateV3(-1, ChallengeGunRules.NONE);
+        static final StreamCodec<ByteBuf, ObservedUpdateV3> CODEC = StreamCodec.of(
+                (buffer, packet) -> {
+                    ByteBufCodecs.VAR_INT.encode(buffer, packet.targetId());
+                    packet.rules().writeV3(buffer);
+                },
+                buffer -> new ObservedUpdateV3(
+                        ByteBufCodecs.VAR_INT.decode(buffer),
+                        ChallengeGunRules.readV3(buffer)));
+
+        @Override
+        public Type<ObservedUpdateV3> type() { return TYPE; }
     }
 }

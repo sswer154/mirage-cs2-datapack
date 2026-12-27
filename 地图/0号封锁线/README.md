@@ -5,7 +5,7 @@
 ## 在测试存档安装
 
 1. 复制一份存档并备份旧模组、数据包和目标区域。在停服状态下操作。使用 Minecraft Java 1.21.1、Java 21 和已有的 Mirage 环境，保留 TaCZ、枪包及其依赖。隔离验证使用 NeoForge 21.1.250。
-2. 服务端和试玩客户端分别替换 `cs2pve-1.0.0.jar`、`cs2fairplay-0.8.0.jar`，新文件为 `cs2pve-1.1.0.jar`、`cs2fairplay-0.8.1.jar`。每个模组只保留一份。双端保留 `cs2ai-0.5.26.jar`，服务端保留 `cs2server-1.0.1.jar`，客户端保留 `cs2footsteps-0.3.7.jar`。不要再安装已合包的旧版独立模块。试玩客户端同步新版本才能完整显示模型、预警和技能。
+2. 服务端和试玩客户端分别替换 `cs2pve-1.0.0.jar`、`cs2fairplay-0.8.0.jar`，新文件为 `cs2pve-1.1.1.jar`、`cs2fairplay-0.8.2.jar`。每个模组只保留一份。双端保留 `cs2ai-0.5.26.jar`，服务端保留 `cs2server-1.0.1.jar`，客户端保留 `cs2footsteps-0.3.7.jar`。不要再安装已合包的旧版独立模块。试玩客户端同步新版本才能完整显示模型、预警和技能。
 3. 将 `cs2_bomb_datapack.zip` 放在当前存档的 `datapacks` 目录，移走旧版和同名展开目录。不要解压内层 ZIP。完整重启服务端和客户端。在服务端执行 `/datapack list enabled` 确认主包已启用。模组更换需要重启。后续仅调整数据包配置时，可在对局外执行 `/reload`。
 4. 将 `MetroZero-1.21.1.schem` 放进实际使用的 WorldEdit 投影目录。`MetroZero-施工坐标.json` 是相对坐标表，供核对地形使用。玩法读取主包中的 `data/cs2/hunt/maps/metro_zero.json`。
 

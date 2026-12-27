@@ -270,6 +270,54 @@
       "durationTicks": 1200,
       "cooldownTicks": 1200,
       "weaponId": "tacz:rpg7"
+    },
+    {
+      "id": "ammo_substation",
+      "name": "变电室弹药补给点",
+      "type": "AMMO_STATION",
+      "pos": [346, -6, -1],
+      "radius": 5.0,
+      "cost": 90,
+      "durationTicks": 20,
+      "cooldownTicks": 100,
+      "damagePerPulse": 0,
+      "weaponId": ""
+    },
+    {
+      "id": "ammo_pump",
+      "name": "泵房入口弹药补给点",
+      "type": "AMMO_STATION",
+      "pos": [176, -6, 72],
+      "radius": 5.0,
+      "cost": 90,
+      "durationTicks": 20,
+      "cooldownTicks": 100,
+      "damagePerPulse": 0,
+      "weaponId": ""
+    },
+    {
+      "id": "ammo_locks",
+      "name": "泄压阀弹药补给点",
+      "type": "AMMO_STATION",
+      "pos": [25, -12, 86],
+      "radius": 5.0,
+      "cost": 90,
+      "durationTicks": 20,
+      "cooldownTicks": 100,
+      "damagePerPulse": 0,
+      "weaponId": ""
+    },
+    {
+      "id": "ammo_reactor",
+      "name": "反应堆应急弹药点",
+      "type": "AMMO_STATION",
+      "pos": [341, -12, 157],
+      "radius": 5.0,
+      "cost": 100,
+      "durationTicks": 20,
+      "cooldownTicks": 900,
+      "damagePerPulse": 0,
+      "weaponId": ""
     }
   ],
   "bosses": [
@@ -695,7 +743,7 @@
       "confirm": true,
       "durationSeconds": 60,
       "destructibleIds": ["nest"],
-      "trapIds": ["substation_grid"],
+      "trapIds": ["substation_grid", "ammo_substation"],
       "gates": [
         [363, -6, -4, 363, -2, 2]
       ],
@@ -900,6 +948,7 @@
       "briefing": "沿西侧管道进入泵房，清除进水口附近的母巢。",
       "supplyRounds": 75,
       "destructibleIds": ["pumpNest"],
+      "trapIds": ["ammo_pump"],
       "gates": [
         [141, -6, 73, 141, -2, 79]
       ],
@@ -991,7 +1040,7 @@
       "assembly": true,
       "confirm": true,
       "durationSeconds": 65,
-      "trapIds": ["lock_grid"],
+      "trapIds": ["lock_grid", "ammo_locks"],
       "gates": [
         [22, -12, 112, 28, -8, 112]
       ],
@@ -1206,7 +1255,7 @@
       "arena": [335, -12, 136, 377, -8, 178],
       "bossId": "crimson_archon",
       "destructibleIds": ["pillar_north", "pillar_south"],
-      "trapIds": ["reactor_crate"],
+      "trapIds": ["reactor_crate", "ammo_reactor"],
       "entryGates": [
         [334, -12, 154, 334, -8, 160]
       ],

@@ -1,5 +1,6 @@
 package com.sandrone.cs2pve.hunt;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,12 +20,13 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-/** Interactive gold-activated traps, purge gates, jump pads, and heavy-weapon crates. */
+/** Interactive gold-activated traps, purge gates, jump pads, heavy-weapon crates & ammo stations. */
 public final class HuntTrapManager {
     private static final class ActiveTrap {
         final HuntMapDef.TrapDef def;
         final BlockPos worldPos;
         final Set<UUID> notified = new HashSet<>();
+        final Map<UUID, Integer> playerCooldowns = new HashMap<>();
         int activeTicks;
         int cooldownTicks;
 
@@ -35,6 +37,7 @@ public final class HuntTrapManager {
     }
 
     private final Map<String, ActiveTrap> traps = new LinkedHashMap<>();
+    private int visualTick;
 
     public void loadStage(HuntMapDef map, HuntMapDef.StageDef stage,
                           HuntMapDef.Vec3i origin, HuntMapDef.Vec3i anchor) {
@@ -45,6 +48,20 @@ public final class HuntTrapManager {
             HuntMapDef.Vec3i r = def.pos().resolve(origin, anchor);
             traps.put(id, new ActiveTrap(def, new BlockPos(r.x(), r.y(), r.z())));
         }
+    }
+
+    public String nearestAmmoStation(ServerPlayer player, BlockPos clicked, double range) {
+        double maxSq = range * range;
+        for (var entry : traps.entrySet()) {
+            ActiveTrap t = entry.getValue();
+            if (t.def.type() != HuntMapDef.TrapType.AMMO_STATION) continue;
+            Vec3 c = Vec3.atCenterOf(t.worldPos);
+            if (player.position().distanceToSqr(c) <= maxSq
+                    && Vec3.atCenterOf(clicked).distanceToSqr(c) <= maxSq) {
+                return entry.getKey();
+            }
+        }
+        return null;
     }
 
     public boolean activate(ServerLevel level, ServerPlayer player, HuntPlayerState ps, String trapId,
@@ -58,6 +75,35 @@ public final class HuntTrapManager {
         if (!near(player, t)) {
             player.sendSystemMessage(Component.literal("§e请靠近「" + t.def.name() + "」后重试。"));
             return false;
+        }
+        if (t.def.type() == HuntMapDef.TrapType.AMMO_STATION) {
+            int pcd = t.playerCooldowns.getOrDefault(player.getUUID(), 0);
+            if (pcd > 0) {
+                player.sendSystemMessage(Component.literal("§e补弹点冷却中：" + Math.ceilDiv(pcd, 20) + "s"));
+                return false;
+            }
+            if (ps.coins < t.def.cost()) {
+                player.sendSystemMessage(Component.literal("§c金币不足，需要 " + t.def.cost()));
+                return false;
+            }
+            var res = HuntTaCZBridge.refillPrimaryAmmoBox(player, ps);
+            if (res == HuntTaCZBridge.RefillResult.ALREADY_FULL) {
+                player.sendSystemMessage(Component.literal("§e弹药已满，未扣金币。"));
+                return false;
+            }
+            if (res != HuntTaCZBridge.RefillResult.REFILLED) {
+                player.sendSystemMessage(Component.literal("§c补弹失败，未扣金币。"));
+                return false;
+            }
+            t.playerCooldowns.put(player.getUUID(), t.def.cooldownTicks());
+            ps.coins -= t.def.cost();
+            HuntEffects.sound(session, t.worldPos, SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.9f, 1.25f);
+            HuntEffects.particles(session, ParticleTypes.HAPPY_VILLAGER,
+                    t.worldPos.getX() + 0.5, t.worldPos.getY() + 1.0, t.worldPos.getZ() + 0.5,
+                    8, 0.4, 0.4, 0.4, 0.02);
+            player.sendSystemMessage(Component.literal("§a[补弹] 「" + t.def.name() + "」已补满主弹药盒（-" + t.def.cost() + " 金币）。"));
+            session.syncHudImmediate();
+            return true;
         }
         if (t.cooldownTicks > 0 || t.activeTicks > 0) {
             player.sendSystemMessage(Component.literal(
@@ -112,6 +158,7 @@ public final class HuntTrapManager {
                 t.activeTicks = t.def.durationTicks();
                 t.cooldownTicks = t.def.cooldownTicks();
             }
+            case AMMO_STATION -> {}
         }
         ps.coins -= t.def.cost();
         session.syncHudImmediate();
@@ -124,18 +171,41 @@ public final class HuntTrapManager {
 
     public void suggest(ServerPlayer p) {
         for (var trap : traps.values()) {
-            if (trap.cooldownTicks > 0 || trap.activeTicks > 0 || !near(p, trap)) {
+            boolean ready = trap.def.type() == HuntMapDef.TrapType.AMMO_STATION
+                    ? trap.playerCooldowns.getOrDefault(p.getUUID(), 0) <= 0
+                    : trap.cooldownTicks <= 0 && trap.activeTicks <= 0;
+            if (!ready || !near(p, trap)) {
                 trap.notified.remove(p.getUUID());
                 continue;
             }
             if (!trap.notified.add(p.getUUID())) continue;
-            p.sendSystemMessage(HuntCommands.action("§6[机关] §e点击使用「" + trap.def.name()
-                    + "」 " + trap.def.cost() + " 金币", "trap " + trap.def.id()));
+            if (trap.def.type() == HuntMapDef.TrapType.AMMO_STATION) {
+                p.sendSystemMessage(HuntCommands.action("§a[弹药点] §e点击补满主弹药盒「" + trap.def.name()
+                        + "」 " + trap.def.cost() + " 金币", "trap " + trap.def.id()));
+            } else {
+                p.sendSystemMessage(HuntCommands.action("§6[机关] §e点击使用「" + trap.def.name()
+                        + "」 " + trap.def.cost() + " 金币", "trap " + trap.def.id()));
+            }
         }
     }
 
     public void tick(ServerLevel level, List<ServerPlayer> players, HuntSession session) {
+        visualTick++;
         for (ActiveTrap t : traps.values()) {
+            if (t.def.type() == HuntMapDef.TrapType.AMMO_STATION) {
+                t.playerCooldowns.entrySet().removeIf(e -> {
+                    int next = e.getValue() - 1;
+                    if (next <= 0) return true;
+                    e.setValue(next);
+                    return false;
+                });
+                if (visualTick % 20 == 0) {
+                    HuntEffects.particles(session, ParticleTypes.HAPPY_VILLAGER,
+                            t.worldPos.getX() + 0.5, t.worldPos.getY() + 0.8, t.worldPos.getZ() + 0.5,
+                            4, 0.35, 0.3, 0.35, 0.01);
+                }
+                continue;
+            }
             if (t.cooldownTicks > 0) t.cooldownTicks--;
             if (t.activeTicks <= 0) continue;
             t.activeTicks--;

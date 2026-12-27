@@ -137,16 +137,21 @@ public final class HuntRouteRegression {
         check(!state.emergencyDue(419) && state.emergencyDue(420), "emergency interval");
         state.tradeGun = "tacz:hk_mp5a5";
         state.tradeCredit = 630;
+        state.sidearmGun = "tacz:deagle";
+        state.sidearmCredit = 455;
         state.attackLv = 1;
         checkpoint.save("depot", Map.of(A, state));
         for (int i = 0; i < 3; i++) {
             state.coins += 600;
             state.attackLv++;
             state.tradeCredit = 2100;
+            state.sidearmGun = "tacz:b93r";
+            state.sidearmCredit = 490;
             state.heavyGun = "tacz:rpg7";
             state.heavyTicks = 1200;
             state.restore(checkpoint.snapshotOf(A));
             check(state.coins == 1200 && state.attackLv == 1 && state.tradeCredit == 630
+                    && "tacz:deagle".equals(state.sidearmGun) && state.sidearmCredit == 455
                     && state.heavyTicks == 0 && state.heavyGun.isEmpty(), "retry created money or gear");
         }
         checkpoint.beginWipeVote(HuntDifficulty.HARD);
@@ -236,6 +241,13 @@ public final class HuntRouteRegression {
         }
         check(acts.equals(Set.of(1, 2, 3, 4, 5)), "missing act");
         check(bosses == 2 && holds > 0 && escapes == 1 && linked, "encounter coverage");
+        long ammoStations = map.traps().stream().filter(t -> t.type() == HuntMapDef.TrapType.AMMO_STATION).count();
+        check(ammoStations == 4, "metro_zero must have 4 AMMO_STATION nodes");
+        for (String expectedStage : List.of("substation", "pump", "locks", "reactor")) {
+            check(map.stages().stream().filter(s -> expectedStage.equals(s.id())).findFirst()
+                    .map(s -> s.trapIds().stream().anyMatch(tid -> map.trap(tid).type() == HuntMapDef.TrapType.AMMO_STATION))
+                    .orElse(false), "stage missing ammo station: " + expectedStage);
+        }
         for (int count = 1; count <= 4; count++) {
             var graph = new HuntStageGraph(map);
             var route = new HuntRoute();

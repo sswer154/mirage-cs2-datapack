@@ -19,20 +19,26 @@ public final class HuntConfig {
             return this == SHOTGUN || this == LAUNCHER;
         }
 
+        public boolean bonusAgainstBossWeakpoint() {
+            return this == SNIPER;
+        }
+
         public static WeaponCategory classifyGunId(String rawId) {
             if (rawId == null || rawId.isBlank()) return OTHER;
             String id = rawId.toLowerCase(Locale.ROOT);
             if (id.contains("rpg") || id.contains("m320") || id.contains("gl_") || id.contains("launcher")) return LAUNCHER;
             if (id.contains("m870") || id.contains("aa12") || id.contains("m1014") || id.contains("spas")
-                    || id.contains("db_short") || id.contains("shotgun") || id.contains("saiga")) return SHOTGUN;
+                    || id.contains("db_short") || id.contains("db_long") || id.contains("shotgun") || id.contains("saiga")) return SHOTGUN;
+            if (id.contains("m249") || id.contains("rpk") || id.contains("pkm")
+                    || id.contains("evolys") || id.contains("minigun") || id.contains("mg")) return MG;
             if (id.contains("awp") || id.contains("awm") || id.contains("m95") || id.contains("m107")
-                    || id.contains("m700") || id.contains("m24") || id.contains("scar_h")
+                    || id.contains("m700") || id.contains("m24")
                     || id.contains("mk14") || id.contains("sks") || id.contains("svd") || id.contains("sniper")) return SNIPER;
-            if (id.contains("m249") || id.contains("rpk") || id.contains("pkm") || id.contains("mg")) return MG;
             if (id.contains("mp5") || id.contains("p90") || id.contains("ump") || id.contains("vector")
                     || id.contains("uzi") || id.contains("bizon") || id.contains("mp7") || id.contains("mac")) return SMG;
-            if (id.contains("glock") || id.contains("usp") || id.contains("deagle") || id.contains("p320")
-                    || id.contains("m1911") || id.contains("cz75") || id.contains("pistol") || id.contains("fn57")) return PISTOL;
+            if (id.contains("glock") || id.contains("usp") || id.contains("deagle") || id.contains("b93r")
+                    || id.contains("p320") || id.contains("m1911") || id.contains("cz75")
+                    || id.contains("pistol") || id.contains("fn57")) return PISTOL;
             if (id.contains("ak") || id.contains("m4") || id.contains("hk416") || id.contains("aug")
                     || id.contains("scar") || id.contains("famas") || id.contains("galil") || id.contains("qbz")) return RIFLE;
             return OTHER;
@@ -53,17 +59,33 @@ public final class HuntConfig {
         public static ShopConfig defaults() {
             return new ShopConfig(
                     600,
-                    List.of(new ShopItemDef("starter_pistol", "初始手枪 Glock-17", "gun", "tacz:glock_17",
+                    List.of(new ShopItemDef("starter_glock", "初始手枪 Glock-17", "gun", "tacz:glock_17",
                             0, 1, 180, "minecraft:iron_sword", false)),
                     List.of(
+                            new ShopItemDef("ump45", "UMP45 冲锋枪", "gun", "tacz:ump45", 850, 1, 120, "minecraft:iron_sword", true),
                             new ShopItemDef("mp5", "MP5A5 冲锋枪", "gun", "tacz:hk_mp5a5", 900, 1, 120, "minecraft:iron_sword", true),
+                            new ShopItemDef("vector45", "Vector .45 冲锋枪", "gun", "tacz:vector45", 1350, 1, 120, "minecraft:iron_sword", true),
+                            new ShopItemDef("p90", "P90 冲锋枪", "gun", "tacz:p90", 1550, 1, 180, "minecraft:iron_sword", true),
                             new ShopItemDef("m870", "M870 霰弹枪（拆障1.5×）", "gun", "tacz:m870", 1100, 1, 48, "minecraft:iron_axe", true),
+                            new ShopItemDef("spas12", "SPAS-12 霰弹枪（拆障1.5×）", "gun", "tacz:spas_12", 1650, 1, 48, "minecraft:iron_axe", true),
+                            new ShopItemDef("m1014", "M1014 连喷（拆障1.5×）", "gun", "tacz:m1014", 2200, 1, 64, "minecraft:diamond_axe", true),
+                            new ShopItemDef("aa12", "AA-12 自动霰弹（拆障1.5×）", "gun", "tacz:aa12", 2900, 1, 72, "minecraft:diamond_axe", true),
                             new ShopItemDef("ak47", "AK-47 步枪", "gun", "tacz:ak47", 1500, 1, 120, "minecraft:diamond_sword", true),
                             new ShopItemDef("m4a1", "M4A1 步枪", "gun", "tacz:m4a1", 1600, 1, 120, "minecraft:diamond_sword", true),
-                            new ShopItemDef("m1014", "M1014 连喷（拆障1.5×）", "gun", "tacz:m1014", 2200, 1, 64, "minecraft:diamond_axe", true),
+                            new ShopItemDef("aug", "AUG 步枪", "gun", "tacz:aug", 1750, 1, 120, "minecraft:diamond_sword", true),
+                            new ShopItemDef("qbz191", "QBZ-191 步枪", "gun", "tacz:qbz_191", 1850, 1, 120, "minecraft:diamond_sword", true),
+                            new ShopItemDef("hk416d", "HK416D 步枪", "gun", "tacz:hk416d", 2000, 1, 120, "minecraft:diamond_sword", true),
+                            new ShopItemDef("scar_h", "SCAR-H 战斗步枪", "gun", "tacz:scar_h", 2350, 1, 96, "minecraft:diamond_sword", true),
+                            new ShopItemDef("rpk", "RPK 轻机枪", "gun", "tacz:rpk", 2300, 1, 180, "minecraft:netherite_sword", true),
+                            new ShopItemDef("fn_evolys", "FN Evolys 轻机枪", "gun", "tacz:fn_evolys", 2650, 1, 192, "minecraft:netherite_sword", true),
                             new ShopItemDef("m249", "M249 轻机枪", "gun", "tacz:m249", 2800, 1, 200, "minecraft:netherite_sword", true),
-                            new ShopItemDef("awm", "AWM 狙击枪（弱点强化）", "gun", "tacz:ai_awp", 3000, 1, 40, "minecraft:bow", true),
-                            new ShopItemDef("ammo_refill", "战术补弹箱", "ammo", "", 250, 1, 90, "minecraft:arrow", false),
+                            new ShopItemDef("minigun", "Minigun 加特林", "gun", "tacz:minigun", 4200, 1, 288, "minecraft:netherite_sword", true),
+                            new ShopItemDef("mk14", "MK14 EBR 连狙（弱点1.25×）", "gun", "tacz:mk14", 2200, 1, 60, "minecraft:bow", true),
+                            new ShopItemDef("awm", "AWM 狙击枪（弱点1.25×）", "gun", "tacz:ai_awp", 3000, 1, 40, "minecraft:bow", true),
+                            new ShopItemDef("m107", "M107 反器材（弱点1.25×）", "gun", "tacz:m107", 3800, 1, 40, "minecraft:bow", true),
+                            new ShopItemDef("deagle", "Deagle 沙鹰（副武器）", "gun", "tacz:deagle", 650, 1, 96, "minecraft:iron_sword", true),
+                            new ShopItemDef("b93r", "B93R 连发手枪（副武器）", "gun", "tacz:b93r", 700, 1, 120, "minecraft:iron_sword", true),
+                            new ShopItemDef("ammo_refill", "主弹药盒满补", "ammo", "", 90, 1, 90, "minecraft:arrow", false),
                             new ShopItemDef("medkit", "急救针", "heal", "minecraft:golden_apple", 200, 1, 0, "minecraft:golden_apple", false),
                             new ShopItemDef("vest", "防弹衣（铁胸甲）", "armor", "minecraft:iron_chestplate", 450, 1, 0, "minecraft:iron_chestplate", false)
                     ));

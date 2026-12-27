@@ -7,14 +7,21 @@ import net.minecraft.network.codec.ByteBufCodecs;
 /** Challenge levels and optional external PvE linear percentages synced together per entity. */
 public record ChallengeGunRules(int damage, int piercing, int rate, int reload,
                                 int extDamagePct, int extPiercePct, int extRatePct,
-                                int extReloadPct, boolean noAmmoConsume) {
+                                int extReloadPct, boolean noAmmoConsume, int extReloadMovePct) {
     static final ChallengeGunRules NONE = new ChallengeGunRules(0, 0, 0, 0);
     private static final int MAX_RPM = 1600;
     // TaCZ uses integral milliseconds. A truncated 37 ms interval would exceed the cap.
     private static final int MIN_INTERVAL = Math.ceilDiv(60000, MAX_RPM);
 
     public ChallengeGunRules(int damage, int piercing, int rate, int reload) {
-        this(damage, piercing, rate, reload, 0, 0, 0, 0, false);
+        this(damage, piercing, rate, reload, 0, 0, 0, 0, false, 0);
+    }
+
+    public ChallengeGunRules(int damage, int piercing, int rate, int reload,
+                             int extDamagePct, int extPiercePct, int extRatePct,
+                             int extReloadPct, boolean noAmmoConsume) {
+        this(damage, piercing, rate, reload, extDamagePct, extPiercePct, extRatePct,
+                extReloadPct, noAmmoConsume, 0);
     }
 
     public ChallengeGunRules {
@@ -26,6 +33,7 @@ public record ChallengeGunRules(int damage, int piercing, int rate, int reload,
         extPiercePct = Math.clamp(extPiercePct, 0, 100);
         extRatePct = Math.clamp(extRatePct, 0, 100);
         extReloadPct = Math.clamp(extReloadPct, 0, 150);
+        extReloadMovePct = Math.clamp(extReloadMovePct, 0, 100);
     }
 
     public static ChallengeGunRules fromModifier(PveGunModifier modifier) {
@@ -33,7 +41,7 @@ public record ChallengeGunRules(int damage, int piercing, int rate, int reload,
         return new ChallengeGunRules(0, 0, 0, 0,
                 modifier.damageBonusPct(), modifier.pierceBonusPct(),
                 modifier.rateBonusPct(), modifier.reloadBonusPct(),
-                modifier.noAmmoConsume());
+                modifier.noAmmoConsume(), modifier.reloadMoveBonusPct());
     }
 
     private static int valid(int value) {
@@ -42,7 +50,7 @@ public record ChallengeGunRules(int damage, int piercing, int rate, int reload,
 
     boolean hasExtended() {
         return extDamagePct != 0 || extPiercePct != 0 || extRatePct != 0
-                || extReloadPct != 0 || noAmmoConsume;
+                || extReloadPct != 0 || noAmmoConsume || extReloadMovePct != 0;
     }
 
     byte pack() {
@@ -70,7 +78,20 @@ public record ChallengeGunRules(int damage, int piercing, int rate, int reload,
         int erl = ByteBufCodecs.VAR_INT.decode(buffer);
         boolean free = buffer.readBoolean();
         return new ChallengeGunRules(packed & 3, packed >> 2 & 3, packed >> 4 & 3, packed >> 6 & 3,
-                ed, ep, er, erl, free);
+                ed, ep, er, erl, free, 0);
+    }
+
+    void writeV3(ByteBuf buffer) {
+        writeV2(buffer);
+        ByteBufCodecs.VAR_INT.encode(buffer, extReloadMovePct);
+    }
+
+    static ChallengeGunRules readV3(ByteBuf buffer) {
+        ChallengeGunRules base = readV2(buffer);
+        int move = ByteBufCodecs.VAR_INT.decode(buffer);
+        return new ChallengeGunRules(base.damage, base.piercing, base.rate, base.reload,
+                base.extDamagePct, base.extPiercePct, base.extRatePct,
+                base.extReloadPct, base.noAmmoConsume, move);
     }
 
     // Recompute from the four synchronized levels on both sides. A missing individual
@@ -95,6 +116,15 @@ public record ChallengeGunRules(int damage, int piercing, int rate, int reload,
 
     int rateBonus() {
         return (rate == 0 ? 0 : Perk.RPM.value(rate)) + extRatePct;
+    }
+
+    public int reloadMoveBonusPct() {
+        return extReloadMovePct;
+    }
+
+    public float reloadMoveMultiplier(float originalReload) {
+        if (extReloadMovePct == 0) return originalReload;
+        return Math.max(0f, originalReload) + extReloadMovePct / 100f;
     }
 
     private boolean hasRateBonus() {

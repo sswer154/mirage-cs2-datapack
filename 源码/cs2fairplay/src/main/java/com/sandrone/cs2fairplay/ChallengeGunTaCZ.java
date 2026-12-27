@@ -6,6 +6,7 @@ import com.tacz.guns.api.item.IGun;
 import com.tacz.guns.resource.modifier.AttachmentCacheProperty;
 import com.tacz.guns.resource.modifier.AttachmentPropertyManager;
 import com.tacz.guns.resource.pojo.data.gun.ExtraDamage.DistanceDamagePair;
+import com.tacz.guns.resource.pojo.data.gun.MoveSpeed;
 import java.util.LinkedList;
 import java.util.Objects;
 import net.minecraft.resources.ResourceLocation;
@@ -43,6 +44,7 @@ final class ChallengeGunTaCZ {
         var damage = cache.getCache(GunProperties.DAMAGE);
         float armor = cache.getCache(GunProperties.ARMOR_IGNORE);
         int rate = cache.getCache(GunProperties.ROUNDS_PER_MINUTE);
+        MoveSpeed moveSpeed = cache.getCache(GunProperties.MOVE_SPEED);
         if (rules.damageBonus() != 0) {
             // Keep every distance breakpoint and replace the whole list. Shared pack data stays untouched.
             var copy = new LinkedList<DistanceDamagePair>();
@@ -57,12 +59,19 @@ final class ChallengeGunTaCZ {
         if (rules.rate() != 0) {
             cache.setCache(GunProperties.ROUNDS_PER_MINUTE, rules.rpm(rate));
         }
+        if (moveSpeed != null && rules.reloadMoveBonusPct() != 0) {
+            cache.setCache(GunProperties.MOVE_SPEED, new MoveSpeed(
+                    moveSpeed.getBaseMultiplier(),
+                    moveSpeed.getAimMultiplier(),
+                    rules.reloadMoveMultiplier(moveSpeed.getReloadMultiplier())));
+        }
         // postChangeEvent returns early for an empty hand. Restore the last live cache in place too.
         // Setting the entire cache to null would break a delayed TaCZ subshot still referencing the shooter.
         return () -> {
             if (rules.damageBonus() != 0) cache.setCache(GunProperties.DAMAGE, damage);
             if (rules.pierceBonus() != 0) cache.setCache(GunProperties.ARMOR_IGNORE, armor);
-            if (rules.rate() != 0) cache.setCache(GunProperties.ROUNDS_PER_MINUTE, rate);
+            if (rules.rateBonus() != 0) cache.setCache(GunProperties.ROUNDS_PER_MINUTE, rate);
+            if (moveSpeed != null && rules.reloadMoveBonusPct() != 0) cache.setCache(GunProperties.MOVE_SPEED, moveSpeed);
         };
     }
 

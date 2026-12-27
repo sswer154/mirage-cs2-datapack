@@ -4,6 +4,7 @@ import com.tacz.guns.api.GunProperties;
 import com.tacz.guns.api.modifier.CacheValue;
 import com.tacz.guns.resource.modifier.AttachmentCacheProperty;
 import com.tacz.guns.resource.pojo.data.gun.ExtraDamage.DistanceDamagePair;
+import com.tacz.guns.resource.pojo.data.gun.MoveSpeed;
 import io.netty.buffer.Unpooled;
 import java.io.IOException;
 import java.util.LinkedList;
@@ -107,6 +108,18 @@ final class ChallengeGunRegression {
         ChallengeGunTaCZ.apply(refreshed, max);
         check(refreshed.getCache(GunProperties.DAMAGE).getFirst().getDamage() == 26.8f,
                 "rebuilding a cache never stacks upgrades");
+        var mobility = cache(original);
+        var origSpeed = mobility.getCache(GunProperties.MOVE_SPEED);
+        var undoMove = ChallengeGunTaCZ.apply(mobility,
+                ChallengeGunRules.fromModifier(new PveGunModifier(0, 0, 0, 0, false, 30)));
+        var updatedSpeed = mobility.getCache(GunProperties.MOVE_SPEED);
+        check(updatedSpeed != origSpeed && updatedSpeed.getBaseMultiplier() == 0f
+                && Math.abs(updatedSpeed.getAimMultiplier() - (-0.2f)) < 1e-4f
+                && Math.abs(updatedSpeed.getReloadMultiplier() - 0.30f) < 1e-4f,
+                "reload move speed +30% replaces negative reload penalty");
+        undoMove.run();
+        check(mobility.getCache(GunProperties.MOVE_SPEED) == origSpeed,
+                "clearing restores original MoveSpeed instance");
         injectionSites();
     }
 
@@ -120,6 +133,7 @@ final class ChallengeGunRegression {
         values.put(GunProperties.DAMAGE.name(), new CacheValue<>(original));
         values.put(GunProperties.ARMOR_IGNORE.name(), new CacheValue<>(.8f));
         values.put(GunProperties.ROUNDS_PER_MINUTE.name(), new CacheValue<>(1400));
+        values.put(GunProperties.MOVE_SPEED.name(), new CacheValue<>(new MoveSpeed(0f, -0.2f, -0.25f)));
         return result;
     }
 
@@ -142,6 +156,9 @@ final class ChallengeGunRegression {
         check(cooldown.localVariables.stream().anyMatch(local -> local.desc.equals("J") && local.index == 8)
                 && cooldown.localVariables.stream().anyMatch(local -> local.desc.endsWith("/FireMode;")),
                 "server cooldown locals");
+        check(method("util/AttachmentDataUtils",
+                "getAmmoCountWithAttachment(Lnet/minecraft/world/item/ItemStack;Lcom/tacz/guns/resource/pojo/data/gun/GunData;)I") != null,
+                "AttachmentDataUtils.getAmmoCountWithAttachment target");
         int found = 0;
         for (var insn : method(data, "getShootInterval").instructions) {
             if (insn instanceof IntInsnNode value && value.operand == 1200) found++;

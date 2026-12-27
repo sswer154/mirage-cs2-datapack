@@ -1,26 +1,39 @@
 package com.sandrone.cs2pve.hunt;
 
 import com.sandrone.cs2coopmodels.Cs2CoopModels;
+import com.tacz.guns.api.DefaultAssets;
 import com.tacz.guns.api.TimelessAPI;
 import com.tacz.guns.api.item.IAmmo;
+import com.tacz.guns.api.item.IAmmoBox;
 import com.tacz.guns.api.item.IGun;
 import com.tacz.guns.api.item.builder.AmmoItemBuilder;
 import com.tacz.guns.api.item.builder.GunItemBuilder;
 import com.tacz.guns.api.item.gun.FireMode;
+import com.tacz.guns.config.sync.SyncConfig;
+import com.tacz.guns.init.ModItems;
+import com.tacz.guns.item.AmmoBoxItem;
 import com.tacz.guns.resource.pojo.data.gun.Bolt;
+import com.tacz.guns.resource.pojo.data.gun.GunData;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Set;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
 import net.neoforged.fml.ModList;
 
 /** Keep TaCZ-specific classes behind Inner so the standalone whitebox still works without TaCZ. */
 public final class HuntTaCZBridge {
     private static final boolean PRESENT = ModList.get().isLoaded("tacz");
+    static final String PRIMARY_BOX_TAG = "cs2hunt_primary_box";
+    static final String MAG_PCT_TAG = "cs2hunt_mag_pct";
+
+    public enum RefillResult { REFILLED, ALREADY_FULL, FAILED }
 
     private HuntTaCZBridge() {}
 
@@ -37,6 +50,21 @@ public final class HuntTaCZBridge {
         return HuntConfig.WeaponCategory.classifyGunId(id);
     }
 
+    static boolean isMagExcluded(String rawId, int baseCapacity) {
+        if (baseCapacity <= 2) return true;
+        if (rawId == null || rawId.isBlank()) return false;
+        String id = rawId.toLowerCase(Locale.ROOT);
+        return id.contains("rpg") || id.contains("m320") || id.contains("gl_")
+                || id.contains("launcher") || id.contains("db_short") || id.contains("db_long");
+    }
+
+    static int scaleMag(int baseCapacity, int bonusPct, String gunId) {
+        if (bonusPct <= 0 || baseCapacity <= 0 || isMagExcluded(gunId, baseCapacity)) return baseCapacity;
+        int pct = Math.clamp(bonusPct, 0, 200);
+        long scaled = Math.round(baseCapacity * (100.0 + pct) / 100.0);
+        return (int) Math.clamp(Math.max(baseCapacity + 1L, scaled), 1L, 9999L);
+    }
+
     static String gunId(ItemStack stack) {
         if (!PRESENT || stack.isEmpty()) return "";
         try {
@@ -46,8 +74,39 @@ public final class HuntTaCZBridge {
         }
     }
 
+    static String ammoIdString(ItemStack stack) {
+        if (!PRESENT || stack.isEmpty()) return "";
+        try {
+            var rl = Inner.ammoIdOfStack(stack);
+            return rl == null ? "" : rl.toString();
+        } catch (LinkageError | RuntimeException e) {
+            return "";
+        }
+    }
+
+    static String primaryAmmoIdString(ServerPlayer player) {
+        if (!PRESENT || player == null) return "";
+        try {
+            var primary = Inner.findPrimaryGun(player);
+            var rl = primary.isEmpty() ? null : Inner.ammoIdOfStack(primary);
+            return rl == null ? "" : rl.toString();
+        } catch (LinkageError | RuntimeException e) {
+            return "";
+        }
+    }
+
+    static void clearLooseAmmo(ServerPlayer player, String ammoIdStr) {
+        if (!PRESENT || player == null || ammoIdStr == null || ammoIdStr.isEmpty()) return;
+        try {
+            ResourceLocation target = ResourceLocation.tryParse(ammoIdStr);
+            if (target == null) return;
+            Inner.removeLooseAmmo(player.getInventory(), target);
+            Inner.removeLooseAmmo(player.inventoryMenu.getCraftSlots(), target);
+        } catch (LinkageError | RuntimeException ignored) {}
+    }
+
     static int findGun(ServerPlayer player, String id) {
-        if (id.isEmpty()) return -1;
+        if (id == null || id.isEmpty()) return -1;
         var inv = player.getInventory();
         for (int i = 0; i < inv.getContainerSize(); i++) {
             if (id.equals(gunId(inv.getItem(i)))) return i;
@@ -56,49 +115,80 @@ public final class HuntTaCZBridge {
     }
 
     static boolean giveGun(ServerPlayer p, String id, int ammo, String fallbackItemId, int slot) {
+        return giveGun(p, id, ammo, fallbackItemId, slot, 0);
+    }
+
+    static boolean giveGun(ServerPlayer p, String id, int ammo, String fallbackItemId, int slot, int logisticsLv) {
         if (p == null) return false;
         try {
             if (!PRESENT) return putWeapon(p, vanilla(fallbackItemId), slot);
-            return Inner.giveGunAndAmmo(p, ResourceLocation.parse(id), ammo, slot);
+            return Inner.giveGunAndAmmo(p, ResourceLocation.parse(id), ammo, slot, logisticsLv);
         } catch (LinkageError | RuntimeException e) {
             Cs2CoopModels.LOGGER.warn("[cs2hunt] Cannot create gun {}", id, e);
             return false;
         }
     }
 
-    static boolean refillAmmo(ServerPlayer player, float logisticsMult, int defaultCount) {
-        return refillAmmo(player, logisticsMult, defaultCount, null);
-    }
-
-    static void checkpointAmmo(ServerPlayer player, HuntPlayerState ps) {
-        refillAmmo(player, HuntUpgrades.ammoRefillMultiplier(ps.logisticsLv), 60, ps);
-    }
-
-    private static boolean refillAmmo(ServerPlayer player, float logisticsMult, int defaultCount, HuntPlayerState free) {
-        if (player == null) return false;
-        int amount = Math.max(1, Math.round(defaultCount * logisticsMult));
-        if (!PRESENT) return stock(player, new ItemStack(Items.ARROW), Math.max(16, amount / 2));
+    static boolean ensurePrimaryAmmoBox(ServerPlayer p, int boxLevel, boolean fillFull) {
+        if (!PRESENT || p == null) return true;
         try {
-            return Inner.refill(player, amount, free);
+            var primary = Inner.findPrimaryGun(p);
+            var ammo = primary.isEmpty() ? null : Inner.ammoIdOfStack(primary);
+            return Inner.ensurePrimaryAmmoBox(p, boxLevel, ammo, fillFull);
         } catch (LinkageError | RuntimeException e) {
-            Cs2CoopModels.LOGGER.warn("[cs2hunt] Cannot refill TaCZ ammo", e);
+            Cs2CoopModels.LOGGER.warn("[cs2hunt] Cannot initialize TaCZ primary ammo box", e);
             return false;
         }
     }
 
-    /** Stage gifts and last-resort rounds target the starter only. Never fill a chamber or an RPG. */
+    static void upgradeLogisticsGear(ServerPlayer p, HuntPlayerState ps) {
+        if (!PRESENT || p == null || ps == null) return;
+        try {
+            Inner.upgradeLogisticsGear(p, ps);
+        } catch (LinkageError | RuntimeException e) {
+            Cs2CoopModels.LOGGER.warn("[cs2hunt] Cannot upgrade logistics gear", e);
+        }
+    }
+
+    static RefillResult refillPrimaryAmmoBox(ServerPlayer p, HuntPlayerState ps) {
+        if (p == null || ps == null) return RefillResult.FAILED;
+        if (!PRESENT) return stock(p, new ItemStack(Items.ARROW), 30) ? RefillResult.REFILLED : RefillResult.FAILED;
+        try {
+            return Inner.refillPrimaryAmmoBox(p, ps);
+        } catch (LinkageError | RuntimeException e) {
+            Cs2CoopModels.LOGGER.warn("[cs2hunt] Cannot refill primary ammo box", e);
+            return RefillResult.FAILED;
+        }
+    }
+
+    static void checkpointAmmo(ServerPlayer player, HuntPlayerState ps) {
+        if (player == null || ps == null) return;
+        if (!PRESENT) {
+            stock(player, new ItemStack(Items.ARROW), 30);
+            return;
+        }
+        try {
+            if (!Inner.findPrimaryGun(player).isEmpty()) {
+                Inner.refillPrimaryAmmoBox(player, ps);
+            }
+            starterRounds(player, ps, 60, false);
+        } catch (LinkageError | RuntimeException e) {
+            Cs2CoopModels.LOGGER.warn("[cs2hunt] Cannot refill checkpoint ammo", e);
+        }
+    }
+
+    /** Stage gifts and last-resort rounds target the equipped sidearm pistol only. Never fill a chamber or an RPG. */
     static int starterRounds(ServerPlayer p, HuntPlayerState ps, int amount, boolean emergency) {
-        if (!PRESENT || amount <= 0) return 0;
+        if (!PRESENT || p == null || ps == null || amount <= 0) return 0;
         try {
             if (emergency && !Inner.allEmpty(p)) return 0;
-            for (var starter : HuntLoader.shop().starters()) {
-                if (!starter.isGun() || HuntConfig.WeaponCategory.classifyGunId(starter.itemId())
-                        != HuntConfig.WeaponCategory.PISTOL || findGun(p, starter.itemId()) < 0) continue;
-                var ammo = Inner.ammoId(starter.itemId());
+            var pistol = Inner.findPistolGun(p);
+            if (!pistol.isEmpty()) {
+                var ammo = Inner.ammoIdOfStack(pistol);
                 if (ammo != null) return Inner.freeRounds(p, ps, ammo, amount);
             }
         } catch (LinkageError | RuntimeException e) {
-            Cs2CoopModels.LOGGER.warn("[cs2hunt] Cannot issue starter ammunition", e);
+            Cs2CoopModels.LOGGER.warn("[cs2hunt] Cannot issue sidearm ammunition", e);
         }
         return 0;
     }
@@ -177,19 +267,205 @@ public final class HuntTaCZBridge {
             return "";
         }
 
-        static boolean giveGunAndAmmo(ServerPlayer p, ResourceLocation id, int ammo, int slot) {
+        static ResourceLocation ammoIdOfStack(ItemStack stack) {
+            if (!(stack.getItem() instanceof IGun gun)) return null;
+            ResourceLocation gid = gun.getGunId(stack);
+            if (gid == null) return null;
+            var idx = TimelessAPI.getCommonGunIndex(gid).orElse(null);
+            if (idx == null) return null;
+            var ammo = idx.getGunData().getAmmoId();
+            return ammo == null || DefaultAssets.EMPTY_AMMO_ID.equals(ammo) ? null : ammo;
+        }
+
+        static ItemStack findPrimaryGun(ServerPlayer p) {
+            var inv = p.getInventory();
+            ItemStack slot0 = inv.getItem(0);
+            if (isPrimaryGun(slot0)) return slot0;
+            for (int i = 0; i < inv.getContainerSize(); i++) {
+                ItemStack s = inv.getItem(i);
+                if (isPrimaryGun(s)) return s;
+            }
+            return ItemStack.EMPTY;
+        }
+
+        private static boolean isPrimaryGun(ItemStack s) {
+            if (s.isEmpty() || !(s.getItem() instanceof IGun)) return false;
+            var cat = classifyStack(s);
+            return cat != HuntConfig.WeaponCategory.PISTOL && cat != HuntConfig.WeaponCategory.LAUNCHER;
+        }
+
+        static ItemStack findPistolGun(ServerPlayer p) {
+            var inv = p.getInventory();
+            ItemStack slot1 = inv.getItem(1);
+            if (isPistolGun(slot1)) return slot1;
+            for (int i = 0; i < inv.getContainerSize(); i++) {
+                ItemStack s = inv.getItem(i);
+                if (isPistolGun(s)) return s;
+            }
+            return ItemStack.EMPTY;
+        }
+
+        private static boolean isPistolGun(ItemStack s) {
+            return !s.isEmpty() && s.getItem() instanceof IGun
+                    && classifyStack(s) == HuntConfig.WeaponCategory.PISTOL;
+        }
+
+        static int boxCapacity(ResourceLocation ammoId, int boxLevel) {
+            if (ammoId == null) return 0;
+            var idx = TimelessAPI.getCommonAmmoIndex(ammoId).orElse(null);
+            if (idx == null) return 0;
+            int stacksPerTier = Math.max(1, SyncConfig.AMMO_BOX_STACK_SIZE.get());
+            long cap = (long) idx.getStackSize() * stacksPerTier * (Math.clamp(boxLevel, 0, AmmoBoxItem.DIAMOND_LEVEL) + 1);
+            return (int) Math.clamp(cap, 0L, Integer.MAX_VALUE);
+        }
+
+        static int findPrimaryBoxSlot(ServerPlayer p) {
+            var inv = p.getInventory();
+            for (int i = 0; i < inv.items.size(); i++) {
+                ItemStack s = inv.getItem(i);
+                if (s.getItem() instanceof IAmmoBox) {
+                    CustomData data = s.get(DataComponents.CUSTOM_DATA);
+                    if (data != null && data.contains(PRIMARY_BOX_TAG)) return i;
+                }
+            }
+            return -1;
+        }
+
+        static int findStorageSlotForBox(ServerPlayer p) {
+            var inv = p.getInventory();
+            for (int i = 0; i < inv.items.size(); i++) {
+                int slot = (i + 9) % inv.items.size();
+                if (inv.getItem(slot).isEmpty()) return slot;
+            }
+            return -1;
+        }
+
+        static boolean ensurePrimaryAmmoBox(ServerPlayer p, int boxLevel, ResourceLocation ammoId, boolean fillFull) {
+            var inv = p.getInventory();
+            int level = Math.clamp(boxLevel, 0, AmmoBoxItem.DIAMOND_LEVEL);
+            int slot = findPrimaryBoxSlot(p);
+            ItemStack box;
+            if (slot >= 0) {
+                box = inv.getItem(slot).copy();
+            } else {
+                slot = findStorageSlotForBox(p);
+                if (slot < 0) return false;
+                box = new ItemStack(ModItems.AMMO_BOX.get());
+            }
+            if (!(box.getItem() instanceof IAmmoBox api)) return false;
+            box = api.setAmmoLevel(box, level);
+            CustomData.update(DataComponents.CUSTOM_DATA, box, tag -> tag.putBoolean(PRIMARY_BOX_TAG, true));
+            if (ammoId != null && !DefaultAssets.EMPTY_AMMO_ID.equals(ammoId)) {
+                int cap = boxCapacity(ammoId, level);
+                if (cap > 0) {
+                    boolean changedCaliber = !ammoId.equals(api.getAmmoId(box));
+                    api.setAmmoId(box, ammoId);
+                    if (fillFull || changedCaliber) {
+                        api.setAmmoCount(box, cap);
+                    } else if (api.getAmmoCount(box) > cap) {
+                        api.setAmmoCount(box, cap);
+                    }
+                }
+            }
+            inv.setItem(slot, box);
+            inv.setChanged();
+            return true;
+        }
+
+        static void upgradeLogisticsGear(ServerPlayer p, HuntPlayerState ps) {
+            int boxLevel = HuntUpgrades.ammoBoxLevel(ps.logisticsLv);
+            int magPct = HuntUpgrades.magazineBonusPct(ps.logisticsLv);
+            ItemStack primary = findPrimaryGun(p);
+            ResourceLocation ammoId = primary.isEmpty() ? null : ammoIdOfStack(primary);
+            ensurePrimaryAmmoBox(p, boxLevel, ammoId, ammoId != null);
+            var inv = p.getInventory();
+            for (int i = 0; i < inv.getContainerSize(); i++) {
+                ItemStack stack = inv.getItem(i);
+                if (!isPrimaryGun(stack) || !(stack.getItem() instanceof IGun gun)) continue;
+                ResourceLocation gid = gun.getGunId(stack);
+                if (gid == null) continue;
+                var idx = TimelessAPI.getCommonGunIndex(gid).orElse(null);
+                if (idx == null) continue;
+                GunData data = idx.getGunData();
+                if (data.getAmmoAmount() <= 0 || isMagExcluded(gid.toString(), data.getAmmoAmount())) continue;
+                CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.putInt(MAG_PCT_TAG, magPct));
+            }
+            HuntLoadout.sync(p);
+        }
+
+        static RefillResult refillPrimaryAmmoBox(ServerPlayer p, HuntPlayerState ps) {
+            ItemStack primary = findPrimaryGun(p);
+            if (!primary.isEmpty()) {
+                ResourceLocation ammoId = ammoIdOfStack(primary);
+                int boxLevel = HuntUpgrades.ammoBoxLevel(ps.logisticsLv);
+                int cap = boxCapacity(ammoId, boxLevel);
+                if (ammoId == null || cap <= 0) return RefillResult.FAILED;
+                int slot = findPrimaryBoxSlot(p);
+                if (slot >= 0) {
+                    ItemStack existing = p.getInventory().getItem(slot);
+                    if (existing.getItem() instanceof IAmmoBox api
+                            && ammoId.equals(api.getAmmoId(existing))
+                            && api.getAmmoLevel(existing) == boxLevel
+                            && api.getAmmoCount(existing) >= cap) {
+                        return RefillResult.ALREADY_FULL;
+                    }
+                }
+                if (!ensurePrimaryAmmoBox(p, boxLevel, ammoId, true)) return RefillResult.FAILED;
+                HuntLoadout.sync(p);
+                return RefillResult.REFILLED;
+            }
+            ItemStack pistol = findPistolGun(p);
+            if (pistol.isEmpty()) return RefillResult.FAILED;
+            ResourceLocation ammoId = ammoIdOfStack(pistol);
+            if (ammoId == null) return RefillResult.FAILED;
+            int stored = countLooseAmmo(p, ammoId);
+            int limit = 300 + Math.clamp(ps.logisticsLv, 0, HuntUpgrades.Track.LOGISTICS.maxLevel) * 60;
+            if (stored >= limit) return RefillResult.ALREADY_FULL;
+            int gift = ps.freePistolRounds(limit, stored);
+            if (gift <= 0 || !giveAmmo(p, ammoId, gift)) return RefillResult.FAILED;
+            HuntLoadout.sync(p);
+            return RefillResult.REFILLED;
+        }
+
+        static int effectiveMagAmount(ItemStack stack, GunData data, String gunIdStr) {
+            int base = data.getAmmoAmount();
+            if (base <= 0) return 0;
+            CustomData custom = stack.get(DataComponents.CUSTOM_DATA);
+            int pct = custom != null && custom.contains(MAG_PCT_TAG) ? custom.copyTag().getInt(MAG_PCT_TAG) : 0;
+            return scaleMag(base, pct, gunIdStr);
+        }
+
+        static boolean giveGunAndAmmo(ServerPlayer p, ResourceLocation id, int ammo, int slot, int logisticsLv) {
             var index = TimelessAPI.getCommonGunIndex(id).orElse(null);
             if (index == null) return false;
             var data = index.getGunData();
             var modes = data.getFireModeSet();
-            if (modes.isEmpty() || data.getAmmoAmount() < 1) return false;
+            if (modes.isEmpty()) return false;
             var mode = modes.contains(FireMode.AUTO) ? FireMode.AUTO
                     : modes.contains(FireMode.SEMI) ? FireMode.SEMI : modes.getFirst();
-            boolean chambered = data.getBolt() != Bolt.OPEN_BOLT;
+            String idStr = id.toString();
+            HuntConfig.WeaponCategory cat = HuntConfig.WeaponCategory.classifyGunId(idStr);
+            boolean isPrimary = cat != HuntConfig.WeaponCategory.PISTOL && cat != HuntConfig.WeaponCategory.LAUNCHER;
             var gun = GunItemBuilder.create().setId(id).setCount(1).setFireMode(mode)
-                    .setAmmoCount(data.getAmmoAmount() - (chambered ? 1 : 0))
-                    .setAmmoInBarrel(chambered).build(p.registryAccess());
-            if (gun.isEmpty() || !id.toString().equals(gunId(gun)) || !putWeapon(p, gun, slot)) return false;
+                    .setAmmoCount(0).setAmmoInBarrel(false).build(p.registryAccess());
+            if (gun.isEmpty() || !idStr.equals(gunId(gun))) return false;
+
+            if (data.getAmmoAmount() > 0 && gun.getItem() instanceof IGun gunApi) {
+                if (isPrimary && !isMagExcluded(idStr, data.getAmmoAmount())) {
+                    int magPct = HuntUpgrades.magazineBonusPct(logisticsLv);
+                    if (magPct > 0) {
+                        CustomData.update(DataComponents.CUSTOM_DATA, gun, tag -> tag.putInt(MAG_PCT_TAG, magPct));
+                    }
+                }
+                int magCap = effectiveMagAmount(gun, data, idStr);
+                boolean chambered = data.getBolt() != Bolt.OPEN_BOLT;
+                gunApi.setBulletInBarrel(gun, chambered);
+                gunApi.setCurrentAmmoCount(gun, Math.max(0, magCap - (chambered ? 1 : 0)));
+            }
+            if (!putWeapon(p, gun, slot)) return false;
+            if (isPrimary) {
+                return ensurePrimaryAmmoBox(p, HuntUpgrades.ammoBoxLevel(logisticsLv), data.getAmmoId(), true);
+            }
             return ammo <= 0 || giveAmmo(p, data.getAmmoId(), ammo);
         }
 
@@ -197,31 +473,7 @@ public final class HuntTaCZBridge {
             return id != null && stock(p, AmmoItemBuilder.create().setId(id).setCount(1).build(), count);
         }
 
-        static boolean refill(ServerPlayer p, int amount, HuntPlayerState free) {
-            var inv = p.getInventory();
-            for (int i = -1; i < inv.getContainerSize(); i++) {
-                var stack = i < 0 ? p.getMainHandItem() : inv.getItem(i);
-                if (!(stack.getItem() instanceof IGun gun)
-                        || classifyStack(stack) == HuntConfig.WeaponCategory.LAUNCHER) continue;
-                var index = TimelessAPI.getCommonGunIndex(gun.getGunId(stack)).orElse(null);
-                if (index == null) continue;
-                var ammo = index.getGunData().getAmmoId();
-                if (free != null && ammo != null && HuntLoader.shop().starters().stream()
-                        .anyMatch(it -> it.isGun() && HuntConfig.WeaponCategory.classifyGunId(it.itemId())
-                                == HuntConfig.WeaponCategory.PISTOL && ammo.equals(ammoId(it.itemId())))) {
-                    return freeRounds(p, free, ammo, amount) > 0;
-                }
-                return giveAmmo(p, ammo, amount);
-            }
-            return false;
-        }
-
-        static ResourceLocation ammoId(String id) {
-            var idx = TimelessAPI.getCommonGunIndex(ResourceLocation.parse(id)).orElse(null);
-            return idx == null ? null : idx.getGunData().getAmmoId();
-        }
-
-        static int freeRounds(ServerPlayer p, HuntPlayerState ps, ResourceLocation id, int amount) {
+        static int countLooseAmmo(ServerPlayer p, ResourceLocation id) {
             int stored = 0;
             var inv = p.getInventory();
             var grid = p.inventoryMenu.getCraftSlots();
@@ -233,6 +485,11 @@ public final class HuntTaCZBridge {
                     stored += stack.getCount();
                 }
             }
+            return stored;
+        }
+
+        static int freeRounds(ServerPlayer p, HuntPlayerState ps, ResourceLocation id, int amount) {
+            int stored = countLooseAmmo(p, id);
             int gift = ps.freePistolRounds(amount, stored);
             return gift > 0 && giveAmmo(p, id, gift) ? gift : 0;
         }
@@ -249,6 +506,11 @@ public final class HuntTaCZBridge {
                 if (stack.isEmpty()) continue;
                 if (stack.getItem() instanceof IAmmo ammo) {
                     spare.add(ammo.getAmmoId(stack));
+                } else if (stack.getItem() instanceof IAmmoBox box) {
+                    ResourceLocation boxAmmo = box.getAmmoId(stack);
+                    if (boxAmmo != null && !DefaultAssets.EMPTY_AMMO_ID.equals(boxAmmo) && box.getAmmoCount(stack) > 0) {
+                        spare.add(boxAmmo);
+                    }
                 } else if (stack.getItem() instanceof IGun gun
                         && classifyStack(stack) != HuntConfig.WeaponCategory.LAUNCHER) {
                     if (gun.getCurrentAmmoCount(stack) > 0 || gun.hasBulletInBarrel(stack)) return false;
@@ -261,13 +523,17 @@ public final class HuntTaCZBridge {
 
         static void topOffMag(ServerPlayer p) {
             var stack = p.getMainHandItem();
-            if (!(stack.getItem() instanceof IGun gun) || gun.getCurrentAmmoCount(stack) > 0) return;
-            var idx = TimelessAPI.getCommonGunIndex(gun.getGunId(stack)).orElse(null);
+            if (!(stack.getItem() instanceof IGun gun) || gun.useInventoryAmmo(stack)
+                    || gun.getCurrentAmmoCount(stack) > 0) return;
+            ResourceLocation gid = gun.getGunId(stack);
+            var idx = TimelessAPI.getCommonGunIndex(gid).orElse(null);
             if (idx == null) return;
             var data = idx.getGunData();
+            if (data.getAmmoAmount() <= 0) return;
+            int magCap = effectiveMagAmount(stack, data, gid == null ? "" : gid.toString());
             boolean chambered = data.getBolt() != Bolt.OPEN_BOLT;
             gun.setBulletInBarrel(stack, chambered);
-            gun.setCurrentAmmoCount(stack, Math.max(0, data.getAmmoAmount() - (chambered ? 1 : 0)));
+            gun.setCurrentAmmoCount(stack, Math.max(0, magCap - (chambered ? 1 : 0)));
         }
 
         static void removeHeavy(ServerPlayer p, ResourceLocation id) {
@@ -283,6 +549,15 @@ public final class HuntTaCZBridge {
         private static void remove(Container container, ResourceLocation id, ResourceLocation ammo) {
             for (int i = 0; i < container.getContainerSize(); i++) {
                 if (belongs(container.getItem(i), id, ammo)) container.setItem(i, ItemStack.EMPTY);
+            }
+        }
+
+        private static void removeLooseAmmo(Container container, ResourceLocation ammo) {
+            for (int i = 0; i < container.getContainerSize(); i++) {
+                ItemStack s = container.getItem(i);
+                if (!s.isEmpty() && s.getItem() instanceof IAmmo a && ammo.equals(a.getAmmoId(s))) {
+                    container.setItem(i, ItemStack.EMPTY);
+                }
             }
         }
 
