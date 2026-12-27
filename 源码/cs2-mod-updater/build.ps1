@@ -13,15 +13,21 @@ $sources = @(
     (Join-Path $scriptDir 'Program.cs'),
     (Join-Path $scriptDir 'UpdaterConfig.cs'),
     (Join-Path $scriptDir 'GitHubSyncEngine.cs'),
+    (Join-Path $scriptDir 'ClientManifest.cs'),
+    (Join-Path $scriptDir 'ClientManifestTests.cs'),
     (Join-Path $scriptDir 'BundleRecovery.cs'),
     (Join-Path $scriptDir 'SelfUpdateEngine.cs'),
     (Join-Path $scriptDir 'MainForm.cs')
 )
 
 $manifest = Join-Path $scriptDir 'app.manifest'
+$clientList = Join-Path $outDir 'client-manifest.json'
+& python -X utf8 (Join-Path $scriptDir '../../工具/release_manifest.py') --client-manifest $clientList
+if ($LASTEXITCODE -ne 0) { throw '客户端发布清单生成失败。' }
 
 & $csc /nologo /target:winexe /optimize+ /platform:anycpu /utf8output /codepage:65001 `
     "/out:$outExe" `
+    "/resource:$clientList,client-manifest.json" `
     "/win32manifest:$manifest" `
     /r:System.dll `
     /r:System.Core.dll `

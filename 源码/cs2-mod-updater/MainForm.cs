@@ -1664,15 +1664,16 @@ namespace CS2ModUpdater
                 || string.Equals(path, target.ModsDir, StringComparison.OrdinalIgnoreCase);
         }
 
-        private static async Task<List<RemoteEntry>> GetRecoveryListingAsync(CancellationToken token)
+        private static async Task<List<RemoteEntry>> GetRecoveryListingAsync(int mirrorMode, string customPrefix, CancellationToken token)
         {
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
-                timeout.CancelAfter(TimeSpan.FromSeconds(12));
+                timeout.CancelAfter(TimeSpan.FromSeconds(20));
                 try
                 {
-                    return await GitHubSyncEngine.FetchRemoteEntriesAsync(
-                        GitHubSyncEngine.RemoteClientMods, ".jar", null, timeout.Token).ConfigureAwait(false);
+                    ClientListing listing = await GitHubSyncEngine.FetchClientListingAsync(
+                        mirrorMode, customPrefix, false, null, timeout.Token).ConfigureAwait(false);
+                    return listing.Mods;
                 }
                 catch (OperationCanceledException)
                 {
@@ -1693,8 +1694,10 @@ namespace CS2ModUpdater
             SetProgress(0, "正在检查旧版残留…");
             try
             {
+                int mirrorMode = cmbMirror.SelectedIndex;
+                string customPrefix = txtCustomMirror.Text.Trim();
                 var plan = await Task.Run(() => GitHubSyncEngine.InspectRecoveryAsync(
-                    target.ModsDir, GetRecoveryListingAsync, token), token);
+                    target.ModsDir, ct => GetRecoveryListingAsync(mirrorMode, customPrefix, ct), token), token);
                 token.ThrowIfCancellationRequested();
                 if (plan == null)
                 {
@@ -1778,23 +1781,16 @@ namespace CS2ModUpdater
 
             try
             {
-                List<RemoteEntry> modEntries = await GitHubSyncEngine.FetchRemoteEntriesAsync(
-                    GitHubSyncEngine.RemoteClientMods, ".jar", AppendLog, cts.Token);
+                ClientListing listing = await GitHubSyncEngine.FetchClientListingAsync(
+                    mirrorMode, customPrefix, syncRp, AppendLog, cts.Token);
                 cts.Token.ThrowIfCancellationRequested();
-                List<RemoteEntry> rpEntries = new List<RemoteEntry>();
-                if (syncRp)
-                {
-                    rpEntries = await GitHubSyncEngine.FetchRemoteEntriesAsync(
-                        GitHubSyncEngine.RemoteResourcePacks, ".zip", AppendLog, cts.Token);
-                    cts.Token.ThrowIfCancellationRequested();
-                }
-
+                mirrorMode = listing.DownloadMirror;
                 int modSpan = syncRp ? 60 : 90;
                 FolderSyncResult modResult = await GitHubSyncEngine.SyncFolderAsync(
                     "客户端模组",
                     paths.ModsDir,
                     GitHubSyncEngine.ModsManifestName,
-                    modEntries,
+                    listing.Mods,
                     true,
                     checkOnly,
                     mirrorMode,
@@ -1817,7 +1813,7 @@ namespace CS2ModUpdater
                         "资源包",
                         paths.ResourcePacksDir,
                         GitHubSyncEngine.ResourcePackManifestName,
-                        rpEntries,
+                        listing.Packs,
                         false,
                         checkOnly,
                         mirrorMode,
