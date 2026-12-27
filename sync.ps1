@@ -71,8 +71,10 @@ if ($LASTEXITCODE -ne 0) { throw '无法检查同步结果。' }
 if (-not $changes) { Write-Output '没有变更需要同步'; return }
 $changes | ForEach-Object { "  " + $_.Trim() }
 # Check the actual staged candidates, including wrong-side and stale versioned JARs.
-& python -X utf8 (Join-Path $repo '工具/release_manifest.py')
+$clientList = '更新器/client-manifest.json'
+& python -X utf8 (Join-Path $repo '工具/release_manifest.py') --client-manifest (Join-Path $repo $clientList)
 if ($LASTEXITCODE -ne 0) { throw '发布文件校验失败，保留同步后的文件供检查，未暂存或提交。' }
+$paths += $clientList
 & git -C $repo add -A -- $paths
 if ($LASTEXITCODE -ne 0) { throw '无法暂存同步文件。' }
 $commitArgs = @('-m', $Title)

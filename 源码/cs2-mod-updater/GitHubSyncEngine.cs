@@ -9,7 +9,6 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Web.Script.Serialization;
 
 namespace CS2ModUpdater
 {
@@ -18,6 +17,7 @@ namespace CS2ModUpdater
         public string Name { get; set; }
         public string Path { get; set; }
         public string Sha { get; set; }
+        public string Sha256 { get; set; }
         public long Size { get; set; }
         public string DownloadUrl { get; set; }
     }
@@ -45,9 +45,9 @@ namespace CS2ModUpdater
         public string Status { get; set; }
     }
 
-    public static class GitHubSyncEngine
+    public static partial class GitHubSyncEngine
     {
-        public const string AppVersion = "1.3.1";
+        public const string AppVersion = "1.3.3";
         public const string RepoOwner = "sswer154";
         public const string RepoName = "mirage-cs2-datapack";
         public const string Branch = "master";
@@ -399,123 +399,12 @@ namespace CS2ModUpdater
             return ids;
         }
 
-        public static async Task<List<RemoteEntry>> FetchRemoteEntriesAsync(
-            string remoteDir,
-            string extensionFilter,
-            Action<string> log,
-            CancellationToken ct)
+        private static bool MatchesEntry(string file, RemoteEntry entry, CancellationToken ct)
         {
-            string apiUrl = "https://api.github.com/repos/" + RepoOwner + "/" + RepoName
-                + "/contents/" + EncodeRepoPath(remoteDir) + "?ref=" + Uri.EscapeDataString(Branch);
-
-            string json = await GetStringWithRetryAsync(apiUrl, log, ct);
-            JavaScriptSerializer serializer = new JavaScriptSerializer();
-            object[] rawItems = serializer.Deserialize<object[]>(json);
-            List<RemoteEntry> entries = new List<RemoteEntry>();
-            if (rawItems == null) return entries;
-
-            for (int i = 0; i < rawItems.Length; i++)
-            {
-                ct.ThrowIfCancellationRequested();
-                Dictionary<string, object> dict = rawItems[i] as Dictionary<string, object>;
-                if (dict == null) continue;
-                string type = GetString(dict, "type");
-                string name = GetString(dict, "name");
-                if (!string.Equals(type, "file", StringComparison.OrdinalIgnoreCase)) continue;
-                if (!string.IsNullOrEmpty(extensionFilter) && !name.EndsWith(extensionFilter, StringComparison.OrdinalIgnoreCase)) continue;
-
-                RemoteEntry entry = new RemoteEntry();
-                entry.Name = name;
-                entry.Path = GetString(dict, "path");
-                entry.Sha = GetString(dict, "sha").ToLowerInvariant();
-                entry.Size = GetLong(dict, "size");
-                string rawUrl = "https://raw.githubusercontent.com/" + RepoOwner + "/" + RepoName + "/"
-                    + Branch + "/" + EncodeRepoPath(entry.Path);
-                entry.DownloadUrl = rawUrl;
-                entries.Add(entry);
-            }
-
-            entries.Sort(delegate(RemoteEntry a, RemoteEntry b)
-            {
-                return StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name);
-            });
-            return entries;
-        }
-
-        private static string GetString(Dictionary<string, object> dict, string key)
-        {
-            object val;
-            if (!dict.TryGetValue(key, out val) || val == null) return "";
-            return val.ToString();
-        }
-
-        private static long GetLong(Dictionary<string, object> dict, string key)
-        {
-            object val;
-            if (!dict.TryGetValue(key, out val) || val == null) return 0L;
-            return Convert.ToInt64(val);
-        }
-
-        private static async Task<string> GetStringWithRetryAsync(string url, Action<string> log, CancellationToken ct)
-        {
-            Exception lastErr = null;
-            for (int attempt = 1; attempt <= 3; attempt++)
-            {
-                ct.ThrowIfCancellationRequested();
-                try
-                {
-                    using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, url))
-                    {
-                        req.Headers.Accept.ParseAdd("application/vnd.github.v3+json");
-                        using (HttpResponseMessage resp = await Client.SendAsync(req, ct))
-                        {
-                            if (resp.StatusCode == HttpStatusCode.Forbidden || (int)resp.StatusCode == 429)
-                            {
-                                string resetMsg = "";
-                                IEnumerable<string> resetVals;
-                                if (resp.Headers.TryGetValues("X-RateLimit-Reset", out resetVals))
-                                {
-                                    foreach (string v in resetVals)
-                                    {
-                                        long unix;
-                                        if (long.TryParse(v, out unix))
-                                        {
-                                            DateTime localReset = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(unix).ToLocalTime();
-                                            resetMsg = "（预计恢复时间：" + localReset.ToString("HH:mm:ss") + "）";
-                                        }
-                                        break;
-                                    }
-                                }
-                                throw new InvalidOperationException("GitHub API 访问受限或触发匿名限流" + resetMsg + "，请开启代理或稍后重试。");
-                            }
-                            resp.EnsureSuccessStatusCode();
-                            return await resp.Content.ReadAsStringAsync();
-                        }
-                    }
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch (InvalidOperationException)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
-                    lastErr = ex;
-                    if (attempt < 3)
-                    {
-                        if (log != null) log("获取清单失败（第 " + attempt + " 次），正在重试：" + ex.Message);
-                    }
-                }
-                if (attempt < 3)
-                {
-                    await Task.Delay(1200 * attempt, ct);
-                }
-            }
-            throw new IOException("无法连接 GitHub 获取更新清单：" + (lastErr == null ? "未知错误" : lastErr.Message), lastErr);
+            return new FileInfo(file).Length == entry.Size &&
+                string.Equals(ComputeGitBlobSha1(file, ct), entry.Sha, StringComparison.OrdinalIgnoreCase) &&
+                (string.IsNullOrEmpty(entry.Sha256) ||
+                 string.Equals(ComputeSha256(file, ct), entry.Sha256, StringComparison.OrdinalIgnoreCase));
         }
 
         public static async Task<FolderSyncResult> SyncFolderAsync(
@@ -559,15 +448,7 @@ namespace CS2ModUpdater
                 {
                     try
                     {
-                        FileInfo fi = new FileInfo(localFile);
-                        if (fi.Length == entry.Size)
-                        {
-                            string localSha = ComputeGitBlobSha1(localFile, ct);
-                            if (string.Equals(localSha, entry.Sha, StringComparison.OrdinalIgnoreCase))
-                            {
-                                match = true;
-                            }
-                        }
+                        match = MatchesEntry(localFile, entry, ct);
                     }
                     catch (OperationCanceledException)
                     {
@@ -616,12 +497,19 @@ namespace CS2ModUpdater
                     {
                         ct.ThrowIfCancellationRequested();
                         RemoteEntry entry = needDownload[i];
-                        string url = BuildDownloadUrl(entry.DownloadUrl, mirrorMode, customMirrorPrefix);
                         int fileBase = basePercent + i * spanPercent / needDownload.Count;
                         int fileSpan = Math.Max(1, spanPercent / needDownload.Count);
                         if (log != null) log("正在下载 " + entry.Name + " (" + FormatBytes(entry.Size) + ")...");
-                        await DownloadAndVerifyAsync(url, Path.Combine(stage, entry.Name), entry, fileBase, fileSpan, progress, log, ct);
+                        await DownloadAndVerifyAsync(mirrorMode, customMirrorPrefix, Path.Combine(stage, entry.Name), entry, fileBase, fileSpan, progress, log, ct);
                         incoming.Add(entry.Name);
+                    }
+                    // Recheck unchanged files as well. A local file may have
+                    // changed while the rest of this release was downloading.
+                    foreach (RemoteEntry entry in remoteEntries)
+                    {
+                        string verified = Path.Combine(incoming.Contains(entry.Name) ? stage : localDir, entry.Name);
+                        if (!MatchesEntry(verified, entry, ct))
+                            throw new IOException(entry.Name + " 在同步期间发生变化，已停止替换。");
                     }
                     if (isModDir)
                     {
@@ -750,7 +638,7 @@ namespace CS2ModUpdater
             return obsolete;
         }
 
-        internal static void CommitStage(string dir, string stage, List<string> incoming,
+        internal static string CommitStage(string dir, string stage, List<string> incoming,
                                          List<string> obsolete, Action<string> log)
         {
             string backup = Path.Combine(dir, ".cs2-backup-" + Guid.NewGuid().ToString("N"));
@@ -797,6 +685,7 @@ namespace CS2ModUpdater
                 try { Directory.Delete(backup); }
                 catch (IOException) { }
             }
+            return saved.Count > 0 ? backup : null;
         }
 
         internal static async Task DownloadToTempFileAsync(
@@ -851,6 +740,8 @@ namespace CS2ModUpdater
                         while ((read = await netStream.ReadAsync(buffer, 0, buffer.Length, ct)) > 0)
                         {
                             ct.ThrowIfCancellationRequested();
+                            if (fallbackTotal > 0 && copied + read > fallbackTotal)
+                                throw new IOException("下载内容超过文件清单大小。");
                             fs.Write(buffer, 0, read);
                             copied += read;
                             if (progress != null && total > 0 && !ct.IsCancellationRequested)
@@ -885,7 +776,8 @@ namespace CS2ModUpdater
         }
 
         private static async Task DownloadAndVerifyAsync(
-            string url,
+            int mirrorMode,
+            string customPrefix,
             string targetPath,
             RemoteEntry entry,
             int fileBase,
@@ -902,22 +794,13 @@ namespace CS2ModUpdater
                 ct.ThrowIfCancellationRequested();
                 try
                 {
+                    int mode = attempt == 1 ? mirrorMode : 0;
+                    string url = BuildDownloadUrl(entry.DownloadUrl, mode, customPrefix);
                     await DownloadToTempFileAsync(url, tempPath, entry.Size, entry.Name, fileBase, fileSpan, progress, ct);
 
                     ct.ThrowIfCancellationRequested();
-                    FileInfo tempInfo = new FileInfo(tempPath);
-                    if (entry.Size > 0 && tempInfo.Length != entry.Size)
-                    {
-                        throw new IOException("下载大小校验失败（期望 " + entry.Size + " 字节，实际 " + tempInfo.Length + " 字节）");
-                    }
-                    if (!string.IsNullOrEmpty(entry.Sha))
-                    {
-                        string sha = ComputeGitBlobSha1(tempPath, ct);
-                        if (!string.Equals(sha, entry.Sha, StringComparison.OrdinalIgnoreCase))
-                        {
-                            throw new IOException("下载哈希校验失败（期望 " + entry.Sha.Substring(0, 8) + "，实际 " + sha.Substring(0, 8) + "）");
-                        }
-                    }
+                    if (!MatchesEntry(tempPath, entry, ct))
+                        throw new IOException("文件大小或哈希校验失败。");
 
                     ct.ThrowIfCancellationRequested();
                     try
@@ -931,11 +814,6 @@ namespace CS2ModUpdater
                     }
                     return;
                 }
-                catch (OperationCanceledException)
-                {
-                    TryDelete(tempPath);
-                    throw;
-                }
                 catch (Exception ex)
                 {
                     TryDelete(tempPath);
@@ -944,12 +822,13 @@ namespace CS2ModUpdater
                     if (ex.Message.Contains("占用")) throw;
                     if (attempt < 3)
                     {
-                        if (log != null) log("下载 " + entry.Name + " 失败（第 " + attempt + " 次），重试中：" + ex.Message);
+                        string retry = attempt == 1 && mirrorMode != 0 ? "切换至 GitHub 直连" : "直连重试";
+                        if (log != null) log("下载 " + entry.Name + " 失败，" + retry + "。" + ex.Message);
                     }
                 }
                 if (attempt < 3)
                 {
-                    await Task.Delay(1200 * attempt, ct);
+                    if (attempt != 1 || mirrorMode == 0) await Task.Delay(1200 * attempt, ct);
                 }
             }
 

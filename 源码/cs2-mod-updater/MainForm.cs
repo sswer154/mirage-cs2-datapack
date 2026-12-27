@@ -522,7 +522,10 @@ namespace CS2ModUpdater
         private bool annLoadedOnce;
         private bool showingAnnouncement = true;
 
-        public MainForm()
+        private bool recovering;
+        private bool closeAfterRecovery;
+
+        public MainForm(bool recoverMods = false)
         {
             using (Graphics g = CreateGraphics())
             {
@@ -538,7 +541,8 @@ namespace CS2ModUpdater
             fontAnnBlank = new Font("Microsoft YaHei UI", 4.5f, FontStyle.Regular);
 
             config = UpdaterConfig.Load();
-            string detected = PathResolver.AutoDetectGameDir(config.GameDir);
+            string saved = config.GameDir;
+            string detected = PathResolver.AutoDetectGameDir(saved);
             if (!string.IsNullOrEmpty(detected)) config.GameDir = detected;
 
             InitializeUi();
@@ -549,6 +553,8 @@ namespace CS2ModUpdater
             Shown += async delegate
             {
                 Task annTask = LoadAnnouncementAsync();
+                if (recoverMods) await RecoverModsAsync(saved);
+                if (IsDisposed || closeAfterRecovery) return;
                 Task selfTask = CheckSelfUpdateAsync(true);
                 await Task.WhenAll(annTask, selfTask);
             };
@@ -1650,6 +1656,101 @@ namespace CS2ModUpdater
             if (!string.IsNullOrEmpty(status)) lblStatus.Text = status;
         }
 
+        private static bool SavedTarget(string saved, TargetPaths target)
+        {
+            if (string.IsNullOrWhiteSpace(saved)) return false;
+            string path = saved.Trim().Trim('"').TrimEnd('\\', '/');
+            return string.Equals(path, target.VersionDir, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(path, target.ModsDir, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static async Task<List<RemoteEntry>> GetRecoveryListingAsync(int mirrorMode, string customPrefix, CancellationToken token)
+        {
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                timeout.CancelAfter(TimeSpan.FromSeconds(20));
+                try
+                {
+                    ClientListing listing = await GitHubSyncEngine.FetchClientListingAsync(
+                        mirrorMode, customPrefix, false, null, timeout.Token).ConfigureAwait(false);
+                    return listing.Mods;
+                }
+                catch (OperationCanceledException)
+                {
+                    token.ThrowIfCancellationRequested();
+                    throw new IOException("核对新版分发清单超时。");
+                }
+            }
+        }
+
+        private async Task RecoverModsAsync(string saved)
+        {
+            TargetPaths target = PathResolver.ResolveTarget(txtGameDir.Text);
+            if (!target.Valid || busy) return;
+            recovering = true;
+            cts = new CancellationTokenSource();
+            CancellationToken token = cts.Token;
+            SetBusy(true);
+            SetProgress(0, "正在检查旧版残留…");
+            try
+            {
+                int mirrorMode = cmbMirror.SelectedIndex;
+                string customPrefix = txtCustomMirror.Text.Trim();
+                var plan = await Task.Run(() => GitHubSyncEngine.InspectRecoveryAsync(
+                    target.ModsDir, ct => GetRecoveryListingAsync(mirrorMode, customPrefix, ct), token), token);
+                token.ThrowIfCancellationRequested();
+                if (plan == null)
+                {
+                    SetProgress(0, "就绪");
+                    return;
+                }
+                SwitchTab(false);
+                string names = string.Join("、", new List<string>(plan.Retire.Keys).ToArray());
+                AppendLog("已校验新版模组，发现旧包 " + names);
+                if (config.ConfirmRecovery || !SavedTarget(saved, target) || !plan.PreviouslySynced)
+                {
+                    // Closing the window saves the detected path, even if the user declined it.
+                    config.ConfirmRecovery = true;
+                    string prompt = "请确认已关闭游戏，且下方是要修复的模组目录。\n\n" + plan.DirectoryPath
+                        + "\n\n将以下旧包移入该目录的 .cs2-backup-* 备份文件夹。\n" + names + "\n\n现在备份并移出吗？";
+                    if (MessageBox.Show(this, prompt, "确认清理旧版模组", MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                    {
+                        AppendLog("已保留旧包。请确认游戏目录后再点「检查并更新」。");
+                        SetProgress(0, "已跳过旧包清理");
+                        return;
+                    }
+                }
+                token.ThrowIfCancellationRequested();
+                SetProgress(50, "正在备份旧包…");
+                string backup = await Task.Run(() => GitHubSyncEngine.ApplyRecovery(plan, token), token);
+                config.ConfirmRecovery = false;
+                AppendLog("已移出 " + plan.Retire.Count + " 个旧包。备份位置 " + backup);
+                cancelling = false;
+                SetProgress(100, "旧包已备份，可继续检查更新");
+            }
+            catch (OperationCanceledException)
+            {
+                AppendLog("已取消旧包检查。");
+                SetProgress(0, "已取消");
+            }
+            catch (Exception ex)
+            {
+                SwitchTab(false);
+                AppendLog("旧包清理未完成。" + ex.Message);
+                AppendLog("请关闭游戏，确认目录并处理冲突后再点「检查并更新」。");
+                SetProgress(0, "旧包待处理，请查看日志");
+            }
+            finally
+            {
+                cts.Dispose();
+                cts = null;
+                recovering = false;
+                SetBusy(false);
+                if (closeAfterRecovery) Close();
+            }
+        }
+
         private async Task RunSyncAsync(bool checkOnly)
         {
             if (busy) return;
@@ -1680,23 +1781,16 @@ namespace CS2ModUpdater
 
             try
             {
-                List<RemoteEntry> modEntries = await GitHubSyncEngine.FetchRemoteEntriesAsync(
-                    GitHubSyncEngine.RemoteClientMods, ".jar", AppendLog, cts.Token);
+                ClientListing listing = await GitHubSyncEngine.FetchClientListingAsync(
+                    mirrorMode, customPrefix, syncRp, AppendLog, cts.Token);
                 cts.Token.ThrowIfCancellationRequested();
-                List<RemoteEntry> rpEntries = new List<RemoteEntry>();
-                if (syncRp)
-                {
-                    rpEntries = await GitHubSyncEngine.FetchRemoteEntriesAsync(
-                        GitHubSyncEngine.RemoteResourcePacks, ".zip", AppendLog, cts.Token);
-                    cts.Token.ThrowIfCancellationRequested();
-                }
-
+                mirrorMode = listing.DownloadMirror;
                 int modSpan = syncRp ? 60 : 90;
                 FolderSyncResult modResult = await GitHubSyncEngine.SyncFolderAsync(
                     "客户端模组",
                     paths.ModsDir,
                     GitHubSyncEngine.ModsManifestName,
-                    modEntries,
+                    listing.Mods,
                     true,
                     checkOnly,
                     mirrorMode,
@@ -1719,7 +1813,7 @@ namespace CS2ModUpdater
                         "资源包",
                         paths.ResourcePacksDir,
                         GitHubSyncEngine.ResourcePackManifestName,
-                        rpEntries,
+                        listing.Packs,
                         false,
                         checkOnly,
                         mirrorMode,
@@ -1800,6 +1894,14 @@ namespace CS2ModUpdater
             if (selfUpdateRestarting)
             {
                 SaveConfig();
+                return;
+            }
+            if (recovering)
+            {
+                // Let the worker finish or roll back before WinForms tears down the process.
+                e.Cancel = true;
+                closeAfterRecovery = true;
+                cts.Cancel();
                 return;
             }
             if (busy && cts != null)
