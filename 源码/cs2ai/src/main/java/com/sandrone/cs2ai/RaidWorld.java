@@ -215,7 +215,7 @@ final class RaidWorld extends SavedData {
     }
 
     private ListTag snapshot(ServerLevel level, RaidWorldPlan plan, Map<BlockPos, BlockState> leaves,
-                                    List<BlockPos> oldStairs) {
+                                    List<BlockPos> oldStairs, Iterable<BlockPos> foyerDoors) {
         var result = new ListTag();
         for (var face : plan.faces()) {
             var pos = face.pos();
@@ -227,6 +227,7 @@ final class RaidWorld extends SavedData {
             result.add(data);
         }
         for (var pos : oldStairs) result.add(cell(level, pos));
+        for (var pos : foyerDoors) result.add(cell(level, pos));
         for (var cache : plan.caches()) {
             var pos = cache.pos();
             if (cache.temporary()) {
@@ -314,7 +315,8 @@ final class RaidWorld extends SavedData {
         lootRun = UUID.randomUUID();
         var leaves = RaidGateLayout.doors(plan.faces(), level::getBlockState, p -> level.getBlockEntity(p) != null);
         var oldStairs = RaidGateLayout.oldStairs(plan, level::getBlockState, p -> level.getBlockEntity(p) != null);
-        var snapshots = snapshot(level, plan, leaves, oldStairs);
+        var foyerDoors = RaidGateLayout.eastFoyerDoors(plan, level::getBlockState, p -> level.getBlockEntity(p) != null);
+        var snapshots = snapshot(level, plan, leaves, oldStairs, foyerDoors.keySet());
         Map<String, CompoundTag> roster = new LinkedHashMap<>();
         for (var player : party) {
             if (pending(player.getUUID()) || roster.containsKey(player.getStringUUID())) {
@@ -336,6 +338,7 @@ final class RaidWorld extends SavedData {
         tickets(level, true);
         // Both real replacements and temporary door leaves are written only after the durable journal.
         leaves.forEach((p, state) -> write(level, p, state));
+        foyerDoors.forEach((p, state) -> write(level, p, state));
         for (var pos : oldStairs) write(level, pos, Blocks.AIR.defaultBlockState());
         stock(level, plan, supply);
     }

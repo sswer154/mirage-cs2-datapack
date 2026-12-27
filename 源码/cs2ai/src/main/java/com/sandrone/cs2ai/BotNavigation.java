@@ -190,6 +190,8 @@ final class BotNavigation {
                                  double x, double y, double z) {
             BlockPos pos = BlockPos.containing(x, y, z);
             if (!serverLevel.hasChunkAt(pos) || blockedDoor(serverLevel, pos)) return false;
+            if (mob instanceof TrainingBot unit && unit.mode == TrainingBot.Mode.EXPEDITION
+                    && !unit.brain.insideRaidNode(pos.getX(), pos.getY(), pos.getZ())) return false;
             if (doorType(serverLevel, pos, serverLevel.getBlockState(pos), false) == PathType.BLOCKED) return false;
             var box = dimensions.makeBoundingBox(x, y, z).deflate(0.01, 0.0, 0.01);
             return serverLevel.getWorldBorder().isWithinBounds(box)
@@ -238,6 +240,18 @@ final class BotNavigation {
             if (fireDanger(level, Vec3.atBottomCenterOf(path.getNode(i).asBlockPos()))) return false;
         }
         return true;
+    }
+
+    static boolean roamSafePath(Predicate<Vec3> excluded, Vec3 start, Path path, boolean requireExit) {
+        if (path == null || path.getNodeCount() == 0) return false;
+        boolean outside = !excluded.test(start);
+        int from = Math.max(0, path.getNextNodeIndex());
+        for (int i = from; i < path.getNodeCount(); i++) {
+            boolean blocked = excluded.test(Vec3.atBottomCenterOf(path.getNode(i).asBlockPos()));
+            if (outside && blocked) return false;
+            if (!blocked) outside = true;
+        }
+        return !requireExit || !excluded.test(Vec3.atBottomCenterOf(path.getEndNode().asBlockPos()));
     }
 
     static boolean standable(TrainingBot bot, Vec3 point) {

@@ -1,9 +1,0 @@
-{
-  "required": true,
-  "minVersion": "0.8",
-  "package": "com.sandrone.cs2taczcompat.mixin",
-  "plugin": "com.sandrone.cs2taczcompat.mixin.Cs2TaCZCompatMixinPlugin",
-  "compatibilityLevel": "JAVA_21",
-  "server": ["TaCZFireNotificationMixin", "TaCZHitQueryMixin", "NebNetworkManagerMixin"],
-  "injectors": {"defaultRequire": 1}
-}

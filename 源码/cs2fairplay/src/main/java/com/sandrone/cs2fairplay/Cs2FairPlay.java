@@ -55,6 +55,7 @@ public final class Cs2FairPlay {
         NeoForge.EVENT_BUS.addListener(ModAdmission::starting);
         MatchState.register(modBus);
         ChallengeGuns.register(modBus);
+        local.cs2radar.TeamRadar.register(modBus);
         NeoForge.EVENT_BUS.register(MatchFairPlay.class);
         NeoForge.EVENT_BUS.register(MatchAudit.class);
         NeoForge.EVENT_BUS.register(InputAuditServer.class);

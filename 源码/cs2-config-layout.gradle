@@ -1,23 +1,29 @@
 // Compile the same migration code into each mod's own package so each JAR can load independently.
 def layoutSource = file('../config-layout/Cs2ConfigLayout.java')
-def layoutPackage = "com.sandrone.${project.name}"
+def layoutPackages = project.hasProperty('cs2ConfigPackages')
+        ? project.property('cs2ConfigPackages')
+        : (project.ext.has('cs2ConfigPackages') ? project.ext.cs2ConfigPackages : ["com.sandrone.${project.name}"])
 def layoutOutput = layout.buildDirectory.dir('generated/sources/cs2ConfigLayout')
 def generateLayout = tasks.register('generateCs2ConfigLayout', Sync) {
-    from(layoutSource) {
-        filteringCharset = 'UTF-8'
-        filter { line -> line.replace('package cs2_config_package;', "package ${layoutPackage};") }
-        into(layoutPackage.replace('.', '/'))
+    layoutPackages.each { String layoutPackage ->
+        final String pkg = layoutPackage
+        from(layoutSource) {
+            filteringCharset = 'UTF-8'
+            filter { line -> line.replace('package cs2_config_package;', "package ${pkg};") }
+            into(pkg.replace('.', '/'))
+        }
     }
     // The two mods have separate class loaders and can be installed independently.
     if (project.name in ['cs2fairplay', 'cs2ai']) {
+        final String targetPackage = layoutPackages[0]
         from(file('../match-support')) {
             include '*.java'
             filteringCharset = 'UTF-8'
-            filter { line -> line.replace('package cs2_inventory_package;', "package ${layoutPackage};") }
-            into(layoutPackage.replace('.', '/'))
+            filter { line -> line.replace('package cs2_inventory_package;', "package ${targetPackage};") }
+            into(targetPackage.replace('.', '/'))
         }
     }
     into(layoutOutput)
-    inputs.property('packageName', layoutPackage)
+    inputs.property('packageNames', layoutPackages.join(','))
 }
 sourceSets.main.java.srcDir(generateLayout)

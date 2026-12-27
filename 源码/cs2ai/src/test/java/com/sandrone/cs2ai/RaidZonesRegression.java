@@ -118,12 +118,70 @@ public final class RaidZonesRegression {
                 "free spot on a connected deck");
     }
 
+    private static void shift(com.google.gson.JsonElement node, BlockPos offset) {
+        if (node.isJsonObject()) {
+            node.getAsJsonObject().entrySet().forEach(entry -> shift(entry.getValue(), offset));
+        } else if (node.isJsonArray()) {
+            var a = node.getAsJsonArray();
+            if (a.size() == 3 && a.get(0).isJsonPrimitive()) {
+                a.set(0, new com.google.gson.JsonPrimitive(a.get(0).getAsDouble() + offset.getX()));
+                a.set(1, new com.google.gson.JsonPrimitive(a.get(1).getAsDouble() + offset.getY()));
+                a.set(2, new com.google.gson.JsonPrimitive(a.get(2).getAsDouble() + offset.getZ()));
+            } else a.forEach(child -> shift(child, offset));
+        }
+    }
+
+    private static void wedgeRoamFilter(JsonObject data) {
+        for (var offset : List.of(BlockPos.ZERO, new BlockPos(1028, -19, -2912))) {
+            var map = data.deepCopy();
+            if (!offset.equals(BlockPos.ZERO)) {
+                shift(map.getAsJsonArray("gates"), offset);
+                shift(map.getAsJsonObject("interactions").getAsJsonObject("engine_keycard"), offset);
+                shift(map.getAsJsonArray("botZones"), offset);
+            }
+            var excluded = RaidZones.wedgeRoamExcluded(map);
+            check(excluded.size() == 2, "wedge exclusion boxes " + offset);
+            var wedgeZone = RaidZones.read(map, 4).get(5);
+            check(wedgeZone.id().equals("BotZoneWedge"), "wedge zone index");
+            check(wedgeZone.patrolPoints().size() == 20, "raw patrol points untouched");
+            check(wedgeZone.placements().stream().anyMatch(u -> u.role() == BotRole.BLACK_DIV_ELITE
+                    && u.pos().equals(new Vec3(offset.getX() + 11.5, offset.getY() + 80.0, offset.getZ() + 46.5))),
+                    "elite BotZoneWedge_04 spawn untouched");
+            var filtered = RaidZones.filterWedgePatrol(wedgeZone.patrolPoints(), excluded);
+            check(filtered.size() == 19, "only patrol #4 filtered, got " + filtered.size());
+            check(filtered.contains(new Vec3(offset.getX() + 0.5, offset.getY() + 80.0, offset.getZ() + 50.5))
+                    && filtered.contains(new Vec3(offset.getX() + 10.5, offset.getY() + 80.0, offset.getZ() + 76.5))
+                    && filtered.contains(new Vec3(offset.getX() - 10.5, offset.getY() + 80.0, offset.getZ() + 46.5))
+                    && filtered.contains(new Vec3(offset.getX() + 11.5, offset.getY() + 84.0, offset.getZ() + 58.5)),
+                    "other 3F/4F patrol points preserved");
+            for (var point : List.of(
+                    new Vec3(11.5, 80.0, 46.5),
+                    new Vec3(10.5, 80.0, 36.5), new Vec3(11.5, 80.0, 36.5),
+                    new Vec3(10.5, 80.0, 37.5), new Vec3(12.5, 80.0, 55.5), new Vec3(11.5, 80.0, 71.5),
+                    new Vec3(10.5, 80.0, 33.5), new Vec3(21.5, 80.0, 35.5))) {
+                var shifted = point.add(offset.getX(), offset.getY(), offset.getZ());
+                check(excluded.stream().anyMatch(box -> box.contains(shifted)), "excluded point " + shifted);
+            }
+            check(filtered.stream().noneMatch(p -> excluded.stream().anyMatch(box -> box.contains(p))),
+                    "no excluded point remains for Wedge");
+            for (var point : List.of(
+                    new Vec3(0.5, 80.0, 50.5),
+                    new Vec3(10.5, 80.0, 76.5),
+                    new Vec3(-10.5, 80.0, 46.5),
+                    new Vec3(11.5, 84.0, 58.5))) {
+                var shifted = point.add(offset.getX(), offset.getY(), offset.getZ());
+                check(excluded.stream().noneMatch(box -> box.contains(shifted)), "allowed point " + shifted);
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         bendFallback();
         RaidHitEligibilityRegression.verify();
         spawnEquipment();
         var data = JsonParser.parseString(Files.readString(Path.of(
                 "../../数据包/cs2_bomb_datapack/data/cs2/icebreaker/raid_v3.json"))).getAsJsonObject();
+        wedgeRoamFilter(data);
         var names = List.of("BotZoneMash_t1", "BotZoneEngineCenter", "BotZoneStern", "BotZoneKorr_t2",
                 "BotZoneChain", "BotZoneWedge", "BotZoneRooms");
         legacyTopDeck(data);

@@ -1,0 +1,100 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.gradle.userdev' version '7.1.39'
+}
+
+version = '1.0.1'
+group = 'com.sandrone.cs2server'
+
+ext.cs2ConfigPackages = ['com.sandrone.cs2shop', 'com.sandrone.cs2grenade', 'com.sandrone.cs2taczcompat']
+apply from: '../cs2-config-layout.gradle'
+
+base {
+    archivesName = 'cs2server'
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+}
+
+minecraft {
+    accessTransformers.file rootProject.file('src/main/resources/META-INF/accesstransformer.cfg')
+}
+
+runs {
+    server {
+        systemProperty 'neoforge.enabledGameTestNamespaces', 'cs2shop'
+    }
+}
+
+repositories {
+    maven {
+        name = 'CleanroomMC'
+        url = 'https://maven.cleanroommc.com'
+    }
+    mavenCentral()
+    maven {
+        name = 'Aliyun'
+        url = 'https://maven.aliyun.com/repository/public'
+    }
+    maven {
+        name = 'NeoForgeReleases'
+        url = 'https://maven.neoforged.net/releases'
+        content { includeGroupByRegex('net[.]neoforged([.].*)?') }
+    }
+}
+
+// Compile against the server's TaCZ, never embed it in the server bundle.
+def taczJar = providers.gradleProperty('taczJar').orElse(providers.environmentVariable('TACZ_JAR'))
+        .getOrElse('../../模组/mods/服务端模组/tacz-neoforge-1.21.1-1.1.8-hotfix-r6.jar')
+dependencies {
+    compileOnly files(taczJar)
+    testImplementation files(taczJar)
+    implementation 'net.neoforged:neoforge:21.1.250'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+tasks.withType(Jar).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
+def lobbyMapsRegression = tasks.register('lobbyMapsRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2shop.LobbyMapsRegression'
+}
+def challengeShopRegression = tasks.register('challengeShopRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2shop.ChallengeShopRegression'
+    args file('../../数据包/cs2_bomb_datapack/data/cs2').absolutePath
+}
+def rainportLobbyRegression = tasks.register('rainportLobbyRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2shop.RainportLobbyRegression'
+}
+def waveRegression = tasks.register('waveRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2grenade.WaveRegression'
+}
+def hitQueryRegression = tasks.register('hitQueryRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2taczcompat.HitQueryRegression'
+}
+def coverRegression = tasks.register('coverRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2taczcompat.CoverRegression'
+    args file('../../数据包/cs2_bomb_datapack/data/cs2/cover/rules.json').absolutePath
+}
+tasks.named('check') {
+    dependsOn coverRegression
+    dependsOn lobbyMapsRegression, challengeShopRegression, rainportLobbyRegression, waveRegression, hitQueryRegression
+}

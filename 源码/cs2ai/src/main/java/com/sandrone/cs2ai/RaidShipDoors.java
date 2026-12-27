@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.AABB;
 
 /** Door roles unique to the standard V3-Doors ship, including translated copies. */
 record RaidShipDoors(BlockPos offset, List<RaidRules.Box> entrances, List<RaidRules.Box> service) {
@@ -56,6 +57,18 @@ record RaidShipDoors(BlockPos offset, List<RaidRules.Box> entrances, List<RaidRu
         return new RaidRules.Gate(engine.id(), engine.name(), service,
                 service.stream().map(box -> box.min().above()).toList(), engine.ticks(),
                 engine.insideOnly(), engine.approachBox());
+    }
+
+    List<BlockPos> eastFoyerDoors() {
+        return List.of(offset.offset(10, 80, 36), offset.offset(11, 80, 36));
+    }
+
+    // 3F east corridor (X=10..12, Z=36..71 including D117 threshold and D121 doorway)
+    // and post-chain-door east foyer (X=10..21, Z=33..36), 3F deck only (Y=80..83).
+    List<AABB> wedgeRoamExcluded() {
+        return List.of(
+                AABB.encapsulatingFullBlocks(offset.offset(10, 80, 36), offset.offset(12, 83, 71)),
+                AABB.encapsulatingFullBlocks(offset.offset(10, 80, 33), offset.offset(21, 83, 36)));
     }
 
     RaidWorldPlan.Use use(String id, RaidRules.Box box) {

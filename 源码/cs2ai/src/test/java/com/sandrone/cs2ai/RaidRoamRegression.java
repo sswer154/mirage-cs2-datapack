@@ -22,6 +22,7 @@ final class RaidRoamRegression {
         coverage();
         scheduling();
         progress();
+        wedgeExclusion();
         System.out.println("Raid roam regression passed (zone, decks, stagger, interruptions, blocked destinations)");
     }
 
@@ -59,6 +60,9 @@ final class RaidRoamRegression {
         check(anchored.next(DECK, chosen, 1, 6, random, OPEN, p -> true, p -> false, true) == null
                 && anchored.dwelling(10), "paced roam dwells on arrival");
         check(!anchored.dwelling(100), "paced roam dwell expires");
+        check(anchored.goal() == null, "arrived patrol no longer owns a movement goal");
+        anchored.reset();
+        check(!anchored.dwelling(10) && anchored.goal() == null, "contact releases a stationary patrol");
         var longRoute = new RaidRoam();
         var route = java.util.stream.IntStream.range(0, 20).mapToObj(i -> new Vec3(7.5, 68, 20.5 + i)).toList();
         longRoute.setAnchors(route);
@@ -189,5 +193,68 @@ final class RaidRoamRegression {
             check(upper.equals(goal), "allow bounded detour");
         }
         check(roam.next(shaft, step, 0, 340, random, OPEN, upper::equals) == null, "detour timeout");
+    }
+
+    private static void wedgeExclusion() {
+        for (var off : java.util.List.of(net.minecraft.core.BlockPos.ZERO, new net.minecraft.core.BlockPos(1028, -19, -2912))) {
+            var zone = AABB.encapsulatingFullBlocks(off.offset(-21, 80, 33), off.offset(21, 87, 85));
+            var excluded = java.util.List.of(
+                    AABB.encapsulatingFullBlocks(off.offset(10, 80, 36), off.offset(12, 83, 71)),
+                    AABB.encapsulatingFullBlocks(off.offset(10, 80, 33), off.offset(21, 83, 36)));
+            Predicate<Vec3> inExcluded = p -> excluded.stream().anyMatch(box -> box.contains(p));
+            var corridorAnchor = new Vec3(off.getX() + 11.5, off.getY() + 80.0, off.getZ() + 46.5);
+            var gymAnchor = new Vec3(off.getX() + 0.5, off.getY() + 80.0, off.getZ() + 50.5);
+            var sideAnchor = new Vec3(off.getX() + 5.5, off.getY() + 80.0, off.getZ() + 54.5);
+            var diningAnchor = new Vec3(off.getX() + 10.5, off.getY() + 80.0, off.getZ() + 76.5);
+            var random = RandomSource.create(1291);
+
+            // Anchored & random probes never enter the excluded corridor or foyer.
+            var anchored = new RaidRoam();
+            anchored.setAnchors(java.util.List.of(corridorAnchor, gymAnchor, sideAnchor, diningAnchor));
+            Vec3 feet = gymAnchor;
+            int anchoredPicks = 0;
+            for (int tick = 0; tick < 2000; tick++) {
+                var picked = anchored.next(zone, feet, 0, tick, random, inExcluded, p -> p.y == off.getY() + 80.0, p -> false, true);
+                if (picked != null) {
+                    check(!inExcluded.test(picked), "anchored roam picked excluded " + picked);
+                    feet = picked;
+                    anchoredPicks++;
+                }
+            }
+            check(anchoredPicks >= 20, "anchored roam exercised enough picks: " + anchoredPicks);
+            var freeRoam = new RaidRoam();
+            feet = gymAnchor;
+            for (int tick = 0; tick < 1200; tick += 5) {
+                var picked = freeRoam.next(zone, feet, 0, tick, random, inExcluded, p -> p.y == off.getY() + 80.0, p -> true, false);
+                check(picked != null && !inExcluded.test(picked), "random roam picked excluded " + picked);
+                feet = picked;
+            }
+
+            // Stale active goal inside the excluded corridor is immediately discarded.
+            var stale = new RaidRoam();
+            stale.setAnchors(java.util.List.of(corridorAnchor));
+            check(corridorAnchor.equals(stale.next(zone, gymAnchor, 0, 0, random, OPEN, p -> true, p -> false, true)),
+                    "seed stale corridor goal");
+            stale.setAnchors(java.util.List.of(corridorAnchor, sideAnchor));
+            var redirected = stale.next(zone, gymAnchor, 0, 5, random, inExcluded, p -> true, p -> false, true);
+            check(redirected != null && !inExcluded.test(redirected) && redirected.equals(sideAnchor),
+                    "stale corridor goal rejected immediately");
+
+            // Post-combat disengage inside the corridor picks an inner destination outside.
+            var insideCorridor = new Vec3(off.getX() + 11.5, off.getY() + 80.0, off.getZ() + 44.5);
+            var retreatRoam = new RaidRoam();
+            retreatRoam.setAnchors(java.util.List.of(corridorAnchor, sideAnchor));
+            var exit = retreatRoam.next(zone, insideCorridor, 0, 0, random, inExcluded, p -> true, p -> false, true);
+            check(exit != null && !inExcluded.test(exit), "disengage inside corridor exits inward");
+
+            // Strict RaidRoute rejects corridor goals, corridor relays and corridor side detours.
+            var route = new RaidRoute();
+            Predicate<Vec3> strictInside = p -> zone.contains(p) && !inExcluded.test(p);
+            check(route.next(gymAnchor, corridorAnchor, 1, 5, strictInside, inExcluded, () -> true, p -> p) == null,
+                    "route rejects corridor goal");
+            var farDining = new Vec3(off.getX() + 10.5, off.getY() + 80.0, off.getZ() + 76.5);
+            check(route.next(gymAnchor, farDining, 2, 5, strictInside, inExcluded, () -> true, p -> corridorAnchor) == null,
+                    "route rejects corridor relay and side detour");
+        }
     }
 }

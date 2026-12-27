@@ -83,8 +83,12 @@ final class RaidCombat {
         roam.setAnchors(points);
     }
 
+    static boolean acceptsEnter(BotRole role) {
+        return role != BotRole.WEDGE;
+    }
+
     void offerEnter(Vec3 point, int now) {
-        if (target == null && !dormant()) {
+        if (target == null && !dormant() && acceptsEnter(role)) {
             investigation.offer(RaidInvestigation.Event.ENTER, pursuit(point), now);
         }
     }
@@ -443,6 +447,7 @@ final class RaidCombat {
 
     private void stopRoaming() {
         if (roam.goal() != null) bot.brain.stop();
+        bot.brain.clearRoamAvoidance();
         roam.reset();
     }
 
@@ -579,12 +584,15 @@ final class RaidCombat {
                         && ++followers >= 2) break;
             }
         }
-        if (!idle && roam.goal() != null) stopRoaming();
+        // Arrival clears the waypoint before the patrol dwell ends. Release patrol-only
+        // restrictions even then, before tactics can issue a combat or evasion order.
+        if (!idle) stopRoaming();
         boolean permit = tactics.tick(bot, role, zoneId, blind || clue != null ? null : target,
                 lastSeen, visible, now, duty, exit, early != null, patrolShot);
         if (blind || tactics.evading()) {
             interrupt();
             // Grenade evasion owns the new path. Do not stop it or replace it with a patrol leg.
+            bot.brain.clearRoamAvoidance();
             roam.reset();
             bot.aimWeapon(false, now);
             return;
@@ -606,9 +614,10 @@ final class RaidCombat {
             boolean walking = false;
             if (tactics.canPatrol(now) && (idle || clue != null || searchPause)) {
                 boolean hadGoal = roam.goal() != null;
+                boolean roamingMove = clue == null && !searchPause;
                 var waypoint = clue != null ? clue : searchPause ? null : roam.next(bot, now);
                 if (waypoint != null) {
-                    bot.brain.moveRaid(waypoint, now);
+                    bot.brain.moveRaid(waypoint, now, roamingMove);
                     walking = true;
                 } else if (searchPause || roam.dwelling(now)) {
                     RaidMovement.brake(bot);

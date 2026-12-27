@@ -2,32 +2,18 @@
   "schema": 1,
   "files": [
     {
-      "path": "模组/mods/客户端模组/cs2-team-radar-1.21.1-neoforge-2.1.2.jar",
-      "size": 49805,
-      "version": "2.1.2",
-      "sha": "1258c866d26752a027c5ca2a88d3df8a9812fbf0",
-      "sha256": "b17ee4320fd071b8844e04a1f610e36c8764b2709555bde307167e43c7c56455"
+      "path": "模组/mods/客户端模组/cs2ai-0.5.24.jar",
+      "size": 900087,
+      "version": "0.5.24",
+      "sha": "663ac1cd3472c7860bf98a1fb2f83c33a704a3a7",
+      "sha256": "972eef5b567d263896ae4ed98c358a227ce82c34ddfda0e67249a6f688316f03"
     },
     {
-      "path": "模组/mods/客户端模组/cs2ai-0.5.23.jar",
-      "size": 896663,
-      "version": "0.5.23",
-      "sha": "2ef9602484bc8fc183e44f3d8af1110f49f745a1",
-      "sha256": "7ae76d954f7440d01566537ee83049ed62d1ed1ec5d8a273e90bac4c3d66e81a"
-    },
-    {
-      "path": "模组/mods/客户端模组/cs2coopmodels-0.2.1.jar",
-      "size": 148199,
-      "version": "0.2.1",
-      "sha": "6af734d29c99072746363ed8c9b494b88c38be73",
-      "sha256": "6fc6bd88453ff4e0594a7f01f3fa497549db7aed3f28ae2271a6958fb4fedf7e"
-    },
-    {
-      "path": "模组/mods/客户端模组/cs2fairplay-0.7.29.jar",
-      "size": 1101876,
-      "version": "0.7.29",
-      "sha": "1dbc4824ff05c0848fcd779f4173742b61870074",
-      "sha256": "c237618bd0c5fb69b960b889137571bfbf8c6e4458074764e20fcfc4d460d979"
+      "path": "模组/mods/客户端模组/cs2fairplay-0.8.0.jar",
+      "size": 1160803,
+      "version": "0.8.0",
+      "sha": "0ea749267b0940a40030d92e8a37140005d8e201",
+      "sha256": "082b33278df97e701db92da2d82c2c8c15f253915dba488f2322b641aaa023bf"
     },
     {
       "path": "模组/mods/客户端模组/cs2footsteps-0.3.7.jar",
@@ -37,11 +23,11 @@
       "sha256": "66baa335c80fa244b6bfc7a19882fdbeb1a132b9f6879cdddd109a7979f5fe28"
     },
     {
-      "path": "模组/mods/客户端模组/cs2scorchwing-0.10.2.jar",
-      "size": 3011988,
-      "version": "0.10.2",
-      "sha": "b65a7c827ffc92cf8529e52fa772b68723f7d346",
-      "sha256": "0417c5cec9f6c02ec98a191fe5a3ec30c71248f5ab8569c5da12aa37ac4692d5"
+      "path": "模组/mods/客户端模组/cs2pve-1.0.0.jar",
+      "size": 3347003,
+      "version": "1.0.0",
+      "sha": "f72f8dcf6b88a98be1bacd5f70e58d4672f728d7",
+      "sha256": "4cd6f9344206c7f458535d426c796d4b7786ebdd12e4c97be931660676946271"
     },
     {
       "path": "资源包/Icebreaker-Voice-Pack.zip",

@@ -56,6 +56,7 @@ execute at @e[type=marker,tag=cs2_lobby,limit=1] run cs2chunks retain ~ ~
 execute at @e[type=marker,tag=cs2_lobby_t,limit=1] run cs2chunks retain ~ ~
 execute at @e[type=marker,tag=cs2_lobby_ct,limit=1] run cs2chunks retain ~ ~
 
+cs2cover finish
 $data modify storage cs2:map active set value "$(map)"
 data remove storage cs2:map lobby_points_map
 $tellraw @s {"text":"已切换到地图 $(map)。","color":"green"}

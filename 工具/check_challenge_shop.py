@@ -15,7 +15,7 @@ DATA = PACK / "data/cs2"
 PAGES = {"rifles": 1, "smg": 2, "sniper": 3, "dmr": 3, "shotguns": 4, "mg": 5, "pistols": 6}
 SLOTS = {f"A{i:02}": slot for i, slot in enumerate((10, 11, 12, 19, 20, 21, 28, 29, 30, 37, 38, 39), 1)}
 SLOTS.update(B01=14, B02=15)
-VERSIONS = {"cs2fairplay": "0.7.29", "cs2shop": "0.4.21", "cs2coopmodels": "0.2.1"}
+VERSIONS = {"cs2fairplay": "0.8.0", "cs2server": "1.0.1", "cs2pve": "1.0.0"}
 # 实测后定案的挑战商品表。运行时仍由数据包控制，展示名只从死斗分类页读取。
 STOCK = {
     "A01": ("m16", "M16A4（全息）", 1, 550),
@@ -128,9 +128,11 @@ def check_artifacts():
                                "ChallengeServices", "ChallengeMode$WaveReward", "ChallengeRules$Pacing",
                                "ChallengeGunRules", "ChallengeGuns", "ChallengeGuns$Update", "ChallengeGunTaCZ",
                                "ChallengeReady", "ChallengeStyle", "ChallengeHud", "ChallengeHudClient"],
-               "cs2coopmodels": ["CoopSyncWire", "CoopEnemyTracker", "CoopHitboxResolver", "client/VariantCoopModel",
-                                  "client/CoopClientRenderer"],
-               "cs2shop": ["ChallengeShop", "ChallengeReserve", "MatchSlot", "GunPurchase$Receipt", "GunPurchase$Ledger"]}
+               "cs2pve": ["CoopSyncWire", "CoopEnemyTracker", "CoopHitboxResolver", "client/VariantCoopModel",
+                          "client/CoopClientRenderer"],
+               "cs2server": ["ChallengeShop", "ChallengeReserve", "MatchSlot", "GunPurchase$Receipt", "GunPurchase$Ledger"]}
+    class_pkgs = {"cs2fairplay": "cs2fairplay", "cs2pve": "cs2coopmodels", "cs2server": "cs2shop"}
+    mixin_names = {"cs2fairplay": "cs2fairplay.mixins.json", "cs2pve": "cs2coopmodels.mixins.json", "cs2server": "cs2shop.mixins.json"}
     meta = "META-INF/neoforge.mods.toml"
     for mod, version in VERSIONS.items():
         source = ROOT / "源码" / mod
@@ -141,23 +143,23 @@ def check_artifacts():
         require(name in docs, f"合作挑战文档未列出 {name}")
         for side in ("服务端模组", "客户端模组"):
             jars = list((mods / side).glob(f"{mod}*.jar"))
-            wanted = [] if side == "客户端模组" and mod == "cs2shop" else [name]
+            wanted = [] if side == "客户端模组" and mod == "cs2server" else [name]
             require([path.name for path in jars] == wanted, f"{side} 的 {mod} 缺失、多余或版本不符")
         jar = mods / "服务端模组" / name
-        if mod != "cs2shop":
+        if mod != "cs2server":
             require(jar.read_bytes() == (mods / "客户端模组" / name).read_bytes(), f"{mod} 双端 JAR 不同")
         with ZipFile(jar) as archive:
             require(archive.testzip() is None, f"{name} 文件损坏")
             for cls in classes[mod]:
-                require(f"com/sandrone/{mod}/{cls}.class" in archive.namelist(), f"{name} 缺少 {cls}")
-            config = f"{mod}.mixins.json"
+                require(f"com/sandrone/{class_pkgs[mod]}/{cls}.class" in archive.namelist(), f"{name} 缺少 {cls}")
+            config = mixin_names[mod]
             mixins = read_json(source / "src/main/resources" / config)
             require(mixins == json.loads(archive.read(config)), f"{name} 与源码的 Mixin 清单不一致")
             if mod == "cs2fairplay":
                 require({"TaCZChallengeScriptMixin", "TaCZChallengeRateMixin", "TaCZChallengeCooldownMixin"}
                         <= set(mixins["mixins"]) and "TaCZChallengeClientMixin" in mixins["client"],
                         "挑战强化 Mixin 缺失或侧别不符")
-            if mod == "cs2coopmodels":
+            if mod == "cs2pve":
                 folder = "assets/cs2coopmodels/textures/entity/"
                 ids = "normal quick heavy elite boss shade screamer healer splitter spore".split()
                 expected = {folder + key + suffix + ".png" for key in ids

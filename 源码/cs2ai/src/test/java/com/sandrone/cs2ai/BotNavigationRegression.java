@@ -162,11 +162,40 @@ public final class BotNavigationRegression {
         }
     }
 
+    private static void roamPathSafety() {
+        var excludedArea = net.minecraft.world.phys.AABB.encapsulatingFullBlocks(
+                new BlockPos(10, 80, 36), new BlockPos(12, 83, 71));
+        Predicate<Vec3> excluded = excludedArea::contains;
+        var outsideStart = new Vec3(5.5, 80.0, 54.5);
+        var insideStart = new Vec3(11.5, 80.0, 44.5);
+        var outsidePath = new Path(List.of(new Node(5, 80, 54), new Node(5, 80, 64), new Node(10, 80, 76)),
+                new BlockPos(10, 80, 76), true);
+        check(BotNavigation.roamSafePath(excluded, outsideStart, outsidePath, true), "outside path allowed");
+        var shortcutPath = new Path(List.of(new Node(8, 80, 54), new Node(11, 80, 55), new Node(10, 80, 76)),
+                new BlockPos(10, 80, 76), true);
+        check(!BotNavigation.roamSafePath(excluded, outsideStart, shortcutPath, true), "corridor shortcut rejected");
+        check(!BotNavigation.roamSafePath(excluded, outsideStart, shortcutPath, false), "partial shortcut rejected");
+        var exitPath = new Path(List.of(new Node(11, 80, 50), new Node(8, 80, 54), new Node(5, 80, 54)),
+                new BlockPos(5, 80, 54), true);
+        check(BotNavigation.roamSafePath(excluded, insideStart, exitPath, true), "retreat out of corridor allowed");
+        var reentryPath = new Path(List.of(new Node(11, 80, 48), new Node(8, 80, 54), new Node(11, 80, 58)),
+                new BlockPos(11, 80, 58), true);
+        check(!BotNavigation.roamSafePath(excluded, insideStart, reentryPath, true), "exit then re-entry rejected");
+        var stayInsidePath = new Path(List.of(new Node(11, 80, 46), new Node(11, 80, 50)),
+                new BlockPos(11, 80, 50), true);
+        check(!BotNavigation.roamSafePath(excluded, insideStart, stayInsidePath, true), "ending inside rejected when exit required");
+        check(BotNavigation.roamSafePath(excluded, insideStart, stayInsidePath, false), "partial retreat segment inside allowed");
+        check(!BotNavigation.roamSafePath(excluded, outsideStart, null, false), "null path rejected");
+        check(!BotNavigation.roamSafePath(excluded, outsideStart, new Path(List.of(), BlockPos.ZERO, false), false),
+                "empty path rejected");
+    }
+
     public static void main(String[] args) {
         RaidDoorRegression.bootstrap();
         proximity();
         doorNavigation();
         elevation();
+        roamPathSafety();
         trajectory("straight", t -> new Vec3(t * .2, 0, 0), 160, null);
         trajectory("long wall", t -> new Vec3(0, 0, t * .2), 160, null);
         trajectory("backtrack", t -> new Vec3(-t * .16, 0, 0), 160, null);
