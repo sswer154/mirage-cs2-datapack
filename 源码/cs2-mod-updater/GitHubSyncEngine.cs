@@ -47,7 +47,7 @@ namespace CS2ModUpdater
 
     public static class GitHubSyncEngine
     {
-        public const string AppVersion = "1.3.0";
+        public const string AppVersion = "1.3.1";
         public const string RepoOwner = "sswer154";
         public const string RepoName = "mirage-cs2-datapack";
         public const string Branch = "master";
@@ -371,20 +371,22 @@ namespace CS2ModUpdater
             List<string> ids = new List<string>();
             if (string.IsNullOrEmpty(toml)) return ids;
             bool inModsSection = false;
+            int declarations = 0;
             string[] lines = toml.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
             for (int i = 0; i < lines.Length; i++)
             {
                 string line = lines[i].Trim();
                 int hashIdx = line.IndexOf('#');
                 if (hashIdx >= 0 && !line.Contains("\"")) line = line.Substring(0, hashIdx).Trim();
-                if (line.StartsWith("[[") && line.EndsWith("]]"))
+                if (line.StartsWith("["))
                 {
-                    inModsSection = string.Equals(line, "[[mods]]", StringComparison.OrdinalIgnoreCase);
+                    inModsSection = Regex.IsMatch(line, @"^\[\[\s*mods\s*\]\]$", RegexOptions.IgnoreCase);
+                    if (inModsSection) declarations++;
                     continue;
                 }
                 if (inModsSection)
                 {
-                    Match m = Regex.Match(line, "^modId\\s*=\\s*[\"']([^\"']+)[\"']");
+                    Match m = Regex.Match(line, "^[\"']?modId[\"']?\\s*=\\s*[\"']([^\"']+)[\"']");
                     if (m.Success)
                     {
                         string id = m.Groups[1].Value.Trim();
@@ -392,6 +394,8 @@ namespace CS2ModUpdater
                     }
                 }
             }
+            // A partial parse must never make a mixed bundle look fully managed.
+            if (declarations != ids.Count && ids.Count > 0) ids.Add("<unresolved>");
             return ids;
         }
 
@@ -532,6 +536,8 @@ namespace CS2ModUpdater
             FolderSyncResult result = new FolderSyncResult();
             result.Label = label;
             result.TotalRemote = remoteEntries.Count;
+            ct.ThrowIfCancellationRequested();
+            if (remoteEntries.Count == 0) throw new IOException("远端清单为空，停止同步。");
 
             if (!checkOnly && !Directory.Exists(localDir))
             {
@@ -545,7 +551,8 @@ namespace CS2ModUpdater
             {
                 ct.ThrowIfCancellationRequested();
                 RemoteEntry entry = remoteEntries[i];
-                remoteNames.Add(entry.Name);
+                if (!SafeName(entry.Name, isModDir ? ".jar" : ".zip") || !remoteNames.Add(entry.Name))
+                    throw new IOException("远端文件名异常或重复，停止同步。");
                 string localFile = Path.Combine(localDir, entry.Name);
                 bool match = false;
                 if (File.Exists(localFile))
@@ -589,86 +596,61 @@ namespace CS2ModUpdater
                 log("[" + label + "] 远端 " + remoteEntries.Count + " 个文件：最新 " + result.UpToDate + " 个，需更新 " + needDownload.Count + " 个。");
             }
 
-            if (!checkOnly)
-            {
-                for (int i = 0; i < needDownload.Count; i++)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    RemoteEntry entry = needDownload[i];
-                    string targetPath = Path.Combine(localDir, entry.Name);
-                    string url = BuildDownloadUrl(entry.DownloadUrl, mirrorMode, customMirrorPrefix);
-                    int fileBase = basePercent + (int)((double)i / Math.Max(1, needDownload.Count) * spanPercent);
-                    int fileSpan = Math.Max(1, spanPercent / Math.Max(1, needDownload.Count));
-
-                    if (log != null) log("正在下载 " + entry.Name + " (" + FormatBytes(entry.Size) + ")...");
-                    await DownloadAndVerifyAsync(url, targetPath, entry, fileBase, fileSpan, progress, log, ct);
-                    ct.ThrowIfCancellationRequested();
-                    result.Downloaded++;
-                    if (log != null) log("完成：" + entry.Name);
-                }
-            }
-
+            // Derive ownership from the release layout, never from a stale local copy of a target.
+            HashSet<string> managed = isModDir ? ReleaseIds(remoteNames) : null;
+            List<string> obsolete = FindObsoleteFiles(localDir, manifestName, remoteNames, managed, isModDir ? ".jar" : ".zip");
+            if (isModDir) CheckReplacements(localDir, needDownload, managed);
+            result.ToRemoveOld = obsolete.Count;
+            foreach (string name in obsolete) result.Details.Add("[待清理旧版] " + name);
             ct.ThrowIfCancellationRequested();
-
-            // Collect all remote mod IDs (including multi-mod bundles and legacy absorbed IDs) for cleanup.
-            HashSet<string> remoteModIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (isModDir && Directory.Exists(localDir))
+            string previous = Path.Combine(localDir, manifestName);
+            bool updateManifest = !File.Exists(previous) || !remoteNames.SetEquals(File.ReadAllLines(previous, Encoding.UTF8));
+            if (!checkOnly && (updateManifest || obsolete.Count != 0 || needDownload.Count != 0))
             {
-                for (int i = 0; i < remoteEntries.Count; i++)
+                string stage = Path.Combine(localDir, ".cs2-stage-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(stage);
+                try
                 {
-                    ct.ThrowIfCancellationRequested();
-                    string remoteLocal = Path.Combine(localDir, remoteEntries[i].Name);
-                    if (File.Exists(remoteLocal))
+                    List<string> incoming = new List<string>();
+                    for (int i = 0; i < needDownload.Count; i++)
                     {
-                        List<string> modIds = ExtractModIdsFromJar(remoteLocal);
-                        for (int j = 0; j < modIds.Count; j++) remoteModIds.Add(modIds[j]);
+                        ct.ThrowIfCancellationRequested();
+                        RemoteEntry entry = needDownload[i];
+                        string url = BuildDownloadUrl(entry.DownloadUrl, mirrorMode, customMirrorPrefix);
+                        int fileBase = basePercent + i * spanPercent / needDownload.Count;
+                        int fileSpan = Math.Max(1, spanPercent / needDownload.Count);
+                        if (log != null) log("正在下载 " + entry.Name + " (" + FormatBytes(entry.Size) + ")...");
+                        await DownloadAndVerifyAsync(url, Path.Combine(stage, entry.Name), entry, fileBase, fileSpan, progress, log, ct);
+                        incoming.Add(entry.Name);
                     }
-                }
-                if (remoteModIds.Contains("cs2fairplay"))
-                {
-                    remoteModIds.Add("nearbyradar");
-                }
-            }
-
-            ct.ThrowIfCancellationRequested();
-            List<string> obsolete = FindObsoleteFiles(localDir, manifestName, remoteNames, isModDir ? remoteModIds : null, isModDir ? ".jar" : ".zip");
-            if (checkOnly)
-            {
-                result.ToRemoveOld = obsolete.Count;
-                for (int i = 0; i < obsolete.Count; i++)
-                {
-                    result.Details.Add("[待清理旧版] " + obsolete[i]);
-                }
-            }
-            else
-            {
-                for (int i = 0; i < obsolete.Count; i++)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    string path = Path.Combine(localDir, obsolete[i]);
-                    try
+                    if (isModDir)
                     {
-                        if (File.Exists(path))
+                        CheckReplacements(localDir, needDownload, managed);
+                        if (!SamePlan(obsolete, FindObsoleteFiles(localDir, manifestName, remoteNames, managed, ".jar")))
+                            throw new IOException("下载期间模组目录已更改，请重新检查。");
+                        foreach (string name in remoteNames)
                         {
-                            File.Delete(path);
-                            result.RemovedOld++;
-                            if (log != null) log("已清理旧版：" + obsolete[i]);
+                            string path = Path.Combine(incoming.Contains(name) ? stage : localDir, name);
+                            if (!ExpectedIds(name).SetEquals(ExtractModIdsFromJar(path)))
+                                throw new IOException(name + " 的模组声明与发布清单不符，请检查更新器版本。");
                         }
                     }
-                    catch (Exception ex)
-                    {
-                        throw new IOException("无法删除旧文件 " + obsolete[i] + "（可能正在被 Minecraft 占用，请先关闭游戏后重试）：" + ex.Message, ex);
-                    }
+                    File.WriteAllLines(Path.Combine(stage, manifestName), new List<string>(remoteNames).ToArray(), new UTF8Encoding(false));
+                    incoming.Add(manifestName);
+                    ct.ThrowIfCancellationRequested();
+                    // Cancellation is safe before the transaction, never halfway through a replacement.
+                    CommitStage(localDir, stage, incoming, obsolete, log);
+                    result.Downloaded = needDownload.Count;
+                    result.RemovedOld = obsolete.Count;
                 }
-
-                ct.ThrowIfCancellationRequested();
-                string manifestPath = Path.Combine(localDir, manifestName);
-                List<string> manifestLines = new List<string>();
-                for (int i = 0; i < remoteEntries.Count; i++) manifestLines.Add(remoteEntries[i].Name);
-                File.WriteAllLines(manifestPath, manifestLines.ToArray(), new UTF8Encoding(false));
+                finally
+                {
+                    try { Directory.Delete(stage, true); }
+                    catch (IOException) { if (log != null) log("临时目录待清理：" + stage); }
+                    catch (UnauthorizedAccessException) { if (log != null) log("临时目录待清理：" + stage); }
+                }
             }
 
-            ct.ThrowIfCancellationRequested();
             if (progress != null)
             {
                 progress(new SyncProgress { Percent = Math.Min(100, basePercent + spanPercent), Status = label + "处理完成" });
@@ -676,55 +658,145 @@ namespace CS2ModUpdater
             return result;
         }
 
+        private static bool SafeName(string name, string suffix)
+        {
+            return !string.IsNullOrEmpty(name) && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0
+                && name == Path.GetFileName(name) && name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static HashSet<string> ExpectedIds(string name)
+        {
+            Match m = Regex.Match(name, @"^(cs2ai|cs2fairplay|cs2pve|cs2footsteps|cs2coopmodels|cs2scorchwing|cs2-team-radar)-[0-9].*\.jar$", RegexOptions.IgnoreCase);
+            if (!m.Success) throw new IOException("未知分发文件 " + name + "，请先升级更新器。");
+            string key = m.Groups[1].Value.ToLowerInvariant();
+            HashSet<string> ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            ids.Add(key == "cs2-team-radar" ? "nearbyradar" : key);
+            if (key == "cs2pve") ids.UnionWith(new string[] { "cs2coopmodels", "cs2scorchwing" });
+            return ids;
+        }
+
+        private static HashSet<string> ReleaseIds(HashSet<string> names)
+        {
+            HashSet<string> ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string name in names)
+            {
+                HashSet<string> declared = ExpectedIds(name);
+                if (ids.Overlaps(declared)) throw new IOException("远端模组版本重复，请稍后重试。");
+                ids.UnionWith(declared);
+            }
+            if (ids.Contains("cs2pve"))
+            {
+                if (ids.Contains("nearbyradar") || !ids.Contains("cs2fairplay"))
+                    throw new IOException("新旧分发文件混用，请稍后重试。");
+                ids.Add("nearbyradar");
+            }
+            return ids;
+        }
+
+        private static void CheckReplacements(string dir, List<RemoteEntry> updates, HashSet<string> managed)
+        {
+            foreach (RemoteEntry entry in updates)
+            {
+                string path = Path.Combine(dir, entry.Name);
+                if (!File.Exists(path)) continue;
+                List<string> ids = ExtractModIdsFromJar(path);
+                if (ids.Count == 0 || !managed.IsSupersetOf(ids))
+                    throw Conflict(entry.Name);
+            }
+        }
+
+        private static IOException Conflict(string name)
+        {
+            return new IOException("文件 " + name + " 含其他模组或无法确认归属。已停止同步，请先备份并手动移出冲突文件。");
+        }
+
+        private static bool SamePlan(List<string> a, List<string> b)
+        {
+            return new HashSet<string>(a, StringComparer.OrdinalIgnoreCase).SetEquals(b);
+        }
+
         public static List<string> FindObsoleteFiles(
-            string localDir,
-            string manifestName,
-            HashSet<string> remoteNames,
-            HashSet<string> remoteModIds,
-            string extensionFilter)
+            string localDir, string manifestName, HashSet<string> remoteNames,
+            HashSet<string> remoteModIds, string extensionFilter)
         {
             List<string> obsolete = new List<string>();
             if (!Directory.Exists(localDir)) return obsolete;
-            HashSet<string> added = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            // 1. Files tracked in previous manifest that no longer exist remotely.
             string manifestPath = Path.Combine(localDir, manifestName);
+            HashSet<string> tracked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (File.Exists(manifestPath))
-            {
-                string[] lines = File.ReadAllLines(manifestPath, Encoding.UTF8);
-                for (int i = 0; i < lines.Length; i++)
-                {
-                    string name = lines[i].Trim();
-                    if (string.IsNullOrEmpty(name)) continue;
-                    if (!remoteNames.Contains(name) && File.Exists(Path.Combine(localDir, name)))
-                    {
-                        if (added.Add(name)) obsolete.Add(name);
-                    }
-                }
-            }
+                foreach (string line in File.ReadAllLines(manifestPath, Encoding.UTF8))
+                    if (SafeName(line.Trim(), extensionFilter)) tracked.Add(line.Trim());
 
-            // 2. Remove older local JARs sharing any modId declared inside a remote mod or bundle.
-            if (remoteModIds != null && remoteModIds.Count > 0)
+            foreach (string path in Directory.GetFiles(localDir, "*" + extensionFilter))
             {
-                string[] localFiles = Directory.GetFiles(localDir, "*" + extensionFilter);
-                for (int i = 0; i < localFiles.Length; i++)
+                string name = Path.GetFileName(path);
+                if (!SafeName(name, extensionFilter) || remoteNames.Contains(name)) continue;
+                if (remoteModIds == null)
                 {
-                    string fileName = Path.GetFileName(localFiles[i]);
-                    if (remoteNames.Contains(fileName)) continue;
-                    List<string> modIds = ExtractModIdsFromJar(localFiles[i]);
-                    for (int j = 0; j < modIds.Count; j++)
-                    {
-                        if (remoteModIds.Contains(modIds[j]))
-                        {
-                            if (added.Add(fileName)) obsolete.Add(fileName);
-                            break;
-                        }
-                    }
+                    if (tracked.Contains(name)) obsolete.Add(name);
+                    continue;
                 }
+                List<string> ids = ExtractModIdsFromJar(path);
+                if (ids.Count == 0)
+                {
+                    if (tracked.Contains(name)) throw Conflict(name);
+                    continue;
+                }
+                if (!remoteModIds.Overlaps(ids)) continue;
+                if (!remoteModIds.IsSupersetOf(ids)) throw Conflict(name);
+                obsolete.Add(name);
             }
-
             obsolete.Sort(StringComparer.OrdinalIgnoreCase);
             return obsolete;
+        }
+
+        internal static void CommitStage(string dir, string stage, List<string> incoming,
+                                         List<string> obsolete, Action<string> log)
+        {
+            string backup = Path.Combine(dir, ".cs2-backup-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(backup);
+            List<string> saved = new List<string>();
+            List<string> installed = new List<string>();
+            try
+            {
+                List<string> retiring = new List<string>(obsolete);
+                retiring.AddRange(incoming);
+                foreach (string name in retiring)
+                {
+                    string path = Path.Combine(dir, name);
+                    if (!File.Exists(path)) continue;
+                    File.Move(path, Path.Combine(backup, name + ".bak"));
+                    saved.Add(name);
+                }
+                foreach (string name in incoming)
+                {
+                    File.Move(Path.Combine(stage, name), Path.Combine(dir, name));
+                    installed.Add(name);
+                }
+            }
+            catch (Exception original)
+            {
+                List<string> failed = new List<string>();
+                foreach (string name in installed)
+                {
+                    try { File.Move(Path.Combine(dir, name), Path.Combine(stage, name)); }
+                    catch (Exception) { failed.Add(name); }
+                }
+                foreach (string name in saved)
+                {
+                    try { File.Move(Path.Combine(backup, name + ".bak"), Path.Combine(dir, name)); }
+                    catch (Exception) { failed.Add(name); }
+                }
+                if (failed.Count > 0)
+                    throw new IOException("回退未完成，请从 " + backup + " 恢复 " + string.Join(", ", failed.ToArray()), original);
+                throw new IOException("文件替换失败，已回退，请关闭游戏后重试。" + original.Message, original);
+            }
+            if (saved.Count > 0 && log != null) log("旧文件已备份到 " + backup);
+            if (saved.Count == 0)
+            {
+                try { Directory.Delete(backup); }
+                catch (IOException) { }
+            }
         }
 
         internal static async Task DownloadToTempFileAsync(

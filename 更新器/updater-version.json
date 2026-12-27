@@ -1,7 +1,7 @@
 {
-  "version": "1.3.0",
+  "version": "1.3.1",
   "file": "更新器/CS2模组更新器.exe",
-  "sha256": "67643bea2c5ae02d38ba7ced4637fd0fdd730886159c474d35533473e0acb8aa",
-  "git_blob_sha1": "40570a814af8ee06358a690b3cd420118138e946",
-  "size": 121856
+  "sha256": "6e43e93b68b40e681a643c167065279efc50fe645f27bbc4aa15b3cf05f22c03",
+  "git_blob_sha1": "767c0d4cb164f661ba7a93d3513970a6a7cfd09c",
+  "size": 127488
 }

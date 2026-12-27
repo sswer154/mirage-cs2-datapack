@@ -1653,6 +1653,11 @@ namespace CS2ModUpdater
         private async Task RunSyncAsync(bool checkOnly)
         {
             if (busy) return;
+            if (!checkOnly && pendingSelfUpdate != null && pendingSelfUpdate.UpdateAvailable)
+            {
+                await PromptAndRunSelfUpdateAsync(pendingSelfUpdate);
+                return;
+            }
             TargetPaths paths = PathResolver.ResolveTarget(txtGameDir.Text);
             if (!paths.Valid)
             {
