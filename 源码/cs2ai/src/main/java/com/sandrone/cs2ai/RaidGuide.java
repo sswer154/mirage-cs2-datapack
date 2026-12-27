@@ -21,6 +21,8 @@ final class RaidGuide {
         player.sendSystemMessage(Component.literal("§b破冰船 · 1–4 人 · 高难 · 限时 50 分钟"));
         for (var step : steps()) player.sendSystemMessage(Component.literal("§e" + step.title()
                 + " §f" + step.first() + step.second()));
+        player.sendSystemMessage(Component.literal("§b可选电台任务 §f· 蓝色电火花处右键或 /cs2raid use，停留 3 秒。"
+                + "运输队携货员有金色火星。错过不影响主线，/cs2raid status 查看进度。"));
         player.sendSystemMessage(Component.literal("§7/cs2raid guide 回看 · /cs2raid leave 离队"));
     }
 }

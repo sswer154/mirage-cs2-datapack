@@ -181,6 +181,7 @@ public final class RaidZonesRegression {
         spawnEquipment();
         var data = JsonParser.parseString(Files.readString(Path.of(
                 "../../数据包/cs2_bomb_datapack/data/cs2/icebreaker/raid_v3.json"))).getAsJsonObject();
+        RaidDeploymentRegression.verify(data);
         wedgeRoamFilter(data);
         var names = List.of("BotZoneMash_t1", "BotZoneEngineCenter", "BotZoneStern", "BotZoneKorr_t2",
                 "BotZoneChain", "BotZoneWedge", "BotZoneRooms");

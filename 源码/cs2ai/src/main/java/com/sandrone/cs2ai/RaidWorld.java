@@ -358,6 +358,29 @@ final class RaidWorld extends SavedData {
         if (originalTime != null) apply.accept(originalTime);
     }
 
+    // Journal only the actual lamps before the first light goes out. An interrupted run can
+    // restore them without encounters.json. A replacement building block wins over recovery.
+    private static final String OUTAGE = "raidBlackout";
+    List<BlockPos> lightsOut(ServerLevel level, List<BlockPos> candidates) {
+        var lamps = candidates.stream().filter(p -> level.getBlockState(p).is(Blocks.SEA_LANTERN)).toList();
+        if (lamps.isEmpty()) return lamps;
+        for (var lamp : lamps) {
+            var entry = cell(level, lamp);
+            entry.putBoolean(OUTAGE, true);
+            blocks.add(entry);
+        }
+        checkpoint(level);
+        for (var lamp : lamps) write(level, lamp, Blocks.GRAY_CONCRETE.defaultBlockState());
+        return lamps;
+    }
+
+    static void lightsOn(ServerLevel level, List<BlockPos> lamps) {
+        for (var lamp : lamps) {
+            if (level.getBlockState(lamp).is(Blocks.GRAY_CONCRETE))
+                write(level, lamp, Blocks.SEA_LANTERN.defaultBlockState());
+        }
+    }
+
     private static void write(ServerLevel level, BlockPos pos, BlockState state) {
         if (level.getBlockState(pos) != state && !level.setBlock(pos, state, FLAGS)) {
             throw new IllegalStateException("Could not set raid block " + pos);
@@ -468,6 +491,7 @@ final class RaidWorld extends SavedData {
                 var cell = blocks.getCompound(i);
                 var pos = BlockPos.of(cell.getLong("pos"));
                 var state = NbtUtils.readBlockState(BuiltInRegistries.BLOCK.asLookup(), cell.getCompound("state"));
+                if (cell.getBoolean(OUTAGE) && !level.getBlockState(pos).is(Blocks.GRAY_CONCRETE)) continue;
                 if (cell.hasUUID(TEMP_BARREL)) {
                     // A replay after interruption may find the original air or a builder's
                     // replacement. Only clear and remove the barrel created by this run.

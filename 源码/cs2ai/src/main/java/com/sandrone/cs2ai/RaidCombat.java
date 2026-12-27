@@ -79,6 +79,10 @@ final class RaidCombat {
         rangeSquared = range * range;
     }
 
+    void opening(List<Vec3> path) {
+        roam.opening(path);
+    }
+
     void setPatrolPoints(List<Vec3> points) {
         roam.setAnchors(points);
     }
