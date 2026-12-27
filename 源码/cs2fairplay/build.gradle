@@ -74,4 +74,9 @@ def pveHuntHookRegression = tasks.register('pveHuntHookRegression', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'com.sandrone.cs2fairplay.PveHuntHookRegression'
 }
-tasks.named('check') { dependsOn challengeRegression, admissionRegression, syncAndJamRegression, observerRegistryRegression, spectatorTimelineRegression, pveHuntHookRegression }
+def radarRegression = tasks.register('radarRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'local.cs2radar.RadarRegression'
+}
+tasks.named('check') { dependsOn radarRegression, challengeRegression, admissionRegression, syncAndJamRegression, observerRegistryRegression, spectatorTimelineRegression, pveHuntHookRegression }

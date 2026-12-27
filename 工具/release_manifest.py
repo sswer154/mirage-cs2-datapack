@@ -31,6 +31,24 @@ MODULES = {
     "cs2server": ("cs2server", "S", "cs2server"),
     "cs2footsteps": ("cs2footsteps", "C", "cs2footsteps"),
 }
+LEGACY_MODULES = {
+    "cs2ai": ("cs2ai", "SC", "cs2ai"),
+    "cs2fairplay": ("cs2fairplay", "SC", "cs2fairplay"),
+    "cs2coopmodels": ("cs2coopmodels", "SC", "cs2coopmodels"),
+    "cs2scorchwing": ("cs2scorchwing", "SC", "cs2scorchwing"),
+    "cs2-team-radar": ("nearbyradar", "SC", "cs2-team-radar-1.21.1-neoforge"),
+    "cs2shop": ("cs2shop", "S", "cs2shop"),
+    "cs2grenade": ("cs2grenade", "S", "cs2grenade"),
+    "cs2taczcompat": ("cs2taczcompat", "S", "cs2taczcompat"),
+    "cs2footsteps": ("cs2footsteps", "C", "cs2footsteps"),
+}
+# The README still pins the pre-Rainport release, before the second resource pack.
+PRE_RAINPORT = "ef7b04f03d771dd681ab566bd570f896ed8865c5"
+BUNDLES = {
+    "cs2pve": ({"cs2coopmodels", "cs2scorchwing"}, {"cs2coopmodels.mixins.json"}),
+    "cs2server": ({"cs2shop", "cs2grenade", "cs2taczcompat"},
+                  {"cs2shop.mixins.json", "cs2grenade.mixins.json", "cs2taczcompat.mixins.json"}),
+}
 SIDES = {"S": "服务端", "C": "客户端"}
 
 
@@ -60,13 +78,29 @@ def local_files():
     return {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in paths if p.is_file()}
 
 
-def metadata(content):
-    info = tomllib.loads(content.decode("utf-8-sig"))["mods"][0]
-    return info["modId"], info["version"]
+def metadata(content, project, key, version, bundled):
+    data = tomllib.loads(content.decode("utf-8-sig"))
+    ids = [(m["modId"], m["version"]) for m in data["mods"]]
+    configs = [m["config"] for m in data.get("mixins", [])]
+    children, required = BUNDLES.get(project, (set(), {key + ".mixins.json"}))
+    require(len(ids) == len(children) + 1 and {k for k, _ in ids} == children | {key}
+            and dict(ids)[key] == version and all(isinstance(v, str) and v.strip() for _, v in ids),
+            f"{project} 的子模组、modId 或版本错误")
+    if bundled:
+        require(len(configs) == len(required) and set(configs) == required, f"{project} 缺失或重复 Mixin 注册")
+    return sorted(ids), sorted(configs)
 
 
 def validate(files, sha=None):
     rows = []
+    modules = MODULES
+    packs = RESOURCE_PACKS
+    if sha and "源码/cs2shop/build.gradle" in files and "源码/cs2pve/build.gradle" not in files:
+        modules = LEGACY_MODULES.copy()
+        if sha == PRE_RAINPORT:
+            del modules["cs2scorchwing"]
+            packs = packs[:1]
+    bundled = modules is MODULES
 
     def record(path, side, key, version=None):
         require(path in files, f"缺少 {path}")
@@ -78,20 +112,22 @@ def validate(files, sha=None):
         rows.append(row)
         return ZipFile(io.BytesIO(blob))
 
-    for project, (key, sides, base) in MODULES.items():
+    for project, (key, sides, base) in modules.items():
         src = f"源码/{project}/"
         matches = re.findall(r"""(?m)^version\s*=\s*['"]([^'"]+)['"]""",
                              files[src + "build.gradle"].decode("utf-8-sig"))
         require(len(matches) == 1, f"{project} 的构建版本无法识别")
         version = matches[0]
-        require(metadata(files[src + META]) == (key, version), f"{project} 源码元数据与构建版本不符")
+        expected_meta = metadata(files[src + META], project, key, version, bundled)
         hashes = set()
         for side in sides:
             path = f"模组/mods/{SIDES[side]}模组/{base}-{version}.jar"
             with record(path, side, key, version) as jar:
                 require(jar.testzip() is None, f"{path} 损坏")
-                require(metadata(jar.read("META-INF/neoforge.mods.toml")) == (key, version),
-                        f"{path} 的 modId 或版本错误")
+                actual = metadata(jar.read("META-INF/neoforge.mods.toml"), project, key, version, bundled)
+                require(actual == expected_meta, f"{path} 的模组或 Mixin 与源码不符")
+                for config in actual[1]:
+                    require(config in jar.namelist() and json.loads(jar.read(config)), f"{path} 缺少 {config}")
             hashes.add(rows[-1]["sha256"])
         require(len(hashes) == 1, f"{project} 双端 JAR 摘要不同")
     extra = sorted({p for p in files if p.startswith("模组/mods/") and p.endswith(".jar")}
@@ -105,7 +141,7 @@ def validate(files, sha=None):
         require(not diff, f"数据包目录与 ZIP 清单不同 {diff[:6]}")
         for name in names:
             require(z.read(name) == files[PACK + "/" + name], f"数据包源文件与 ZIP 不一致 {name}")
-    for pack_id, pack_path in RESOURCE_PACKS:
+    for pack_id, pack_path in packs:
         with record(pack_path, "C", pack_id) as z:
             require("pack.mcmeta" in z.namelist() and z.testzip() is None, f"{pack_path} 缺失元数据或损坏")
     return {"commit": sha, "files": rows}
@@ -143,7 +179,7 @@ def main():
         print(f"安装链接通过，正式基线 {deployed}")
     if args.manifest:
         args.manifest.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"通过 {sha or '工作区'}，{len(MODULES)} 个模组，{len(report['files'])} 个分发文件")
+    print(f"通过 {sha or '工作区'}，{len({r['id'] for r in report['files'] if r['version']})} 个模组，{len(report['files'])} 个分发文件")
 
 
 if __name__ == "__main__":

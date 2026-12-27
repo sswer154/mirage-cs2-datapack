@@ -17,6 +17,27 @@ class ReleaseChecks(unittest.TestCase):
         self.assertEqual(sum(r["path"].endswith(".jar") for r in manifest["files"]), 8)
         self.assertTrue(all(len(r["sha256"]) == 64 for r in manifest["files"]))
 
+    def test_bundle_metadata(self):
+        for project, child in (("cs2pve", "cs2scorchwing"), ("cs2server", "cs2grenade")):
+            path = next(p for p in self.files if f"/{project}-" in p and p.endswith(".jar"))
+            for change in ("registration", "version", "mixin", "missing_config"):
+                buf = BytesIO()
+                with ZipFile(BytesIO(self.files[path])) as src, ZipFile(buf, "w") as dst:
+                    for name in src.namelist():
+                        data = src.read(name)
+                        if change == "missing_config" and name.endswith(".mixins.json"):
+                            continue
+                        if name == "META-INF/neoforge.mods.toml":
+                            if change == "registration":
+                                data = data.replace(child.encode(), b"other")
+                            elif change == "version":
+                                data = data.replace(b'version = "0.', b'version = "99.')
+                            elif change == "mixin":
+                                data = data.replace(b"[[mixins]]", b"[[unused]]")
+                        dst.writestr(name, data)
+                with self.subTest(project=project, change=change), self.assertRaisesRegex(ValueError, "模组|Mixin|缺少"):
+                    validate(self.files | {path: buf.getvalue()})
+
     def test_missing_side(self):
         bad = self.files.copy()
         del bad[self.jar]

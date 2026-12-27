@@ -31,14 +31,7 @@ final class ModManifestClient {
 
     static boolean hasRestrictedMod() {
         return ModList.get().getMods().stream()
-                .filter(mod -> ModAdmission.RESTRICTED.contains(mod.getModId()))
-                .anyMatch(mod -> {
-                    var owner = mod.getOwningFile();
-                    var path = owner == null ? null : owner.getFile().getFilePath();
-                    var entry = new ModAdmission.Entry(mod.getModId(), mod.getVersion().toString(),
-                            path == null ? "-" : hash(path));
-                    return !ModAdmission.isOfficialTeamRadar(entry);
-                });
+                .anyMatch(mod -> ModAdmission.RESTRICTED.contains(mod.getModId()));
     }
 
     private static String collect() {
