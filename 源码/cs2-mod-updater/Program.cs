@@ -12,7 +12,7 @@ using System.Windows.Forms;
 
 namespace CS2ModUpdater
 {
-    static class Program
+    static partial class Program
     {
         [DllImport("user32.dll")]
         private static extern bool SetProcessDPIAware();
@@ -217,6 +217,8 @@ namespace CS2ModUpdater
                 Assert(parsed[6].Kind == AnnouncementLineKind.SubBullet && parsed[6].Spans[0].Kind == InlineKind.Italic, "Parse SubBullet italic");
                 Assert(parsed[7].Kind == AnnouncementLineKind.Paragraph, "Parse Paragraph");
 
+                RunListingTests();
+
                 // 10. Cancel stalled HTTP body download immediately without replacing files, deleting old mods, or writing manifest
                 long cancelMs = RunStalledDownloadCancelTest(tempRoot);
 
@@ -232,7 +234,7 @@ namespace CS2ModUpdater
                 // 14. End-to-end --apply-update replacement in Chinese path via child process
                 RunSelfUpdateApplyProcessTest(tempRoot);
 
-                Console.WriteLine("SELF_TEST_PASSED (SHA-1, MirrorURL, TOML modId, PathResolver, Cleanup, BundleRecovery, Encoding, AnnouncementURL, LocalFallback, MarkdownParser, CancelStalled=" + cancelMs + "ms, PreCancel, SelfUpdateMeta, SelfUpdateDownload, SelfUpdateApply)");
+                Console.WriteLine("SELF_TEST_PASSED (SHA-1, MirrorURL, ClientManifest, TOML modId, PathResolver, Cleanup, BundleRecovery, Encoding, AnnouncementURL, LocalFallback, MarkdownParser, CancelStalled=" + cancelMs + "ms, PreCancel, SelfUpdateMeta, SelfUpdateDownload, SelfUpdateApply)");
                 return 0;
             }
             catch (Exception ex)
@@ -727,17 +729,16 @@ namespace CS2ModUpdater
                 Console.WriteLine("TARGET_MODS=" + paths.ModsDir);
                 Console.WriteLine("TARGET_RP=" + paths.ResourcePacksDir);
 
-                List<RemoteEntry> mods = GitHubSyncEngine.FetchRemoteEntriesAsync(
-                    GitHubSyncEngine.RemoteClientMods, ".jar", Console.WriteLine, CancellationToken.None).GetAwaiter().GetResult();
+                UpdaterConfig cfg = UpdaterConfig.Load();
+                ClientListing listing = GitHubSyncEngine.FetchClientListingAsync(cfg.MirrorMode, cfg.CustomMirrorPrefix,
+                    true, Console.WriteLine, CancellationToken.None).GetAwaiter().GetResult();
                 FolderSyncResult modRes = GitHubSyncEngine.SyncFolderAsync(
-                    "客户端模组", paths.ModsDir, GitHubSyncEngine.ModsManifestName, mods, true, true, 0, "",
+                    "客户端模组", paths.ModsDir, GitHubSyncEngine.ModsManifestName, listing.Mods, true, true, listing.DownloadMirror, cfg.CustomMirrorPrefix,
                     Console.WriteLine, null, 0, 50, CancellationToken.None).GetAwaiter().GetResult();
                 for (int i = 0; i < modRes.Details.Count; i++) Console.WriteLine("  MOD " + modRes.Details[i]);
 
-                List<RemoteEntry> rps = GitHubSyncEngine.FetchRemoteEntriesAsync(
-                    GitHubSyncEngine.RemoteResourcePacks, ".zip", Console.WriteLine, CancellationToken.None).GetAwaiter().GetResult();
                 FolderSyncResult rpRes = GitHubSyncEngine.SyncFolderAsync(
-                    "资源包", paths.ResourcePacksDir, GitHubSyncEngine.ResourcePackManifestName, rps, false, true, 0, "",
+                    "资源包", paths.ResourcePacksDir, GitHubSyncEngine.ResourcePackManifestName, listing.Packs, false, true, listing.DownloadMirror, cfg.CustomMirrorPrefix,
                     Console.WriteLine, null, 50, 50, CancellationToken.None).GetAwaiter().GetResult();
                 for (int i = 0; i < rpRes.Details.Count; i++) Console.WriteLine("  RP  " + rpRes.Details[i]);
 
