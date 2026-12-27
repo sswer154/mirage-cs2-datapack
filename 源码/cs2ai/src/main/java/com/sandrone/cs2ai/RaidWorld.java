@@ -61,6 +61,7 @@ final class RaidWorld extends SavedData {
     private static final int FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS;
     private final CompoundTag players;
     private final Set<BlockPos> gateBlocks = new HashSet<>();
+    private final Set<BlockPos> stageBlocks = new HashSet<>();
     private ListTag blocks;
     private ListTag doors;
     private Time originalTime;
@@ -166,6 +167,8 @@ final class RaidWorld extends SavedData {
         return originalTime != null || !blocks.isEmpty() || !doors.isEmpty();
     }
 
+    boolean isStageBlock(BlockPos pos) { return stageBlocks.contains(pos); }
+
     boolean isGateBlock(BlockPos pos) {
         return gateBlocks.contains(pos);
     }
@@ -207,7 +210,7 @@ final class RaidWorld extends SavedData {
         throw new IllegalStateException("Expected raid barrel " + pos);
     }
 
-    private static CompoundTag cell(ServerLevel level, BlockPos pos) {
+    static CompoundTag cell(ServerLevel level, BlockPos pos) {
         var data = new CompoundTag();
         data.putLong("pos", pos.asLong());
         data.put("state", NbtUtils.writeBlockState(level.getBlockState(pos)));
@@ -274,12 +277,12 @@ final class RaidWorld extends SavedData {
         return potion;
     }
 
-    private void stock(ServerLevel level, RaidWorldPlan plan, RaidThrowables supply) {
+    private void stock(ServerLevel level, RaidWorldPlan plan, RaidThrowables supply, boolean placed) {
         var random = new Random(level.getRandom().nextLong());
         var collectibles = new RaidCollectibles.Stock(lootRun);
         for (var entry : plan.stock(random, supply).entrySet()) {
             var cache = entry.getKey();
-            if (cache.temporary()) {
+            if (cache.temporary() && !placed) {
                 if (!vacant(level, cache.pos())) throw new IllegalStateException("Captain cache occupied " + cache.pos());
                 write(level, cache.pos(), Blocks.BARREL.defaultBlockState());
                 barrel(level, cache.pos()).getPersistentData().putUUID(TEMP_BARREL, lootRun);
@@ -307,16 +310,54 @@ final class RaidWorld extends SavedData {
         }
     }
 
-    void begin(ServerLevel level, List<ServerPlayer> party, RaidThrowables supply) {
-        if (level.dimension() != Level.OVERWORLD || active()) throw new IllegalStateException("Raid unavailable");
+    private record Prepared(JsonObject manifest, RaidWorldPlan plan, RaidStageLayout layout,
+                            Map<BlockPos, BlockState> leaves, List<BlockPos> stairs, Map<BlockPos, BlockState> foyer) {}
+
+    private Prepared prepare(ServerLevel level, UUID match) {
+        if (level.dimension() != Level.OVERWORLD || active()) throw new IllegalStateException("世界未就绪或破冰船尚未清场");
         var resources = level.getServer().getResourceManager();
-        map = manifest(resources);
-        var plan = RaidWorldPlan.parse(map, read(resources, key("loot"))).withCabin(map, pos -> vacant(level, pos));
-        lootRun = UUID.randomUUID();
+        var manifest = manifest(resources);
+        var original = RaidWorldPlan.parse(manifest, read(resources, key("loot")));
+        var file = key("stage_layout");
+        var config = "Icebreaker-Raid-V3-Doors".equals(manifest.get("mapId").getAsString())
+                && resources.getResource(file).isPresent() ? RaidStagePlan.config(read(resources, file)) : null;
+        if (config != null && original.ship() == null)
+            throw new IllegalArgumentException("无法确认 V3 船体偏移，请检查门卡与轮机舱坐标");
+        var stage = config == null ? null : new RaidStagePlan(original, config);
+        if (stage != null) RaidStageLayout.landmarks(level, stage);
+        var plan = original.withCabin(manifest, pos -> vacant(level, pos));
+        var stairs = RaidGateLayout.oldStairs(plan, level::getBlockState, p -> level.getBlockEntity(p) != null);
+        if (stage != null) {
+            var fileEvents = key("encounters");
+            var events = config.eventFixtures() && resources.getResource(fileEvents).isPresent()
+                    ? read(resources, fileEvents) : null;
+            stage.populate(manifest, plan, config, events, stairs, RaidStagePlan.Scene.NONE, match);
+            return new Prepared(manifest, plan, new RaidStageLayout(level, stage), Map.of(), stairs, Map.of());
+        }
         var leaves = RaidGateLayout.doors(plan.faces(), level::getBlockState, p -> level.getBlockEntity(p) != null);
-        var oldStairs = RaidGateLayout.oldStairs(plan, level::getBlockState, p -> level.getBlockEntity(p) != null);
-        var foyerDoors = RaidGateLayout.eastFoyerDoors(plan, level::getBlockState, p -> level.getBlockEntity(p) != null);
-        var snapshots = snapshot(level, plan, leaves, oldStairs, foyerDoors.keySet());
+        var foyer = RaidGateLayout.eastFoyerDoors(plan, level::getBlockState, p -> level.getBlockEntity(p) != null);
+        return new Prepared(manifest, plan, null, leaves, stairs, foyer);
+    }
+
+    List<String> preflight(ServerLevel level) {
+        var ready = prepare(level, new UUID(0, 0));
+        if (ready.layout != null) return ready.layout.report(level);
+        for (var cache : ready.plan.caches()) {
+            if (cache.temporary()) continue;
+            var barrel = barrel(level, cache.pos());
+            if (barrel.getLootTable() != null || !barrel.isEmpty()) throw RaidStagePlan.problem(cache.pos(), "桶已占用");
+        }
+        return List.of("未启用配置布置，沿用原图校验流程");
+    }
+
+    void begin(ServerLevel level, List<ServerPlayer> party, RaidThrowables supply) {
+        var match = UUID.randomUUID();
+        var ready = prepare(level, match);
+        var plan = ready.plan;
+        map = ready.manifest;
+        lootRun = match;
+        var snapshots = ready.layout != null ? ready.layout.snapshot(level, match)
+                : snapshot(level, plan, ready.leaves, ready.stairs, ready.foyer.keySet());
         Map<String, CompoundTag> roster = new LinkedHashMap<>();
         for (var player : party) {
             if (pending(player.getUUID()) || roster.containsKey(player.getStringUUID())) {
@@ -336,11 +377,15 @@ final class RaidWorld extends SavedData {
         }
         for (var face : plan.faces()) if (!face.ordinary()) gateBlocks.add(face.pos());
         tickets(level, true);
-        // Both real replacements and temporary door leaves are written only after the durable journal.
-        leaves.forEach((p, state) -> write(level, p, state));
-        foyerDoors.forEach((p, state) -> write(level, p, state));
-        for (var pos : oldStairs) write(level, pos, Blocks.AIR.defaultBlockState());
-        stock(level, plan, supply);
+        if (ready.layout != null) {
+            stageBlocks.addAll(ready.layout.positions());
+            ready.layout.apply(level, match);
+        } else {
+            ready.leaves.forEach((p, state) -> write(level, p, state));
+            ready.foyer.forEach((p, state) -> write(level, p, state));
+            for (var pos : ready.stairs) write(level, pos, Blocks.AIR.defaultBlockState());
+        }
+        stock(level, plan, supply, ready.layout != null);
     }
 
     void recordTime(Time time, Runnable checkpoint) {
@@ -381,7 +426,7 @@ final class RaidWorld extends SavedData {
         }
     }
 
-    private static void write(ServerLevel level, BlockPos pos, BlockState state) {
+    static void write(ServerLevel level, BlockPos pos, BlockState state) {
         if (level.getBlockState(pos) != state && !level.setBlock(pos, state, FLAGS)) {
             throw new IllegalStateException("Could not set raid block " + pos);
         }
@@ -394,6 +439,11 @@ final class RaidWorld extends SavedData {
             if (cell.contains("gate") && cell.getString("gate").equals(gateId)) {
                 var pos = BlockPos.of(cell.getLong("pos"));
                 var state = level.getBlockState(pos);
+                if (!RaidStageLayout.matches(cell, state)) {
+                    gateBlocks.remove(pos);
+                    found = true;
+                    continue;
+                }
                 if (state.getBlock() instanceof DoorBlock door) {
                     write(level, pos, state.setValue(DoorBlock.OPEN, true));
                     if (state.getValue(DoorBlock.HALF) == DoubleBlockHalf.LOWER)
@@ -491,6 +541,7 @@ final class RaidWorld extends SavedData {
                 var cell = blocks.getCompound(i);
                 var pos = BlockPos.of(cell.getLong("pos"));
                 var state = NbtUtils.readBlockState(BuiltInRegistries.BLOCK.asLookup(), cell.getCompound("state"));
+                if (!RaidStageLayout.beforeRestore(level, cell, pos)) continue;
                 if (cell.getBoolean(OUTAGE) && !level.getBlockState(pos).is(Blocks.GRAY_CONCRETE)) continue;
                 if (cell.hasUUID(TEMP_BARREL)) {
                     // A replay after interruption may find the original air or a builder's
@@ -533,6 +584,7 @@ final class RaidWorld extends SavedData {
         try {
             checkpoint.run();
             gateBlocks.clear();
+            stageBlocks.clear();
             map = null;
             lootRun = null;
         } catch (RuntimeException failure) {

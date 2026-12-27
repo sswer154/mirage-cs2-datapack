@@ -282,6 +282,10 @@ public final class RaidLoop {
                     "rescue", "cancel", "extract", "forfeit")) {
                 root.then(Commands.literal(action).executes(c -> command(c.getSource().getPlayerOrException(), action)));
             }
+            root.then(Commands.literal("preflight").requires(c -> c.hasPermission(2))
+                    .executes(c -> preflight(c.getSource(), 1))
+                    .then(Commands.argument("page", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1))
+                            .executes(c -> preflight(c.getSource(), c.getArgument("page", Integer.class)))));
             root.then(Commands.literal("encounter").requires(c -> c.hasPermission(2)).executes(c -> {
                 if (zones == null) return 0;
                 String report = zones.deployment.describe() + " " + zones.events.status();
@@ -598,7 +602,7 @@ public final class RaidLoop {
             RaidRecap.begin(run, level, squad.values());
         } catch (Exception error) {
             LogUtils.getLogger().warn("[cs2raid] rejected start", error);
-            finish(error instanceof RaidGateLayout.Mismatch ? "出击中止 · " + error.getMessage()
+            finish(error instanceof RaidGateLayout.Mismatch || error instanceof IllegalArgumentException ? "出击中止 · " + error.getMessage()
                     : "出击中止，请检查破冰船世界、配置与装备");
         }
     }
@@ -681,9 +685,26 @@ public final class RaidLoop {
         if (run != null && source == level) world.recordDoor(source, lowerPos, initialOpen);
     }
 
+    private static int preflight(net.minecraft.commands.CommandSourceStack source, int page) {
+        try {
+            var ship = source.getServer().overworld();
+            var rows = RaidWorld.get(ship).preflight(ship);
+            int pages = Math.ceilDiv(rows.size(), 10);
+            if (page > pages) throw new IllegalArgumentException("页码超出范围，共 " + pages + " 页");
+            source.sendSuccess(() -> Component.literal("破冰船只读预检通过 · 共 " + rows.size() + " 项 · 第 "
+                    + page + "/" + pages + " 页 · /cs2raid preflight <页码>"), false);
+            rows.stream().skip((page - 1) * 10L).limit(10).forEach(s -> source.sendSuccess(() -> Component.literal(s), false));
+            return 1;
+        } catch (RuntimeException problem) {
+            source.sendFailure(Component.literal("破冰船预检失败 · " + problem.getMessage()));
+            return 0;
+        }
+    }
+
     private static void block(PlayerInteractEvent.RightClickBlock e) {
         Member m = member(e.getEntity());
-        if (m == null && run != null && e.getLevel() == level && gateAt(e.getPos()) != null) {
+        if (m == null && run != null && e.getLevel() == level
+                && (gateAt(e.getPos()) != null || world.isStageBlock(e.getPos()))) {
             e.setCanceled(true);
             e.setCancellationResult(InteractionResult.SUCCESS);
             return;
