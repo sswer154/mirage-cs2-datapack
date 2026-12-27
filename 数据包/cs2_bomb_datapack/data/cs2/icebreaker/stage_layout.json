@@ -1,0 +1,126 @@
+{
+  "enabled": true,
+  "version": 1,
+  "anchors": [
+    {
+      "at": [0, 71, 119],
+      "block": "cyan_terracotta"
+    },
+    {
+      "at": [0, 75, -101],
+      "block": "white_concrete"
+    },
+    {
+      "at": [-14, 103, 65],
+      "block": "spruce_planks"
+    },
+    {
+      "at": [18, 67, -25],
+      "block": "polished_andesite"
+    },
+    {
+      "at": [10, 79, 40],
+      "block": "light_gray_wool"
+    }
+  ],
+  "gates": {
+    "engine": [
+      "waxed_copper_door north",
+      "waxed_copper_door north",
+      "iron_door west",
+      "iron_door west"
+    ],
+    "chain": [
+      "panel"
+    ],
+    "code_1": [
+      "waxed_copper_door north",
+      "waxed_copper_door north"
+    ],
+    "code_2": [
+      "waxed_copper_door south",
+      "waxed_copper_door south"
+    ],
+    "frozen": [
+      "panel"
+    ],
+    "captain": [
+      "waxed_copper_door west"
+    ],
+    "return": [
+      "waxed_copper_door north",
+      "waxed_copper_door north",
+      "panel",
+      "panel",
+      "panel",
+      "panel",
+      "panel",
+      "panel"
+    ],
+    "locker": [
+      "waxed_copper_door west"
+    ]
+  },
+  "foyer": "birch_door south",
+  "stations": {
+    "armory": [
+      "waxed_chiseled_copper",
+      "waxed_chiseled_copper",
+      "waxed_chiseled_copper",
+      "waxed_chiseled_copper",
+      "waxed_chiseled_copper"
+    ],
+    "repair_bench": [
+      "white_concrete",
+      "iron_block"
+    ],
+    "green_flare": [
+      "verdant_froglight"
+    ],
+    "engine_keycard": [
+      "gold_block"
+    ],
+    "blowtorch_kitchen": [
+      "blast_furnace"
+    ],
+    "blowtorch_crew": [
+      "waxed_copper_bulb[lit=true]"
+    ]
+  },
+  "eventFixtures": true,
+  "barrelFacing": {
+    "cache_01": "north",
+    "cache_02": "north",
+    "cache_03": "north",
+    "cache_04": "west",
+    "cache_05": "south",
+    "cache_06": "west",
+    "cache_07": "north",
+    "cache_08": "south",
+    "cache_09": "up",
+    "cache_10": "up",
+    "cache_11": "up",
+    "cache_12": "up",
+    "cache_13": "up",
+    "cache_14": "up",
+    "cache_15": "up",
+    "cache_16": "up",
+    "cache_17": "up",
+    "cache_18": "up",
+    "cache_19": "south",
+    "cache_20": "south",
+    "cache_21": "south",
+    "cache_22": "west",
+    "cache_23": "north",
+    "cache_24": "east",
+    "cache_25": "west",
+    "cache_26": "south",
+    "cache_27": "south",
+    "cache_28": "west",
+    "cache_29": "north",
+    "cache_30": "west",
+    "cache_31": "east",
+    "cache_32": "west",
+    "cache_33": "south"
+  }
+}

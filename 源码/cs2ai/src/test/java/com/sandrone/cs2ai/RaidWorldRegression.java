@@ -228,6 +228,7 @@ public final class RaidWorldRegression {
         var map = read("raid_v3.json");
         repairBench(map);
         var loot = read("loot.json");
+        RaidStageRegression.verify(map, loot, read("stage_layout.json"), read("encounters.json"));
         var plan = RaidWorldPlan.parse(map, loot);
         check(plan.faces().size() == 108 && plan.caches().size() == 33, "V3-Doors coverage including locker without B1 engine doors");
         check(plan.chunkTickets().equals(new RaidWorldPlan.ChunkTickets(-2, 1, -9, 8)), "default ticket range");
