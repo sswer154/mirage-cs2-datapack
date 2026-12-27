@@ -10,6 +10,7 @@ namespace CS2ModUpdater
     {
         public string GameDir { get; set; }
         public bool SyncResourcePacks { get; set; }
+        public bool ConfirmRecovery { get; set; }
         public int MirrorMode { get; set; }
         public string CustomMirrorPrefix { get; set; }
 

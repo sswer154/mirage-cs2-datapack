@@ -45,9 +45,9 @@ namespace CS2ModUpdater
         public string Status { get; set; }
     }
 
-    public static class GitHubSyncEngine
+    public static partial class GitHubSyncEngine
     {
-        public const string AppVersion = "1.3.1";
+        public const string AppVersion = "1.3.2";
         public const string RepoOwner = "sswer154";
         public const string RepoName = "mirage-cs2-datapack";
         public const string Branch = "master";
@@ -750,7 +750,7 @@ namespace CS2ModUpdater
             return obsolete;
         }
 
-        internal static void CommitStage(string dir, string stage, List<string> incoming,
+        internal static string CommitStage(string dir, string stage, List<string> incoming,
                                          List<string> obsolete, Action<string> log)
         {
             string backup = Path.Combine(dir, ".cs2-backup-" + Guid.NewGuid().ToString("N"));
@@ -797,6 +797,7 @@ namespace CS2ModUpdater
                 try { Directory.Delete(backup); }
                 catch (IOException) { }
             }
+            return saved.Count > 0 ? backup : null;
         }
 
         internal static async Task DownloadToTempFileAsync(
