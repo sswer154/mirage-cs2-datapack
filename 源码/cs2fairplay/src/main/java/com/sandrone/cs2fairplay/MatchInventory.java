@@ -14,7 +14,7 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
 
 /** Stores the original inventory in the same player data as the current inventory. */
-final class MatchInventory {
+public final class MatchInventory {
     enum RestoreResult { RESTORED, NO_SAVED, FAILED }
 
     private static final DeferredRegister<AttachmentType<?>> ATTACHMENTS =
@@ -60,7 +60,7 @@ final class MatchInventory {
 
     // Preflight the entire deathmatch roster before changing teams or consuming the lobby.
     static boolean preflight(ServerPlayer player) {
-        if (ChallengeMode.hasReturn(player) || ModeOwnership.raid(player)) return false;
+        if (ChallengeMode.hasReturn(player) || ModeOwnership.raid(player) || ModeOwnership.hunt(player)) return false;
         try {
             if (player.hasData(SAVED)) prepare(player, player.getData(SAVED));
             else {
@@ -76,7 +76,7 @@ final class MatchInventory {
     }
 
     static int save(ServerPlayer player) {
-        if (ChallengeMode.hasReturn(player) || ModeOwnership.raid(player)) return 0;
+        if (ChallengeMode.hasReturn(player) || ModeOwnership.raid(player) || ModeOwnership.hunt(player)) return 0;
         if (player.hasData(SAVED)) return preflight(player) ? 1 : 0;
         try {
             var snapshot = new CompoundTag();
@@ -103,7 +103,7 @@ final class MatchInventory {
     // owning mode may consume a deathmatch / challenge record during that window.
     private static boolean hasSharedSnapshot(ServerPlayer player) {
         return player.hasData(SAVED) && !ChallengeMode.hasReturn(player) && !ModeOwnership.raid(player)
-                && !Deathmatch.hasPendingReturn(player);
+                && !ModeOwnership.hunt(player) && !Deathmatch.hasPendingReturn(player);
     }
 
     static CompoundTag legacyChallengeInventory(ServerPlayer player) {
@@ -115,7 +115,7 @@ final class MatchInventory {
     }
 
     static boolean recoverUnassigned(ServerPlayer player) {
-        return !ModeOwnership.raid(player) && ActivityTeams.compatible(player)
+        return !ModeOwnership.raid(player) && !ModeOwnership.hunt(player) && ActivityTeams.compatible(player)
                 && !Deathmatch.hasPendingReturn(player) && (!hasSaved(player) || restore(player) == 1);
     }
 
@@ -124,7 +124,72 @@ final class MatchInventory {
     }
 
     static RestoreResult restoreResult(ServerPlayer player) {
-        if (ChallengeMode.hasReturn(player) || ModeOwnership.raid(player)) return RestoreResult.FAILED;
+        if (ChallengeMode.hasReturn(player) || ModeOwnership.raid(player) || ModeOwnership.hunt(player)) return RestoreResult.FAILED;
+        if (!player.hasData(SAVED)) return RestoreResult.NO_SAVED;
+        // Vanilla saves neither the cursor nor the crafting area. Keep the attachment for next login.
+        if (!player.isAlive() || player.hasDisconnected() || !player.server.isRunning()) return RestoreResult.FAILED;
+        var snapshot = player.getData(SAVED);
+        try {
+            var contents = prepare(player, snapshot);
+            GameType mode = legacy(snapshot) ? Deathmatch.originalMode(player) : GameType.byId(snapshot.getInt("mode"));
+            // The cast command is a transition into spectator mode, not an exit to the lobby.
+            if (player.getTeam() != null && "cs2_cast".equals(player.getTeam().getName())) mode = GameType.SPECTATOR;
+            InventorySnapshot.clear(player, contents.slots());
+            InventorySnapshot.setMode(player, mode);
+            InventorySnapshot.write(player, contents, snapshot);
+            player.removeData(SAVED);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            report(player, failure);
+            return RestoreResult.FAILED;
+        }
+        player.sendSystemMessage(Component.literal("已返还入队前的背包物品。"));
+        return RestoreResult.RESTORED;
+    }
+
+    public static boolean preflightExternal(ServerPlayer player) {
+        if (player == null || ChallengeMode.hasReturn(player) || ModeOwnership.raid(player)
+                || ModeOwnership.rainport(player) || Deathmatch.hasPendingReturn(player)) return false;
+        try {
+            if (player.hasData(SAVED)) prepare(player, player.getData(SAVED));
+            else {
+                var snapshot = new CompoundTag();
+                InventorySnapshot.captureItems(player, snapshot);
+                prepare(player, snapshot);
+            }
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            report(player, failure);
+            return false;
+        }
+    }
+
+    public static boolean saveExternal(ServerPlayer player) {
+        if (player == null || ChallengeMode.hasReturn(player) || ModeOwnership.raid(player)
+                || ModeOwnership.rainport(player) || Deathmatch.hasPendingReturn(player)) return false;
+        if (player.hasData(SAVED)) return preflightExternal(player);
+        try {
+            var snapshot = new CompoundTag();
+            InventorySnapshot.captureItems(player, snapshot);
+            var contents = prepare(player, snapshot);
+            player.setData(SAVED, snapshot);
+            if (!player.hasData(SAVED) || !snapshot.equals(player.getData(SAVED)))
+                throw new IllegalStateException("猎场入队背包保存失败");
+            InventorySnapshot.isolateMenuAndSlots(player, contents.slots());
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            report(player, failure);
+            return false;
+        }
+    }
+
+    public static boolean restoreExternal(ServerPlayer player) {
+        if (player == null || ChallengeMode.hasReturn(player) || ModeOwnership.raid(player)
+                || ModeOwnership.rainport(player)) return false;
+        RestoreResult result = restoreInternal(player);
+        return result == RestoreResult.RESTORED || result == RestoreResult.NO_SAVED;
+    }
+
+    private static RestoreResult restoreInternal(ServerPlayer player) {
         if (!player.hasData(SAVED)) return RestoreResult.NO_SAVED;
         // Vanilla saves neither the cursor nor the crafting area. Keep the attachment for next login.
         if (!player.isAlive() || player.hasDisconnected() || !player.server.isRunning()) return RestoreResult.FAILED;

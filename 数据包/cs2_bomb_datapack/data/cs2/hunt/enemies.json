@@ -1,0 +1,82 @@
+{
+  "enemies": [
+    {
+      "id": "walker",
+      "name": "感染体",
+      "coopVariant": "normal",
+      "baseEntity": "minecraft:zombie",
+      "maxHp": 24,
+      "speed": 0.25,
+      "attackDamage": 4,
+      "coinReward": 25,
+      "ranged": false,
+      "explosive": false,
+      "shield": false
+    },
+    {
+      "id": "runner",
+      "name": "疾行感染体",
+      "coopVariant": "quick",
+      "baseEntity": "minecraft:zombie",
+      "maxHp": 18,
+      "speed": 0.36,
+      "attackDamage": 4,
+      "coinReward": 30,
+      "ranged": false,
+      "explosive": false,
+      "shield": false
+    },
+    {
+      "id": "brute",
+      "name": "重装感染体",
+      "coopVariant": "heavy",
+      "baseEntity": "minecraft:husk",
+      "maxHp": 65,
+      "speed": 0.22,
+      "attackDamage": 7,
+      "coinReward": 60,
+      "ranged": false,
+      "explosive": false,
+      "shield": true
+    },
+    {
+      "id": "spitter",
+      "name": "毒液吐息者",
+      "coopVariant": "spore",
+      "baseEntity": "minecraft:zombie",
+      "maxHp": 32,
+      "speed": 0.24,
+      "attackDamage": 5,
+      "coinReward": 50,
+      "ranged": true,
+      "explosive": false,
+      "shield": false
+    },
+    {
+      "id": "boomer",
+      "name": "自爆感染者",
+      "coopVariant": "splitter",
+      "baseEntity": "minecraft:zombie",
+      "maxHp": 28,
+      "speed": 0.31,
+      "attackDamage": 12,
+      "coinReward": 55,
+      "ranged": false,
+      "explosive": true,
+      "shield": false
+    },
+    {
+      "id": "elite",
+      "name": "精英重甲体",
+      "coopVariant": "elite",
+      "baseEntity": "minecraft:husk",
+      "maxHp": 120,
+      "speed": 0.26,
+      "attackDamage": 9,
+      "coinReward": 100,
+      "ranged": false,
+      "explosive": false,
+      "shield": true
+    }
+  ]
+}

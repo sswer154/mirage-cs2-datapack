@@ -1,23 +1,48 @@
 package com.sandrone.cs2fairplay;
 
 import com.sandrone.cs2fairplay.ChallengePerks.Perk;
+import io.netty.buffer.ByteBuf;
+import net.minecraft.network.codec.ByteBufCodecs;
 
-/** The four challenge levels are sent together, never as cumulative item modifiers. */
-public record ChallengeGunRules(int damage, int piercing, int rate, int reload) {
+/** Challenge levels and optional external PvE linear percentages synced together per entity. */
+public record ChallengeGunRules(int damage, int piercing, int rate, int reload,
+                                int extDamagePct, int extPiercePct, int extRatePct,
+                                int extReloadPct, boolean noAmmoConsume) {
     static final ChallengeGunRules NONE = new ChallengeGunRules(0, 0, 0, 0);
     private static final int MAX_RPM = 1600;
     // TaCZ uses integral milliseconds. A truncated 37 ms interval would exceed the cap.
     private static final int MIN_INTERVAL = Math.ceilDiv(60000, MAX_RPM);
+
+    public ChallengeGunRules(int damage, int piercing, int rate, int reload) {
+        this(damage, piercing, rate, reload, 0, 0, 0, 0, false);
+    }
 
     public ChallengeGunRules {
         damage = valid(damage);
         piercing = valid(piercing);
         rate = valid(rate);
         reload = valid(reload);
+        extDamagePct = Math.clamp(extDamagePct, 0, 300);
+        extPiercePct = Math.clamp(extPiercePct, 0, 100);
+        extRatePct = Math.clamp(extRatePct, 0, 100);
+        extReloadPct = Math.clamp(extReloadPct, 0, 150);
+    }
+
+    public static ChallengeGunRules fromModifier(PveGunModifier modifier) {
+        if (modifier == null || modifier.isEmpty()) return NONE;
+        return new ChallengeGunRules(0, 0, 0, 0,
+                modifier.damageBonusPct(), modifier.pierceBonusPct(),
+                modifier.rateBonusPct(), modifier.reloadBonusPct(),
+                modifier.noAmmoConsume());
     }
 
     private static int valid(int value) {
         return value >= 0 && value <= 3 ? value : 0;
+    }
+
+    boolean hasExtended() {
+        return extDamagePct != 0 || extPiercePct != 0 || extRatePct != 0
+                || extReloadPct != 0 || noAmmoConsume;
     }
 
     byte pack() {
@@ -26,6 +51,26 @@ public record ChallengeGunRules(int damage, int piercing, int rate, int reload) 
 
     static ChallengeGunRules unpack(byte packed) {
         return new ChallengeGunRules(packed & 3, packed >> 2 & 3, packed >> 4 & 3, packed >> 6 & 3);
+    }
+
+    void writeV2(ByteBuf buffer) {
+        buffer.writeByte(pack());
+        ByteBufCodecs.VAR_INT.encode(buffer, extDamagePct);
+        ByteBufCodecs.VAR_INT.encode(buffer, extPiercePct);
+        ByteBufCodecs.VAR_INT.encode(buffer, extRatePct);
+        ByteBufCodecs.VAR_INT.encode(buffer, extReloadPct);
+        buffer.writeBoolean(noAmmoConsume);
+    }
+
+    static ChallengeGunRules readV2(ByteBuf buffer) {
+        byte packed = buffer.readByte();
+        int ed = ByteBufCodecs.VAR_INT.decode(buffer);
+        int ep = ByteBufCodecs.VAR_INT.decode(buffer);
+        int er = ByteBufCodecs.VAR_INT.decode(buffer);
+        int erl = ByteBufCodecs.VAR_INT.decode(buffer);
+        boolean free = buffer.readBoolean();
+        return new ChallengeGunRules(packed & 3, packed >> 2 & 3, packed >> 4 & 3, packed >> 6 & 3,
+                ed, ep, er, erl, free);
     }
 
     // Recompute from the four synchronized levels on both sides. A missing individual
@@ -37,15 +82,23 @@ public record ChallengeGunRules(int damage, int piercing, int rate, int reload) 
     }
 
     int damageBonus() {
-        return Perk.DAMAGE.value(damage) + (fireTier() >= 2 ? 8 : 0);
+        return Perk.DAMAGE.value(damage) + (fireTier() >= 2 ? 8 : 0) + extDamagePct;
     }
 
     int pierceBonus() {
-        return Perk.PIERCE.value(piercing) + (fireTier() >= 1 ? 5 : 0);
+        return Perk.PIERCE.value(piercing) + (fireTier() >= 1 ? 5 : 0) + extPiercePct;
     }
 
     int reloadBonus() {
-        return Perk.RELOAD.value(reload) + (fireTier() >= 1 ? 8 : 0);
+        return Perk.RELOAD.value(reload) + (fireTier() >= 1 ? 8 : 0) + extReloadPct;
+    }
+
+    int rateBonus() {
+        return (rate == 0 ? 0 : Perk.RPM.value(rate)) + extRatePct;
+    }
+
+    private boolean hasRateBonus() {
+        return rate != 0 || extRatePct > 0;
     }
 
     float damage(float base) {
@@ -59,31 +112,31 @@ public record ChallengeGunRules(int damage, int piercing, int rate, int reload) 
     }
 
     int rpm(int base) {
-        if (rate == 0) return base;
-        return Math.clamp((base * (100L + Perk.RPM.value(rate)) + 50) / 100, 1, MAX_RPM);
+        if (!hasRateBonus()) return base;
+        return Math.clamp((base * (100L + rateBonus()) + 50) / 100, 1, MAX_RPM);
     }
 
     public int rateLimit(int original) {
-        return rate == 0 ? original : MAX_RPM;
+        return hasRateBonus() ? MAX_RPM : original;
     }
 
     public long interval(long original) {
-        return rate == 0 ? original : Math.max(MIN_INTERVAL, original);
+        return hasRateBonus() ? Math.max(MIN_INTERVAL, original) : original;
     }
 
     /** Burst subshots and the next group's cooldown use distinct, non-cache clocks in TaCZ. */
     public long burstInterval(long millis) {
-        return rate == 0 ? millis : interval(Math.round(millis * 100.0 / (100 + Perk.RPM.value(rate))));
+        return !hasRateBonus() ? millis : interval(Math.round(millis * 100.0 / (100 + rateBonus())));
     }
 
     public double burstSeconds(double seconds) {
-        if (rate == 0) return seconds;
+        if (!hasRateBonus()) return seconds;
         // The caller immediately casts seconds * 1000 to long. Avoid losing a millisecond to FP rounding.
         return Math.nextUp(burstInterval((long) (seconds * 1000)) / 1000.0);
     }
 
     public long serverCooldown(long remaining, long elapsed, boolean burst) {
-        if (rate == 0 || remaining < 0) return remaining;
+        if (!hasRateBonus() || remaining < 0) return remaining;
         // TaCZ subtracts its own 5 ms tolerance before returning either cooldown. Keep it once,
         // but never let it put the actual accepted cadence above the challenge ceiling.
         if (burst && remaining > 0) {
@@ -104,7 +157,7 @@ public record ChallengeGunRules(int damage, int piercing, int rate, int reload) 
     }
 
     public float rateScale() {
-        return rate == 0 ? 1f : (100 + Perk.RPM.value(rate)) / 100f;
+        return !hasRateBonus() ? 1f : (100 + rateBonus()) / 100f;
     }
 
     public static boolean isReloadAnimation(String name) {

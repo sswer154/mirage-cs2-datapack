@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.gradle.userdev' version '7.1.39'
 }
 
-version = '0.2.1'
+version = '0.3.0'
 group = 'com.sandrone.cs2coopmodels'
 
 apply from: '../cs2-config-layout.gradle'
@@ -28,7 +28,11 @@ repositories {
     }
 }
 
+def taczJar = providers.gradleProperty('taczJar').orElse(providers.environmentVariable('TACZ_JAR'))
+        .getOrElse('../../模组/mods/服务端模组/tacz-neoforge-1.21.1-1.1.8-hotfix-r6.jar')
 dependencies {
+    compileOnly files(taczJar)
+    compileOnly files('../../模组/mods/服务端模组/cs2fairplay-0.7.30.jar')
     implementation 'net.neoforged:neoforge:21.1.250'
 }
 
@@ -41,4 +45,10 @@ def coopRegression = tasks.register('coopRegression', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'com.sandrone.cs2coopmodels.CoopModelsRegression'
 }
-tasks.named('check') { dependsOn coopRegression }
+def huntRegression = tasks.register('huntRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2pve.hunt.HuntFoundationRegression'
+    args file('../../数据包/cs2_bomb_datapack/data/cs2/hunt').absolutePath
+}
+tasks.named('check') { dependsOn coopRegression, huntRegression }

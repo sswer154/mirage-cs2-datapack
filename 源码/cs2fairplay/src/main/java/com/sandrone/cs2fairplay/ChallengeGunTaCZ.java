@@ -70,7 +70,9 @@ final class ChallengeGunTaCZ {
         Player player = event.getEntity();
         var current = ChallengeGuns.state(player);
         if (current == null) return;
-        if (player instanceof ServerPlayer serverPlayer && !ChallengeMode.challengeGunActive(serverPlayer)) {
+        if (player instanceof ServerPlayer serverPlayer
+                && !ChallengeMode.challengeGunActive(serverPlayer)
+                && !PveGunModifier.hasExternal(serverPlayer)) {
             ChallengeGuns.clear(serverPlayer);
             return;
         }

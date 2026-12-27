@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.gradle.userdev' version '7.1.39'
 }
 
-version = '0.7.29'
+version = '0.7.30'
 group = 'com.sandrone.cs2fairplay'
 
 apply from: '../cs2-config-layout.gradle'
@@ -69,4 +69,9 @@ def spectatorTimelineRegression = tasks.register('spectatorTimelineRegression', 
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'com.sandrone.cs2fairplay.SpectatorTimelineRegression'
 }
-tasks.named('check') { dependsOn challengeRegression, admissionRegression, syncAndJamRegression, observerRegistryRegression, spectatorTimelineRegression }
+def pveHuntHookRegression = tasks.register('pveHuntHookRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2fairplay.PveHuntHookRegression'
+}
+tasks.named('check') { dependsOn challengeRegression, admissionRegression, syncAndJamRegression, observerRegistryRegression, spectatorTimelineRegression, pveHuntHookRegression }

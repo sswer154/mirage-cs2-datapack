@@ -55,7 +55,7 @@ public final class ProneServer {
         if (!player.isAlive() || player.isSpectator()) return false;
         if (ChallengeMode.isDowned(player)) return true;
         var tags = player.getTags();
-        return tags.contains("cs2_raid_down") || tags.contains("cs2_rainport_down");
+        return tags.contains("cs2_raid_down") || tags.contains("cs2_rainport_down") || tags.contains("cs2_hunt_down");
     }
 
     public static boolean controlled(ServerPlayer player) {
