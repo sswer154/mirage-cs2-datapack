@@ -584,7 +584,9 @@ final class RaidCombat {
                         && ++followers >= 2) break;
             }
         }
-        if (!idle && roam.goal() != null) stopRoaming();
+        // Arrival clears the waypoint before the patrol dwell ends. Release patrol-only
+        // restrictions even then, before tactics can issue a combat or evasion order.
+        if (!idle) stopRoaming();
         boolean permit = tactics.tick(bot, role, zoneId, blind || clue != null ? null : target,
                 lastSeen, visible, now, duty, exit, early != null, patrolShot);
         if (blind || tactics.evading()) {

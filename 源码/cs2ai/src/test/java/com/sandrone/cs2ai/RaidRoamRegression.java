@@ -60,6 +60,9 @@ final class RaidRoamRegression {
         check(anchored.next(DECK, chosen, 1, 6, random, OPEN, p -> true, p -> false, true) == null
                 && anchored.dwelling(10), "paced roam dwells on arrival");
         check(!anchored.dwelling(100), "paced roam dwell expires");
+        check(anchored.goal() == null, "arrived patrol no longer owns a movement goal");
+        anchored.reset();
+        check(!anchored.dwelling(10) && anchored.goal() == null, "contact releases a stationary patrol");
         var longRoute = new RaidRoam();
         var route = java.util.stream.IntStream.range(0, 20).mapToObj(i -> new Vec3(7.5, 68, 20.5 + i)).toList();
         longRoute.setAnchors(route);
