@@ -13,6 +13,7 @@ $sources = @(
     (Join-Path $scriptDir 'Program.cs'),
     (Join-Path $scriptDir 'UpdaterConfig.cs'),
     (Join-Path $scriptDir 'GitHubSyncEngine.cs'),
+    (Join-Path $scriptDir 'BundleRecovery.cs'),
     (Join-Path $scriptDir 'SelfUpdateEngine.cs'),
     (Join-Path $scriptDir 'MainForm.cs')
 )
