@@ -932,6 +932,8 @@ public final class RaidLoop {
         switch (id) {
             case "engine" -> { if (run.stage == 1) stage(2); }
             case "chain" -> stage(5);
+            // Predeploy once. The second gate still owns progression and its stage events.
+            case "code_1" -> zones.spawn(6);
             case "code_2" -> stage(6);
             case "return" -> stage(7);
         }
