@@ -9,12 +9,64 @@ import net.minecraft.world.phys.Vec3;
 
 /** One board per Icebreaker zone and run. No live entity references or hidden positions. */
 final class RaidOrders {
+    enum Directive { NONE, PIN, FLANK, BLOCK }
+
+    // Only confirmed visual observations enter this map. Sound, proximity and
+    // relayed alerts cannot move a sighting, extend its age or authorize a shot.
+    record Sighting(Vec3 point, int tick, UUID observer, Vec3 motion,
+                    boolean sniper, boolean rescuing, boolean reloading) {
+        boolean fresh(int now, int window) {
+            return now >= tick && now - tick <= window;
+        }
+    }
+
+    private static final int SEARCH_MEMORY = 260; // Wedge starts searching after 240 unseen ticks.
+    private static final int COMMAND_MEMORY = 25;
+    private static final int ORDER_DURATION = 60;
+    private static final int RELOAD_WINDOW = 15;
+    private static final int PEEK_WINDOW = 100;
+
+    private static final class Track {
+        private Sighting last;
+        private Vec3 peek;
+        private int peekAt;
+
+        void observe(UUID observer, Vec3 point, int now, boolean sniper, boolean rescuing, boolean reloading) {
+            // A dozen bots seeing a player on the same tick still make one observation.
+            if (last != null && now <= last.tick) return;
+            Vec3 motion = Vec3.ZERO;
+            if (last != null) {
+                int elapsed = now - last.tick;
+                if (elapsed == 1 && Math.abs(point.y - last.point.y) <= 1.25) {
+                    var delta = point.subtract(last.point);
+                    if (delta.horizontalDistanceSqr() <= .64) motion = delta.multiply(1, 0, 1);
+                }
+                // A player must actually leave the team's view and reappear at
+                // the same edge. Continuous exposure cannot refresh this window.
+                if (elapsed >= 5 && elapsed <= PEEK_WINDOW && near(point, last.point)) {
+                    peek = last.point;
+                    peekAt = now;
+                }
+            }
+            if (peek != null && (now - peekAt > PEEK_WINDOW || !near(peek, point))) peek = null;
+            last = new Sighting(point, now, observer, motion, sniper, rescuing, reloading);
+        }
+
+        private static boolean near(Vec3 a, Vec3 b) {
+            return Math.abs(a.y - b.y) <= 1.25 && a.distanceToSqr(b) <= 6.25;
+        }
+
+        boolean repeated(Vec3 point, int now) {
+            return peek != null && now >= peekAt && now - peekAt <= PEEK_WINDOW && near(point, peek);
+        }
+    }
+
     private final Map<UUID, RaidSquad> lanes = new HashMap<>();
     private final ArrayDeque<Integer> shots = new ArrayDeque<>();
     private final LinkedHashMap<UUID, Integer> queue = new LinkedHashMap<>();
     private int nextShot;
     private boolean longGap;
-    private final Map<UUID, Contact> contacts = new HashMap<>();
+    private final Map<UUID, Track> contacts = new HashMap<>();
     private final Map<UUID, Volley> volleys = new HashMap<>();
     private record Contact(Vec3 point, int tick) {}
     // The last three distinct sounds suffice to detect three shots in a sliding window.
@@ -31,12 +83,29 @@ final class RaidOrders {
         return now < attackers.getOrDefault(attacker, 0);
     }
 
+    Sighting recentIntel(UUID player, int now) {
+        var track = contacts.get(player);
+        return track != null && track.last.fresh(now, SEARCH_MEMORY) ? track.last : null;
+    }
+
+    // Whole-team summary only. A bot searching for an individual must query by id.
     Vec3 recentIntel(int now) {
-        Contact newest = null;
-        for (var c : contacts.values()) {
-            if (now - c.tick <= 160 && (newest == null || c.tick > newest.tick)) newest = c;
+        Sighting newest = null;
+        for (var track : contacts.values()) {
+            var sight = track.last;
+            if (sight.fresh(now, 160) && (newest == null || sight.tick > newest.tick)) newest = sight;
         }
         return newest == null ? null : newest.point;
+    }
+
+    boolean reloading(UUID player, int now) {
+        var sight = recentIntel(player, now);
+        return sight != null && sight.reloading && sight.fresh(now, RELOAD_WINDOW);
+    }
+
+    boolean repeatedCover(UUID player, Vec3 point, int now) {
+        var track = contacts.get(player);
+        return track != null && point != null && track.repeated(point, now);
     }
 
     boolean loss(Vec3 origin, int now) {
@@ -65,8 +134,9 @@ final class RaidOrders {
 
     // One engaged pair pins the reported target. The other searchers may circle it.
     boolean pin(UUID lane, UUID target, int now) {
-        if (leader != null && lane.equals(front) && now < frontUntil && !target.equals(focus(now))) return true;
-        if (!target.equals(focus(now))) return false;
+        UUID ordered = focus(now);
+        if (ordered == null) return false;
+        if (!ordered.equals(target)) return lane.equals(front) && now < frontUntil;
         if (front == null || now >= frontUntil) front = lane;
         if (!front.equals(lane)) return false;
         frontUntil = now + 15;
@@ -113,50 +183,89 @@ final class RaidOrders {
     }
 
     void report(UUID player, Vec3 position, int now) {
-        contacts.put(player, new Contact(position, now));
+        report(player, position, now, null, false, false, false);
     }
 
-    private boolean grouped(UUID id, Vec3 point, int now) {
+    void report(UUID player, Vec3 position, int now, UUID observer,
+                boolean sniper, boolean rescuing, boolean reloading) {
+        contacts.computeIfAbsent(player, ignored -> new Track())
+                .observe(observer, position, now, sniper, rescuing, reloading);
+    }
+
+    boolean clustered(UUID id, int now) {
+        var own = recentIntel(id, now);
+        if (own == null || !own.fresh(now, COMMAND_MEMORY)) return false;
         for (var e : contacts.entrySet()) {
-            if (!e.getKey().equals(id) && now - e.getValue().tick <= 25
-                    && e.getValue().point.distanceToSqr(point) <= 36) return true;
+            var other = e.getValue().last;
+            if (!id.equals(e.getKey()) && other.fresh(now, COMMAND_MEMORY)
+                    && other.point.distanceToSqr(own.point) <= 36) return true;
         }
         return false;
     }
 
-    boolean clustered(UUID id, int now) {
-        var contact = contacts.get(id);
-        return contact != null && now - contact.tick <= 25 && grouped(id, contact.point, now);
+    private int threat(UUID id, Sighting sight, int now) {
+        // Rescue takes precedence even when a second threat is an isolated sniper.
+        int score = sight.rescuing && sight.fresh(now, 10) ? 100 : 0;
+        if (sight.sniper) score += 40;
+        if (!clustered(id, now)) score += 20;
+        if (repeatedCover(id, sight.point, now)) score += 15;
+        if (reloading(id, now)) score += 12;
+        return score;
     }
 
     void command(UUID commander, UUID seen, Vec3 commanderPos, int now) {
+        var current = recentIntel(seen, now);
+        if (current == null || !current.fresh(now, COMMAND_MEMORY)) return;
         leader = commander;
-        orderUntil = now + 60;
-        if (now < nextOrder && focus != null && contacts.containsKey(focus)
-                && now - contacts.get(focus).tick <= 25) return;
+        var previous = recentIntel(focus, now);
+        if (now < nextOrder && previous != null && previous.fresh(now, COMMAND_MEMORY)) {
+            // Seeing B cannot prolong a standing order against an unseen A.
+            orderUntil = previous.tick + ORDER_DURATION;
+            return;
+        }
         nextOrder = now + 20;
-        focus = seen;
-        // Prefer fresh, isolated sightings. UUID only breaks exact ties.
         UUID best = null;
-        int newest = Integer.MIN_VALUE;
+        int priority = Integer.MIN_VALUE, newest = Integer.MIN_VALUE;
         double nearest = Double.POSITIVE_INFINITY;
         for (var e : contacts.entrySet()) {
             var id = e.getKey();
-            var c = e.getValue();
-            if (now - c.tick > 25 || clustered(id, now)) continue;
+            var c = e.getValue().last;
+            if (!c.fresh(now, COMMAND_MEMORY)) continue;
+            int score = threat(id, c, now);
             double distance = c.point.distanceToSqr(commanderPos);
-            if (best == null || c.tick > newest || c.tick == newest && (distance < nearest
-                    || distance == nearest && id.compareTo(best) < 0)) {
+            if (best == null || score > priority || score == priority && (c.tick > newest
+                    || c.tick == newest && (distance < nearest || distance == nearest && id.compareTo(best) < 0))) {
                 best = id;
+                priority = score;
                 newest = c.tick;
                 nearest = distance;
             }
         }
-        if (best != null) focus = best;
+        if (!java.util.Objects.equals(focus, best)) {
+            front = null;
+            frontUntil = 0;
+        }
+        focus = best;
+        orderUntil = newest + ORDER_DURATION;
     }
 
     UUID focus(int now) {
         return leader != null && now < orderUntil ? focus : null;
+    }
+
+    Directive directive(UUID lane, UUID target, RaidPairs.Duty duty, int now) {
+        if (covering(now)) return Directive.PIN;
+        UUID ordered = focus(now);
+        if (ordered == null) return Directive.NONE;
+        boolean frontPair = pin(lane, target, now);
+        if (!ordered.equals(target)) return frontPair ? Directive.PIN : Directive.NONE;
+        var sight = recentIntel(target, now);
+        if (sight == null) return Directive.NONE;
+        if (frontPair && !reloading(target, now) && !repeatedCover(target, sight.point, now)
+                && !fortified(target, sight.point, now)) return Directive.PIN;
+        // One pair can split when the target is vulnerable or holds an angle.
+        // A second pair attacks from the side even during ordinary focus fire.
+        return duty == RaidPairs.Duty.SEARCH ? Directive.FLANK : Directive.BLOCK;
     }
 
     void withdraw(int now) { coverUntil = now + 40; }
@@ -171,6 +280,9 @@ final class RaidOrders {
         attackers.remove(id);
         contacts.remove(id);
         volleys.remove(id);
-        if (id.equals(focus)) focus = null;
+        if (id.equals(focus)) {
+            focus = front = null;
+            nextOrder = 0;
+        }
     }
 }

@@ -313,6 +313,10 @@ public final class RaidTacticsRegression {
 
     public static void main(String[] args) {
         icebreakerOrders();
+        RaidContactsRegression.verify();
+        RaidPerceptionRegression.verify();
+        RaidCommandRegression.verify();
+        RaidManeuverRegression.verify();
         RaidInvestigationRegression.verify();
         RaidPairsRegression.verify();
         RaidViewpointRegression.verify();

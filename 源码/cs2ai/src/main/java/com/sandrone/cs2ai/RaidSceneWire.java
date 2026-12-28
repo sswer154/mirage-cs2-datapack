@@ -12,7 +12,7 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.handling.IPayloadHandler;
 import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
-/** Optional, sent at a change of state only. Older clients still get real lights and weather. */
+/** Optional, sent on changes and once per snow cycle. Older clients still get real lights and weather. */
 record RaidSceneWire(CompoundTag data) implements CustomPacketPayload {
     record State(boolean participant, boolean snow, boolean blackout, boolean paused) {}
 
@@ -32,6 +32,7 @@ record RaidSceneWire(CompoundTag data) implements CustomPacketPayload {
         tag.putBoolean("snow", now.snow);
         tag.putBoolean("paused", now.paused);
         tag.putInt("outage", elapsed);
+        tag.putInt("weatherTick", RaidLoop.weatherTick());
         tag.putBoolean("start", previous != null && !previous.blackout && previous.participant
                 && now.blackout && elapsed <= 1);
         tag.putLongArray("marks", lights.markers());

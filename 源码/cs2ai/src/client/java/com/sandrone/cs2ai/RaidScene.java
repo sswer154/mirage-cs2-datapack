@@ -58,8 +58,5 @@ final class RaidScene {
         return .35f - .20f * t * t * (3 - 2 * t);
     }
 
-    static float gust(long tick) {
-        double phase = (tick % 240 - 60) / 48.0;
-        return Math.abs(phase) < 1 ? (float)(.5 + .5 * Math.cos(Math.PI * phase)) : 0;
-    }
+    static float gust(long tick) { return RaidLighting.gust(tick); }
 }

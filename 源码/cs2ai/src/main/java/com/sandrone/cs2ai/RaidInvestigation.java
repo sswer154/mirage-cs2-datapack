@@ -1,5 +1,6 @@
 package com.sandrone.cs2ai;
 
+import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 import net.minecraft.world.phys.Vec3;
 
@@ -8,10 +9,11 @@ final class RaidInvestigation {
     enum Event { ENTER, REPORT, LOSS, FIGHT, RALLY, SEARCH }
     private static final int LIFETIME = 300;
     private static final int MAX_CANDIDATES = 11;
+    private static final int EXIT_POINTS = 4;
     private Vec3 origin, point, direction;
     private Event event;
     private int expiresAt, nextReport, index, dwellUntil;
-    private boolean moving;
+    private boolean moving, sealing;
 
     static boolean sameGroup(Event event, BotRole source, BotRole member, Object match, Object otherMatch,
                              String zone, String otherZone, String group, String otherGroup) {
@@ -36,6 +38,7 @@ final class RaidInvestigation {
         point = null;
         direction = null;
         event = reason;
+        sealing = false;
         index = 0;
         dwellUntil = 0;
         expiresAt = now + LIFETIME;
@@ -44,6 +47,10 @@ final class RaidInvestigation {
     }
 
     boolean offerSearch(Vec3 lastPos, Vec3 moveDir, int now, int duration) {
+        return offerSearch(lastPos, moveDir, now, duration, RaidPairs.Duty.NONE);
+    }
+
+    boolean offerSearch(Vec3 lastPos, Vec3 moveDir, int now, int duration, RaidPairs.Duty duty) {
         if (origin != null && now < expiresAt && (event == Event.LOSS || event == Event.FIGHT)
                 && now < nextReport) return false;
         origin = lastPos;
@@ -55,6 +62,7 @@ final class RaidInvestigation {
             direction = null;
         }
         event = Event.SEARCH;
+        sealing = duty == RaidPairs.Duty.HOLD;
         index = 0;
         dwellUntil = 0;
         expiresAt = now + Math.max(1, duration);
@@ -62,13 +70,29 @@ final class RaidInvestigation {
         return true;
     }
 
+    // A casualty can change the surviving guard's duty mid-search. Keep the
+    // same observation and deadline, but release the old destination immediately.
+    void assign(RaidPairs.Duty duty) {
+        boolean hold = duty == RaidPairs.Duty.HOLD;
+        if (origin == null || event != Event.SEARCH || sealing == hold) return;
+        sealing = hold;
+        point = null;
+        index = dwellUntil = 0;
+    }
+
+    Vec3 watch(int now) {
+        return sealing && index <= EXIT_POINTS && dwelling(now) ? origin : null;
+    }
+
     void clear() {
+        sealing = false;
         origin = point = direction = null;
         dwellUntil = 0;
         moving = false;
     }
 
     boolean moving() { return moving; }
+    boolean searching(int now) { return event == Event.SEARCH && origin != null && now < expiresAt; }
     boolean dwelling(int now) { return origin != null && now < expiresAt && now < dwellUntil; }
     Vec3 activeGoal() { return point; }
 
@@ -89,6 +113,11 @@ final class RaidInvestigation {
     }
 
     Vec3 next(Vec3 feet, int id, int now, Predicate<Vec3> inside, Predicate<Vec3> rejected, int dwellTicks) {
+        return next(feet, id, now, inside, rejected, dwellTicks, (from, to) -> true);
+    }
+
+    Vec3 next(Vec3 feet, int id, int now, Predicate<Vec3> inside, Predicate<Vec3> rejected, int dwellTicks,
+              BiPredicate<Vec3, Vec3> sightline) {
         if (origin == null || now >= expiresAt) {
             clear();
             return null;
@@ -112,18 +141,39 @@ final class RaidInvestigation {
         }
         dwellUntil = 0;
         boolean expand = event == Event.SEARCH || event == Event.FIGHT || event == Event.REPORT || event == Event.LOSS;
-        int limit = expand ? MAX_CANDIDATES : 5;
-        // Ring 0: origin. Ring 1 (1..4): directional extrapolation or close cross. Ring 2/3 (5..10): wider sector sweep.
+        // Guard an exit on the last known heading, facing the searcher's check
+        // point. If none has a sightline, fall back to the ordinary sweep.
+        int exits = sealing ? EXIT_POINTS : 0;
+        int limit = exits + (expand ? MAX_CANDIDATES : 5);
         while (index < limit) {
-            Vec3 candidate = candidate(id, index);
-            index++;
-            if (!arrived(feet, candidate) && inside.test(candidate) && !rejected.test(candidate)) {
-                moving = true;
-                return point = candidate;
+            int step = index++;
+            boolean guard = step < exits;
+            Vec3 candidate = guard ? exit(id, step) : candidate(id, step - exits);
+            if (!inside.test(candidate) || rejected.test(candidate) || guard && !sightline.test(candidate, origin))
+                continue;
+            if (arrived(feet, candidate)) {
+                if (!guard || dwellTicks <= 0) continue;
+                dwellUntil = now + dwellTicks;
+                point = null;
+                moving = false;
+                return null;
             }
+            moving = true;
+            return point = candidate;
         }
         clear();
         return null;
+    }
+
+    private Vec3 exit(int id, int step) {
+        Vec3 heading = direction;
+        if (heading == null) {
+            double angle = Math.floorMod(id, 8) * Math.PI / 4;
+            heading = new Vec3(Math.cos(angle), 0, Math.sin(angle));
+        }
+        int sign = ((id + step) & 1) == 0 ? 1 : -1;
+        return origin.add(heading.scale(step < 2 ? 4 : 0))
+                .add(RaidMovement.side(heading).scale(sign * (step < 2 ? 3 : 4)));
     }
 
     private Vec3 candidate(int id, int step) {
