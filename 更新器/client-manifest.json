@@ -23,11 +23,11 @@
       "sha256": "66baa335c80fa244b6bfc7a19882fdbeb1a132b9f6879cdddd109a7979f5fe28"
     },
     {
-      "path": "模组/mods/客户端模组/cs2pve-1.1.4.jar",
-      "size": 3554724,
-      "version": "1.1.4",
-      "sha": "d7d2f7d118dd1b6604ebcb1f7fdea87fa3f448d9",
-      "sha256": "2051d7e75a1d6f8f801770cc613bf72b48dad19c8ffe8951f6bb637b1f1aba36"
+      "path": "模组/mods/客户端模组/cs2pve-1.1.5.jar",
+      "size": 3557553,
+      "version": "1.1.5",
+      "sha": "df95f7e81838681121433dbbf4d09a70eea4d6e0",
+      "sha256": "1b78e281bc64d0c2cc0fb3f0b059a2e85bbb78438ba173d952bc978760e8ba9d"
     },
     {
       "path": "资源包/Icebreaker-Voice-Pack.zip",

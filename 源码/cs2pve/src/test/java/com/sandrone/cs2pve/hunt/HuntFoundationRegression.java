@@ -46,7 +46,31 @@ public final class HuntFoundationRegression {
                 "end flushes both active and pending tickets exactly once");
     }
 
+    private static void verifyLobby() {
+        var party = new HuntQueue();
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID(), c = UUID.randomUUID();
+        UUID d = UUID.randomUUID(), e = UUID.randomUUID();
+        check(!party.canStart() && !party.toggle(a), "empty or unjoined");
+        check(party.join(a, false) && party.canStart(), "standalone commands");
+        party.choose(a, HuntFrenzySpec.CRYO);
+        check(party.join(a, true) && party.members.size() == 1 && !party.canStart(), "mixed lobby gate");
+        check(party.specs.get(a) == HuntFrenzySpec.CRYO && party.toggle(a), "keep preselection");
+        check(party.join(b, false) && !party.canStart(), "late join waits for everyone");
+        check(party.toggle(b) && party.canStart(), "all ready");
+        party.choose(b, HuntFrenzySpec.MEDIC);
+        check(!party.canStart() && party.isReady(a) && !party.isReady(b), "spec change resets owner only");
+        check(party.toggle(b) && !party.toggle(b) && !party.canStart(), "cancel ready");
+        check(party.join(c, true) && party.join(d, true) && !party.join(e, true), "four slots");
+        party.leave(b);
+        check(!party.specs.containsKey(b) && party.join(e, true), "logout gives slot back");
+        party.leave(a);
+        check(!party.canStart() && !party.isReady(a), "leave clears ready");
+        party.clear();
+        check(party.specs.isEmpty() && !party.requiresReady() && !party.canStart(), "reset");
+    }
+
     public static void main(String[] args) throws Exception {
+        verifyLobby();
         verifyStageTickets();
         // Ordinary players must not claim the shared lobby through a test map.
         check(HuntMapDef.canSelect("metro_zero", false), "public Metro lobby");

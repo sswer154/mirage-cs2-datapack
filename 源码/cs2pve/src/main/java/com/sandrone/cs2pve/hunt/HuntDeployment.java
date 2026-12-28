@@ -65,6 +65,12 @@ final class HuntDeployment extends SavedData {
         return src.getServer().overworld().getDataStorage().computeIfAbsent(FACTORY, "cs2hunt_sites");
     }
 
+    // Rendering a menu must never acquire a chunk ticket or scan the world.
+    static boolean bound(CommandSourceStack src) {
+        var site = data(src);
+        return site.dimension != null && site.anchor != null;
+    }
+
     static void register(LiteralArgumentBuilder<CommandSourceStack> root) {
         for (String action : new String[]{"bind", "verify", "unbind"}) {
             root.then(Commands.literal(action).requires(s -> s.hasPermission(2))
