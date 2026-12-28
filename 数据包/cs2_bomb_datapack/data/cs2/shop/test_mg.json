@@ -1,5 +1,5 @@
 {
-  "title": "测试商店 · 机枪",
+  "title": "训练商店 · 机枪",
   "rows": 6,
   "balance_slot": 49,
   "items": [
@@ -33,10 +33,6 @@
         }
       },
       "name": "刘易斯轻机枪",
-      "lore": [
-        "价格 $4700",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/lewis"
       ],
@@ -84,11 +80,6 @@
         }
       },
       "name": "95式班用机枪",
-      "lore": [
-        "价格 $4800",
-        "T 专属",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/qbz95"
       ],
@@ -136,11 +127,6 @@
         }
       },
       "name": "M249",
-      "lore": [
-        "价格 $5000",
-        "CT 专属",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/m249"
       ],
@@ -161,10 +147,6 @@
         }
       },
       "name": "邵沙轻机枪",
-      "lore": [
-        "价格 $5500",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/chauchat"
       ],
@@ -185,10 +167,6 @@
         }
       },
       "name": "MG42",
-      "lore": [
-        "价格 $6600",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/mg42"
       ],

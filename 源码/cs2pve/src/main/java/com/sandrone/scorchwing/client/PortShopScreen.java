@@ -46,6 +46,9 @@ public final class PortShopScreen extends Screen {
             } else current.accept(v);
         } else if ("select".equals(v.page()) || "shop".equals(v.page())) {
             mc.setScreen(new PortShopScreen(v));
+        } else if ("update".equals(v.page()) && !v.message().isBlank() && mc.player!=null) {
+            // A receipt may arrive after the player closed the screen.
+            mc.player.displayClientMessage(net.minecraft.network.chat.Component.literal(v.message()),false);
         }
     }
 
@@ -319,7 +322,7 @@ public final class PortShopScreen extends Screen {
         text(g,"/",76,8,MUTE);
         text(g,switch(page){case SELECT->"入场配装";case SHOP->"战备商店";case SWAP->"更换主武器";},86,8,MINT);
         if(page==Page.SELECT){
-            fit(g,"自由搭配  ·  队友可重复选枪",154,8,157,DIM);
+            fit(g,"队友可重复选枪",154,8,157,DIM);
             int picked=(usable(main)?1:0)+(usable(side)?1:0);
             rect(g,368,29,100,22,DARK);
             text(g,"配装进度",374,36,DIM);end(g,picked+" / 2",460,36,34,MINT);
@@ -352,9 +355,7 @@ public final class PortShopScreen extends Screen {
         int start=77+31*visibleGuns().size();
         if(start<190) {
             int bottom=197-start;
-            if(bottom>=24)fit(g,secondary?"任意搭配  ·  不限制职业":"切换分类会保留已选配装",15,start+6,182,DIM);
-            if(bottom>=48)fit(g,page==Page.SWAP?"副武器保留，点击候选枪核对费用":"点击枪械选择，确认后统一发放",15,start+21,182,MUTE);
-            if(bottom>=66)fit(g,"同口径武器共用一盒弹药",15,start+36,182,MUTE);
+            if(bottom>=24)fit(g,page==Page.SWAP?"更换主武器时保留副武器":"同口径武器共用一盒弹药",15,start+6,182,DIM);
         }
         var weapon=gun(preview);
         rect(g,209,56,259,141,PANEL);
@@ -383,7 +384,7 @@ public final class PortShopScreen extends Screen {
         }
         rect(g,290,119,1,52,LINE);
         fit(g,(secondary?"":"目标  ")+weapon.target(),298,120,162,secondary?GOLD:MINT);
-        lines(g,weapon.tip()==null?"请核对服务端枪包":weapon.tip(),298,133,162,4,INK);
+        lines(g,weapon.tip()==null?"请选择其他武器":weapon.tip(),298,133,162,4,INK);
         var other=gun(secondary?main:side);
         boolean shared=other!=null && other.available() && weapon.available()
                 && !weapon.caliber().isBlank() && weapon.caliber().equals(other.caliber());
@@ -393,7 +394,7 @@ public final class PortShopScreen extends Screen {
             var current=gun(view.primary());
             String before=current==null?name(view.primary()):current.name()+" "+current.caliber();
             fit(g,before+"  →  "+weapon.name()+" "+weapon.caliber(),216,178,245,INK);
-            String detail=!weapon.available()?"预设不可用":!chosen?"预览中 · 点击枪械选择":
+            String detail=!weapon.available()?"暂不可用":!chosen?"预览中 · 点击枪械选择":
                     shared?"共用一盒备弹 · 副武器保留":"保留副武器、攻击强化和弹药盒等级";
             fit(g,detail,216,188,245,shared?MINT:DIM);
         }else{
@@ -477,7 +478,7 @@ public final class PortShopScreen extends Screen {
             boolean noPair=view.fallback() && (view.guns().stream().noneMatch(e->e.available()&&e.category().equals("手枪")) ||
                     view.guns().stream().noneMatch(e->e.available()&&!e.category().equals("手枪")));
             String note=noPair?"当前无法配齐枪械，请选备用弓剑":
-                    !usable(main)?"点击一把主武器":!usable(side)?"请选择副武器":"已选齐 · 确认后才发放";
+                    !usable(main)?"点击一把主武器":!usable(side)?"请选择副武器":"确认后领取配装";
             fit(g,note,74,239,width,DIM);
             return;
         }
@@ -491,7 +492,7 @@ public final class PortShopScreen extends Screen {
         String note=action+" "+Math.abs(o.cost())+" 分    余额 "+view.balance()+" → "+left;
         fit(g,note,74,234,width,left<0?WARN:GOLD);
         String hint=page==Page.SWAP?main.equals(view.primary())?"请选择另一把主武器":
-                !main.equals(preview)?"点击候选枪，确认后才会更换":"仅成功更换才扣费或消耗免费机会":"确认后由服务器结算";
+                !main.equals(preview)?"点击候选枪，确认后才会更换":"仅成功更换才扣费或消耗免费机会":"";
         fit(g,hint,74,246,width,DIM);
     }
     private void dialog(GuiGraphics g){
@@ -502,13 +503,13 @@ public final class PortShopScreen extends Screen {
         text(g,backup?"备用配装":"战备终端 · 操作说明",127,43,MINT);
         if(backup){
             text(g,"使用原版弓剑入场？",111,76,INK);
-            lines(g,"备用配装不发放枪械。准备使用枪械的玩家，请先核对 TaCZ 与服务器配套枪包。",111,99,254,4,DIM);
+            lines(g,"备用配装仅提供弓和剑。",111,99,254,4,DIM);
             lines(g,"点返回可继续预览枪械，当前选择不会丢失。",111,154,254,3,GOLD);
         }else{
             String[] hints={
                 "点击左侧类别和枪械，主、副武器各选一把。",
                 "队友可重复选枪。同口径主副武器共用备弹。",
-                "卡片星级是池内比较，弹药容量由服务器提供。",
+                "星级用于比较可选枪械。",
                 "选中商品查看价格和余额变化，再按确认。",
                 "天台首次换枪免费。单纯预览不会扣分。",
                 "治疗 /rainport heal    投雷 /rainport frag",

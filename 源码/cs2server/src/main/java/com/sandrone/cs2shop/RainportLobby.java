@@ -22,7 +22,7 @@ final class RainportLobby {
     // Local map IDs cannot contain ':'. A local map named "rainport" remains a regular editable map.
     static final String KEY = "rainport:campaign";
     static final String NAME = "雨夜临港";
-    private static final String MISSING = "服务端需安装支持大厅的 cs2scorchwing。";
+    private static final String MISSING = "雨夜临港暂不可用，请联系管理员。";
     private static final List<String> INTERFACE = List.of("check_client", "check_join", "lobby_ready", "lobby_active", "lobby_start");
     private record Launch(String difficulty, Set<UUID> players) {}
     private static final Map<MinecraftServer, Launch> STARTING = new WeakHashMap<>();
@@ -143,7 +143,7 @@ final class RainportLobby {
         }
         if (!installed(dispatcher)) return LobbyMaps.reply(source, MISSING, 0);
         if (dispatcher.execute("rainport lobby_ready", source.withSuppressedOutput()) != 1)
-            return LobbyMaps.reply(source, "雨夜临港尚未就绪，请用 /rainport anchor 检查。", 0);
+            return LobbyMaps.reply(source, "雨夜临港尚未就绪，请联系管理员。", 0);
         for (var player : players) {
             var open = player.containerMenu;
             if ((open != player.inventoryMenu && !(open instanceof ShopMenu shop && shop.displays(LobbyMaps.id("lobby/menu"))))

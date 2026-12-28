@@ -60,10 +60,15 @@ public final class HuntCommands {
                 new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/cs2hunt " + command)));
     }
 
+    private static String mapName(String id) {
+        var map = HuntLoader.map(id);
+        return map == null || "whitebox_test".equals(id) ? "猎场" : map.name();
+    }
+
     public static void register(RegisterCommandsEvent event) {
         LiteralArgumentBuilder<CommandSourceStack> root = Commands.literal("cs2hunt")
                 .executes(ctx -> ok(ctx.getSource(),
-                        "§6[猎场] §fjoin <map> [diff] | spec <firepower|medic|cryo> | start | ready | frenzy | shop | trap <id> | vote <retry|quit> | leave | records"));
+                        "§6[猎场] §fjoin <地图> [难度] · spec <firepower|medic|cryo> · prepare 大厅准备 · start 出发\nready 进图集结 · frenzy · shop · trap <id> · vote <retry|quit> · leave · status · records"));
 
         HuntDeployment.register(root);
 
@@ -158,12 +163,13 @@ public final class HuntCommands {
         root.then(Commands.literal("status").executes(ctx -> {
             HuntSession s = active();
             if (s == null) {
-                return ok(ctx.getSource(), "§7[猎场] 准备队列 " + lobby.members.size() + "/4 | 地图: "
-                        + lobbyMapId + "（" + lobbyDiff.label + "）");
+                if (lobby.members.isEmpty()) return ok(ctx.getSource(), "当前没有猎场队伍。");
+                return ok(ctx.getSource(), "§7[猎场] " + lobby.members.size() + "/4 人 · "
+                        + mapName(lobbyMapId) + "（" + lobbyDiff.label + "）");
             }
             return ok(ctx.getSource(), "§6[猎场] §f" + s.map.name() + " | 阶段 "
                     + s.graph.indexOfCurrent() + "/" + s.graph.totalStages()
-                    + " | " + s.objectiveText() + " | 活跃怪 " + s.horde.activeCount() + "（替补 " + s.horde.reserveCount() + "）");
+                    + " | " + s.objectiveText() + (s.horde.activeCount() > 0 ? " · 场上敌人 " + s.horde.activeCount() : ""));
         }));
 
         root.then(Commands.literal("records").executes(ctx -> {
@@ -171,7 +177,7 @@ public final class HuntCommands {
             if (all.isEmpty()) return ok(ctx.getSource(), "§7[猎场] 暂无通关纪录。");
             for (var r : all.values()) {
                 ctx.getSource().sendSuccess(() -> Component.literal(
-                        "§e" + r.mapId() + " [" + r.difficulty() + "] §a" + r.rank()
+                        "§e" + mapName(r.mapId()) + " [" + HuntDifficulty.parse(r.difficulty()).label + "] §a" + r.rank()
                                 + " §f分:" + r.bestScore() + " 最快:" + r.bestTimeSeconds() + "s 通关:" + r.clears()), false);
             }
             return 1;
@@ -195,7 +201,9 @@ public final class HuntCommands {
                                 .executes(ctx -> {
                                     HuntSession s = active();
                                     if (s == null) return fail(ctx.getSource(), "请先 /cs2hunt start 开局。");
-                                    s.debugSpawnBoss(StringArgumentType.getString(ctx, "bossId"));
+                                    String boss = StringArgumentType.getString(ctx, "bossId");
+                                    if (!s.map.bosses().containsKey(boss)) return fail(ctx.getSource(), "未知首领 " + boss);
+                                    s.debugSpawnBoss(boss);
                                     return 1;
                                 })))
                 .then(Commands.literal("preview")
@@ -205,7 +213,7 @@ public final class HuntCommands {
                                         .filter(id -> HuntMapDef.canSelect(id, ctx.getSource().hasPermission(2))), b))
                                 .executes(ctx -> preview(ctx.getSource(), StringArgumentType.getString(ctx, "mapId")))))
                 .then(Commands.literal("stop").executes(ctx -> {
-                    clearAll("§e[调试] 管理员已中止猎场对局。");
+                    clearAll("§e[猎场] 本局已由管理员中止。");
                     return 1;
                 })));
 
@@ -215,8 +223,8 @@ public final class HuntCommands {
     private static void adviseClient(ServerPlayer p, String mapId) {
         if (HuntDeployment.METRO.equals(mapId) && HuntBossWire.connected(p)
                 && !p.connection.hasChannel(HuntBossWire.PosePayload.TYPE)) {
-            p.sendSystemMessage(Component.literal("§e[0 号封锁线] 客户端未加载新版 cs2pve，可能缺少首领模型和技能预警。"
-                    + "建议更新至 cs2pve 1.1.4 或更高版本，可继续参赛。"));
+            p.sendSystemMessage(Component.literal("§e[0 号封锁线] 可能缺少首领模型和技能预警。"
+                    + "可继续参赛，建议使用更新器更新后重启游戏。"));
         }
     }
 
@@ -271,7 +279,7 @@ public final class HuntCommands {
         ServerPlayer p = src.getPlayerOrException();
         if (!DIFFS.contains(diffStr)) return fail(src, "请指定 normal、hard 或 hell。");
         if (!lobby.members.isEmpty() && (!lobbyMapId.equals(mapId) || lobbyDiff != HuntDifficulty.parse(diffStr))) {
-            return fail(src, "现有队伍已选择 " + lobbyMapId + "（" + lobbyDiff.label + "），请勿中途切换。");
+            return fail(src, "现有队伍已选择 " + mapName(lobbyMapId) + "（" + lobbyDiff.label + "），请勿中途切换。");
         }
         if (HuntReturn.pending(p)) return fail(src, "上局返还尚未完成，请先 /cs2hunt leave。");
         if (!HuntReturn.canEnter(p)) return fail(src, "请先结束其他对局、关闭外部容器并检查背包。");
@@ -301,7 +309,7 @@ public final class HuntCommands {
         if (!src.hasPermission(2) && (!(src.getEntity() instanceof ServerPlayer initiator)
                 || !lobby.members.contains(initiator.getUUID()))) return fail(src, "只有队员或管理员可发起本局。");
         HuntMapDef def = HuntLoader.map(lobbyMapId);
-        if (def == null) return fail(src, "地图未加载：" + lobbyMapId);
+        if (def == null) return fail(src, "猎场地图暂不可用，请联系管理员。");
         List<ServerPlayer> squad = new ArrayList<>();
         for (UUID id : lobby.members) {
             ServerPlayer p = src.getServer().getPlayerList().getPlayer(id);

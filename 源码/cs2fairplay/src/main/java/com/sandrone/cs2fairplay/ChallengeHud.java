@@ -165,7 +165,7 @@ final class ChallengeHud {
         }
 
         String waveDetail() {
-            if (totalWaves <= 0) return "无尽 · 第 " + wave + " 波";
+            if (totalWaves <= 0) return (restTicks >= 0 ? "准备第 " : "第 ") + wave + " 波";
             int rem = remainingWaves();
             return (restTicks >= 0 ? "准备第 " : "第 ") + wave + "/" + totalWaves + " 波 · 余 " + rem + " 波";
         }

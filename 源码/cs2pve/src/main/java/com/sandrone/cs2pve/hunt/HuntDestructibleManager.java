@@ -180,14 +180,13 @@ public final class HuntDestructibleManager {
                 session.rewardSquadCoins(obj.def.coinReward());
             }
             case NEST -> {
-                session.broadcast("§a[猎场] 刷怪母巢已清除：" + obj.def.name()
-                        + "（全队 +" + obj.def.coinReward() + " 金币，狂热 +" + obj.def.frenzyReward() + "%）");
                 session.rewardSquadCoins(obj.def.coinReward());
                 session.rewardSquadFrenzy(obj.def.frenzyReward());
             }
             case BOSS_PILLAR -> {
-                session.broadcast("§e[猎场] 能量柱击破：" + obj.def.name() + "！Boss 进入硬直！");
-                session.onPillarBroken(obj.def.id());
+                if (!session.onPillarBroken(obj.def.id())) {
+                    session.broadcast("§e[猎场] 已击破" + obj.def.name());
+                }
             }
             case EXPLOSIVE_BARREL -> {
                 double r = obj.def.aoeRadius();

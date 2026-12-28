@@ -127,10 +127,10 @@ final class LobbyRules {
 
     static String duration(MinecraftServer server, LobbyMenu.Mode mode, String submode) {
         if (mode == LobbyMenu.Mode.PVE) return switch (submode) {
-            case HuntLobby.MODE -> "五幕 · 双首领 · 目标 25–35 分钟";
+            case HuntLobby.MODE -> "五幕 · 双首领 · 约 25–35 分钟";
             case "endless" -> "无尽波次 · 无固定总时长";
             case "campaign", "weekly", "expedition" -> "时长按关卡进度与地图配置";
-            default -> "标准 10 波 · 时长随推进变化";
+            default -> "10–15 波 · 依难度而定";
         };
         var root = LobbyMenu.configuration(server);
         var config = mode.deathmatch() ? root.getCompound(mode.id + "_rules") : root;

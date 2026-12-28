@@ -160,6 +160,10 @@ final class HuntDeployment extends SavedData {
     }
 
     private static int fail(CommandSourceStack src, String text) {
+        if (src.getEntity() instanceof net.minecraft.server.level.ServerPlayer player && !player.hasPermissions(2)) {
+            com.sandrone.cs2coopmodels.Cs2CoopModels.LOGGER.warn("Hunt deployment: {}", text);
+            text = "地图暂不可用，请联系管理员。";
+        }
         src.sendFailure(Component.literal("[猎场] " + text));
         return 0;
     }

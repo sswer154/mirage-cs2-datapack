@@ -1,5 +1,5 @@
 {
-  "title": "测试商店",
+  "title": "训练商店",
   "rows": 6,
   "balance_slot": 49,
   "items": [
@@ -202,8 +202,7 @@
       },
       "name": "道具",
       "lore": [
-        "7 种投掷物（含无限高爆手雷） / 2 种医疗用品",
-        "测试 · 免费"
+        "7 种投掷物（含无限高爆手雷） / 2 种医疗用品"
       ],
       "commands": [
         "cs2shop switch cs2:test_utility"

@@ -62,7 +62,7 @@ final class ChallengeHudClient {
             g.fill(0, 0, 2, Layout.HEADER - 1, headerAccent);
             var progress = frame.progress(VIEW.age());
             int right = width - 5 - font.width(progress);
-            var title = frame.modeLabel() + " " + frame.waveLabel();
+            var title = frame.modeLabel();
             g.drawString(font, font.plainSubstrByWidth(title, Math.max(0, right - 9)), 6, 4, WHITE, false);
             g.drawString(font, progress, right, 4, frame.restTicks() >= 0 ? AMBER : MINT, false);
             int y = Layout.HEADER;

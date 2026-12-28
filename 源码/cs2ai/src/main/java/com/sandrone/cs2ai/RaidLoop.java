@@ -441,7 +441,7 @@ public final class RaidLoop {
                     if (squad.isEmpty()) RaidKit.load(level.getServer());
                 } catch (RuntimeException ex) {
                     LogUtils.getLogger().warn("[cs2raid] loadout unavailable", ex);
-                    p.sendSystemMessage(Component.literal("请检查破冰船数据包与装备配置。"));
+                    p.sendSystemMessage(Component.literal("破冰船配装暂不可用，请联系管理员。"));
                     return 0;
                 }
                 squad.put(p.getUUID(), new Member(p));
@@ -550,13 +550,18 @@ public final class RaidLoop {
         if (!valid(m, budget)) return;
         if (!m.cart.warned && squad.values().stream().noneMatch(t -> RaidKit.c4(t.cart))) {
             m.cart.warned = true;
-            m.tell("§c" + RaidRules.WARNING);
-            p.displayClientMessage(Component.literal("§c全队无 C4，无法挑战 Wedge！再点确认"), true);
+            if (p.containerMenu instanceof RaidKitMenu) {
+                p.displayClientMessage(Component.literal("§c全队无 C4，再次确认出击"), true);
+            } else {
+                m.tell("§c全队无 C4，无法挑战 Wedge 或进入舰桥。只能用信号棒和留存积分从停机坪撤离。再次确认出击。");
+            }
             return;
         }
         m.cart.ready = true;
-        m.tell("已准备，等待全员确认");
-        if (squad.values().stream().anyMatch(t -> !t.cart.ready || !valid(t, budget))) return;
+        if (squad.values().stream().anyMatch(t -> !t.cart.ready || !valid(t, budget))) {
+            m.tell("已准备，等待队友");
+            return;
+        }
         var party = squad.values().stream().map(t -> t.player).toList();
         int reserve = squad.values().stream().mapToInt(t -> budget - RaidKit.cost(t.cart)).sum();
         try {
@@ -598,13 +603,11 @@ public final class RaidLoop {
             }
             stage(1);
             announce("B1 轮机舱东入口有弹药柜，每人免费一次");
-            announce("锁链门前全队最多搜到 " + supply.limit.damage() + " 枚伤害雷、"
-                    + supply.limit.tactical() + " 枚战术弹 · 自购不计入");
             RaidRecap.begin(run, level, squad.values());
         } catch (Exception error) {
             LogUtils.getLogger().warn("[cs2raid] rejected start", error);
-            finish(error instanceof RaidGateLayout.Mismatch || error instanceof IllegalArgumentException ? "出击中止 · " + error.getMessage()
-                    : "出击中止，请检查破冰船世界、配置与装备");
+            finish(error instanceof RaidGateLayout.Mismatch || error instanceof IllegalArgumentException ? "破冰船地图校验失败，已取消出击，请联系管理员"
+                    : "出击失败，请联系管理员");
         }
     }
 

@@ -166,21 +166,22 @@ final class LobbyMenu {
         };
     }
 
-    private static String[] difficultyDesc(String id) {
+    static String[] difficultyDesc(String id, String mode) {
+        boolean endless = "endless".equals(mode);
+        boolean campaign = "campaign".equals(mode);
         return switch (normalizeDifficulty(id)) {
             case "hard" -> new String[]{
-                    "10 波 · 血量 ×1.25 · 伤害 ×1.35 · 赏金 ×1.10",
+                    (endless ? "无限波次" : "10 波") + " · 血量 ×1.25 · 伤害 ×1.35 · 赏金 ×1.10",
                     "特感提前 · 第 8 波精英突袭 · 皮肤硬化",
-                    "终端防守 10 秒 · 撤离伏击 · 孢子区 · 群隐"
+                    !campaign ? "孢子区 · 群隐" : "终端防守 10 秒 · 撤离伏击 · 孢子区 · 群隐"
             };
             case "hell" -> new String[]{
-                    "15 波 · 血量 ×1.25 · 伤害 ×1.75 · 赏金 ×1.20",
-                    "抗性 +1 · 终端 20 秒持续刷怪，离开不停",
-                    "撤离点伏击+无限追兵 · 孢子区扣血 · 隐匿者群体隐身"
+                    (endless ? "无限波次" : "15 波") + " · 血量 ×1.25 · 伤害 ×1.75 · 赏金 ×1.20",
+                    !campaign ? "抗性 +1" : "抗性 +1 · 终端 20 秒持续刷怪，离开不停",
+                    (!campaign ? "" : "撤离伏击与追兵 · ") + "孢子区扣血 · 隐匿者群体隐身"
             };
             default -> new String[]{
-                    "10 波标准基准 · 保留全部原有数值与榜单",
-                    "适合熟悉地图、体验流派构筑与休闲合作"
+                    endless ? "无限波次 · 标准强度" : "10 波 · 标准强度"
             };
         };
     }
@@ -223,8 +224,8 @@ final class LobbyMenu {
             case "campaign" -> "分阶段推进战役 · 在地图列表选择关卡";
             case "endless" -> "无限循环波次与成长，冲击最高波次榜";
             case "weekly" -> "每周一锁定地图、固定强化种子与周词条";
-            case "expedition" -> "使用 AI 编辑器配置的探索副本";
-            default -> "标准 10 波合作生存，含强化与随机事件";
+            case "expedition" -> "完成区域目标并撤离";
+            default -> "10–15 波合作生存，含强化与随机事件";
         };
     }
 
@@ -462,13 +463,13 @@ final class LobbyMenu {
                         "当前挑战难度 · " + difficultyName(activeDiff), "",
                         hunt ? "0号封锁线 · 五幕与双首领" : rainport ? "雨夜临港 · 四幕战役与灼翼终战"
                                 : locked ? "每周挑战锁定为困难难度" : "影响生存 / 战役 / 无尽的敌人强度与机制",
-                        hunt ? "首人入队后锁定难度，清空队伍后可重选" : rainport ? "分难度记录个人最佳 · /rainport result" : "各难度拥有独立排行榜，普通难度保留旧榜"));
+                        hunt ? "首人入队后锁定难度，清空队伍后可重选" : rainport ? "分难度记录个人最佳 · /rainport result" : "各难度独立排行"));
                 int[] diffSlots = {20, 22, 24};
                 for (int i = 0; i < CHALLENGE_DIFFICULTIES.size(); i++) {
                     String id = CHALLENGE_DIFFICULTIES.get(i);
                     boolean chosen = activeDiff.equals(id);
                     var lore = new ArrayList<>(List.of(hunt ? HuntLobby.difficultyDesc(id)
-                            : rainport ? RainportLobby.difficultyDesc(id) : difficultyDesc(id)));
+                            : rainport ? RainportLobby.difficultyDesc(id) : difficultyDesc(id, selection.submode())));
                     if (locked) {
                         lore.add(hunt ? "猎场组队期间难度已锁定" : id.equals("hard") ? "每周挑战固定使用此难度" : "每周挑战不可切换此难度");
                     } else {
@@ -517,16 +518,20 @@ final class LobbyMenu {
                     } else {
                         lore.add(mode.name + " · " + submodeName(selected));
                     }
-                    lore.add("点位 · " + shownMap.points().size());
-                    lore.add(LobbyMaps.boundary(map) == null ? "待选择范围" : "已登记范围");
-                    lore.add(issue.isEmpty() ? "可用" : issue);
+                    if (editing) {
+                        lore.add("点位 · " + shownMap.points().size());
+                        lore.add(LobbyMaps.boundary(map) == null ? "待选择范围" : "已登记范围");
+                        lore.add(issue.isEmpty() ? "可用" : issue);
+                    } else if (!issue.isEmpty()) lore.add("地图暂不可用，请联系管理员");
                     var item = icon(innerSlot(i - start), Items.MAP,
                             map.name(), editing ? "page edit_map " + entry.getKey() + ":" + page + ":0"
                                     : "map " + entry.getKey() + " " + page, lore.toArray(String[]::new));
                     if (chosen) item.display().set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
                     entries.add(item);
                 }
-                if (filtered.isEmpty()) entries.add(icon(22, Items.BARRIER, "此模式没有已登记地图", "", "管理员可用 /cs2map add 登记"));
+                if (filtered.isEmpty()) entries.add(editing
+                        ? icon(22, Items.BARRIER, "此模式没有已登记地图", "", "管理员可用 /cs2map add 登记")
+                        : icon(22, Items.BARRIER, "此模式暂无地图", ""));
                 arrows(entries, name, page, filtered.size(), 28);
                 if (editing) {
                     entries.add(icon(49, Items.ARROW, "返回地图列表", "page maps " + page));
@@ -647,7 +652,7 @@ final class LobbyMenu {
                             "挑战难度 · " + difficultyName(pveDiff) + (locked ? "（锁定）" : ""),
                             "page difficulty",
                             locked ? "每周挑战固定为困难难度" : "点击切换 普通 / 困难 / 地狱",
-                            rainport ? RainportLobby.difficultyDesc(pveDiff)[0] : difficultyDesc(pveDiff)[0]));
+                            rainport ? RainportLobby.difficultyDesc(pveDiff)[0] : difficultyDesc(pveDiff, selection.submode())[0]));
                 }
                 if (rainport) {
                     entries.add(icon(30, Items.WRITABLE_BOOK, "雨港战报", "rainport_result",
@@ -837,7 +842,7 @@ final class LobbyMenu {
             else {
                 var map = LobbyMaps.all(server).get(current.map());
                 String issue = LobbyMaps.issue(server, LobbyMaps.forMode(map, choice, sub));
-                if (!issue.isEmpty()) condition = issue;
+                if (!issue.isEmpty()) condition = "地图暂不可用，请联系管理员";
                 else if (!mapMatches(map, choice, sub)) condition = "地图与模式不匹配";
                 else if (players.isEmpty() && LobbyBots.list(server).isEmpty()) condition = "等待加入队伍";
                 else if (waiting > 0) condition = "待准备 " + waiting + " 人";
@@ -1116,7 +1121,7 @@ final class LobbyMenu {
 
     private static <S> String raidUnavailable(CommandDispatcher<S> dispatcher) {
         var raid = dispatcher.getRoot().getChild("cs2raid");
-        if (raid == null) return "破冰船暂未开放，请联系管理员检查 cs2ai 模组。";
+        if (raid == null) return "破冰船暂未开放，请联系管理员。";
         if (raid.getChild("lobby") == null || raid.getChild("lobby").getCommand() == null)
             return "破冰船大厅需要升级 cs2ai。";
         return null;

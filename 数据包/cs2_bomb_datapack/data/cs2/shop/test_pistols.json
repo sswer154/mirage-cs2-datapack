@@ -1,5 +1,5 @@
 {
-  "title": "测试商店 · 手枪",
+  "title": "训练商店 · 手枪",
   "rows": 6,
   "balance_slot": 49,
   "items": [
@@ -15,10 +15,6 @@
         }
       },
       "name": "手枪",
-      "lore": [
-        "价格 $100",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/handgun"
       ],
@@ -48,10 +44,6 @@
         }
       },
       "name": "CZ75",
-      "lore": [
-        "价格 $300",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/cz75"
       ],
@@ -72,10 +64,6 @@
         }
       },
       "name": "P320",
-      "lore": [
-        "价格 $400",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/p320"
       ],
@@ -96,10 +84,6 @@
         }
       },
       "name": "3 号左轮手枪",
-      "lore": [
-        "价格 $600",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/sw_model3"
       ],
@@ -120,10 +104,6 @@
         }
       },
       "name": "沙漠之鹰",
-      "lore": [
-        "价格 $700",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/deagle"
       ],
@@ -145,9 +125,7 @@
       },
       "name": "截断莫辛纳甘",
       "lore": [
-        "价格 $800",
-        "初始 5 发子弹",
-        "测试 · 免费"
+        "初始 5 发子弹"
       ],
       "commands": [
         "function cs2:test_items/obrez"

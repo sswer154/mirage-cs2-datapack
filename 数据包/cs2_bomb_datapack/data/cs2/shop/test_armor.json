@@ -1,5 +1,5 @@
 {
-  "title": "测试商店 · 护甲 / 拆弹器",
+  "title": "训练商店 · 护甲 / 拆弹器",
   "rows": 6,
   "balance_slot": 49,
   "items": [
@@ -13,11 +13,6 @@
         }
       },
       "name": "拆弹器",
-      "lore": [
-        "价格 $400",
-        "CT 专属",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/kit"
       ],
@@ -33,10 +28,6 @@
         "count": 1
       },
       "name": "半甲（头盔 + 胸甲）",
-      "lore": [
-        "价格 $650",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/armor_half"
       ],
@@ -52,10 +43,6 @@
         "count": 1
       },
       "name": "全甲（全套下界合金）",
-      "lore": [
-        "价格 $1000",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/armor_full"
       ],

@@ -104,7 +104,7 @@ final class Rainport {
             if(p.serverLevel()!=l)return fail(s,"请在主世界加入雨港战役。");
             String problem=PortAdmission.lobbyProblem(p);
             if(problem!=null)return fail(s,problem);
-            if(!valid(l))return fail(s,"港区尚未就绪。请管理员用 /rainport anchor 检查平移包与地图。");
+            if(!valid(l))return fail(s,"雨夜临港尚未就绪，请联系管理员。");
             var queue=LOBBY.computeIfAbsent(l,k->new LinkedHashSet<>());
             if(!queue.contains(p.getUUID())&&queue.size()>=4)return fail(s,"队伍已满。");
             queue.add(p.getUUID());
@@ -130,6 +130,10 @@ final class Rainport {
             var s=ctx.getSource();var l=s.getLevel();var c=current(l);
             return say(s,c==null?"待命 · 准备人数 "+LOBBY.getOrDefault(l,Set.of()).size()+"/4":c.report());
         }));
+        root.then(Commands.literal("diagnostics").requires(src->src.hasPermission(2)).executes(ctx->{
+            var c=current(ctx.getSource().getLevel());
+            return say(ctx.getSource(),c==null?"暂无战役":c.diagnostics());
+        }));
         PortActions.commands(root);
         CampaignVote.commands(root);
         root.then(Commands.literal("result").executes(ctx->{
@@ -142,7 +146,10 @@ final class Rainport {
             if(c!=null)return say(s,c.balance.describe(c.players,c.difficulty));
             if(!valid(l))return fail(s,"请在港区战役地图内使用。");
             try{return say(s,"下局预览 · "+PortBalance.read(l).describe(Math.max(1,LOBBY.getOrDefault(l,Set.of()).size()),0));}
-            catch(IllegalArgumentException error){return fail(s,error.getMessage());}
+            catch(IllegalArgumentException error){
+                com.mojang.logging.LogUtils.getLogger().warn("Invalid Rainport balance",error);
+                return fail(s,"战役参数暂不可用，请联系管理员。");
+            }
         }));
         root.then(Commands.literal("support").executes(ctx->{
             var s=ctx.getSource();var c=current(s.getLevel());
@@ -166,12 +173,18 @@ final class Rainport {
     private static PortBalance requireReady(ServerLevel l) throws CommandSyntaxException {
         if(current(l)!=null)throw PortAdmission.denied("雨港战役进行中，请等待本局结束。");
         String problem=PortLocation.problem(l);
-        if(problem!=null)throw PortAdmission.denied(problem);
-        if(!valid(l))throw PortAdmission.denied("港区尚未就绪。用 /rainport anchor 检查平移包和粘贴位置。");
+        if(problem!=null){
+            com.mojang.logging.LogUtils.getLogger().warn("Rainport location: {}",problem);
+            throw PortAdmission.denied("雨夜临港地图暂不可用，请联系管理员。");
+        }
+        if(!valid(l))throw PortAdmission.denied("雨夜临港尚未就绪，请联系管理员。");
         if(ArenaCommands.current(l)!=null||PortCommands.active(l))
             throw PortAdmission.denied("天台演示进行中，请先结束演示。");
         try{return PortBalance.read(l);}
-        catch(IllegalArgumentException error){throw PortAdmission.denied(error.getMessage());}
+        catch(IllegalArgumentException error){
+            com.mojang.logging.LogUtils.getLogger().warn("Invalid Rainport balance",error);
+            throw PortAdmission.denied("战役参数暂不可用，请联系管理员。");
+        }
     }
     private static int start(CommandSourceStack s,String mode,boolean fromLobby){
         int diff=DIFFICULTIES.indexOf(mode);

@@ -1,5 +1,5 @@
 {
-  "title": "测试商店 · 狙击枪",
+  "title": "训练商店 · 狙击枪",
   "rows": 6,
   "balance_slot": 49,
   "items": [
@@ -24,10 +24,6 @@
         }
       },
       "name": "春田 1873",
-      "lore": [
-        "价格 $2050",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/springfield"
       ],
@@ -49,9 +45,7 @@
       },
       "name": "Kar98k",
       "lore": [
-        "价格 $2300",
-        "裸枪",
-        "测试 · 免费"
+        "裸枪"
       ],
       "commands": [
         "function cs2:test_items/kar98k"
@@ -82,10 +76,6 @@
         }
       },
       "name": "M1895",
-      "lore": [
-        "价格 $2900",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/m1895"
       ],
@@ -115,10 +105,6 @@
         }
       },
       "name": "AWM",
-      "lore": [
-        "价格 $4750",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/awm"
       ],

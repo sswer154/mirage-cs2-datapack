@@ -21,6 +21,14 @@ final class LobbyAdmissionRegression {
 
     static void verify() throws CommandSyntaxException {
         roster();
+        for (String mode : List.of("standard", "endless", "weekly", "campaign")) {
+            for (String difficulty : List.of("hard", "hell")) {
+                String text = String.join(" ", LobbyMenu.difficultyDesc(difficulty, mode));
+                check(text.contains("无限波次") == mode.equals("endless"), "endless wave description");
+                check(text.contains("终端") == mode.equals("campaign"), "relay belongs to campaign");
+                check(text.contains("撤离") == mode.equals("campaign"), "evacuation belongs to campaign");
+            }
+        }
         for (String key : List.of("cs2lobby click ", "cs2lobby click hunt ")) {
             check(LobbyMenu.startButton(32, 1, List.of(key + "ready")), "right click starts");
             check(!LobbyMenu.startButton(32, 0, List.of(key + "ready")), "left click still toggles ready");
