@@ -43,6 +43,48 @@ final class RaidZones {
     final RaidPairs pairs = new RaidPairs();
     private final java.util.Map<String, RaidOrders> orders = new java.util.HashMap<>();
 
+    private final java.util.Map<String, RaidOrders> patrolOrders = new java.util.HashMap<>();
+    private final java.util.Map<java.util.UUID, Integer> flashes = new java.util.HashMap<>();
+    private final BlockPos origin;
+
+    RaidOrders sightings(String zone, BotRole role) {
+        return role.blackFox() ? orders(zone) : patrolOrders.computeIfAbsent(zone, ignored -> new RaidOrders());
+    }
+
+    boolean stormAt(BlockPos feet) {
+        return origin != null && RaidLoop.snowing(this) && RaidLighting.Area.DECK.contains(feet.subtract(origin));
+    }
+
+    private final java.util.Map<java.util.UUID, RaidPerception.Environment> environments = new java.util.HashMap<>();
+    private int environmentTick = Integer.MIN_VALUE;
+
+    RaidPerception.Environment environment(ServerPlayer player, int now, BotWork work) {
+        if (environmentTick != now) {
+            environments.clear();
+            environmentTick = now;
+        }
+        var id = player.getUUID();
+        var context = environments.get(id);
+        work.environment(context != null);
+        if (context == null) {
+            boolean storm = stormAt(player.blockPosition());
+            context = RaidPerception.environment(level, player, storm,
+                    storm ? RaidLighting.gust(RaidLoop.weatherTick()) : 0, flashed(id, now));
+            environments.put(id, context);
+        }
+        return context;
+    }
+
+    void recordFlash(java.util.UUID id, int now) {
+        flashes.put(id, now);
+        environments.remove(id);
+    }
+
+    boolean flashed(java.util.UUID id, int now) {
+        var tick = flashes.get(id);
+        return tick != null && now >= tick && now - tick < 3;
+    }
+
     RaidOrders orders(String zone) {
         return orders.computeIfAbsent(zone, ignored -> new RaidOrders());
     }
@@ -52,6 +94,8 @@ final class RaidZones {
     record Zone(String id, int stage, AABB bounds, List<Placement> placements, List<Vec3> patrolPoints) {}
 
     RaidZones(ServerLevel level, JsonObject map, int partySize, RaidThrowables throwables) {
+        var ship = RaidShipDoors.read(map);
+        origin = ship == null ? null : ship.offset();
         this.throwables = throwables;
         this.level = level;
         this.partySize = partySize;
@@ -314,12 +358,20 @@ final class RaidZones {
     }
 
     void onDown(ServerPlayer player) {
+        // The health clamp and this event precede the DOWN tag on the player.
+        clearContact(player, true);
+    }
+
+    private void clearContact(ServerPlayer player, boolean downed) {
+        flashes.remove(player.getUUID());
+        environments.remove(player.getUUID());
         for (var board : orders.values()) board.forget(player.getUUID());
-        for (var bot : units) if (bot.isAlive()) bot.raid.removeContact(player);
+        for (var board : patrolOrders.values()) board.forget(player.getUUID());
+        for (var bot : units) if (bot.isAlive()) bot.raid.removeContact(player, downed);
     }
 
     void disconnect(ServerPlayer player) {
-        onDown(player);
+        clearContact(player, false);
         players.remove(player);
     }
 
@@ -370,6 +422,9 @@ final class RaidZones {
         units.forEach(bot -> { if (!bot.isRemoved()) bot.discard(); });
         units.clear();
         orders.clear();
+        patrolOrders.clear();
+        flashes.clear();
+        environments.clear();
         spawned.clear();
         for (var zone : zones) CorpseLoot.clear(level, zone.id);
         recover(level);

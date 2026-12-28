@@ -139,6 +139,7 @@ public final class Cs2Ai {
             BotVoiceWire.register(event, (payload, context) -> {});
             RaidDoorWire.register(event, (payload, context) -> {});
             RaidAtmosphereWire.register(event, (payload, context) -> {});
+            RaidSceneWire.register(event, (payload, context) -> {});
             RaidVoteWire.register(event, (payload, context) -> {});
             BotSkinWire.register(event, (payload, context) -> {});
             BotAppearanceWire.register(event, (payload, context) -> {});
@@ -741,6 +742,7 @@ public final class Cs2Ai {
         if (event.getLogicalSide() != LogicalSide.SERVER || event.isCanceled()) return;
         var shooter = event.getShooter();
         if (!(shooter.level() instanceof ServerLevel level)) return;
+        if (shooter instanceof ServerPlayer player) RaidLoop.fired(player, level.getServer().getTickCount());
         if (shooter instanceof TrainingBot unit && unit.raid != null && !unit.raid.canFire(level.getServer().getTickCount())) {
             event.setCanceled(true);
             return;
@@ -937,9 +939,9 @@ public final class Cs2Ai {
         var attacker = source.getEntity();
         if (attacker == null) attacker = source.getDirectEntity();
         if (attacker instanceof Projectile projectile) attacker = projectile.getOwner();
-        if (bot.raidMatch != null && attacker instanceof ServerPlayer player
-                && RaidHitEligibility.accepts(bot, player)) {
-            bot.raid.attackedBy(player, level.getServer().getTickCount());
+        if (bot.raidMatch != null && attacker instanceof ServerPlayer player) {
+            if (RaidHitEligibility.accepts(bot, player))
+                bot.raid.attackedBy(player, source, level.getServer().getTickCount());
             return;
         }
         if (!(attacker instanceof LivingEntity enemy) || !validTarget(bot, enemy, level)) return;

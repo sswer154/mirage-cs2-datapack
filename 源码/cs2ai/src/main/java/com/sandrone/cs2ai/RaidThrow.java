@@ -14,6 +14,24 @@ final class RaidThrow {
     private Vec3 feet, look, velocity;
     private int seen;
     private double eyeHeight;
+    private Failure failure;
+
+    // Short negative cache only. A successful arc is always re-simulated against live geometry and allies.
+    private record Failure(UUID player, String kind, Vec3 eye, Vec3 movement, Vec3 feet, Vec3 look,
+                           Vec3 velocity, double height, int tick) {}
+
+    boolean unchangedFailure(String kind, Vec3 eye, Vec3 movement, int now) {
+        var old = failure;
+        return old != null && now >= old.tick && now - old.tick < 40 && old.player.equals(player)
+                && old.kind.equals(kind) && old.eye.distanceToSqr(eye) < .0625
+                && old.movement.distanceToSqr(movement) < .0025 && old.feet.distanceToSqr(feet) < .0625
+                && old.velocity.distanceToSqr(velocity) < .0025 && old.height == eyeHeight
+                && (!kind.equals("flash") || old.look.dot(look) > .98);
+    }
+
+    void failed(String kind, Vec3 eye, Vec3 movement, int now) {
+        failure = new Failure(player, kind, eye, movement, feet, look, velocity, eyeHeight, now);
+    }
 
     void observe(UUID id, Vec3 pos, Vec3 facing, double height, int now) {
         velocity = Vec3.ZERO;
@@ -29,7 +47,7 @@ final class RaidThrow {
         seen = now;
     }
 
-    void reset() { player = null; }
+    void reset() { player = null; failure = null; }
 
     boolean fresh(UUID id, int now) {
         return id != null && id.equals(player) && now >= seen && now - seen <= 20;
@@ -57,6 +75,7 @@ final class RaidThrow {
 
     Solution aim(TrainingBot bot, BotGrenades.Throw grenade, UUID id, int now) {
         if (!fresh(id, now)) return null;
+        failure = null;
         var level = (ServerLevel) bot.level();
         GrenadeLoader.ensureLoaded(level.getServer());
         var key = GrenadeManager.utilityGrenadeId(grenade.item());

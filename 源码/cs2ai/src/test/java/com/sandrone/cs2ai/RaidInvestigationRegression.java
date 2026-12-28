@@ -117,7 +117,10 @@ final class RaidInvestigationRegression {
                 && visitedRings.stream().anyMatch(d -> d >= 8.0 && d <= 12.0), "3-ring outward sweep: " + visitedRings);
         var pendingFight = new RaidInvestigation();
         check(pendingFight.offer(FIGHT, new Vec3(7, 0, 0), 55)
-                && !pendingFight.offerSearch(Vec3.ZERO, null, 56, 600), "fresh sound beats old search");
+                && pendingFight.offerSearch(Vec3.ZERO, null, 56, 600, RaidPairs.Duty.HOLD),
+                "a footstep before losing sight cannot suppress the exit assignment");
+        check(!pendingFight.offer(FIGHT, new Vec3(10, 0, 0), 98) && pendingFight.searching(655)
+                && !pendingFight.searching(656), "impacts cannot relocate or extend a search");
         for (var role : BotRole.values()) {
             var memory = new RaidInvestigation();
             memory.offerSearch(new Vec3(7, 0, 0), null, role.hotMemory, role.warmMemory - role.hotMemory);

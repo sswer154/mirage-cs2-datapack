@@ -17,9 +17,11 @@ public final class Cs2Footsteps {
     public Cs2Footsteps(net.neoforged.bus.api.IEventBus modBus) {
         modBus.addListener(GrenadeSoundPayload::register);
         modBus.addListener(C4WavePayload::register);
+        modBus.addListener(SmokeVolumePayload::register);
         if (FMLEnvironment.dist.isClient()) {
             NeoForge.EVENT_BUS.addListener(Cs2Footsteps::tick);
             C4Effects.register();
+            SmokeEffects.register();
             NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) -> {
                 Pipeline.get().stop(null, null);
                 com.sandrone.cs2footsteps.audio.Acoustics.clear();

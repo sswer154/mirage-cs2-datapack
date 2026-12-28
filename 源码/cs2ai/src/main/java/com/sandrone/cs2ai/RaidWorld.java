@@ -310,14 +310,21 @@ final class RaidWorld extends SavedData {
         }
     }
 
+    private RaidLighting lighting;
+    RaidLighting lighting() { return lighting; }
+
     private record Prepared(JsonObject manifest, RaidWorldPlan plan, RaidStageLayout layout,
-                            Map<BlockPos, BlockState> leaves, List<BlockPos> stairs, Map<BlockPos, BlockState> foyer) {}
+                            Map<BlockPos, BlockState> leaves, List<BlockPos> stairs, Map<BlockPos, BlockState> foyer, RaidLighting lighting) {}
 
     private Prepared prepare(ServerLevel level, UUID match) {
         if (level.dimension() != Level.OVERWORLD || active()) throw new IllegalStateException("世界未就绪或破冰船尚未清场");
         var resources = level.getServer().getResourceManager();
         var manifest = manifest(resources);
         var original = RaidWorldPlan.parse(manifest, read(resources, key("loot")));
+        var lightFile = key("lighting");
+        var lights = RaidLighting.parse(original.ship(), original.ship() != null && resources.getResource(lightFile).isPresent()
+                ? read(resources, lightFile) : null);
+        lights.validate(original.chunkTickets());
         var file = key("stage_layout");
         var config = "Icebreaker-Raid-V3-Doors".equals(manifest.get("mapId").getAsString())
                 && resources.getResource(file).isPresent() ? RaidStagePlan.config(read(resources, file)) : null;
@@ -332,22 +339,22 @@ final class RaidWorld extends SavedData {
             var events = config.eventFixtures() && resources.getResource(fileEvents).isPresent()
                     ? read(resources, fileEvents) : null;
             stage.populate(manifest, plan, config, events, stairs, RaidStagePlan.Scene.NONE, match);
-            return new Prepared(manifest, plan, new RaidStageLayout(level, stage), Map.of(), stairs, Map.of());
+            return new Prepared(manifest, plan, new RaidStageLayout(level, stage), Map.of(), stairs, Map.of(), lights);
         }
         var leaves = RaidGateLayout.doors(plan.faces(), level::getBlockState, p -> level.getBlockEntity(p) != null);
         var foyer = RaidGateLayout.eastFoyerDoors(plan, level::getBlockState, p -> level.getBlockEntity(p) != null);
-        return new Prepared(manifest, plan, null, leaves, stairs, foyer);
+        return new Prepared(manifest, plan, null, leaves, stairs, foyer, lights);
     }
 
     List<String> preflight(ServerLevel level) {
         var ready = prepare(level, new UUID(0, 0));
-        if (ready.layout != null) return ready.layout.report(level);
+        if (ready.layout != null) return ready.lighting.report(level, ready.layout.report(level));
         for (var cache : ready.plan.caches()) {
             if (cache.temporary()) continue;
             var barrel = barrel(level, cache.pos());
             if (barrel.getLootTable() != null || !barrel.isEmpty()) throw RaidStagePlan.problem(cache.pos(), "桶已占用");
         }
-        return List.of("未启用配置布置，沿用原图校验流程");
+        return ready.lighting.report(level, List.of("未启用配置布置，沿用原图校验流程"));
     }
 
     void begin(ServerLevel level, List<ServerPlayer> party, RaidThrowables supply) {
@@ -358,6 +365,8 @@ final class RaidWorld extends SavedData {
         lootRun = match;
         var snapshots = ready.layout != null ? ready.layout.snapshot(level, match)
                 : snapshot(level, plan, ready.leaves, ready.stairs, ready.foyer.keySet());
+        lighting = ready.lighting;
+        lighting.snapshot(level, snapshots);
         Map<String, CompoundTag> roster = new LinkedHashMap<>();
         for (var player : party) {
             if (pending(player.getUUID()) || roster.containsKey(player.getStringUUID())) {
@@ -386,6 +395,7 @@ final class RaidWorld extends SavedData {
             for (var pos : ready.stairs) write(level, pos, Blocks.AIR.defaultBlockState());
         }
         stock(level, plan, supply, ready.layout != null);
+        lighting.apply(level);
     }
 
     void recordTime(Time time, Runnable checkpoint) {
@@ -403,27 +413,8 @@ final class RaidWorld extends SavedData {
         if (originalTime != null) apply.accept(originalTime);
     }
 
-    // Journal only the actual lamps before the first light goes out. An interrupted run can
-    // restore them without encounters.json. A replacement building block wins over recovery.
-    private static final String OUTAGE = "raidBlackout";
-    List<BlockPos> lightsOut(ServerLevel level, List<BlockPos> candidates) {
-        var lamps = candidates.stream().filter(p -> level.getBlockState(p).is(Blocks.SEA_LANTERN)).toList();
-        if (lamps.isEmpty()) return lamps;
-        for (var lamp : lamps) {
-            var entry = cell(level, lamp);
-            entry.putBoolean(OUTAGE, true);
-            blocks.add(entry);
-        }
-        checkpoint(level);
-        for (var lamp : lamps) write(level, lamp, Blocks.GRAY_CONCRETE.defaultBlockState());
-        return lamps;
-    }
-
-    static void lightsOn(ServerLevel level, List<BlockPos> lamps) {
-        for (var lamp : lamps) {
-            if (level.getBlockState(lamp).is(Blocks.GRAY_CONCRETE))
-                write(level, lamp, Blocks.SEA_LANTERN.defaultBlockState());
-        }
+    boolean lightsOut(ServerLevel level, List<BlockPos> candidates) {
+        return lighting.start(level, blocks, candidates, () -> checkpoint(level));
     }
 
     static void write(ServerLevel level, BlockPos pos, BlockState state) {
@@ -537,12 +528,16 @@ final class RaidWorld extends SavedData {
         if (!active()) return;
         try {
             restoreTime(time -> time.apply(level));
+            var lightChunks = new HashSet<net.minecraft.world.level.ChunkPos>();
             for (int i = 0; i < blocks.size(); i++) {
                 var cell = blocks.getCompound(i);
                 var pos = BlockPos.of(cell.getLong("pos"));
                 var state = NbtUtils.readBlockState(BuiltInRegistries.BLOCK.asLookup(), cell.getCompound("state"));
                 if (!RaidStageLayout.beforeRestore(level, cell, pos)) continue;
-                if (cell.getBoolean(OUTAGE) && !level.getBlockState(pos).is(Blocks.GRAY_CONCRETE)) continue;
+                if (RaidLighting.journaled(cell)) {
+                    lightChunks.add(new net.minecraft.world.level.ChunkPos(pos));
+                    if (!RaidLighting.mayRestore(cell, level.getBlockState(pos))) continue;
+                }
                 if (cell.hasUUID(TEMP_BARREL)) {
                     // A replay after interruption may find the original air or a builder's
                     // replacement. Only clear and remove the barrel created by this run.
@@ -560,6 +555,7 @@ final class RaidWorld extends SavedData {
             }
             restoreDoors(level::getBlockState, (pos, state) -> write(level, pos, state));
             finishReset(() -> {
+                RaidLighting.beforeSave(level, lightChunks);
                 level.getChunkSource().save(true);
                 if (originalTime != null) {
                     // The chunk save alone does not write level.dat.
@@ -585,6 +581,7 @@ final class RaidWorld extends SavedData {
             checkpoint.run();
             gateBlocks.clear();
             stageBlocks.clear();
+            lighting = null;
             map = null;
             lootRun = null;
         } catch (RuntimeException failure) {

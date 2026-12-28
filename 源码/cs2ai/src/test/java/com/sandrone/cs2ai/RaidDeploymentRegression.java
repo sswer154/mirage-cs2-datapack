@@ -83,7 +83,7 @@ final class RaidDeploymentRegression {
         var b = RaidDeployment.roll(read(config), data, nodes, new UUID(7, 2), DATE.plusDays(20));
         check(a.describe().equals(b.describe()), "fixed override");
         check(a.signals().selected().equals(List.of("rescue", "blackout")) && a.signals().breakers().size() == 2
-                && a.signals().lamps().size() == 102, "both power switches and registered lamps");
+                && a.signals().lamps().size() == 260, "both power switches and registered lamps");
         config.addProperty("deployments", false);
         var off = RaidDeployment.roll(read(config), data, nodes, MATCH, DATE);
         check(off.selected(RaidDeployment.BEND) == null && off.signals().equals(a.signals()), "events alone");
