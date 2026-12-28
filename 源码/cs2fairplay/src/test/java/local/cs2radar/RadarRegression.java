@@ -116,6 +116,10 @@ public final class RadarRegression {
         TeamRadar.Frame.CODEC.encode(buf, frame);
         var decoded = TeamRadar.Frame.CODEC.decode(buf);
         check(frame.equals(decoded), "Frame codec round-trip");
+        RadarHud.receive(decoded);
+        check(RadarHud.active("minecraft:overworld") && !RadarHud.active("minecraft:the_nether"), "radar input dimension");
+        RadarHud.receive(TeamRadar.Frame.OFF);
+        check(!RadarHud.active("minecraft:overworld"), "no radar input outside active match");
         check(buf.readableBytes() == 0, "Frame codec exact byte consumption");
 
         System.out.println("RadarRegression passed (sight, sharing, expiry, PvP/PvE, rotation, terrain, packets)");
