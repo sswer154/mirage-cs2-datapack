@@ -197,7 +197,7 @@ public final class LobbyMaps {
     static void validate(String key, MapEntry map) {
         LobbyMenu.Mode mode = LobbyMenu.Mode.byId(map.mode);
         if (!key.matches("[a-z0-9_-]{1,32}") || map.name == null || map.name.isBlank() || map.name.length() > 48
-                || mode == null || !mode.submodes.contains(map.submode)) throw new IllegalArgumentException("无效地图 " + key);
+                || mode == null || !mode.editableSubmodes.contains(map.submode)) throw new IllegalArgumentException("无效地图 " + key);
         var regionIds = new java.util.HashSet<String>();
         var regionNames = new java.util.HashSet<String>();
         if (map.regions.size() > 128) throw new IllegalArgumentException("区域数量超过上限 " + key);
@@ -279,7 +279,7 @@ public final class LobbyMaps {
         String[] parts = scope.split("/", -1);
         if (parts.length != 2) return false;
         var mode = LobbyMenu.Mode.byId(parts[0]);
-        return mode != null && mode.submodes.contains(parts[1]) && roles(mode).contains(point.role);
+        return mode != null && mode.editableSubmodes.contains(parts[1]) && roles(mode).contains(point.role);
     }
 
     private static boolean legacyDeathmatchSpawnScope(Point point, String scope) {
@@ -831,7 +831,7 @@ public final class LobbyMaps {
     static int changeMode(ServerPlayer player, String key, LobbyMenu.Mode mode, String submode) {
         if (!LobbyMapEditor.canEdit(player)) return LobbyMapEditor.denied(player);
         var source = player.createCommandSourceStack();
-        if (mode == null || !mode.submodes.contains(submode)) return reply(source, "模式或子模式无效", 0);
+        if (mode == null || !mode.editableSubmodes.contains(submode)) return reply(source, "模式或子模式无效", 0);
         var server = player.server;
         int result = change(source, command -> update(server, key, old -> {
             if (old.mode().equals(mode.id) && old.submode().equals(submode)) return old;

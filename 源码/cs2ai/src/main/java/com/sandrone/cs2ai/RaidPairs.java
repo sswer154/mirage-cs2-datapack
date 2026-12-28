@@ -120,8 +120,12 @@ final class RaidPairs {
         return entry == null ? Duty.NONE : entry.duty;
     }
 
+    UUID partner(UUID id) {
+        var entry = assignments.get(id);
+        return entry == null ? null : entry.partner;
+    }
+
     boolean partners(UUID first, UUID second) {
-        var entry = assignments.get(first);
-        return entry != null && second.equals(entry.partner);
+        return second.equals(partner(first));
     }
 }

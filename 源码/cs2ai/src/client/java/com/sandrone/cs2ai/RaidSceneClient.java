@@ -50,7 +50,10 @@ final class RaidSceneClient {
 
     static void receive(CompoundTag data) {
         if (!data.contains("origin")) clear();
-        else scene.receive(data, participant(Minecraft.getInstance()));
+        else {
+            if (data.contains("weatherTick")) tick = data.getInt("weatherTick");
+            scene.receive(data, participant(Minecraft.getInstance()));
+        }
     }
 
     // Apply before vanilla HUD and menus. Leave gamma, effects and the light texture alone.

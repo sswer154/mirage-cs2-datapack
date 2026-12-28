@@ -349,7 +349,19 @@ public class ShopMenu extends AbstractContainerMenu {
     }
 
 
+    private HuntLobby.View lastHunt;
     void tickChallenge() {
+        if (LobbyMenu.isPage(def.id()) && (owner.tickCount + owner.getId()) % 20 == 0 && shown.containsKey(4)) {
+            var commands = shown.get(4).commands();
+            boolean team = commands.equals(List.of("cs2lobby click hunt team"));
+            if (team || commands.equals(List.of("cs2lobby click hunt home"))) {
+                var snapshot = HuntLobby.view(owner.server);
+                if (!HuntLobby.selected(owner.server) || !snapshot.equals(lastHunt)) {
+                    lastHunt = snapshot;
+                    LobbyMenu.show(owner, team ? "team" : "home");
+                }
+            }
+        }
         if (LobbyMenu.isPage(def.id()) && (owner.tickCount + owner.getId()) % 20 == 0 && shown.containsKey(31)
                 && shown.get(31).commands().contains("cs2lobby click icebreaker")) {
             var cards = LobbyMenu.liveModes(owner);
@@ -465,10 +477,10 @@ public class ShopMenu extends AbstractContainerMenu {
                             ? LobbyMenu.teamAction(entry.commands()) : null;
                     if (teamAction != null) {
                         LobbyMenu.click(sp, teamAction);
-                    } else if (button == 1 && slotId == 32 && LobbyMenu.isPage(def.id())
-                            && def.title().equals("大厅") && entry.commands().equals(List.of("cs2lobby click ready"))
-                            && sp.hasPermissions(2)) {
-                        LobbyMenu.startFromMenu(sp);
+                    } else if (sp.containerMenu == this && LobbyMenu.isPage(def.id()) && def.title().equals("大厅")
+                            && LobbyMenu.startButton(slotId, button, entry.commands())) {
+                        // Always use the real viewer, never the generic shop command source.
+                        LobbyMenu.startFromMenu(sp, entry.commands().getFirst());
                     } else {
                         ShopActions.runCommands(sp, entry.commands());
                     }

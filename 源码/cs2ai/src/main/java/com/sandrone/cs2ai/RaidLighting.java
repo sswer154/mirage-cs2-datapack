@@ -21,6 +21,11 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 /** All lighting edits belong to one run. Never put a world coordinate in the shipped data. */
 final class RaidLighting {
     static final int LIMIT = 384;
+    static float gust(long tick) {
+        double phase = (tick % 240 - 60) / 48.0;
+        return Math.abs(phase) < 1 ? (float)(.5 + .5 * Math.cos(Math.PI * phase)) : 0;
+    }
+
     private static final String TARGET = "raidLampTarget";
     enum Area {
         ENGINE(-18, 56, -39, 18, 75, 6),

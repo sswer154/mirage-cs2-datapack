@@ -1,0 +1,134 @@
+package com.sandrone.cs2grenade;
+
+import static com.sandrone.cs2grenade.SmokeVolumePayload.*;
+import io.netty.buffer.Unpooled;
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.phys.Vec3;
+
+public final class SmokeRegression {
+    private static final Vec3 LEFT = new Vec3(-3, .5, .5), RIGHT = new Vec3(3, .5, .5);
+    private static final SmokeVoxelVolume ONE = grid((x,y,z) -> x == 0 && y == 0 && z == 0 ? 255 : 0);
+    private static int checks;
+
+    private static SmokeVoxelVolume grid(SmokeVoxelVolume.Space space) {
+        return new SmokeVoxelVolume(BlockPos.ZERO, 1, 6, 220, space);
+    }
+
+    private static void check(boolean ok, String message) {
+        checks++;
+        if (!ok) throw new AssertionError(message);
+    }
+
+    private static void propagation() {
+        var room = grid((x,y,z) -> x == 1 || y == -1 || y == 2 ? 0 : 255);
+        for (int cell : room.cells) {
+            int i = cell & 2047;
+            check(x(i) < 1 && y(i) >= 0 && y(i) < 2, "wall/floor leak");
+        }
+        var door = grid((x,y,z) -> x != 1 || y == 0 && z == 1 ? 255 : 0);
+        check(door.contains(new Vec3(2.5, .5, .5), 15), "doorway detour");
+        check(!door.contains(new Vec3(2.5, .5, .5), 3), "distance propagation");
+        var corner = grid((x,y,z) -> x == 0 && z == 0 || x == 1 && z == 1 ? 255 : 0);
+        check(!corner.contains(new Vec3(1.1, .1, 1.1), 15), "diagonal leak");
+        var slab = grid((x,y,z) -> y == -1 ? 0xcc : 255);
+        check(slab.contains(new Vec3(.2, -.25, .2), 1) && !slab.contains(new Vec3(.2, -.75, .2), 15)
+                && !slab.contains(new Vec3(.2, -1.25, .2), 15), "half slab is not a vertical passage");
+        var stair = grid((x,y,z) -> y != 0 || z != 0 ? 0 : x == 1 ? 0xcc : 255);
+        check(stair.contains(new Vec3(2.5, .9, .2), 15), "upper half passage");
+        check(!new SmokeRay(LEFT.add(0,-.25,0), RIGHT.add(0,-.25,0)).obscured(
+                grid((x,y,z) -> y == 0 && x == 0 && z == 0 ? 0xcc : 0), 15, List.of(), 0), "lower half blocked");
+        var pocket = grid((x,y,z) -> y == 0 && z == 0 ? (x == 0 || x == 2 ? 255 : x == 1 ? 0x81 : 0) : 0);
+        check(!pocket.contains(new Vec3(2.1,.1,.1), 15), "disconnected cavities");
+        var small = new SmokeVoxelVolume(BlockPos.ZERO, 1, 2, 240, (x,y,z) -> 255);
+        check(small.contains(new Vec3(2.5,.5,.5),15) && !small.contains(new Vec3(3.5,.5,.5),15), "configured radius");
+        var fall = grid((x,y,z) -> 255);
+        check(fall.cells.length == 220 && fall.contains(new Vec3(.5,-3.5,.5), 15), "bounded drop");
+        check(fall.contains(new Vec3(.5,.5,.5), 0) && !fall.contains(new Vec3(1.5,.5,.5), 0), "seed");
+        check(front(0,12,8) == 0 && front(12,12,8) == 8 && front(6,12,8) > 4, "ease out");
+        check(grid((x,y,z) -> 0).cells.length == 0, "no jump out of a solid");
+    }
+
+    private static void rays() {
+        var he = new Hole(false, new Vec3(.5,.5,.5), new Vec3(.5,.5,.5), 1, 4, 20, 70);
+        var shot = new Hole(true, LEFT, RIGHT, .52f, 4, 9, 11);
+        check(new SmokeRay(LEFT, RIGHT).obscured(ONE, 0, List.of(), 1), "axis parallel");
+        check(new SmokeRay(RIGHT, LEFT).obscured(ONE, 0, List.of(), 1), "reverse");
+        check(!new SmokeRay(LEFT, RIGHT).obscured(ONE, 0, List.of(he), 24)
+                && new SmokeRay(LEFT, RIGHT).obscured(ONE, 0, List.of(he), 94), "blast timing");
+        check(!new SmokeRay(LEFT, RIGHT).obscured(ONE, 0, List.of(shot), 13)
+                && new SmokeRay(LEFT, RIGHT).obscured(ONE, 0, List.of(shot), 24), "tunnel timing");
+        check(!new SmokeRay(new Vec3(.5,-1,.5),new Vec3(.5,2,.5)).obscured(ONE, 0, List.of(shot), 10),
+                "perpendicular tunnel");
+        var shortShot = new Hole(true, LEFT, new Vec3(-.8,.5,.5), .52f, 4, 9, 11);
+        check(new SmokeRay(LEFT, RIGHT).obscured(ONE, 0, List.of(shortShot), 10), "finite tunnel");
+        var layered = new SmokeRay(LEFT, RIGHT);
+        check(!layered.obscured(ONE, 0, List.of(he), 5) && layered.obscured(ONE, 0, List.of(), 5),
+                "hole cannot remove another volume");
+        var grazing = new SmokeRay(LEFT, new Vec3(.49,.5,.5));
+        check(!grazing.obscured(ONE, 0, List.of(), 0) && !grazing.obscured(ONE, 0, List.of(), 0), "overlap not double counted");
+        check(new SmokeRay(LEFT, new Vec3(.5,.5,.5)).obscured(ONE, 0, List.of(), 0), "inclusive threshold");
+        check(!new SmokeRay(LEFT, LEFT).obscured(ONE, 0, List.of(), 0), "zero length");
+        check(!new SmokeRay(new Vec3(0,1,.5), new Vec3(1,1,.5)).obscured(ONE,0,List.of(),1), "outside face");
+        check(new SmokeRay(new Vec3(0,0,0),new Vec3(1,1,1)).obscured(ONE,0,List.of(),1), "corner tie");
+        var rng = new java.util.Random(1314);
+        for (int n = 0; n < 500; n++) {
+            Vec3 a = new Vec3(-1, rng.nextDouble()*2-.5, rng.nextDouble()*2-.5);
+            Vec3 b = new Vec3(2, rng.nextDouble()*2-.5, rng.nextDouble()*2-.5);
+            var cut = new Hole(true, new Vec3(.1,.2,.3), new Vec3(.7,.8,.6), .22f, 0, 9, 11);
+            int occupied = 0;
+            for (int j = 0; j < 4096; j++) {
+                Vec3 p = a.lerp(b, (j + .5) / 4096);
+                if (ONE.contains(p,0) && !cut.clears(p.x,p.y,p.z,1)) occupied++;
+            }
+            double metres = a.distanceTo(b) * occupied / 4096;
+            if (Math.abs(metres - .5) > .003)
+                check(new SmokeRay(a,b).obscured(ONE,0,List.of(cut),1) == (metres >= .5), "DDA oracle " + n);
+        }
+    }
+
+    private static void protocol() {
+        var holes = new ArrayList<Hole>();
+        for (int i = 0; i < 100; i++) append(holes, new Hole(true, LEFT, RIGHT, .52f, i, 9, 11),12);
+        check(holes.size() == 12 && holes.getFirst().born() == 88, "shotgun cap");
+        var blast = new Hole(false, LEFT, LEFT, 6, 100, 20, 70);
+        append(holes, blast, 12);
+        check(holes.size() == 13, "separate HE quota");
+        var disabled = new ArrayList<Hole>();
+        append(disabled, new Hole(true, LEFT, RIGHT, .52f, 0,9,11),0);
+        check(disabled.isEmpty(), "disabled bullet channels");
+        var zone = grid((x,y,z) -> 255);
+        var dim = ResourceLocation.parse("minecraft:overworld");
+        var malformed = Unpooled.buffer();
+        try {
+            malformed.writeByte(99);
+            CODEC.decode(malformed);
+            throw new AssertionError("invalid action");
+        } catch (IllegalArgumentException expected) {
+            check(!malformed.isReadable(), "reject unknown action");
+        } finally { malformed.release(); }
+        for (Action kind : Action.values()) {
+            var p = new SmokeVolumePayload(kind, 7, dim, 100, BlockPos.ZERO, 400, 6, 12, 60, 12,
+                    zone.cells, zone.masks, kind == Action.SPAWN ? List.of() : holes);
+            var buf = Unpooled.buffer();
+            try {
+                CODEC.encode(buf, p);
+                int size = buf.readableBytes();
+                var decoded = CODEC.decode(buf);
+                check(decoded.action() == kind && decoded.id() == 7 && !buf.isReadable(), "packet boundary");
+                if (kind == Action.SPAWN) check(size <= 490 && java.util.Arrays.equals(zone.cells,decoded.cells()), "packed spawn");
+                if (kind == Action.HOLE) check(decoded.holes().equals(holes), "delta");
+                System.out.println("smoke_v1 " + kind + " bytes=" + size);
+            } finally { buf.release(); }
+        }
+    }
+
+    public static void main(String[] args) {
+        propagation();
+        rays();
+        protocol();
+        System.out.println("SmokeRegression passed " + checks);
+    }
+}

@@ -1163,6 +1163,41 @@ public final class RaidLoop {
         return new ClientboundSetTimePacket(gameTime, 18000L, false);
     }
 
+    static boolean rescuing(ServerPlayer player) {
+        var m = squad.get(player.getUUID());
+        return run != null && m != null && m.player == player && m.up() && m.target != null && m.target.bleed > 0;
+    }
+
+    static int weatherTick() {
+        return run == null ? 0 : RaidRules.LIMIT - run.left;
+    }
+
+    static boolean snowingForRun() {
+        return run != null && shouldSnow(run.stage);
+    }
+
+    static boolean snowing(RaidZones match) {
+        return zones == match && snowingForRun();
+    }
+
+    static void fired(ServerPlayer player, int now) {
+        if (zones == null || run == null || paused() || !zones.participating(player)) return;
+        var cache = com.tacz.guns.api.entity.IGunOperator.fromLivingEntity(player).getCacheProperty();
+        if (!suppressed(cache)) zones.recordFlash(player.getUUID(), now);
+    }
+
+    static boolean suppressed(com.tacz.guns.resource.modifier.AttachmentCacheProperty cache) {
+        if (cache == null) return false;
+        try {
+            var silence = cache.getCache(com.tacz.guns.api.GunProperties.SILENCE);
+            return silence != null && Boolean.TRUE.equals(silence.right());
+        } catch (NullPointerException | ClassCastException missingModifier) {
+            // TaCZ 1.1.8 dereferences a missing modifier on a not-yet-evaluated cache.
+            // A missing or incompatible property must not break the gun event.
+            return false;
+        }
+    }
+
     static boolean shouldSnow(int stage) {
         return stage >= 2;
     }
@@ -1179,7 +1214,7 @@ public final class RaidLoop {
         return false;
     }
 
-    private static boolean ownsAtmosphere(ServerPlayer player) {
+    static boolean ownsAtmosphere(ServerPlayer player) {
         return run != null && player != null && player.level() == level
                 && (squad.containsKey(player.getUUID()) || atmosphereViewers.contains(player.getUUID()));
     }
@@ -1288,7 +1323,9 @@ public final class RaidLoop {
         var now = new RaidSceneWire.State(participant && p.isAlive() && !p.isSpectator(), snow,
                 elapsed >= 0, reconnect.paused());
         var prev = scenes.get(p.getUUID());
-        if (now.equals(prev)) return;
+        // Correct visual drift once per gust cycle, even after prolonged low server TPS.
+        if (now.equals(prev) && (!snow || now.paused() || weatherTick() % 240 != 0
+                || elapsed >= 0 && elapsed < 14)) return;
         scenes.put(p.getUUID(), now);
         RaidSceneWire.send(p, RaidSceneWire.describe(lights, prev, now, elapsed));
     }

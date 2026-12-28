@@ -49,10 +49,7 @@
  */
 package com.sandrone.cs2grenade;
 
-import com.mojang.math.Transformation;
 import com.sandrone.cs2grenade.Cs2Grenade;
-import net.minecraft.util.Brightness;
-import org.joml.Vector3f;
 import com.sandrone.cs2grenade.GrenadeLoader;
 import com.sandrone.cs2grenade.GrenadeType;
 import java.util.Comparator;
@@ -246,12 +243,7 @@ public final class GrenadeManager {
             }
             return true;
         }
-        if (e.getTags().contains("cs2_smoke_card")) {
-            for (SmokeZone z : SMOKE_ZONES) {
-                if (e.getTags().contains("cs2_smoke_" + z.volumeId)) return false;
-            }
-            return true;
-        }
+        if (e.getTags().contains("cs2_smoke_card")) return true; // pre-voxel saves
         return false;
     }
 
@@ -636,6 +628,11 @@ public final class GrenadeManager {
     /** Clear this raid's projectiles and tear gas without touching legacy match state. */
     public static void clearRaid(ServerLevel level) {
         TeargasCloud.clear(level);
+        SMOKE_ZONES.removeIf(zone -> {
+            if (!zone.raid || zone.level != level) return false;
+            removeSmoke(zone);
+            return true;
+        });
         ACTIVE.removeIf(grenade -> {
             if (!grenade.raid || grenade.level != level) return false;
             grenade.fuse = 0;
@@ -782,13 +779,12 @@ public final class GrenadeManager {
         FIRE_ZONES.clear();
         FIRE_VICTIMS.clear();
 
-        for (SmokeZone zone : SMOKE_ZONES) {
-            if (zone.display != null) {
-                PERSIST_DISPLAYS.remove(zone.display.getUUID());
-                zone.display.discard();
-            }
-        }
-        purgeTransientVisuals(server);
+        SMOKE_ZONES.removeIf(zone -> {
+            if (zone.raid) return false;
+            removeSmoke(zone);
+            return true;
+        });
+        stopAllSmokeHiss(server);
     }
 
     public static void purgeTransientVisuals(MinecraftServer server) {
@@ -809,6 +805,7 @@ public final class GrenadeManager {
             if (before <= 0) continue;
             Cs2Grenade.debug("\u6e05\u7406\u6b8b\u7559\u70df\u7247 {} \u4e2a", before);
         }
+        SMOKE_ZONES.forEach(GrenadeManager::removeSmoke);
         SMOKE_ZONES.clear();
         stopAllSmokeHiss(server);
     }
@@ -868,11 +865,9 @@ public final class GrenadeManager {
             if (!shouldSweepDimension(scanAll, dirty, hasActiveInDim)) {
                 continue;
             }
-            HashSet<String> activeSmoke = new HashSet<String>();
             HashSet<UUID> activeCanisters = new HashSet<UUID>();
             for (SmokeZone z : SMOKE_ZONES) {
                 if (z.level != level) continue;
-                activeSmoke.add("cs2_smoke_" + z.volumeId);
                 if (z.display != null && !z.display.isRemoved()) {
                     activeCanisters.add(z.display.getUUID());
                 }
@@ -885,7 +880,7 @@ public final class GrenadeManager {
                     continue;
                 }
                 if (e.getTags().contains("cs2_smoke_card")) {
-                    if (java.util.Collections.disjoint(e.getTags(), activeSmoke)) doomed.add(e);
+                    doomed.add(e);
                     continue;
                 }
                 if (alive.contains(e.getUUID())
@@ -1232,78 +1227,6 @@ public final class GrenadeManager {
         }
     }
 
-    /** 烟幕从起烟到铺满的时间（tick）：0.6 秒，期间烟片连续外扩。 */
-    private static final int SMOKE_SPREAD_TICKS = 12;
-    /** 烟片扩散的关键帧间隔（tick），和 teleport_duration 对齐，客户端插值刚好接上。 */
-    private static final int SMOKE_KEYFRAME_TICKS = 3;
-    /** 起烟瞬间烟区就已覆盖的比例：烟片一开始是一团贴在一起的大烟球，覆盖范围不能从 0 起。 */
-    private static final double SMOKE_INITIAL_COVER = 0.45;
-
-    private static void moveSmokeCard(Display.ItemDisplay display, Vec3 pos, float scale, int interpolationTicks) {
-        display.setPosRotInterpolationDuration(interpolationTicks);
-        display.setTransformationInterpolationDuration(interpolationTicks);
-        display.teleportTo(pos.x, pos.y, pos.z);
-        scaleSmokeCard(display, scale);
-    }
-
-    private static void scaleSmokeCard(Display.ItemDisplay display, float scale) {
-        display.setTransformation(new Transformation(null, null, new Vector3f(scale), null));
-        display.setTransformationInterpolationDelay(0);
-    }
-
-    private static List<SmokeCard> spawnSmokeCards(ServerLevel level, Vec3 pos, double radius, int id) {
-        Vec3 center = pos.add(0.0, 0.6, 0.0);
-        // 确保烟片生成的区块已加载；远距离投掷时落点区块可能还没到手
-        level.getChunkAt(BlockPos.containing(center));
-        int[] ringCounts = new int[]{1, 8, 16, 28, 40};
-        double[] ringRadii = new double[]{0.0, 0.25, 0.5, 0.75, 1.0};
-        float[] ringScaleBoost = new float[]{1.0f, 1.04f, 1.03f, 1.02f, 1.0f};
-        float baseScale = 8.1f;
-        List<SmokeCard> cards = new ArrayList<>();
-        int index = 0;
-        for (int ring = 0; ring < ringCounts.length; ++ring) {
-            int n = ringCounts[ring];
-            double ringR = radius * ringRadii[ring];
-            for (int i = 0; i < n; ++i) {
-                double z;
-                double y;
-                double x;
-                if (ringR <= 0.01) {
-                    x = center.x;
-                    y = center.y + 0.2;
-                    z = center.z;
-                } else {
-                    double phi = Math.acos(1.0 - 2.0 * ((double)i + 0.5) / (double)n);
-                    double theta = Math.PI * (1.0 + Math.sqrt(5.0)) * ((double)i + 0.5);
-                    double sinPhi = Math.sin(phi);
-                    x = center.x + Math.cos(theta) * sinPhi * ringR;
-                    y = center.y + Math.cos(phi) * ringR * 0.85;
-                    z = center.z + Math.sin(theta) * sinPhi * ringR;
-                }
-                float scale = (float)((double)baseScale * (1.0 - 0.45 * ringRadii[ring]) * (double)ringScaleBoost[ring]);
-                int modelCmd = 723001 + index % 4;
-                var display = new Display.ItemDisplay(EntityType.ITEM_DISPLAY, level);
-                ItemStack model = new ItemStack(Items.PAPER);
-                model.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(modelCmd));
-                display.setItemStack(model);
-                display.addTag("cs2_smoke_card");
-                display.addTag("cs2_smoke_" + id);
-                display.setBrightnessOverride(new Brightness(15, 15));
-                display.setBillboardConstraints(Display.BillboardConstraints.CENTER);
-                display.teleportTo(center.x, center.y, center.z);
-                display.setPosRotInterpolationDuration(SMOKE_KEYFRAME_TICKS);
-                display.setTransformationInterpolationDuration(SMOKE_KEYFRAME_TICKS);
-                scaleSmokeCard(display, scale * 0.35f);
-                if (level.addFreshEntity(display)) {
-                    markOrphanDirty(level);
-                    cards.add(new SmokeCard(display.getUUID(), center, new Vec3(x, y, z), scale));
-                }
-                ++index;
-            }
-        }
-        return cards;
-    }
-
     /** 落点是否在已铺开的火区里（燃烧瓶自己铺的火也算）。 */
     private static boolean inFireZone(ServerLevel level, net.minecraft.core.BlockPos pos) {
         for (FireZone z : FIRE_ZONES) {
@@ -1555,62 +1478,27 @@ public final class GrenadeManager {
         return false;
     }
 
-    private static final int SMOKE_CLEAR_TICKS = 20;
-    private static final int SMOKE_RECOVERY_TICKS = 70;
-    private static final int SMOKE_RECOVERY_FRAME_TICKS = 10;
-
     private static void disperseSmoke(ServerLevel level, Vec3 blast, double shockRadius) {
         if (shockRadius <= 0.0) return;
-        double clearRadius = shockRadius + 1.0;
         int now = level.getServer().getTickCount();
-        for (SmokeZone zone : SMOKE_ZONES) {
-            if (zone.level != level || now - zone.startTick >= zone.lifeTicks) continue;
-            double cover = zone.coverRadius(now);
-            if (cover <= 0.0) continue;
-            double reach = clearRadius + cover;
-            if (blast.distanceToSqr(zone.pos) >= reach * reach) continue;
-
-            SmokeHole hole = new SmokeHole(blast, clearRadius, now);
-            zone.holes.add(hole);
-            double spread = smokeSpreadEase(zone.startTick, now);
-            for (SmokeCard card : zone.cards) {
-                Vec3 position = card.position(spread);
-                if (hole.clears(position, now) && level.getEntity(card.entityId) instanceof Display.ItemDisplay display) {
-                    moveSmokeCard(display, position, 0.0f, 0);
-                    card.hiddenByBlast = true;
-                }
-            }
-            zone.nextVisualTick = now;
-            level.sendParticles(ParticleTypes.CLOUD, blast.x, blast.y, blast.z,
-                    12, 0.6, 0.3, 0.6, 0.12);
-        }
+        for (SmokeZone zone : SMOKE_ZONES) if (zone.level == level) zone.blast(blast, shockRadius + 1.0, now);
     }
 
-    private static void tickSmokeVisuals(SmokeZone zone, int now, int remaining) {
-        if (now < zone.nextVisualTick) return;
-        zone.holes.removeIf(hole -> hole.radiusAt(now) <= 0.0);
-        boolean growing = now < zone.startTick + SMOKE_SPREAD_TICKS + 1;
-        boolean fading = remaining <= 60;
-        int frameTicks = growing ? SMOKE_KEYFRAME_TICKS : SMOKE_RECOVERY_FRAME_TICKS;
-        int frameEnd = now + frameTicks;
-        zone.nextVisualTick = frameEnd;
-        double spread = smokeSpreadEase(zone.startTick, frameEnd);
-        float fadeScale = 3.4f * Math.max(0, remaining - frameTicks) / 60.0f;
-        for (SmokeCard card : zone.cards) {
-            Vec3 position = card.position(spread);
-            boolean hidden = zone.isCleared(position, frameEnd);
-            if (!growing && !fading && hidden == card.hiddenByBlast) continue;
-            float scale = fading ? fadeScale : (float)(card.scale * (0.35 + 0.65 * spread));
-            if (zone.level.getEntity(card.entityId) instanceof Display.ItemDisplay display) {
-                moveSmokeCard(display, position, hidden ? 0.0f : scale, frameTicks);
-                card.hiddenByBlast = hidden;
-            }
-        }
+    static boolean trackingSmoke() { return !SMOKE_ZONES.isEmpty(); }
+
+    static void traceSmoke(ServerLevel level, Vec3 from, Vec3 to) {
+        if (SMOKE_ZONES.isEmpty() || from.distanceToSqr(to) < 1e-8) return;
+        int now = level.getServer().getTickCount();
+        var ray = new SmokeRay(from, to);
+        for (SmokeZone zone : SMOKE_ZONES) if (zone.level == level) zone.bullet(ray, now);
     }
 
-    private static double smokeSpreadEase(int startTick, int now) {
-        double progress = Math.clamp((double)(now - startTick - 1) / SMOKE_SPREAD_TICKS, 0.0, 1.0);
-        return 1.0 - Math.pow(1.0 - progress, 2.2);
+    static void forgetSmoke(ServerPlayer player) {
+        for (SmokeZone zone : SMOKE_ZONES) zone.forget(player);
+    }
+
+    static void syncSmoke(int now) {
+        for (SmokeZone zone : SMOKE_ZONES) zone.sync(now);
     }
 
     /** 当前生效中的视觉烟团快照（球心、当前视觉半径、剩余 tick），供可见性判定使用。 */
@@ -1624,7 +1512,7 @@ public final class GrenadeManager {
         }
         int now = serverRef.getTickCount();
         for (SmokeZone s : SMOKE_ZONES) {
-            if (s.level == level && !s.fadedOut && s.lifeTicks - (now - s.startTick) > 60 && s.coverRadius(now) > 0.0) {
+            if (s.level == level && s.opaque(now)) {
                 return true;
             }
         }
@@ -1641,7 +1529,7 @@ public final class GrenadeManager {
         for (SmokeZone s : SMOKE_ZONES) {
             if (s.level != level) continue;
             int remaining = s.lifeTicks - (now - s.startTick);
-            if (s.fadedOut || remaining <= 60) continue;
+            if (!s.opaque(now)) continue;
             double radius = s.coverRadius(now);
             if (radius <= 0.0) continue;
             result.add(new SmokeVolume(level.dimension(), s.pos.x, s.pos.y + 0.6, s.pos.z, radius, remaining));
@@ -1649,127 +1537,29 @@ public final class GrenadeManager {
         return result;
     }
 
-    /**
-     * 判定线段是否被一个或多个生效中的视觉烟团遮挡。
-     * 按视觉烟团球心 (pos + 0.6y) 与当前扩散半径求交，合并多烟团叠加区间并扣除高爆手雷炸开的缺口；
-     * 淡出阶段（剩余 <= 60 tick）按保守放行处理，保证烟散前恢复同步。
-     */
+    /** Keep both bridge signatures. Merge occupied segments after subtracting each cloud's own holes. */
     public static boolean isRayOccludedBySmoke(ServerLevel level, Vec3 start, Vec3 end) {
         return isRayOccludedBySmoke(level, start, end, true);
     }
 
     public static boolean isRayOccludedBySmoke(ServerLevel level, Vec3 start, Vec3 end, boolean includeTeargas) {
+        if (level == null) return false;
         if (includeTeargas && TeargasCloud.obscures(level, start, end)) return true;
-        if (SMOKE_ZONES.isEmpty() || serverRef == null || level == null) {
-            return false;
-        }
-        Vec3 dir = end.subtract(start);
-        double lenSqr = dir.lengthSqr();
-        if (lenSqr < 1.0E-6) {
-            return false;
-        }
-        double len = Math.sqrt(lenSqr);
+        if (SMOKE_ZONES.isEmpty() || serverRef == null) return false;
         int now = serverRef.getTickCount();
-        List<double[]> smokeIntervals = null;
-        List<double[]> holeIntervals = null;
+        SmokeRay ray = null;
         for (SmokeZone s : SMOKE_ZONES) {
-            if (s.level != level) continue;
-            int remaining = s.lifeTicks - (now - s.startTick);
-            if (s.fadedOut || remaining <= 60) continue;
-            double radius = s.coverRadius(now);
-            if (radius <= 0.0) continue;
-            double[] span = intersectSegmentSphere(start, dir, lenSqr, s.pos.x, s.pos.y + 0.6, s.pos.z, radius);
-            if (span == null) continue;
-            if (smokeIntervals == null) smokeIntervals = new ArrayList<>(4);
-            smokeIntervals.add(span);
-            if (!s.holes.isEmpty()) {
-                for (SmokeHole hole : s.holes) {
-                    double hr = hole.radiusAt(now);
-                    if (hr <= 0.0) continue;
-                    double[] hSpan = intersectSegmentSphere(start, dir, lenSqr, hole.center.x, hole.center.y, hole.center.z, hr);
-                    if (hSpan != null) {
-                        if (holeIntervals == null) holeIntervals = new ArrayList<>(2);
-                        holeIntervals.add(hSpan);
-                    }
-                }
-            }
+            if (s.level != level || !s.opaque(now)) continue;
+            if (ray == null) ray = new SmokeRay(start, end);
+            if (ray.obscured(s.grid, s.frontAt(now), s.holes, now - s.startTick)) return true;
         }
-        if (smokeIntervals == null) {
-            return false;
-        }
-        List<double[]> merged = mergeIntervals(smokeIntervals);
-        if (holeIntervals != null) {
-            merged = subtractIntervals(merged, mergeIntervals(holeIntervals));
-        }
-        double covered = 0.0;
-        for (double[] interval : merged) {
-            covered += (interval[1] - interval[0]) * len;
-        }
-        return covered >= 0.5;
+        return false;
     }
 
-    private static double[] intersectSegmentSphere(Vec3 start, Vec3 dir, double lenSqr,
-                                                   double cx, double cy, double cz, double radius) {
-        double ocx = start.x - cx;
-        double ocy = start.y - cy;
-        double ocz = start.z - cz;
-        double b = ocx * dir.x + ocy * dir.y + ocz * dir.z;
-        double c = ocx * ocx + ocy * ocy + ocz * ocz - radius * radius;
-        double disc = b * b - lenSqr * c;
-        if (disc <= 0.0) {
-            return null;
-        }
-        double sqrtDisc = Math.sqrt(disc);
-        double t0 = Math.max(0.0, (-b - sqrtDisc) / lenSqr);
-        double t1 = Math.min(1.0, (-b + sqrtDisc) / lenSqr);
-        return t1 > t0 ? new double[]{t0, t1} : null;
-    }
-
-    private static List<double[]> mergeIntervals(List<double[]> intervals) {
-        if (intervals.size() <= 1) return intervals;
-        intervals.sort(Comparator.comparingDouble(a -> a[0]));
-        List<double[]> out = new ArrayList<>(intervals.size());
-        double[] cur = new double[]{intervals.get(0)[0], intervals.get(0)[1]};
-        for (int i = 1; i < intervals.size(); i++) {
-            double[] next = intervals.get(i);
-            if (next[0] <= cur[1]) {
-                cur[1] = Math.max(cur[1], next[1]);
-            } else {
-                out.add(cur);
-                cur = new double[]{next[0], next[1]};
-            }
-        }
-        out.add(cur);
-        return out;
-    }
-
-    private static List<double[]> subtractIntervals(List<double[]> base, List<double[]> cuts) {
-        List<double[]> current = base;
-        for (double[] cut : cuts) {
-            List<double[]> next = new ArrayList<>(current.size());
-            for (double[] seg : current) {
-                if (cut[1] <= seg[0] || cut[0] >= seg[1]) {
-                    next.add(seg);
-                } else {
-                    if (cut[0] > seg[0]) next.add(new double[]{seg[0], cut[0]});
-                    if (cut[1] < seg[1]) next.add(new double[]{cut[1], seg[1]});
-                }
-            }
-            current = next;
-            if (current.isEmpty()) break;
-        }
-        return current;
-    }
-
-    /** 有效覆盖由扩散半径和当前仍开着的局部缺口共同决定。 */
     private static boolean smokeCovers(ServerLevel level, Vec3 pos) {
-        int now = serverRef == null ? 0 : serverRef.getTickCount();
-        for (SmokeZone s : SMOKE_ZONES) {
-            if (s.level != level || now - s.startTick >= s.lifeTicks) continue;
-            double radius = s.coverRadius(now);
-            if (radius <= 0.0 || s.pos.distanceToSqr(pos) > radius * radius || s.isCleared(pos, now)) continue;
-            return true;
-        }
+        if (SMOKE_ZONES.isEmpty()) return false;
+        int now = level.getServer().getTickCount();
+        for (SmokeZone s : SMOKE_ZONES) if (s.level == level && s.covers(pos, now)) return true;
         return false;
     }
 
@@ -1900,12 +1690,12 @@ public final class GrenadeManager {
     }
 
     private static void smokeExplode(Grenade g, Vec3 pos) {
-        ServerLevel level = g.level;
-        int life = Math.max(60, g.type.cloudSeconds() * 20);
-        int volumeId = ++smokeVolumeId;
-        List<SmokeCard> cards = spawnSmokeCards(level, pos, g.type.cloudRadius(), volumeId);
-        int born = serverRef == null ? 0 : serverRef.getTickCount();
-        SmokeZone zone = new SmokeZone(level, pos, born, life, g.type.cloudRadius(), 0, volumeId, g.display, cards, g.type.id());
+        var zone = new SmokeZone(g.level, pos, g.level.getServer().getTickCount(), g.type,
+                ++smokeVolumeId, g.display, g.raid);
+        if (zone.grid.cells.length == 0) {
+            if (g.display != null) g.display.discard();
+            return;
+        }
         SMOKE_ZONES.add(zone);
         if (g.display != null && !g.display.isRemoved()) {
             PERSIST_DISPLAYS.add(g.display.getUUID());
@@ -1913,40 +1703,29 @@ public final class GrenadeManager {
         }
     }
 
+    private static void removeSmoke(SmokeZone zone) {
+        zone.remove();
+        if (zone.display != null) {
+            PERSIST_DISPLAYS.remove(zone.display.getUUID());
+            zone.display.discard();
+        }
+    }
+
     private static void tickSmoke() {
-        if (SMOKE_ZONES.isEmpty() || serverRef == null) {
-            return;
-        }
+        if (SMOKE_ZONES.isEmpty() || serverRef == null) return;
         int now = serverRef.getTickCount();
-        ThreadLocalRandom random = ThreadLocalRandom.current();
-        ArrayList<SmokeZone> expired = new ArrayList<SmokeZone>();
-        for (SmokeZone z : SMOKE_ZONES) {
-            int elapsed = now - z.startTick;
-            int remaining = z.lifeTicks - elapsed;
+        var it = SMOKE_ZONES.iterator();
+        while (it.hasNext()) {
+            SmokeZone zone = it.next();
+            int remaining = zone.lifeTicks - (now - zone.startTick);
             if (remaining <= 0) {
-                if (z.cards.isEmpty()) {
-                    z.level.getServer().getCommands().performPrefixedCommand(z.level.getServer().createCommandSourceStack().withPermission(4).withSuppressedOutput(), "kill @e[tag=cs2_smoke_" + z.volumeId + "]");
-                } else {
-                    for (SmokeCard card : z.cards) {
-                        PERSIST_DISPLAYS.remove(card.entityId);
-                        if (z.level.getEntity(card.entityId) instanceof Display.ItemDisplay display) display.discard();
-                    }
-                }
-                if (z.display != null) {
-                    PERSIST_DISPLAYS.remove(z.display.getUUID());
-                    z.display.discard();
-                }
-                expired.add(z);
-                continue;
+                removeSmoke(zone);
+                it.remove();
+            } else if (!zone.fadedOut && remaining <= zone.fade) {
+                zone.fadedOut = true;
+                GrenadeAudio.burst(zone.level, zone.pos, GrenadeAudioConfig.get("smoke_end", zone.type), .8f, 1f, "smoke.end");
             }
-            if (!z.fadedOut && remaining <= 60) {
-                z.fadedOut = true;
-                z.nextVisualTick = now;
-                GrenadeAudio.burst(z.level, z.pos, GrenadeAudioConfig.get("smoke_end", z.type), .8f, 1f, "smoke.end");
-            }
-            tickSmokeVisuals(z, now, remaining);
         }
-        SMOKE_ZONES.removeAll(expired);
     }
 
     private static boolean canHearSmoke(ServerPlayer player, SmokeZone zone, GrenadeAudioConfig.Profile profile) {
@@ -2167,6 +1946,7 @@ public final class GrenadeManager {
         }
         if (g.raid && ("he".equals(g.type.effect()) || "impact".equals(g.type.effect()))) {
             if (g.display != null) g.display.discard();
+            disperseSmoke(level, pos, g.type.pierceOuter());
             RaidGrenades.blast(level, pos, g.thrower, g.type);
             return;
         }
@@ -2303,81 +2083,6 @@ public final class GrenadeManager {
     }
 
     private record PendingThrow(int endTick, int slot, String util, ServerLevel raidLevel) {
-    }
-
-    private static final class SmokeZone {
-        final ServerLevel level;
-        final Vec3 pos;
-        final int startTick;
-        final int lifeTicks;
-        final double maxRadius;
-        final ResourceLocation type;
-        int nextPuff;
-        int volumeId;
-        Display.ItemDisplay display;
-        int nextVisualTick;
-        boolean fadedOut;
-        final List<SmokeHole> holes = new ArrayList<>();
-        final List<SmokeCard> cards;
-
-        SmokeZone(ServerLevel level, Vec3 pos, int startTick, int lifeTicks, double maxRadius, int nextPuff, int volumeId, Display.ItemDisplay display, List<SmokeCard> cards, ResourceLocation type) {
-            this.level = level;
-            this.pos = pos;
-            this.startTick = startTick;
-            this.lifeTicks = lifeTicks;
-            this.maxRadius = maxRadius;
-            this.nextPuff = nextPuff;
-            this.volumeId = volumeId;
-            this.cards = cards;
-            this.type = type;
-            this.display = display;
-            this.nextVisualTick = startTick + 1;
-        }
-
-        /** 当前 tick 的有效覆盖半径：跟烟片扩散同步变大，视觉铺满时正好到 maxRadius。 */
-        double coverRadius(int now) {
-            double ease = smokeSpreadEase(this.startTick, now);
-            return this.maxRadius * (SMOKE_INITIAL_COVER + (1.0 - SMOKE_INITIAL_COVER) * ease);
-        }
-
-        boolean isCleared(Vec3 point, int now) {
-            for (SmokeHole hole : holes) {
-                if (hole.clears(point, now)) return true;
-            }
-            return false;
-        }
-    }
-
-    private record SmokeHole(Vec3 center, double radius, int startTick) {
-        double radiusAt(int now) {
-            int recoveryAge = now - startTick - SMOKE_CLEAR_TICKS;
-            double recovery = Math.clamp(recoveryAge / (double)SMOKE_RECOVERY_TICKS, 0.0, 1.0);
-            return radius * (1.0 - recovery);
-        }
-
-        boolean clears(Vec3 point, int now) {
-            double currentRadius = radiusAt(now);
-            return currentRadius > 0.0 && center.distanceToSqr(point) < currentRadius * currentRadius;
-        }
-    }
-
-    private static final class SmokeCard {
-        final UUID entityId;
-        final Vec3 from;
-        final Vec3 to;
-        final float scale;
-        boolean hiddenByBlast;
-
-        SmokeCard(UUID entityId, Vec3 from, Vec3 to, float scale) {
-            this.entityId = entityId;
-            this.from = from;
-            this.to = to;
-            this.scale = scale;
-        }
-
-        Vec3 position(double spread) {
-            return from.add(to.subtract(from).scale(spread));
-        }
     }
 
     private record FireNode(Vec3 pos, float radius) {

@@ -54,6 +54,7 @@ final class LobbyAdmission {
 
     static <S> int launch(CommandDispatcher<S> dispatcher, S source, Mode mode, String submode, String difficulty)
             throws CommandSyntaxException {
+        if (mode == Mode.PVE && HuntLobby.MODE.equals(submode)) return 0;
         String command = mode == Mode.PVE && List.of("campaign", "endless", "weekly").contains(submode)
                 ? mode.start + " " + submode : mode.start;
         if (mode == Mode.PVE && !"expedition".equals(submode) && !"weekly".equals(submode)

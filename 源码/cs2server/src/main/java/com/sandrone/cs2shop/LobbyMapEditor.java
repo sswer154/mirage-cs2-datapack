@@ -69,8 +69,8 @@ final class LobbyMapEditor {
             case "edit_map_submode" -> {
                 var mode = parts.length == 2 ? LobbyMenu.Mode.byId(parts[1]) : null;
                 if (mode != null) {
-                    for (int i = 0; i < mode.submodes.size(); i++) {
-                        String submode = mode.submodes.get(i);
+                    for (int i = 0; i < mode.editableSubmodes.size(); i++) {
+                        String submode = mode.editableSubmodes.get(i);
                         entries.add(LobbyMenu.icon(20 + i, mode.icon(), LobbyMenu.submodeName(submode),
                                 "mapedit setmode " + view.argument() + " " + mode.id + " " + submode));
                     }
@@ -110,7 +110,7 @@ final class LobbyMapEditor {
                 var point = findPoint(map, index, fingerprint);
                 if (point != null) {
                     int slot = 19;
-                    for (var mode : LobbyMenu.Mode.values()) for (String submode : mode.submodes) {
+                    for (var mode : LobbyMenu.Mode.values()) for (String submode : mode.editableSubmodes) {
                         String scope = mode.id + "/" + submode;
                         if (!LobbyMaps.scopeAllowed(point, scope)) continue;
                         entries.add(LobbyMenu.modeIcon(slot++, mode.icon(), LobbyMaps.scopes(map, point).contains(scope),
@@ -243,6 +243,8 @@ final class LobbyMapEditor {
             String key = "map_" + Long.toString(System.currentTimeMillis(), 36);
             String mode = LobbyMenu.mode(server).id;
             String submode = LobbyMenu.submode(server);
+            if (HuntLobby.MODE.equals(submode)) return LobbyMaps.reply(player.createCommandSourceStack(),
+                    "猎场由独立配置部署，无法通过挑战地图编辑器创建。", 0);
             try {
                 if (!LobbyMaps.register(server, key, new LobbyMaps.MapEntry("新地图", mode, submode, java.util.List.of()))) {
                     return LobbyMaps.reply(player.createCommandSourceStack(), "创建地图失败，请确认大厅空闲", 0);

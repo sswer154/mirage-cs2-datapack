@@ -21,6 +21,14 @@ final class LobbyAdmissionRegression {
 
     static void verify() throws CommandSyntaxException {
         roster();
+        for (String key : List.of("cs2lobby click ", "cs2lobby click hunt ")) {
+            check(LobbyMenu.startButton(32, 1, List.of(key + "ready")), "right click starts");
+            check(!LobbyMenu.startButton(32, 0, List.of(key + "ready")), "left click still toggles ready");
+            check(LobbyMenu.startButton(34, 0, List.of(key + "start")), "explicit start button");
+            check(!LobbyMenu.startButton(34, 0, List.of(key + "start extra"))
+                    && !LobbyMenu.startButton(32, 1, List.of(key + "ready", "other"))
+                    && !LobbyMenu.startButton(34, 1, List.of(key + "ready")), "exact commands and slots only");
+        }
         commands();
         RainportLobbyRegression.verify();
         offlineWaiting();
@@ -58,6 +66,7 @@ final class LobbyAdmissionRegression {
 
     private static void commands() throws CommandSyntaxException {
         var dispatcher = new CommandDispatcher<String>();
+        check(LobbyAdmission.launch(dispatcher, "op", Mode.PVE, "hunt", "hell") == 0, "never launch hunt via challenge");
         var checks = new ArrayList<String>();
         var starts = new ArrayList<String>();
         check(LobbyAdmission.rejection(dispatcher, "a", Mode.PVE).contains("cs2fairplay"), "old module fails closed");
@@ -101,7 +110,7 @@ final class LobbyAdmissionRegression {
         } catch (CommandSyntaxException expected) {
             check(starts.isEmpty(), "unauthorized start");
         }
-        for (String variant : Mode.PVE.submodes)
+        for (String variant : Mode.PVE.editableSubmodes)
             check(LobbyAdmission.launch(dispatcher, "op", Mode.PVE, variant) == 1, "start " + variant);
         check(LobbyAdmission.launch(dispatcher, "op", Mode.SOLO_DM, "standard") == 0, "propagate failed start");
         check(LobbyAdmission.launch(dispatcher, "op", Mode.TEAM_DM, "infinite_he") == 1, "team deathmatch");
