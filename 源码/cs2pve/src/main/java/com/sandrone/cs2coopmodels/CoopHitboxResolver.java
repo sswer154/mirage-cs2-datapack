@@ -1,5 +1,6 @@
 package com.sandrone.cs2coopmodels;
 
+import com.sandrone.cs2pve.hunt.HuntMob;
 import java.util.Optional;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -8,13 +9,15 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * Single source of truth for Co-op enemy body & TaCZ headshot AABB geometry.
- * The client draws the profile at the rendered pose. The server applies TaCZ's
- * movement correction to the same geometry before clipping each bullet.
+ * The client draws the profile at the rendered pose. Ordinary co-op targets use
+ * TaCZ movement correction. Hunt mobs use the current model first.
  */
 public final class CoopHitboxResolver {
     // Match the extra search margin in cs2taczcompat. A teleport must not project
     // the hitboxes far away from the target or leave an oversized swept volume.
     private static final double MAX_FACE_SHIFT = 3.0;
+    private static final double HUNT_MAX_BACKSTEP = 0.20;
+    private static final double HUNT_MAX_STEP = 0.60;
 
     private CoopHitboxResolver() {}
 
@@ -24,7 +27,22 @@ public final class CoopHitboxResolver {
         AABB body = serverBodyBox(entity);
         if (body == null) return null;
         AABB head = serverHeadBoxLocal(entity);
-        return head == null ? null : align(body, head, entity.getBoundingBox(), fixed);
+        if (head == null) return null;
+        if (entity instanceof HuntMob) return new Parts(body, head);
+        return align(body, head, entity.getBoundingBox(), fixed);
+    }
+
+    /**
+     * A second chance for a shot at the preceding horizontal pose. Ignore jumps,
+     * teleports and knockback outliers. Do not sweep an enlarged diagonal box.
+     */
+    public static Vec3 huntBackstep(double dx, double dy, double dz) {
+        double distanceSq = dx * dx + dy * dy + dz * dz;
+        if (!(distanceSq <= HUNT_MAX_STEP * HUNT_MAX_STEP)) return Vec3.ZERO;
+        double length = Math.hypot(dx, dz);
+        if (length < 1e-6) return Vec3.ZERO;
+        double scale = -Math.min(1.0, HUNT_MAX_BACKSTEP / length);
+        return new Vec3(dx * scale, 0, dz * scale);
     }
 
     // TaCZ may both translate and sweep the box. Transfer each face's displacement

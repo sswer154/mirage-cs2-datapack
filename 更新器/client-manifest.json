@@ -2,32 +2,32 @@
   "schema": 1,
   "files": [
     {
-      "path": "模组/mods/客户端模组/cs2ai-0.5.26.jar",
-      "size": 948960,
-      "version": "0.5.26",
-      "sha": "c892fec635d17de51f28f5bc209826298873ea6c",
-      "sha256": "56febeb9394dd40d4c67fc404abd55c20f61bc34252d9e22bd08f961802b2bee"
+      "path": "模组/mods/客户端模组/cs2ai-0.5.29.jar",
+      "size": 1017084,
+      "version": "0.5.29",
+      "sha": "db571d96bdf20280fb5ab6f73f71e359b698fdfa",
+      "sha256": "a36456c8b2c4d272d284acae774b6868cd176de61ea65e3e1f49f5a2455a8781"
     },
     {
-      "path": "模组/mods/客户端模组/cs2fairplay-0.8.0.jar",
-      "size": 1160803,
-      "version": "0.8.0",
-      "sha": "0ea749267b0940a40030d92e8a37140005d8e201",
-      "sha256": "082b33278df97e701db92da2d82c2c8c15f253915dba488f2322b641aaa023bf"
+      "path": "模组/mods/客户端模组/cs2fairplay-0.8.3.jar",
+      "size": 1168984,
+      "version": "0.8.3",
+      "sha": "5b9d345736e67cc215163286c7dc183e428ac512",
+      "sha256": "33a4f0564321b5f8b93d9a6d13c1504a2022dc1c52ed1ef1cdee29bfdb642f53"
     },
     {
-      "path": "模组/mods/客户端模组/cs2footsteps-0.3.7.jar",
-      "size": 6299503,
-      "version": "0.3.7",
-      "sha": "ca948e6fc9e8c1d9f7a9529a621402b4666361d9",
-      "sha256": "66baa335c80fa244b6bfc7a19882fdbeb1a132b9f6879cdddd109a7979f5fe28"
+      "path": "模组/mods/客户端模组/cs2footsteps-0.3.8.jar",
+      "size": 6327055,
+      "version": "0.3.8",
+      "sha": "c8e05438c3cfdf7de80390884e45d9cf3d308dd2",
+      "sha256": "fdf9bb649463e786fdef1a3922cd520e5cd3ce60cdd3581c1fd788d468a4e8dc"
     },
     {
-      "path": "模组/mods/客户端模组/cs2pve-1.0.0.jar",
-      "size": 3347003,
-      "version": "1.0.0",
-      "sha": "f72f8dcf6b88a98be1bacd5f70e58d4672f728d7",
-      "sha256": "4cd6f9344206c7f458535d426c796d4b7786ebdd12e4c97be931660676946271"
+      "path": "模组/mods/客户端模组/cs2pve-1.1.5.jar",
+      "size": 3557553,
+      "version": "1.1.5",
+      "sha": "df95f7e81838681121433dbbf4d09a70eea4d6e0",
+      "sha256": "1b78e281bc64d0c2cc0fb3f0b059a2e85bbb78438ba173d952bc978760e8ba9d"
     },
     {
       "path": "资源包/Icebreaker-Voice-Pack.zip",

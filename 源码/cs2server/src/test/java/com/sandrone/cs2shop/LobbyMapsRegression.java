@@ -27,6 +27,22 @@ public final class LobbyMapsRegression {
         var map = new MapEntry("Arena", "pve", "standard", List.of(point("player", 0), point("enemy", 1),
                 point("exit", 2), point("exit", 3), point("stage3", 4), point("horde3", 5), point("relay2", 6)));
         LobbyMaps.validate("arena", map);
+        check(LobbyMenu.Mode.PVE.submodes.contains("hunt") && !LobbyMenu.Mode.PVE.editableSubmodes.contains("hunt"),
+                "hunt is a lobby submode, not an editable challenge scope");
+        check(LobbyMenu.mapMatches(HuntLobby.MAP, LobbyMenu.Mode.PVE, "hunt")
+                && !LobbyMenu.mapMatches(map, LobbyMenu.Mode.PVE, "hunt")
+                && !LobbyMenu.mapMatches(HuntLobby.MAP, LobbyMenu.Mode.PVE, "campaign"), "hunt map isolation");
+        check(!LobbyMaps.scopeAllowed(point("player", 0), "pve/hunt"), "no challenge points for hunt");
+        var offline = new HuntLobby.View(new CompoundTag());
+        check(!offline.problem().isEmpty() && !offline.locked(), "missing optional provider is not a lobby lock");
+        var data = new CompoundTag();
+        data.putBoolean("loaded", true);
+        var view = new HuntLobby.View(data);
+        check(!view.problem().isEmpty(), "unbound map");
+        data.putBoolean("bound", true);
+        check(view.problem().isEmpty(), "bound map");
+        data.putBoolean("other", true);
+        check(view.locked() && !view.problem().isEmpty(), "private arena busy");
         check(LobbyMenu.plainChallengeMode("weekly").equals("standard"), "plain start uses survival points");
         check(LobbyMenu.plainChallengeMode("expedition").equals("expedition"), "expedition routing");
         var campaign = LobbyMaps.forMode(map, LobbyMenu.Mode.PVE, "campaign");

@@ -90,6 +90,7 @@ public final class Cs2AiClient {
 
     public Cs2AiClient(IEventBus bus) {
         RaidVoteHud.register(bus);
+        RaidSceneClient.register();
         bus.addListener(Cs2AiClient::addEditorTools);
         bus.addListener((EntityRenderersEvent.AddLayers event) -> {
             renderer = new BotRenderer(event.getContext(), false);
@@ -100,6 +101,8 @@ public final class Cs2AiClient {
                 raidDoors = payload.active();
                 RaidVoteHud.playing(raidDoors);
             }));
+            RaidSceneWire.register(event, (payload, context) -> context.enqueueWork(() ->
+                    RaidSceneClient.receive(payload.data())));
             RaidAtmosphereWire.register(event, (payload, context) -> context.enqueueWork(() ->
                     RaidAtmosphereClient.setSnowing(payload.snowing())));
             LobbyPickerWire.register(event, (payload, context) -> context.enqueueWork(() -> {
@@ -209,6 +212,7 @@ public final class Cs2AiClient {
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> {
             raidDoors = false;
             RaidAtmosphereClient.setSnowing(false);
+            RaidSceneClient.clear();
             RaidVoteHud.playing(false);
             bots.clear();
             for (UUID id : java.util.List.copyOf(skins.keySet())) forgetSkin(id);

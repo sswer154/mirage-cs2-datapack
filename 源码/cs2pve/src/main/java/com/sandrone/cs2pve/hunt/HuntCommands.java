@@ -3,15 +3,16 @@ package com.sandrone.cs2pve.hunt;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -25,8 +26,7 @@ public final class HuntCommands {
     private static HuntSession active;
     private static String lobbyMapId = "whitebox_test";
     private static HuntDifficulty lobbyDiff = HuntDifficulty.NORMAL;
-    private static final List<UUID> lobby = new ArrayList<>();
-    private static final Map<UUID, HuntFrenzySpec> chosenSpecs = new LinkedHashMap<>();
+    private static final HuntQueue lobby = new HuntQueue();
 
     public static HuntSession active() { return active != null && !active.isEnded() ? active : null; }
 
@@ -38,14 +38,39 @@ public final class HuntCommands {
         lobby.clear();
     }
 
+    public static void onServerStopping() {
+        clearAll("§7[猎场] 服务器停止，未完成返还的背包会在下次登录时恢复。");
+    }
+
+    public static void onLogout(ServerPlayer p) {
+        lobby.leave(p.getUUID());
+        var session = active();
+        if (session != null && session.hasMember(p.getUUID())) session.leave(p);
+    }
+
+    public static void onLogin(ServerPlayer p) {
+        if (!HuntReturn.pending(p)) return;
+        var session = active();
+        if (session != null && session.hasMember(p.getUUID())) session.leave(p);
+        else HuntReturn.restore(p);
+    }
+
+    static Component action(String label, String command) {
+        return Component.literal(label).withStyle(style -> style.withClickEvent(
+                new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/cs2hunt " + command)));
+    }
+
     public static void register(RegisterCommandsEvent event) {
         LiteralArgumentBuilder<CommandSourceStack> root = Commands.literal("cs2hunt")
                 .executes(ctx -> ok(ctx.getSource(),
-                        "§6[猎场] §fjoin <map> [diff] | spec <firepower|medic|cryo> | start | shop | trap <id> | vote <retry|quit> | leave | records"));
+                        "§6[猎场] §fjoin <map> [diff] | spec <firepower|medic|cryo> | start | ready | frenzy | shop | trap <id> | vote <retry|quit> | leave | records"));
+
+        HuntDeployment.register(root);
 
         root.then(Commands.literal("join")
                 .then(Commands.argument("map", StringArgumentType.word())
-                        .suggests((ctx, b) -> SharedSuggestionProvider.suggest(HuntLoader.mapIds(), b))
+                        .suggests((ctx, b) -> SharedSuggestionProvider.suggest(HuntLoader.mapIds().stream()
+                                .filter(id -> HuntMapDef.canSelect(id, ctx.getSource().hasPermission(2))), b))
                         .executes(ctx -> join(ctx.getSource(), StringArgumentType.getString(ctx, "map"), "normal"))
                         .then(Commands.argument("difficulty", StringArgumentType.word())
                                 .suggests((ctx, b) -> SharedSuggestionProvider.suggest(DIFFS, b))
@@ -53,6 +78,17 @@ public final class HuntCommands {
                                         StringArgumentType.getString(ctx, "map"),
                                         StringArgumentType.getString(ctx, "difficulty"))))));
 
+        // Explicit opt-in keeps a standalone command-only party compatible.
+        root.then(Commands.literal("enlist").then(Commands.argument("difficulty", StringArgumentType.word())
+                .executes(ctx -> join(ctx.getSource(), HuntDeployment.METRO,
+                        StringArgumentType.getString(ctx, "difficulty"), true))));
+        root.then(Commands.literal("prepare").executes(ctx -> {
+            var src = ctx.getSource();
+            var id = src.getPlayerOrException().getUUID();
+            if (active() != null || !HuntDeployment.METRO.equals(lobbyMapId) || !lobby.members.contains(id))
+                return fail(src, "请先加入 0号封锁线 小队。");
+            return ok(src, lobby.toggle(id) ? "§a[猎场] 已准备出发。" : "§e[猎场] 已取消准备。");
+        }));
         root.then(Commands.literal("leave").executes(ctx -> leave(ctx.getSource())));
 
         root.then(Commands.literal("spec")
@@ -61,15 +97,26 @@ public final class HuntCommands {
                         .executes(ctx -> {
                             ServerPlayer p = ctx.getSource().getPlayerOrException();
                             HuntFrenzySpec spec = HuntFrenzySpec.parse(StringArgumentType.getString(ctx, "spec"));
-                            chosenSpecs.put(p.getUUID(), spec);
-                            HuntSession s = active();
-                            if (s != null && s.stateOf(p.getUUID()) != null) {
-                                s.stateOf(p.getUUID()).spec = spec;
-                            }
+                            if (active() != null) return fail(ctx.getSource(), "请在开局前选择专精。");
+                            lobby.choose(p.getUUID(), spec);
                             return ok(ctx.getSource(), "§a[狂热] 已选择专精「" + spec.label + "」：" + spec.summary());
                         })));
 
         root.then(Commands.literal("start").executes(ctx -> start(ctx.getSource())));
+
+        root.then(Commands.literal("ready").executes(ctx -> {
+            ServerPlayer p = ctx.getSource().getPlayerOrException();
+            var session = active();
+            if (session == null || !session.isCombatant(p)) return fail(ctx.getSource(), "当前不能确认。");
+            return session.ready(p) ? 1 : 0;
+        }));
+
+        root.then(Commands.literal("frenzy").executes(ctx -> {
+            ServerPlayer p = ctx.getSource().getPlayerOrException();
+            var s = active();
+            if (s == null || !s.isCombatant(p)) return fail(ctx.getSource(), "当前不能使用狂热。");
+            return s.activateFrenzy(p) ? 1 : fail(ctx.getSource(), "狂热能量不足或技能正在生效。");
+        }));
 
         root.then(Commands.literal("shop").executes(ctx -> {
             ServerPlayer p = ctx.getSource().getPlayerOrException();
@@ -82,6 +129,8 @@ public final class HuntCommands {
 
         root.then(Commands.literal("trap")
                 .then(Commands.argument("id", StringArgumentType.word())
+                        .suggests((ctx, b) -> SharedSuggestionProvider.suggest(
+                                active() == null ? List.<String>of() : active().traps.trapIds(), b))
                         .executes(ctx -> {
                             ServerPlayer p = ctx.getSource().getPlayerOrException();
                             HuntSession s = active();
@@ -99,20 +148,22 @@ public final class HuntCommands {
                 .then(Commands.argument("stageId", StringArgumentType.word())
                         .executes(ctx -> {
                             HuntSession s = active();
-                            if (s == null) return fail(ctx.getSource(), "当前没有进行中的猎场。");
-                            s.chooseBranch(StringArgumentType.getString(ctx, "stageId"));
-                            return 1;
+                            if (s == null || !s.isCombatant(ctx.getSource().getPlayerOrException())) {
+                                return fail(ctx.getSource(), "当前不能选择路线。");
+                            }
+                            return s.chooseBranch(StringArgumentType.getString(ctx, "stageId")) ? 1
+                                    : fail(ctx.getSource(), "当前阶段没有这条分支。");
                         })));
 
         root.then(Commands.literal("status").executes(ctx -> {
             HuntSession s = active();
             if (s == null) {
-                return ok(ctx.getSource(), "§7[猎场] 准备队列 " + lobby.size() + "/4 | 地图: "
+                return ok(ctx.getSource(), "§7[猎场] 准备队列 " + lobby.members.size() + "/4 | 地图: "
                         + lobbyMapId + "（" + lobbyDiff.label + "）");
             }
             return ok(ctx.getSource(), "§6[猎场] §f" + s.map.name() + " | 阶段 "
                     + s.graph.indexOfCurrent() + "/" + s.graph.totalStages()
-                    + " | 活跃怪 " + s.horde.activeCount() + "（替补 " + s.horde.reserveCount() + "）");
+                    + " | " + s.objectiveText() + " | 活跃怪 " + s.horde.activeCount() + "（替补 " + s.horde.reserveCount() + "）");
         }));
 
         root.then(Commands.literal("records").executes(ctx -> {
@@ -132,8 +183,12 @@ public final class HuntCommands {
                                 .executes(ctx -> {
                                     HuntSession s = active();
                                     if (s == null) return fail(ctx.getSource(), "请先 /cs2hunt start 开局。");
-                                    s.debugJumpStage(StringArgumentType.getString(ctx, "stageId"));
-                                    return 1;
+                                    String target = StringArgumentType.getString(ctx, "stageId");
+                                    if (s.map.stages().stream().noneMatch(stage -> stage.id().equals(target))) {
+                                        return fail(ctx.getSource(), "未知阶段 " + target);
+                                    }
+                                    s.debugJumpStage(target);
+                                    return s.isEnded() ? 0 : 1;
                                 })))
                 .then(Commands.literal("boss")
                         .then(Commands.argument("bossId", StringArgumentType.word())
@@ -146,7 +201,8 @@ public final class HuntCommands {
                 .then(Commands.literal("preview")
                         .executes(ctx -> preview(ctx.getSource(), lobbyMapId))
                         .then(Commands.argument("mapId", StringArgumentType.word())
-                                .suggests((ctx, b) -> SharedSuggestionProvider.suggest(HuntLoader.mapIds(), b))
+                                .suggests((ctx, b) -> SharedSuggestionProvider.suggest(HuntLoader.mapIds().stream()
+                                        .filter(id -> HuntMapDef.canSelect(id, ctx.getSource().hasPermission(2))), b))
                                 .executes(ctx -> preview(ctx.getSource(), StringArgumentType.getString(ctx, "mapId")))))
                 .then(Commands.literal("stop").executes(ctx -> {
                     clearAll("§e[调试] 管理员已中止猎场对局。");
@@ -156,51 +212,121 @@ public final class HuntCommands {
         event.getDispatcher().register(root);
     }
 
+    private static void adviseClient(ServerPlayer p, String mapId) {
+        if (HuntDeployment.METRO.equals(mapId) && HuntBossWire.connected(p)
+                && !p.connection.hasChannel(HuntBossWire.PosePayload.TYPE)) {
+            p.sendSystemMessage(Component.literal("§e[0 号封锁线] 客户端未加载新版 cs2pve，可能缺少首领模型和技能预警。"
+                    + "建议更新至 cs2pve 1.1.4 或更高版本，可继续参赛。"));
+        }
+    }
+
+    /** Optional server-to-server API. Only immutable-by-copy vanilla data crosses the module boundary. */
+    public static CompoundTag lobbyView(CommandSourceStack src) {
+        var view = new CompoundTag();
+        var session = active();
+        boolean busy = session != null || !lobby.members.isEmpty();
+        boolean other = busy && !HuntDeployment.METRO.equals(session != null ? session.map.id() : lobbyMapId);
+        view.putBoolean("loaded", HuntLoader.map(HuntDeployment.METRO) != null);
+        view.putBoolean("bound", HuntDeployment.bound(src));
+        view.putBoolean("other", other);
+        view.putBoolean("active", session != null);
+        if (other) return view;
+        if (busy) view.putString("difficulty", (session != null ? session.difficulty : lobbyDiff).id);
+        var members = new ListTag();
+        if (session != null) {
+            for (var p : session.onlineMembers()) {
+                members.add(member(p.getUUID(), session.stateOf(p.getUUID()).spec, false));
+            }
+        } else {
+            for (var id : lobby.members) members.add(member(id, lobby.specs.get(id), lobby.isReady(id)));
+        }
+        view.put("members", members);
+        for (var spec : HuntFrenzySpec.values()) {
+            view.putString(spec.id, spec.label);
+            view.putString(spec.id + "_info", spec.summary());
+        }
+        return view;
+    }
+
+    private static CompoundTag member(UUID id, HuntFrenzySpec spec, boolean ready) {
+        var m = new CompoundTag();
+        m.putUUID("id", id);
+        m.putString("spec", spec.id);
+        m.putBoolean("ready", ready);
+        return m;
+    }
+
     private static int join(CommandSourceStack src, String mapId, String diffStr) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        return join(src, mapId, diffStr, false);
+    }
+
+    private static int join(CommandSourceStack src, String mapId, String diffStr, boolean fromMenu)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         if (active() != null) return fail(src, "当前已有猎场对局正在进行。");
         HuntMapDef def = HuntLoader.map(mapId);
-        if (def == null) return fail(src, "未找到地图：" + mapId + "（已加载：" + HuntLoader.mapIds() + "）");
+        if (def == null) return fail(src, "未找到地图：" + mapId);
+        if (!HuntMapDef.canSelect(def.id(), src.hasPermission(2))) {
+            return fail(src, "测试地图仅限管理员选择。请使用 /cs2hunt join metro_zero normal。");
+        }
         ServerPlayer p = src.getPlayerOrException();
+        if (!DIFFS.contains(diffStr)) return fail(src, "请指定 normal、hard 或 hell。");
+        if (!lobby.members.isEmpty() && (!lobbyMapId.equals(mapId) || lobbyDiff != HuntDifficulty.parse(diffStr))) {
+            return fail(src, "现有队伍已选择 " + lobbyMapId + "（" + lobbyDiff.label + "），请勿中途切换。");
+        }
+        if (HuntReturn.pending(p)) return fail(src, "上局返还尚未完成，请先 /cs2hunt leave。");
+        if (!HuntReturn.canEnter(p)) return fail(src, "请先结束其他对局、关闭外部容器并检查背包。");
+        if (fromMenu && !HuntDeployment.bound(src)) return fail(src, "0号封锁线 尚未绑定，请联系管理员。");
+        boolean added = !lobby.members.contains(p.getUUID());
+        if (!lobby.join(p.getUUID(), fromMenu)) return fail(src, "猎场小队已满（4/4）。");
         lobbyMapId = mapId;
         lobbyDiff = HuntDifficulty.parse(diffStr);
-        if (!lobby.contains(p.getUUID())) {
-            if (lobby.size() >= 4) return fail(src, "猎场小队已满（4/4）。");
-            lobby.add(p.getUUID());
-        }
-        chosenSpecs.putIfAbsent(p.getUUID(), HuntFrenzySpec.FIREPOWER);
+        if (added) adviseClient(p, mapId);
         return ok(src, "§a[猎场] 已加入 " + def.name() + "（" + lobbyDiff.label + "） "
-                + lobby.size() + "/4，用 /cs2hunt spec 选择狂热专精，/cs2hunt start 出击。");
+                + lobby.members.size() + "/4，" + (lobby.requiresReady() ? "请从大厅或用 /cs2hunt prepare 准备出发。"
+                : "用 /cs2hunt spec 选择狂热专精，/cs2hunt start 出击。"));
     }
 
     private static int leave(CommandSourceStack src) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayer p = src.getPlayerOrException();
-        lobby.remove(p.getUUID());
+        lobby.leave(p.getUUID());
         HuntSession s = active();
-        if (s != null && s.hasMember(p.getUUID())) {
-            HuntFairPlayBridge.clearGunModifier(p);
-            HuntFairPlayBridge.restoreInventory(p);
-            p.removeTag(HuntSession.MEMBER_TAG);
-            p.removeTag(HuntSession.DOWN_TAG);
-            p.getPersistentData().remove(HuntSession.ENTRY_INV_KEY);
-        }
+        if (s != null && s.hasMember(p.getUUID())) s.leave(p);
+        else if (HuntReturn.pending(p)) HuntReturn.restore(p);
+        if (HuntReturn.pending(p)) return fail(src, "已退出，原背包尚未返还，请稍后重试。");
         return ok(src, "§7[猎场] 已离开队伍。");
     }
 
     private static int start(CommandSourceStack src) {
         if (active() != null) return fail(src, "已有进行中的猎场对局。");
+        if (!src.hasPermission(2) && (!(src.getEntity() instanceof ServerPlayer initiator)
+                || !lobby.members.contains(initiator.getUUID()))) return fail(src, "只有队员或管理员可发起本局。");
         HuntMapDef def = HuntLoader.map(lobbyMapId);
         if (def == null) return fail(src, "地图未加载：" + lobbyMapId);
         List<ServerPlayer> squad = new ArrayList<>();
-        for (UUID id : lobby) {
+        for (UUID id : lobby.members) {
             ServerPlayer p = src.getServer().getPlayerList().getPlayer(id);
             if (p != null) squad.add(p);
         }
         if (squad.isEmpty()) return fail(src, "队伍为空，请先 /cs2hunt join <map>。");
-        ServerLevel level = src.getLevel();
-        BlockPos anchor = BlockPos.containing(src.getPosition());
-        HuntSession s = new HuntSession(src.getServer(), level, def, lobbyDiff, anchor, squad, chosenSpecs);
-        if (!s.begin()) return fail(src, "启动猎场失败，请检查日志。");
-        active = s;
+        if (squad.size() != lobby.members.size()) return fail(src, "有队员离线，请检查队伍。");
+        if (!lobby.canStart()) return fail(src, "队伍尚未全员准备，请通过大厅或 /cs2hunt prepare 确认。");
+        var site = HuntDeployment.resolve(src, def);
+        if (site == null) return 0;
+        ServerLevel level = site.level();
+        BlockPos anchor = site.anchor();
+        HuntSession s = new HuntSession(src.getServer(), level, def, lobbyDiff, anchor, squad, lobby.specs);
+        active = s; // Actors spawned in begin() must already be visible to members.
+        boolean started = false;
+        try {
+            started = s.begin();
+            if (!started) return fail(src, "启动猎场失败，请检查地图和队员状态。");
+        } finally {
+            if (!started) {
+                active = null;
+                s.close("");
+            }
+        }
+        for (var p : squad) adviseClient(p, def.id());
         lobby.clear();
         return 1;
     }
@@ -209,6 +335,8 @@ public final class HuntCommands {
         HuntSession s = active();
         if (s == null || !s.checkpoint.isVoting()) return fail(src, "当前没有团灭投票。");
         ServerPlayer p = src.getPlayerOrException();
+        if (!s.hasMember(p.getUUID())) return fail(src, "只有本局队员可以投票。");
+        if (retry && !s.difficulty.canRetry(s.checkpoint.retriesUsed())) return fail(src, "重试次数已用尽。");
         s.checkpoint.vote(p.getUUID(), retry);
         return ok(src, "§e[投票] 已投「" + (retry ? "检查点重试" : "退出") + "」。");
     }

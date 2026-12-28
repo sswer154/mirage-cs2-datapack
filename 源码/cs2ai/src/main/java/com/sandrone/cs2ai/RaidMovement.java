@@ -64,37 +64,56 @@ final class RaidMovement {
         return choice;
     }
 
+    private static final double[] PEEK_OFFSETS = {1.35, -1.35, 1.5, -1.5, 1.2, -1.2};
+    private static final double[] STRAFE_OFFSETS = {1.35, -1.35, 1.2, -1.2};
+    private static final Vec3[] NEAR = offsets(false), ROTATE = offsets(true);
+
+    private static double priority(double distance, boolean rotate) {
+        return rotate && distance < 2 ? distance + 40 : distance;
+    }
+
+    private static Vec3[] offsets(boolean rotate) {
+        var offsets = new ArrayList<Vec3>();
+        for (int i = -4; i <= 4; i++) {
+            for (int j = -4; j <= 4; j++) {
+                if (i * i + j * j <= 20) offsets.add(new Vec3(i, 0, j));
+            }
+        }
+        offsets.sort(Comparator.comparingDouble(p -> priority(p.lengthSqr(), rotate)));
+        return offsets.toArray(Vec3[]::new);
+    }
+
     static Post post(TrainingBot bot, RaidSquad squad, Vec3 threat, boolean rotate) {
         Vec3 start = bot.position();
         Vec3 forward = horizontal(threat.subtract(start));
-        var points = new ArrayList<>(bot.brain.raidCover());
-        points.add(start);
-        // Prefer nearby authored points and inspect the adjacent lateral/rear lanes.
-        for (int i = -4; i <= 4; i++) {
-            for (int j = -4; j <= 4; j++) {
-                if (i * i + j * j > 0 && i * i + j * j <= 20) points.add(start.add(i, 0, j));
-            }
+        var points = bot.brain.raidCover();
+        if (points.size() > 1) {
+            points = new ArrayList<>(points);
+            points.sort(Comparator.comparingDouble(point -> priority(point.distanceToSqr(start), rotate)));
         }
-        points.sort(Comparator.comparingDouble(point -> {
-            double distance = point.distanceToSqr(start);
-            return rotate && distance < 2 ? distance + 40 : distance;
-        }));
+        // Merge authored positions with pre-sorted offsets. Materialize only visited positions.
+        var offsets = rotate ? ROTATE : NEAR;
+        var chest = threat.add(0, 1.2, 0);
         int sign = bot.getRandom().nextBoolean() ? 1 : -1;
-        for (Vec3 hide : points) {
+        for (int i = 0, j = 0; i < points.size() || j < offsets.length;) {
+            boolean authored = j == offsets.length || i < points.size()
+                    && priority(points.get(i).distanceToSqr(start), rotate) <= priority(offsets[j].lengthSqr(), rotate);
+            Vec3 hide = authored ? points.get(i++) : start.add(offsets[j++]);
             if (start.distanceToSqr(hide) > 49 || !RaidSquad.nonFrontal(hide.subtract(start), forward)
                     || squad.occupied(bot.getUUID(), hide) || !clear(bot, hide)
-                    || !concealed(bot, hide, threat) || !lane(bot, start, hide)) continue;
+                    || !concealed(bot, hide, threat)) continue;
             Vec3 side = side(horizontal(threat.subtract(hide))).scale(sign);
-            for (double amount : new double[]{1.35, -1.35, 1.5, -1.5, 1.2, -1.2}) {
+            for (double amount : PEEK_OFFSETS) {
                 Vec3 peek = hide.add(side.scale(amount));
                 if (squad.occupied(bot.getUUID(), peek)
-                        || !bot.brain.blocksClear(peek.add(0, bot.getEyeHeight(), 0), threat.add(0, 1.2, 0))
+                        || !bot.brain.blocksClear(peek.add(0, bot.getEyeHeight(), 0), chest)
                         || !lane(bot, hide, peek)) continue;
+                if (!lane(bot, start, hide)) break;
                 return new Post(hide, peek, true);
             }
         }
         // No usable corner: strafe across the lane rather than closing range.
-        for (double amount : new double[]{1.35, -1.35, 1.2, -1.2}) {
+        for (double amount : STRAFE_OFFSETS) {
             Vec3 peek = start.add(side(forward).scale(sign * amount));
             if (!squad.occupied(bot.getUUID(), peek) && lane(bot, start, peek)) {
                 return new Post(start, peek, false);

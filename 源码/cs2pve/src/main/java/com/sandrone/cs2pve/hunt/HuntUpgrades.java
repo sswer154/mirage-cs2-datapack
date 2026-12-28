@@ -11,7 +11,7 @@ public final class HuntUpgrades {
         ATTACK("attack", "火力增幅", 10, 15, "每级枪械伤害 +15%（满级 250%）"),
         HEALTH("health", "生命强化", 6, 4, "每级最大生命 +4 HP（满级 44 HP）"),
         HANDLING("handling", "战术换弹与射速", 5, 8, "每级装填 +8% / 射速 +4%"),
-        LOGISTICS("logistics", "后勤扩容", 3, 25, "每级补弹回复与备弹上限 +25%");
+        LOGISTICS("logistics", "后勤扩容", 3, 50, "Lv1 金盒+弹匣50% | Lv2 钻盒+弹匣100% | Lv3 换弹移速+30%");
 
         public final String id;
         public final String label;
@@ -105,6 +105,22 @@ public final class HuntUpgrades {
 
     public static float ammoRefillMultiplier(int level) {
         return 1.0f + Math.clamp(level, 0, Track.LOGISTICS.maxLevel) * 0.25f;
+    }
+
+    /** TaCZ AmmoBoxItem level: 0 iron (3 stacks), 1 gold (6 stacks), 2 diamond (9 stacks). */
+    public static int ammoBoxLevel(int level) {
+        return Math.clamp(level, 0, 2);
+    }
+
+    /** Attachment-free primary weapon magazine capacity bonus: Lv.0=0%, Lv.1=+50%, Lv.2/3=+100%. */
+    public static int magazineBonusPct(int level) {
+        int lv = Math.clamp(level, 0, Track.LOGISTICS.maxLevel);
+        return lv <= 0 ? 0 : (lv == 1 ? 50 : 100);
+    }
+
+    /** Lv.3 mobility reload: +30% omni-directional movement speed while reloading. */
+    public static int reloadMoveBonusPct(int level) {
+        return Math.clamp(level, 0, Track.LOGISTICS.maxLevel) >= 3 ? 30 : 0;
     }
 
     public static int totalCostSpent(HuntUpgrades table, int atk, int hp, int hand, int log) {

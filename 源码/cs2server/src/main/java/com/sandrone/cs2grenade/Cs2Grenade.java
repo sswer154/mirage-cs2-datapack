@@ -24,7 +24,7 @@ import org.slf4j.Logger;
 
 /**
  * CS2 投掷物：服务端专用。
- * 物理全部在服务端算，客户端只靠资源包看模型，不装模组。
+ * 服务端负责物理与遮挡，体素烟通过可选通道交给客户端显示。
  */
 @Mod(Cs2Grenade.MODID)
 public class Cs2Grenade {
@@ -33,6 +33,8 @@ public class Cs2Grenade {
     public static final ModConfigSpec SPEC;
     public static final ModConfigSpec.BooleanValue DEBUG;
     public static final ModConfigSpec.DoubleValue PLANT_SECONDS;
+    static final ModConfigSpec.IntValue VOXELS, SPREAD, FADE, TUNNELS, HOLE_HOLD, HOLE_RECOVERY;
+    static final ModConfigSpec.DoubleValue HOLE_RADIUS;
     private final C4Sfx c4Sfx = new C4Sfx();
     private final C4Objective c4Objective = new C4Objective();
     private boolean roundWasLive;
@@ -46,12 +48,36 @@ public class Cs2Grenade {
         PLANT_SECONDS = builder
                 .comment("C4 安放读条时长（秒）。默认 3.2。")
                 .defineInRange("plant_seconds", 3.2, 0.6, 10.0);
+        builder.push("smoke");
+        VOXELS = builder.defineInRange("voxel_limit", 220, 180, 240);
+        SPREAD = builder.defineInRange("spread_ticks", 12, 1, 60);
+        FADE = builder.defineInRange("fade_ticks", 60, 1, 120);
+        TUNNELS = builder.defineInRange("bullet_limit", 12, 0, 12);
+        HOLE_RADIUS = builder.defineInRange("bullet_radius", .52, .45, .60);
+        HOLE_HOLD = builder.defineInRange("bullet_open_ticks", 9, 8, 10);
+        HOLE_RECOVERY = builder.defineInRange("bullet_recovery_ticks", 11, 10, 12);
+        builder.pop();
         SPEC = builder.build();
     }
 
     public Cs2Grenade(IEventBus modBus, ModContainer container) {
         modBus.addListener(GrenadeSoundPayload::register);
         modBus.addListener(C4WavePayload::register);
+        modBus.addListener(SmokeVolumePayload::register);
+        NeoForge.EVENT_BUS.addListener(SmokeProjectiles::start);
+        NeoForge.EVENT_BUS.addListener(SmokeProjectiles::impact);
+        NeoForge.EVENT_BUS.addListener(SmokeProjectiles::end);
+        NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedInEvent e) -> {
+            if (e.getEntity() instanceof ServerPlayer player && !GrenadeSoundPayload.supports(player, SmokeVolumePayload.TYPE.id()))
+                player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+                        "烟雾弹当前仅显示简化粒子。请使用更新器升级客户端 cs2footsteps，并重启游戏。"));
+        });
+        NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerChangedDimensionEvent e) -> {
+            if (e.getEntity() instanceof ServerPlayer player) GrenadeManager.forgetSmoke(player);
+        });
+        NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerRespawnEvent e) -> {
+            if (e.getEntity() instanceof ServerPlayer player) GrenadeManager.forgetSmoke(player);
+        });
         NeoForge.EVENT_BUS.addListener(C4Wave::register);
         container.registerConfig(ModConfig.Type.COMMON, SPEC,
                 Cs2ConfigLayout.relativePath("cs2grenade-common.toml"));
@@ -71,6 +97,8 @@ public class Cs2Grenade {
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStoppingEvent event) -> {
             DoorRecovery.finish(event.getServer());
             for (var level : event.getServer().getAllLevels()) GrenadeManager.clearRaid(level);
+            GrenadeManager.purgeTransientVisuals(event.getServer());
+            SmokeProjectiles.clear();
             GrenadeManager.resetOrphanSweepState();
         });
         NeoForge.EVENT_BUS.addListener(DoorRecovery::commands);
@@ -129,6 +157,7 @@ public class Cs2Grenade {
             C4Plant.cancel(player, false);
             C4Defuse.cancel(player);
             c4Sfx.playerLoggedOut(player);
+            GrenadeManager.forgetSmoke(player);
             GrenadeManager.clearSmokeListener(player);
             GrenadeManager.clearMaskOnReturn(player);
         }
@@ -166,7 +195,9 @@ public class Cs2Grenade {
         var pause = counts == null ? null : scoreboard.getPlayerScoreInfo(ScoreHolder.forNameOnly("#paused"), counts);
         boolean paused = pause != null && pause.value() == 1;
         DoorRecovery.tick(server);
+        SmokeProjectiles.clear();
         GrenadeManager.tick(paused);
+        GrenadeManager.syncSmoke(server.getTickCount());
         if (event.getServer() != null) {
             c4Sfx.tick(server, bombPlanted && state != null && state.value() >= 4 && state.value() <= 6, paused);
             int now = event.getServer().getTickCount();

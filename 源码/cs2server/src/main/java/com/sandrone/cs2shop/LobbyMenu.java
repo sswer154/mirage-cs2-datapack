@@ -55,13 +55,17 @@ final class LobbyMenu {
         final String description;
         final String start;
         final List<String> submodes;
+        final List<String> editableSubmodes;
 
         Mode(String id, String name, String description, String start, String... submodes) {
             this.id = id;
             this.name = name;
             this.description = description;
             this.start = start;
-            this.submodes = List.of(submodes);
+            this.editableSubmodes = List.of(submodes);
+            this.submodes = id.equals("pve")
+                    ? java.util.stream.Stream.concat(editableSubmodes.stream(), java.util.stream.Stream.of(HuntLobby.MODE)).toList()
+                    : editableSubmodes;
         }
 
         // Metadata and map validation do not need the game item registry.
@@ -154,7 +158,7 @@ final class LobbyMenu {
         };
     }
 
-    private static Item difficultyIcon(String id) {
+    static Item difficultyIcon(String id) {
         return switch (normalizeDifficulty(id)) {
             case "hard" -> Items.GOLD_INGOT;
             case "hell" -> Items.WITHER_SKELETON_SKULL;
@@ -188,6 +192,7 @@ final class LobbyMenu {
 
     static String submodeName(String id) {
         return switch (id) {
+            case HuntLobby.MODE -> "僵尸猎场";
             case "campaign" -> "波次战役";
             case "endless" -> "无尽挑战";
             case "weekly" -> "每周挑战";
@@ -201,6 +206,7 @@ final class LobbyMenu {
     private static Item submodeIcon(Mode mode, String choice) {
         return switch (choice) {
             case TRAINING -> Items.TARGET;
+            case HuntLobby.MODE -> Items.MINECART;
             case "campaign" -> Items.COMPASS;
             case "endless" -> Items.NETHER_STAR;
             case "weekly" -> Items.CLOCK;
@@ -213,6 +219,7 @@ final class LobbyMenu {
         if (TRAINING.equals(choice)) return "可单边开局，提供训练商店和训练工具";
         if (mode != Mode.PVE) return "";
         return switch (choice) {
+            case HuntLobby.MODE -> "1–4 人 · 五幕推进与双首领 · 选择狂热专精";
             case "campaign" -> "分阶段推进战役 · 在地图列表选择关卡";
             case "endless" -> "无限循环波次与成长，冲击最高波次榜";
             case "weekly" -> "每周一锁定地图、固定强化种子与周词条";
@@ -222,7 +229,8 @@ final class LobbyMenu {
     }
 
     static boolean mapMatches(LobbyMaps.MapEntry map, Mode mode, String selected) {
-        return LobbyMaps.supports(map, mode, selected);
+        if (HuntLobby.MODE.equals(selected)) return mode == Mode.PVE && map == HuntLobby.MAP;
+        return map != HuntLobby.MAP && LobbyMaps.supports(map, mode, selected);
     }
 
     private static Map<UUID, Seat> seats(MinecraftServer server) {
@@ -347,8 +355,22 @@ final class LobbyMenu {
                         String.CASE_INSENSITIVE_ORDER)).toList();
     }
 
-    static void startFromMenu(ServerPlayer viewer) {
-        if (viewer.hasPermissions(2)) start(viewer.createCommandSourceStack());
+    static boolean startButton(int slot, int button, List<String> commands) {
+        if (commands.size() != 1) return false;
+        return switch (commands.getFirst()) {
+            case "cs2lobby click ready", "cs2lobby click hunt ready" -> slot == 32 && button == 1;
+            case "cs2lobby click start", "cs2lobby click hunt start" -> slot == 34 && (button == 0 || button == 1);
+            default -> false;
+        };
+    }
+
+    static void startFromMenu(ServerPlayer viewer, String command) {
+        if (command.startsWith("cs2lobby click hunt ") != HuntLobby.selected(viewer.server)) {
+            LobbyMaps.reply(viewer.createCommandSourceStack(), "模式已变化，请核对队伍后重新发起。", 0);
+            open(viewer);
+            return;
+        }
+        start(viewer.createCommandSourceStack());
     }
 
     static int open(ServerPlayer viewer) {
@@ -378,16 +400,18 @@ final class LobbyMenu {
         }
         var selection = selecting ? displayedSelection(viewer) : currentSelection(server);
         var mode = selection.mode();
-        var maps = name.startsWith("edit_") ? LobbyMaps.all(server) : RainportLobby.choices(server);
+        var maps = name.startsWith("edit_") ? LobbyMaps.all(server) : HuntLobby.choices(server);
         String mapKey = selection.map();
         boolean rainport = RainportLobby.selected(mode, selection.submode(), mapKey);
+        boolean hunt = mode == Mode.PVE && HuntLobby.MODE.equals(selection.submode());
         var currentMap = maps.get(mapKey);
         List<ShopDefinition.ShopEntry> entries = new ArrayList<>();
         String title = "大厅";
         switch (name) {
             case "modes" -> {
                 title = "选择模式";
-                entries.add(modeIcon(4, mode.icon(), true, "当前模式 · " + mode.name, "page submodes", "子模式 · " + submodeName(selection.submode())));
+                entries.add(modeIcon(4, mode.icon(), true, "当前模式 · " + mode.name, "page submodes",
+                        "子模式 · " + submodeName(selection.submode()), "点击这里选择子模式"));
                 entries.addAll(liveModes(viewer));
                 entries.add(icon(33, Items.WRITABLE_BOOK, "破冰船 · 出击指南", "",
                         "每人按队伍人数分配预算，余款汇入小队。",
@@ -405,7 +429,8 @@ final class LobbyMenu {
                     case 2 -> new int[]{20, 24};
                     case 3 -> new int[]{20, 22, 24};
                     case 4 -> new int[]{19, 21, 23, 25};
-                    default -> new int[]{19, 21, 23, 25, 31};
+                    case 5 -> new int[]{19, 21, 23, 25, 31};
+                    default -> new int[]{19, 21, 23, 25, 30, 32};
                 };
                 for (int idx = 0; idx < count; idx++) {
                     String choice = mode.submodes.get(idx);
@@ -415,6 +440,7 @@ final class LobbyMenu {
                 }
                 if (mode == Mode.PVE && !"expedition".equals(selection.submode())) {
                     String diff = effectiveChallengeDifficulty(selection.submode(), challengeDifficulty(server));
+                    if (hunt) diff = HuntLobby.view(server).difficulty(diff);
                     boolean locked = "weekly".equals(selection.submode());
                     entries.add(icon(40, difficultyIcon(diff),
                             "挑战难度 · " + difficultyName(diff) + (locked ? "（每周锁定）" : ""),
@@ -427,18 +453,24 @@ final class LobbyMenu {
                 title = "选择挑战难度";
                 boolean locked = "weekly".equals(selection.submode());
                 String activeDiff = effectiveChallengeDifficulty(selection.submode(), challengeDifficulty(server));
+                if (hunt) {
+                    var view = HuntLobby.view(server);
+                    activeDiff = view.difficulty(activeDiff);
+                    locked = view.locked();
+                }
                 entries.add(modeIcon(4, difficultyIcon(activeDiff), true,
                         "当前挑战难度 · " + difficultyName(activeDiff), "",
-                        rainport ? "雨夜临港 · 四幕战役与灼翼终战"
+                        hunt ? "0号封锁线 · 五幕与双首领" : rainport ? "雨夜临港 · 四幕战役与灼翼终战"
                                 : locked ? "每周挑战锁定为困难难度" : "影响生存 / 战役 / 无尽的敌人强度与机制",
-                        rainport ? "分难度记录个人最佳 · /rainport result" : "各难度拥有独立排行榜，普通难度保留旧榜"));
+                        hunt ? "首人入队后锁定难度，清空队伍后可重选" : rainport ? "分难度记录个人最佳 · /rainport result" : "各难度拥有独立排行榜，普通难度保留旧榜"));
                 int[] diffSlots = {20, 22, 24};
                 for (int i = 0; i < CHALLENGE_DIFFICULTIES.size(); i++) {
                     String id = CHALLENGE_DIFFICULTIES.get(i);
                     boolean chosen = activeDiff.equals(id);
-                    var lore = new ArrayList<>(List.of(rainport ? RainportLobby.difficultyDesc(id) : difficultyDesc(id)));
+                    var lore = new ArrayList<>(List.of(hunt ? HuntLobby.difficultyDesc(id)
+                            : rainport ? RainportLobby.difficultyDesc(id) : difficultyDesc(id)));
                     if (locked) {
-                        lore.add(id.equals("hard") ? "每周挑战固定使用此难度" : "每周挑战不可切换此难度");
+                        lore.add(hunt ? "猎场组队期间难度已锁定" : id.equals("hard") ? "每周挑战固定使用此难度" : "每周挑战不可切换此难度");
                     } else {
                         lore.add(chosen ? "当前已选" : "点击切换并重置准备状态");
                     }
@@ -460,6 +492,12 @@ final class LobbyMenu {
                 for (int i = start; i < Math.min(start + 28, filtered.size()); ++i) {
                     var entry = filtered.get(i);
                     var map = entry.getValue();
+                    if (!editing && HuntLobby.KEY.equals(entry.getKey())) {
+                        entries.add(modeIcon(innerSlot(i - start), Items.RAIL, mapKey.equals(entry.getKey()),
+                                HuntLobby.NAME, "map " + entry.getKey() + " " + page,
+                                "僵尸猎场 · 五幕 · 双首领 · 1–4 人", HuntLobby.view(server).status()));
+                        continue;
+                    }
                     if (!editing && RainportLobby.KEY.equals(entry.getKey())) {
                         var item = modeIcon(innerSlot(i - start), Items.LODESTONE, mapKey.equals(entry.getKey()),
                                 RainportLobby.NAME, "map " + entry.getKey() + " " + page,
@@ -499,7 +537,7 @@ final class LobbyMenu {
                     entries.add(icon(50, Items.EMERALD, "新增地图", "mapedit newmap " + page,
                             "自动生成 ID · 模式取当前大厅选择"));
                 }
-                else if (LobbyMapEditor.canEdit(viewer)) {
+                else if (!hunt && LobbyMapEditor.canEdit(viewer)) {
                     entries.add(icon(50, Items.WRITABLE_BOOK, "编辑地图", "page edit_maps " + page));
                 }
             }
@@ -509,6 +547,10 @@ final class LobbyMenu {
             }
             case "team" -> {
                 title = "队伍";
+                if (hunt) {
+                    HuntLobby.render(viewer, true, entries);
+                    break;
+                }
                 boolean showColors = mode.hasSides() || mode == Mode.SOLO_DM;
                 entries.add(icon(2, Items.RED_WOOL, showColors ? "加入 T" : "加入队伍", "team 1"));
                 if (showColors) entries.add(icon(6, Items.BLUE_WOOL, "加入 CT", "team 2"));
@@ -528,7 +570,7 @@ final class LobbyMenu {
                     entries.add(icon(50, Items.LODESTONE,
                             (running ? "雨夜临港 · 战役进行中 · " : "雨夜临港 · ") + roster.size() + "/4", "",
                             running ? "当前展示本局参战队员" : "加入队伍后返回首页准备",
-                            running ? "请等待本局结束后再组队" : "全员准备后由管理员右键开赛"));
+                            running ? "请等待本局结束后再组队" : "全员准备后任一队员都可开赛"));
                 } else {
                     entries.add(icon(47, Items.CARVED_PUMPKIN, "添加 T Bot", "bot add 1", "加入 T 阵营 · 点击添加"));
                     entries.add(icon(51, Items.CARVED_PUMPKIN, "添加 CT Bot", "bot add 2", "加入 CT 阵营 · 点击添加"));
@@ -581,6 +623,10 @@ final class LobbyMenu {
                 title = LobbyRules.render(viewer, name, entries);
             }
             default -> {
+                if (hunt) {
+                    HuntLobby.render(viewer, false, entries);
+                    break;
+                }
                 entries.add(head(10, viewer, "我的战绩", "history", sideName(viewer), rosterStatus(viewer)));
                 String pveDiff = mode == Mode.PVE && !"expedition".equals(selection.submode())
                         ? effectiveChallengeDifficulty(selection.submode(), challengeDifficulty(server)) : "";
@@ -622,7 +668,9 @@ final class LobbyMenu {
                 entries.add(icon(32, side == 0 ? Items.GRAY_WOOL : ready ? Items.LIME_WOOL : Items.RED_WOOL,
                         ready ? "已准备" : "未准备", "ready",
                         cancel ? "左键取消准备" : side == 0 ? "请先加入队伍" : "左键准备",
-                        viewer.hasPermissions(2) ? "右键开赛 · 所有参赛者须准备" : "等管理员开赛"));
+                        "全员准备后，任一队员可右键开赛"));
+                entries.add(icon(34, Items.MINECART, "开始比赛", "start",
+                        "全员准备后，任一队员或管理员都可发起"));
             }
         }
         if (!name.equals("home") && !name.startsWith("edit_")) entries.add(icon(49, Items.ARROW, "返回", "page "
@@ -760,6 +808,13 @@ final class LobbyMenu {
                 case PVE -> "合作 · 1–4 人 · 开局后不可加入";
             });
             lines.add(LobbyRules.duration(server, choice, chosen ? sub : "standard"));
+            if (chosen && choice == Mode.PVE && HuntLobby.MODE.equals(sub)) {
+                var view = HuntLobby.view(server);
+                lines.add(view.members().size() + "/4 人 · " + (HuntLobby.mapped(server) ? view.status() : "请选择地图"));
+                lines.add("僵尸猎场 · " + difficultyName(view.difficulty(challengeDifficulty(server))));
+                status.put(choice, lines);
+                continue;
+            }
             boolean port = chosen && RainportLobby.selected(choice, sub, current.map());
             var needed = choice.deathmatch() ? "cs2dm" : choice == Mode.PVE
                     ? (port ? "rainport" : "cs2challenge") : null;
@@ -880,7 +935,7 @@ final class LobbyMenu {
         return result;
     }
 
-    private static ShopDefinition.ShopEntry head(int slot, ServerPlayer player, String name, String action, String... lore) {
+    static ShopDefinition.ShopEntry head(int slot, ServerPlayer player, String name, String action, String... lore) {
         var head = new ItemStack(Items.PLAYER_HEAD);
         head.set(DataComponents.PROFILE, new ResolvableProfile(player.getGameProfile()));
         return entry(slot, head, name, action, lore);
@@ -941,7 +996,7 @@ final class LobbyMenu {
                         .executes(ctx -> giveMenuItem(ctx.getSource())))
                 .then(Commands.literal("compass").requires(src -> src.hasPermission(2))
                         .executes(ctx -> giveMenuItem(ctx.getSource())))
-                .then(Commands.literal("start").requires(src -> src.hasPermission(2)).executes(ctx -> start(ctx.getSource())))
+                .then(Commands.literal("start").executes(ctx -> start(ctx.getSource())))
                 .then(Commands.literal("check_start").requires(src -> src.hasPermission(2)).executes(ctx ->
                         checkExistingStart(ctx.getSource(), Mode.BOMB))
                         .then(Commands.literal("pve")
@@ -978,6 +1033,8 @@ final class LobbyMenu {
                             String raw = StringArgumentType.getString(ctx, "level").toLowerCase(java.util.Locale.ROOT);
                             if (!CHALLENGE_DIFFICULTIES.contains(raw))
                                 return LobbyMaps.reply(ctx.getSource(), "无效难度，可选：normal / hard / hell", 0);
+                            if (HuntLobby.selected(server) && HuntLobby.view(server).locked())
+                                return LobbyMaps.reply(ctx.getSource(), "猎场组队期间难度已锁定。", 0);
                             var config = configuration(server).copy();
                             config.putString("challenge_difficulty", raw);
                             save(server, config);
@@ -1006,6 +1063,7 @@ final class LobbyMenu {
         if (RainportLobby.ownsInventory(player))
             return LobbyMaps.reply(source, "请先用 /rainport leave 退出雨港战役。", 0);
         return switch (args[0]) {
+            case "hunt" -> HuntLobby.click(player, arg, more);
             case "rainport_result" -> {
                 if (!RainportLobby.selected(server) || !RainportLobby.installed(server.getCommands().getDispatcher()))
                     yield LobbyMaps.reply(source, "当前未选择雨夜临港。", 0);
@@ -1030,6 +1088,7 @@ final class LobbyMenu {
                     : participants(server).stream().anyMatch(p -> p.getScoreboardName().equals(arg))
                             ? run(source.withPermission(2), "cs2history player " + arg) : 0;
             case "ready" -> {
+                if (HuntLobby.selected(server)) yield 0;
                 if (!idle(server) || rainportActive(server)) yield LobbyMaps.reply(source, "比赛进行中", 0);
                 var current = seat(player);
                 if (current != null && current.ready) {
@@ -1044,12 +1103,11 @@ final class LobbyMenu {
                 seats(server).put(player.getUUID(), new Seat(side, true));
                 yield open(player);
             }
-            case "team" -> chooseTeam(player, rawPage(arg));
-            case "start" -> player.hasPermissions(2) || "cs2_cast".equals(teamName(player))
-                    ? start(source) : LobbyMaps.reply(source, "只有管理员或解说能开赛", 0);
+            case "team" -> HuntLobby.selected(server) ? 0 : chooseTeam(player, rawPage(arg));
+            case "start" -> start(source);
             case "mode", "submode", "map" -> select(player, args[0], arg, more);
             case "difficulty" -> selectDifficulty(player, arg);
-            case "bot" -> bot(player, arg, more);
+            case "bot" -> HuntLobby.selected(server) ? 0 : bot(player, arg, more);
             case "mapedit" -> LobbyMapEditor.click(player, arg, more);
             case "rule" -> LobbyRules.click(player, arg, more);
             default -> 0;
@@ -1096,7 +1154,7 @@ final class LobbyMenu {
             }
             case "maps" -> {
                 title = "选择地图";
-                var entries = RainportLobby.choices(server).entrySet().stream()
+                var entries = HuntLobby.choices(server).entrySet().stream()
                         .filter(entry -> mapMatches(entry.getValue(), selection.mode(), selection.submode()))
                         .sorted(Map.Entry.comparingByKey()).toList();
                 for (int i = 0; i < entries.size(); i++) {
@@ -1200,6 +1258,8 @@ final class LobbyMenu {
         }
         String normalized = raw == null ? "" : raw.trim().toLowerCase(java.util.Locale.ROOT);
         if (!CHALLENGE_DIFFICULTIES.contains(normalized)) return 0;
+        if (HuntLobby.selected(server) && HuntLobby.view(server).locked())
+            return LobbyMaps.reply(source, "猎场组队期间难度已锁定，请先清空小队。", 0);
         if (!normalized.equals(challengeDifficulty(server))) {
             var config = configuration(server).copy();
             config.putString("challenge_difficulty", normalized);
@@ -1221,7 +1281,7 @@ final class LobbyMenu {
             return LobbyMaps.reply(source, "大厅选择已被其他玩家更新，请重新选择", 0);
         }
         var choice = pending == null ? before : pending.choice();
-        var maps = RainportLobby.choices(server);
+        var maps = HuntLobby.choices(server);
         String page;
         switch (action) {
             case "mode" -> {
@@ -1235,7 +1295,10 @@ final class LobbyMenu {
                 String key = choice.map().isEmpty() && before.mode() == choice.mode() ? before.map() : choice.map();
                 var map = maps.get(key);
                 choice = new Selection(choice.mode(), arg, map != null && mapMatches(map, choice.mode(), arg) ? key : "");
-                page = "submodes";
+                if (HuntLobby.MODE.equals(arg)) {
+                    choice = new Selection(choice.mode(), arg, HuntLobby.KEY);
+                    page = "maps";
+                } else page = "submodes";
             }
             default -> {
                 var map = maps.get(arg);
@@ -1265,7 +1328,23 @@ final class LobbyMenu {
         }
         var before = pending.before();
         var choice = pending.choice();
-        var map = RainportLobby.choices(server).get(choice.map());
+        if (HuntLobby.MODE.equals(before.submode()) && HuntLobby.KEY.equals(before.map())
+                && !HuntLobby.MODE.equals(choice.submode())) {
+            var view = HuntLobby.view(server);
+            if (!view.other() && view.locked()) {
+                LobbyMaps.reply(source, "猎场已组队或正在进行，请先退队或结束本局。", 0);
+                return;
+            }
+        }
+        if (HuntLobby.MODE.equals(choice.submode())) {
+            String problem = HuntLobby.view(server).problem();
+            if (rainportActive(server)) problem = "请先结束雨港战役。";
+            if (!problem.isEmpty()) {
+                LobbyMaps.reply(source, problem, 0);
+                return;
+            }
+        }
+        var map = HuntLobby.choices(server).get(choice.map());
         if (!choice.map().isEmpty() && (map == null || !mapMatches(map, choice.mode(), choice.submode()))) {
             LobbyMaps.reply(source, "所选地图已变更，本次选择未应用", 0);
             return;
@@ -1291,6 +1370,11 @@ final class LobbyMenu {
             seats(server).clear();
             server.getPlayerList().broadcastSystemMessage(
                     Component.literal("模式已切换，所有人的阵营与准备状态已重置。").withStyle(ChatFormatting.YELLOW), false);
+        } else if (HuntLobby.MODE.equals(choice.submode()) != HuntLobby.MODE.equals(before.submode())) {
+            // Hunt keeps its own party. A previous campaign seat must not reappear after switching back.
+            seats(server).clear();
+            server.getPlayerList().broadcastSystemMessage(Component.literal("猎场单独组队，请重新加入队伍。")
+                    .withStyle(ChatFormatting.YELLOW), false);
         } else {
             resetReady(server, choice.submode().equals(before.submode()) ? "地图已更换" : "子模式已切换");
         }
@@ -1409,7 +1493,7 @@ final class LobbyMenu {
         return same <= other;
     }
 
-    private static int executeLobbyCommand(CommandSourceStack source, String command) {
+    static int executeLobbyCommand(CommandSourceStack source, String command) {
         try {
             return source.getServer().getCommands().getDispatcher().execute(command, source);
         } catch (CommandSyntaxException error) {
@@ -1440,6 +1524,9 @@ final class LobbyMenu {
         }
         if (mode(source.getServer()) != wanted) return LobbyMaps.reply(source, "所选模式与开赛指令不一致", 0);
         if (!wanted.submodes.contains(requested)) return LobbyMaps.reply(source, "子模式无效", 0);
+        if (HuntLobby.selected(source.getServer()) || HuntLobby.MODE.equals(requested)
+                || HuntLobby.KEY.equals(config.getString("map")))
+            return LobbyMaps.reply(source, "僵尸猎场请从大厅出发，不能使用挑战开赛指令。", 0);
         if (RainportLobby.KEY.equals(config.getString("map")))
             return LobbyMaps.reply(source, "雨夜临港请从大厅开赛，不能使用旧挑战指令。", 0);
         if (checkSeats(source) == 0) return 0;
@@ -1474,7 +1561,7 @@ final class LobbyMenu {
                 return error;
             // Existing challenge entry checks also detect unreturned inventories.
         }
-        // 仅在固定的只读查询中使用权限 2，开赛始终使用操作者的原权限。
+        // 入场资格只通过固定的只读查询获取。
         return LobbyAdmission.rejection(player.server.getCommands().getDispatcher(),
                 quiet(player.createCommandSourceStack()), mode);
     }
@@ -1567,8 +1654,16 @@ final class LobbyMenu {
             return LobbyMaps.reply(source, "请先用 /cs2raid leave 退出破冰船", 0);
         var server = source.getServer();
         var mode = mode(server);
-        if (mode != Mode.BOMB && !source.hasPermission(2)) return LobbyMaps.reply(source, "该模式需要管理员开赛", 0);
+        if (HuntLobby.selected(server)) return HuntLobby.startHunt(source);
+        if (!source.hasPermission(2) && (!(source.getEntity() instanceof ServerPlayer player)
+                || !onlinePlayer(player) || !player.isAlive() || player.isSpectator()
+                || player.getTags().contains("cs2_hunt_member") || !ready(player)
+                || !roster(server).contains(player)))
+            return LobbyMaps.reply(source, "请先加入本局队伍并准备，观战者不能发起开赛。", 0);
         if (checkSeats(source) == 0) return 0;
+        // Only dispatch the selected, fixed start command. Never grant access to arbitrary
+        // commands, raw user arguments, the administrative entry points or their suggestions.
+        var launch = source.withPermission(2);
         if (mode != Mode.BOMB) {
             // 模式端会调用 check_start 统一激活地图，使用同一批席位完成开赛。
             try {
@@ -1578,8 +1673,8 @@ final class LobbyMenu {
                 boolean port = RainportLobby.selected(server);
                 if (!port && RainportLobby.KEY.equals(configuration(server).getString("map")))
                     return LobbyMaps.reply(source, "请重新选择波次战役地图。", 0);
-                int result = port ? RainportLobby.start(source, roster(server), diff)
-                        : LobbyAdmission.launch(server.getCommands().getDispatcher(), source, mode, submode(server), diff);
+                int result = port ? RainportLobby.start(launch, roster(server), diff)
+                        : LobbyAdmission.launch(server.getCommands().getDispatcher(), launch, mode, submode(server), diff);
                 if (result > 0 && source.getEntity() instanceof ServerPlayer player
                         && player.containerMenu instanceof ShopMenu shop && shop.displays(PAGE)) player.closeContainer();
                 return result;
@@ -1604,8 +1699,13 @@ final class LobbyMenu {
                 board.getOrCreatePlayerScore(player, side).set(0);
             }
         }
-        if (source.getEntity() instanceof ServerPlayer player) player.closeContainer();
-        return run(source, mode.start);
+        if (source.getEntity() instanceof ServerPlayer player && player.containerMenu instanceof ShopMenu menu
+                && menu.displays(PAGE)) {
+            discardSelection(player);
+            player.closeContainer();
+        }
+        if (mode(server) != Mode.BOMB || !key.equals(configuration(server).getString("map")) || !idle(server)) return 0;
+        return run(launch, mode.start);
     }
 
     static int run(CommandSourceStack source, String command) {

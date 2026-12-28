@@ -113,7 +113,7 @@ final class RaidDeployment {
             if (!chosen.isEmpty()) {
                 BlockPos radio = chosen.contains("rescue") ? plan.cell(c.relay, bounds.get(BOW)) : null;
                 var switches = chosen.contains("blackout") ? plan.cells(c.breakers, bounds.get(ENGINE), 4) : List.<BlockPos>of();
-                var lamps = chosen.contains("blackout") ? plan.cells(c.lamps, bounds.get(ENGINE), 128) : List.<BlockPos>of();
+                var lamps = chosen.contains("blackout") ? plan.cells(c.lamps, bounds.get(ENGINE), RaidLighting.LIMIT) : List.<BlockPos>of();
                 var route = chosen.contains("convoy")
                         ? plan.cells(c.convoyPath, bounds.get(BEND), 8).stream().map(Vec3::atBottomCenterOf).toList()
                         : List.<Vec3>of();

@@ -18,19 +18,20 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
-import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.projectile.Projectile;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /** Server runtime manager for Hunt barricades, spawn nests, boss pillars, and hazard barrels. */
 public final class HuntDestructibleManager {
+    private final HuntGates gates;
+
+    HuntDestructibleManager(HuntGates gates) {
+        this.gates = gates;
+    }
+
     public static final String ENTITY_TAG = "cs2_hunt_destructible";
 
     public static final class ActiveObjective {
@@ -38,12 +39,12 @@ public final class HuntDestructibleManager {
         public final HuntDestructible.DamageState state;
         public final BlockPos worldPos;
         public final Map<BlockPos, BlockState> blockSnapshot = new LinkedHashMap<>();
-        public final ArmorStand anchor;
+        public final HuntBossActor anchor;
         public ServerBossEvent bossBar;
         public int nextSpawnTick;
 
         ActiveObjective(HuntMapDef.DestructibleDef def, HuntDestructible.DamageState state,
-                        BlockPos worldPos, ArmorStand anchor) {
+                        BlockPos worldPos, HuntBossActor anchor) {
             this.def = def;
             this.state = state;
             this.worldPos = worldPos;
@@ -56,7 +57,7 @@ public final class HuntDestructibleManager {
 
     public ActiveObjective spawn(ServerLevel level, HuntMapDef.DestructibleDef def,
                                  HuntMapDef.Vec3i origin, HuntMapDef.Vec3i anchor,
-                                 float hpScale, boolean vulnerable) {
+                                 float hpScale, boolean vulnerable, String entryStage) {
         remove(def.id());
         HuntMapDef.Vec3i rel = def.pos().resolve(origin, anchor);
         BlockPos pos = new BlockPos(rel.x(), rel.y(), rel.z());
@@ -64,31 +65,39 @@ public final class HuntDestructibleManager {
         HuntDestructible.DamageState state = new HuntDestructible.DamageState(
                 def.id(), def.kind(), scaledHp, vulnerable);
 
-        ArmorStand stand = new ArmorStand(EntityType.ARMOR_STAND, level);
-        stand.moveTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 0f, 0f);
-        stand.setNoGravity(true);
-        stand.setSilent(true);
-        stand.setCustomNameVisible(true);
-        stand.setCustomName(label(def, state));
+        HuntBossPose.Kind kind = switch (def.kind()) {
+            case BARRICADE -> HuntBossPose.Kind.BARRICADE;
+            case BOSS_PILLAR -> HuntBossPose.Kind.PILLAR;
+            case NEST -> HuntBossPose.Kind.NEST;
+            case EXPLOSIVE_BARREL -> HuntBossPose.Kind.BARREL;
+            case CRYO_CANISTER -> HuntBossPose.Kind.CRYO;
+        };
+        Vec3 feet = Vec3.atBottomCenterOf(pos);
+        float yaw = 0f, width = kind.width, height = kind.height;
+        if (kind == HuntBossPose.Kind.BARRICADE) {
+            var plane = HuntDestructible.Panel.at(def.boxMin().resolve(origin, anchor),
+                    def.boxMax().resolve(origin, anchor), rel, anchor);
+            feet = new Vec3(plane.x(), plane.y(), plane.z());
+            yaw = plane.yaw();
+            width = plane.width();
+            height = plane.height();
+        }
+        HuntBossActor stand = new HuntBossActor(level, kind, null, feet, yaw, width, height,
+                vulnerable ? HuntBossPose.EXPOSED : 0);
         stand.addTag(ENTITY_TAG);
         stand.addTag("cs2_hunt_obj_" + def.id());
-        level.addFreshEntity(stand);
+        if (!level.addFreshEntity(stand)) throw new IllegalStateException("Failed to spawn Hunt objective " + def.id());
 
         ActiveObjective obj = new ActiveObjective(def, state, pos, stand);
+        byId.put(def.id(), obj);
+        byEntity.put(stand.getUUID(), obj);
         if (def.kind() == HuntDestructible.Kind.BARRICADE) {
             HuntMapDef.Vec3i minR = def.boxMin().resolve(origin, anchor);
             HuntMapDef.Vec3i maxR = def.boxMax().resolve(origin, anchor);
             int x0 = Math.min(minR.x(), maxR.x()), x1 = Math.max(minR.x(), maxR.x());
             int y0 = Math.min(minR.y(), maxR.y()), y1 = Math.max(minR.y(), maxR.y());
             int z0 = Math.min(minR.z(), maxR.z()), z1 = Math.max(minR.z(), maxR.z());
-            for (BlockPos bp : BlockPos.betweenClosed(x0, y0, z0, x1, y1, z1)) {
-                BlockPos imm = bp.immutable();
-                BlockState old = level.getBlockState(imm);
-                obj.blockSnapshot.put(imm, old);
-                if (old.isAir()) {
-                    level.setBlock(imm, Blocks.NETHERRACK.defaultBlockState(), Block.UPDATE_CLIENTS);
-                }
-            }
+            gates.placeBarricade(entryStage, BlockPos.betweenClosed(x0, y0, z0, x1, y1, z1), obj.blockSnapshot);
             obj.bossBar = new ServerBossEvent(Component.literal("§c路障 · " + def.name()),
                     BossEvent.BossBarColor.RED, BossEvent.BossBarOverlay.PROGRESS);
         } else if (def.kind() == HuntDestructible.Kind.BOSS_PILLAR) {
@@ -96,8 +105,6 @@ public final class HuntDestructibleManager {
                     BossEvent.BossBarColor.PURPLE, BossEvent.BossBarOverlay.PROGRESS);
         }
         obj.nextSpawnTick = level.getServer().getTickCount() + def.spawnIntervalTicks();
-        byId.put(def.id(), obj);
-        byEntity.put(stand.getUUID(), obj);
         return obj;
     }
 
@@ -107,63 +114,68 @@ public final class HuntDestructibleManager {
 
     public void syncBarViewers(List<ServerPlayer> players) {
         for (ActiveObjective obj : byId.values()) {
-            if (obj.bossBar == null) continue;
+            if (obj.bossBar == null || obj.state.isDestroyed()) continue;
             obj.bossBar.setProgress(obj.state.ratio());
-            obj.bossBar.setVisible(!obj.state.isDestroyed() && obj.state.isVulnerable());
+            obj.bossBar.setVisible(obj.state.isVulnerable());
+            for (ServerPlayer previous : List.copyOf(obj.bossBar.getPlayers())) {
+                if (previous.level() != obj.anchor.level() || players.stream().noneMatch(p -> p == previous)) {
+                    obj.bossBar.removePlayer(previous);
+                }
+            }
             for (ServerPlayer p : players) {
-                if (!obj.bossBar.getPlayers().contains(p)) obj.bossBar.addPlayer(p);
+                if (HuntBossWire.connected(p) && p.level() == obj.anchor.level()
+                        && !obj.bossBar.getPlayers().contains(p)) obj.bossBar.addPlayer(p);
             }
         }
     }
 
-    public void setPillarVulnerable(String id, boolean vulnerable) {
+    public boolean availablePillar(String id) {
         ActiveObjective obj = byId.get(id);
-        if (obj == null || obj.state.isDestroyed()) return;
+        return obj != null && obj.def.kind() == HuntDestructible.Kind.BOSS_PILLAR
+                && !obj.state.isDestroyed() && obj.anchor.isAlive() && !obj.anchor.isRemoved();
+    }
+
+    public void setPillarVulnerable(String id, boolean vulnerable) {
+        if (!availablePillar(id)) return;
+        ActiveObjective obj = byId.get(id);
         obj.state.setVulnerable(vulnerable);
-        if (obj.anchor.isAlive()) obj.anchor.setCustomName(label(obj.def, obj.state));
+        obj.anchor.setFlags(vulnerable ? HuntBossPose.EXPOSED : 0);
         if (obj.bossBar != null) obj.bossBar.setVisible(vulnerable);
     }
 
     public HuntDestructible.HitResult handleDamage(ServerLevel level, ActiveObjective obj,
                                                    DamageSource source, float rawAmount,
                                                    HuntSession session) {
+        ServerPlayer shooter = HuntBossActor.shooter(source, session);
+        if (shooter == null || obj == null || !obj.anchor.isAlive() || obj.anchor.level() != level
+                || byId.get(obj.def.id()) != obj) return HuntDestructible.HitResult.IGNORED;
         Object projectileKey = source.getDirectEntity() instanceof Projectile proj ? proj : null;
         String channel = source.typeHolder().getRegisteredName();
-        HuntConfig.WeaponCategory cat = HuntConfig.WeaponCategory.OTHER;
-        ServerPlayer shooter = null;
-        if (source.getEntity() instanceof ServerPlayer sp) {
-            shooter = sp;
-            cat = HuntTaCZBridge.classifyHeld(sp);
-        }
+        HuntConfig.WeaponCategory cat = HuntTaCZBridge.classifyHit(source, shooter);
         boolean explosive = source.is(net.minecraft.tags.DamageTypeTags.IS_EXPLOSION);
         HuntDestructible.HitResult res = obj.state.applyDamage(projectileKey, channel, rawAmount, cat, explosive);
         if (!res.accepted()) return res;
-        if (shooter != null) {
-            session.stats.recordDamage(shooter.getUUID(), shooter.getScoreboardName(),
-                    res.appliedDamage(), obj.def.kind() == HuntDestructible.Kind.BOSS_PILLAR, true);
-            session.frenzy.addDamageCharge(session.stateOf(shooter.getUUID()), res.appliedDamage(), obj.state.maxHp);
-        }
-        if (obj.anchor.isAlive()) obj.anchor.setCustomName(label(obj.def, obj.state));
+        session.stats.recordDamage(shooter.getUUID(), shooter.getScoreboardName(),
+                res.appliedDamage(), obj.def.kind() == HuntDestructible.Kind.BOSS_PILLAR, true);
+        session.frenzy.addDamageCharge(session.stateOf(shooter.getUUID()), res.appliedDamage(), obj.state.maxHp);
         if (obj.bossBar != null) obj.bossBar.setProgress(obj.state.ratio());
         if (res.destroyed()) {
-            onDestroyed(level, obj, session);
+            onDestroyed(level, obj, session, shooter);
         }
         return res;
     }
 
-    private void onDestroyed(ServerLevel level, ActiveObjective obj, HuntSession session) {
+    private void onDestroyed(ServerLevel level, ActiveObjective obj, HuntSession session, ServerPlayer shooter) {
         Vec3 c = Vec3.atCenterOf(obj.worldPos);
-        level.sendParticles(ParticleTypes.EXPLOSION, c.x, c.y + 0.5, c.z, 6, 0.8, 0.6, 0.8, 0.05);
-        level.playSound(null, obj.worldPos, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.BLOCKS, 1.4f, 0.9f);
+        HuntEffects.particles(session, ParticleTypes.EXPLOSION, c.x, c.y + 0.5, c.z, 6, 0.8, 0.6, 0.8, 0.05);
+        HuntEffects.sound(session, obj.worldPos, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.BLOCKS, 1.4f, 0.9f);
         if (obj.bossBar != null) obj.bossBar.removeAllPlayers();
         if (obj.anchor.isAlive()) obj.anchor.discard();
         byEntity.remove(obj.anchor.getUUID());
 
         switch (obj.def.kind()) {
             case BARRICADE -> {
-                for (var bp : obj.blockSnapshot.keySet()) {
-                    level.setBlock(bp, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
-                }
+                restore(obj);
                 session.broadcast("§a[猎场] 路障已摧毁：" + obj.def.name() + "（全队 +" + obj.def.coinReward() + " 金币）");
                 session.rewardSquadCoins(obj.def.coinReward());
             }
@@ -180,48 +192,41 @@ public final class HuntDestructibleManager {
             case EXPLOSIVE_BARREL -> {
                 double r = obj.def.aoeRadius();
                 AABB area = new AABB(c.x - r, c.y - 2, c.z - r, c.x + r, c.y + 3, c.z + r);
-                for (Mob mob : level.getEntitiesOfClass(Mob.class, area, HuntHordeDirector::isHuntMob)) {
-                    mob.hurt(level.damageSources().magic(), obj.def.aoeDamage());
+                for (Mob mob : level.getEntitiesOfClass(Mob.class, area, e -> session.horde.owns(e.getUUID())
+                        && e.position().subtract(c).horizontalDistanceSqr() <= r * r)) {
+                    mob.hurt(level.damageSources().playerAttack(shooter), obj.def.aoeDamage());
                 }
                 session.broadcast("§6[猎场] 油桶引爆，重创周围敌人（无友伤）");
             }
             case CRYO_CANISTER -> {
                 double r = obj.def.aoeRadius();
                 AABB area = new AABB(c.x - r, c.y - 2, c.z - r, c.x + r, c.y + 3, c.z + r);
-                for (Mob mob : level.getEntitiesOfClass(Mob.class, area, HuntHordeDirector::isHuntMob)) {
+                for (Mob mob : level.getEntitiesOfClass(Mob.class, area, e -> session.horde.owns(e.getUUID())
+                        && e.position().subtract(c).horizontalDistanceSqr() <= r * r)) {
                     mob.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 120, 3));
                     mob.setTicksFrozen(140);
                 }
-                level.sendParticles(ParticleTypes.SNOWFLAKE, c.x, c.y + 0.8, c.z, 30, 1.5, 0.8, 1.5, 0.05);
+                HuntEffects.particles(session, ParticleTypes.SNOWFLAKE, c.x, c.y + 0.8, c.z, 30, 1.5, 0.8, 1.5, 0.05);
                 session.broadcast("§b[猎场] 液氮罐破裂，冻结周围敌人");
             }
         }
+        session.onObjectiveDestroyed(obj.def.id());
+    }
+
+    private void restore(ActiveObjective obj) {
+        gates.restoreBarricade(obj.blockSnapshot);
     }
 
     public void remove(String id) {
         ActiveObjective old = byId.remove(id);
         if (old == null) return;
         if (old.bossBar != null) old.bossBar.removeAllPlayers();
-        if (old.anchor.isAlive()) old.anchor.discard();
+        if (!old.anchor.isRemoved()) old.anchor.discard();
+        restore(old);
         byEntity.remove(old.anchor.getUUID());
     }
 
     public void clearAllAndRestoreBlocks(ServerLevel level) {
-        for (ActiveObjective obj : byId.values()) {
-            if (obj.bossBar != null) obj.bossBar.removeAllPlayers();
-            if (obj.anchor.isAlive()) obj.anchor.discard();
-            for (var e : obj.blockSnapshot.entrySet()) {
-                if (level.isLoaded(e.getKey())) {
-                    level.setBlock(e.getKey(), e.getValue(), Block.UPDATE_CLIENTS);
-                }
-            }
-        }
-        byId.clear();
-        byEntity.clear();
-    }
-
-    private static Component label(HuntMapDef.DestructibleDef def, HuntDestructible.DamageState state) {
-        if (!state.isVulnerable()) return Component.literal("§7[无敌] " + def.name());
-        return Component.literal("§c" + def.name() + " §f" + Math.ceil(state.hp()) + "/" + Math.ceil(state.maxHp));
+        for (String id : List.copyOf(byId.keySet())) remove(id);
     }
 }

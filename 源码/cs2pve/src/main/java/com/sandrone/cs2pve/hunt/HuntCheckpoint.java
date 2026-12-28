@@ -45,6 +45,12 @@ public final class HuntCheckpoint {
         }
     }
 
+    public void remove(UUID id) {
+        playerSnapshots.remove(id);
+        retryVotes.remove(id);
+        quitVotes.remove(id);
+    }
+
     public void vote(UUID player, boolean retry) {
         if (!voting) return;
         if (retry) {
@@ -60,7 +66,9 @@ public final class HuntCheckpoint {
 
     public VoteOutcome tickVote(HuntDifficulty diff, int onlineCount) {
         if (!voting) return VoteOutcome.PENDING;
-        int needed = Math.max(1, (onlineCount + 1) / 2);
+        // Resolve early only on a strict majority. At timeout the larger vote wins;
+        // tied or empty ballots retry only when the difficulty still allows it.
+        int needed = onlineCount / 2 + 1;
         if (diff.canRetry(retriesUsed) && retryVotes.size() >= needed) {
             voting = false;
             retriesUsed++;

@@ -15,7 +15,7 @@ FLOORS = {
 }
 
 
-def check(doc, data, config):
+def check(doc, data, config, lighting=None):
     zones = {z["zoneId"]: z for z in data["botZones"]}
     points = set()
     for zone in zones.values():
@@ -26,10 +26,26 @@ def check(doc, data, config):
                           for h in range(y - 1, y + 2))
     fixtures = [(tuple(config["relay"]), "cartography_table")]
     fixtures.extend((tuple(t), "blast_furnace") for t in config["breakers"])
-    fixtures.extend((tuple(t), "sea_lantern") for t in config["lamps"])
+    outage = set(map(tuple, config["lamps"]))
+    if len(outage) != len(config["lamps"]) or not 0 < len(outage) <= 384:
+        raise ValueError("停电灯位重复或数量越界")
+    lamps = set()
+    if lighting and lighting["enabled"]:
+        for area in ("engine", "deck", "bend"):
+            for kind in ("Dim", "Beacons"):
+                for p in map(tuple, lighting[area + kind]):
+                    if p in lamps or (p in outage) != (area == "engine" and kind == "Dim"):
+                        raise ValueError(f"常态与停电灯位冲突 {p}")
+                    lamps.add(p)
+    lamps.update(outage)
+    points.update(lamps)
     points.update(cell for cell, _ in fixtures)
-    cells = {p: block.split("[")[0].removeprefix("minecraft:")
-             for p, block in lookup(doc, (0, 55, 0), points).items()}
+    states = lookup(doc, (0, 55, 0), points)
+    cells = {p: block.split("[")[0].removeprefix("minecraft:") for p, block in states.items()}
+    for pos in lamps:
+        if cells.get(pos) not in {"sea_lantern", "ochre_froglight"} and not (
+                cells.get(pos) == "waxed_copper_bulb" and "lit=true" in states[pos]):
+            raise ValueError(f"灯具不符 {pos} 实际 {states.get(pos)}")
     for pos, block in fixtures:
         if cells.get(pos) != block:
             raise ValueError(f"事件设施不符 {pos} 预计 {block} 实际 {cells.get(pos)}")
@@ -40,7 +56,7 @@ def check(doc, data, config):
                 and cells.get((x, y + 1, z)) == "air")
 
     for (x, y, z), block in fixtures:
-        if block != "sea_lantern" and not any(clear((x + i, y - h, z + k))
+        if not any(clear((x + i, y - h, z + k))
                 for i, k in [(1, 0), (-1, 0), (0, 1), (0, -1)] for h in (0, 1)):
             raise ValueError(f"开关无法从相邻位置使用 {(x, y, z)}")
 
@@ -80,7 +96,7 @@ def check(doc, data, config):
     for stop in config["convoyPath"]:
         connected(last, tuple(stop), bend)
         last = tuple(stop)
-    print(f"通过 {len(zones)} 战区，{total} 个预设点位，{len(fixtures)} 个事件设施及运输路线")
+    print(f"通过 {len(zones)} 战区，{total} 个预设点位，{len(fixtures)} 个交互点、{len(lamps)} 个灯位及运输路线")
 
 
 if __name__ == "__main__":
@@ -88,5 +104,7 @@ if __name__ == "__main__":
     parser.add_argument("schematic", type=Path)
     parser.add_argument("--data", type=Path, default=ROOT, help="原始坐标下的 icebreaker 配置目录")
     args = parser.parse_args()
+    lighting = args.data / "lighting.json"
     check(read_schematic(args.schematic), json.loads((args.data / "raid_v3.json").read_text("utf-8-sig")),
-          json.loads((args.data / "encounters.json").read_text("utf-8-sig")))
+          json.loads((args.data / "encounters.json").read_text("utf-8-sig")),
+          json.loads(lighting.read_text("utf-8-sig")) if lighting.exists() else None)

@@ -15,7 +15,12 @@ public final class HuntClientInit {
     private static final KeyMapping FRENZY_KEY = new KeyMapping(
             "key.cs2hunt.frenzy", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_V, "key.categories.gameplay");
 
+    static String frenzyKey() {
+        return FRENZY_KEY.isUnbound() ? "/cs2hunt frenzy" : FRENZY_KEY.getTranslatedKeyMessage().getString();
+    }
+
     public static void register(IEventBus modBus) {
+        HuntBossRenderer.register();
         HuntWire.setClientHudHandler(HuntClientState::updateHud);
         HuntWire.setClientTelegraphHandler(p -> HuntClientState.updateTelegraphs(p.telegraphs()));
         modBus.addListener((RegisterKeyMappingsEvent e) -> e.register(FRENZY_KEY));

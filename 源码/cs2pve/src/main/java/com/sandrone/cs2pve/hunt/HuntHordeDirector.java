@@ -1,216 +1,241 @@
 package com.sandrone.cs2pve.hunt;
 
 import com.sandrone.cs2coopmodels.CoopEnemyTracker;
-import java.util.ArrayDeque;
+import com.sandrone.cs2coopmodels.CoopProfile;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
-import net.minecraft.world.entity.monster.Husk;
-import net.minecraft.world.entity.monster.Zombie;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-/**
- * Pseudo-horde director enforcing the 24/28/32/36 active cap, reserve refill queue,
- * and >8s stuck / >40-block straggler recycling so waves never stall.
- */
+/** Stage-local waves, with a separate bounded queue for optional nests and boss summons. */
 public final class HuntHordeDirector {
     public static final String MOB_TAG = "cs2_hunt_mob";
     public static final String ARCHETYPE_TAG_PREFIX = "cs2_hunt_type:";
-    private static final double RECYCLE_DIST_SQ = 40.0 * 40.0;
-    private static final int STUCK_TICKS_LIMIT = 160; // 8 seconds
+    private static final double RANGE_SQ = 40.0 * 40.0;
+    private static final int STUCK_TICKS = 160;
+    private static final HuntConfig.EnemyDef WALKER = HuntConfig.EnemyDef.defaults().get("walker");
 
     private static final class TrackedMob {
-        final Mob entity;
-        final String archetypeId;
+        final HuntMob mob;
+        final HuntWaves.Spawn spawn;
         Vec3 lastPos;
-        int stuckTicks;
+        int stuck;
 
-        TrackedMob(Mob entity, String archetypeId) {
-            this.entity = entity;
-            this.archetypeId = archetypeId;
-            this.lastPos = entity.position();
+        TrackedMob(HuntMob mob, HuntWaves.Spawn spawn) {
+            this.mob = mob;
+            this.spawn = spawn;
+            lastPos = mob.position();
         }
     }
 
-    private final Deque<String> reserve = new ArrayDeque<>();
+    private record Candidate(BlockPos pos, HuntConfig.EnemyDef def, int weight) {}
+
+    private final HuntWaves waves = new HuntWaves();
     private final Map<UUID, TrackedMob> active = new HashMap<>();
     private final Random random = new Random();
     private int nextSpawnTick;
+    private int blockedSince;
 
     public static boolean isHuntMob(Entity e) {
-        return e instanceof Mob && e.getTags().contains(MOB_TAG);
+        return e instanceof HuntMob || e != null && e.getTags().contains(MOB_TAG);
     }
 
     public static String archetypeOf(Entity e) {
         if (e == null) return "walker";
         for (String tag : e.getTags()) {
-            if (tag.startsWith(ARCHETYPE_TAG_PREFIX)) {
-                return tag.substring(ARCHETYPE_TAG_PREFIX.length());
-            }
+            if (tag.startsWith(ARCHETYPE_TAG_PREFIX)) return tag.substring(ARCHETYPE_TAG_PREFIX.length());
         }
         return "walker";
     }
 
     public void loadStage(HuntMapDef.StageDef stage, HuntDifficulty diff, int playerCount, int nowTick) {
-        reserve.clear();
-        int total = Math.round(stage.waveBudget() * diff.spawnRateScale(playerCount));
-        for (int i = 0; i < total; i++) {
-            HuntMapDef.PortalDef p = pickPortal(stage.portals(), null);
-            String enemyId = pickEnemy(p);
-            reserve.add(enemyId);
-        }
+        clearAll();
+        waves.load(Math.round(stage.waveBudget() * diff.spawnRateScale(playerCount)));
         nextSpawnTick = nowTick + 20;
     }
 
-    public void enqueue(String enemyId, int count) {
-        for (int i = 0; i < count; i++) reserve.add(enemyId);
+    public void enqueue(String enemyId, int count) { waves.enqueue(enemyId, "", count); }
+
+    void reinforce(HuntMapDef.DestructibleDef nest) {
+        for (int i = 0; i < 2; i++) {
+            waves.enqueue(pick(nest.spawnPool()), nest.id(), 1);
+        }
+    }
+
+    void stopNest(String nest) { waves.stop(nest); }
+    public boolean owns(Entity e) { return e != null && owns(e.getUUID()); }
+    public boolean owns(UUID id) { return active.containsKey(id); }
+    boolean paysBounty(UUID id) {
+        var tracked = active.get(id);
+        return tracked != null && tracked.spawn.regular();
     }
 
     public int activeCount() { return active.size(); }
-    public int reserveCount() { return reserve.size(); }
-    public int remainingTotal() { return active.size() + reserve.size(); }
+    public int reserveCount() { return waves.size(); }
+    public int remainingTotal() { return active.size() + waves.size(); }
+    public int remainingWave() {
+        int n = waves.regularCount();
+        for (var tracked : active.values()) if (tracked.spawn.regular()) n++;
+        return n;
+    }
+
+    void collectWarnings(List<HuntTelegraph> output, HuntDifficulty difficulty) {
+        for (var tracked : active.values()) {
+            var warning = tracked.mob.warning();
+            if (warning != null && warning.visibleOn(difficulty)) output.add(warning);
+        }
+    }
 
     public void tick(ServerLevel level, HuntMapDef.StageDef stage, HuntDifficulty diff,
-                     List<ServerPlayer> livingPlayers, HuntMapDef.Vec3i origin, HuntMapDef.Vec3i anchor,
-                     int nowTick, int playerCount) {
-        Vec3 centroid = centroid(livingPlayers);
-        // Clean dead & recycle stuck/straggler mobs back to reserve queue
-        var it = active.entrySet().iterator();
-        while (it.hasNext()) {
-            TrackedMob tm = it.next().getValue();
-            if (!tm.entity.isAlive() || tm.entity.isRemoved()) {
-                it.remove();
+                     List<ServerPlayer> living, HuntMapDef.Vec3i origin, HuntMapDef.Vec3i anchor,
+                     int now, int playerCount) {
+        if (living.isEmpty()) return;
+        for (var tm : List.copyOf(active.values())) {
+            HuntMob mob = tm.mob;
+            if (!mob.isAlive() || mob.isRemoved()) {
+                if (mob.getRemovalReason() == Entity.RemovalReason.UNLOADED_TO_CHUNK) waves.defer(tm.spawn);
+                active.remove(mob.getUUID());
                 continue;
             }
-            if (nowTick % 20 == 0) {
-                if (tm.entity.position().distanceToSqr(tm.lastPos) < 0.35 * 0.35) {
-                    tm.stuckTicks += 20;
-                } else {
-                    tm.stuckTicks = 0;
-                    tm.lastPos = tm.entity.position();
-                }
-                boolean far = centroid != null && tm.entity.position().distanceToSqr(centroid) > RECYCLE_DIST_SQ;
-                if (tm.stuckTicks >= STUCK_TICKS_LIMIT || far) {
-                    reserve.addFirst(tm.archetypeId);
-                    tm.entity.discard();
-                    it.remove();
+            if (now % 20 == 0 || !living.contains(mob.getTarget())) {
+                var closest = nearest(living, mob.position());
+                if (closest != mob.getTarget()) mob.setTarget(closest);
+                if (now % 20 == 0) {
+                    boolean attacking = mob.distanceToSqr(closest) < 3 * 3 && mob.hasLineOfSight(closest);
+                    tm.stuck = !attacking && mob.position().distanceToSqr(tm.lastPos) < 0.35 * 0.35
+                            ? tm.stuck + 20 : 0;
+                    tm.lastPos = mob.position();
+                    if (tm.stuck >= STUCK_TICKS || mob.distanceToSqr(closest) > RANGE_SQ) {
+                        waves.defer(tm.spawn);
+                        active.remove(mob.getUUID());
+                        mob.discard();
+                        continue;
+                    }
                 }
             }
+            mob.special(now, living);
         }
-
-        if (stage == null || stage.portals().isEmpty() || reserve.isEmpty()) return;
-        int cap = diff.activeMobCap(playerCount);
-        if (active.size() >= cap || nowTick < nextSpawnTick) return;
-
-        int burst = Math.min(3, Math.min(cap - active.size(), reserve.size()));
+        int room = diff.activeMobCap(playerCount) - active.size();
+        if (room <= 0 || now < nextSpawnTick || waves.size() == 0 || stage.portals().isEmpty()) return;
+        int burst = Math.min(3, Math.min(room, waves.size()));
+        int added = 0;
         for (int i = 0; i < burst; i++) {
-            String archetypeId = reserve.pollFirst();
-            if (archetypeId == null) break;
-            HuntMapDef.PortalDef portal = pickPortal(stage.portals(), centroid == null ? null : new Vec3(
-                    centroid.x + origin.x() - anchor.x(), centroid.y, centroid.z + origin.z() - anchor.z()));
-            HuntMapDef.Vec3i rp = portal.pos().resolve(origin, anchor);
-            Mob spawned = spawnOne(level, archetypeId, rp, diff, playerCount, livingPlayers);
-            if (spawned != null) {
-                active.put(spawned.getUUID(), new TrackedMob(spawned, archetypeId));
+            var spawn = waves.poll(i == 1);
+            if (spawn == null) break;
+            var candidate = choose(level, stage, spawn, living, origin, anchor);
+            if (candidate != null && spawn(level, candidate, spawn, living, diff, playerCount, now)) {
+                added++;
+            } else {
+                waves.defer(spawn);
             }
         }
-        int interval = Math.max(10, Math.round(stage.spawnIntervalTicks() / diff.spawnRateScale(playerCount)));
-        nextSpawnTick = nowTick + interval;
+        if (added == 0) {
+            if (blockedSince == 0) blockedSince = now;
+            if (now - blockedSince >= 200 && waves.regularCount() > 0) {
+                for (var p : living) p.displayClientMessage(Component.literal("§e请进入当前战区，移开刷口附近的障碍。"), true);
+                blockedSince = now;
+            }
+            nextSpawnTick = now + 10;
+        } else {
+            blockedSince = 0;
+            nextSpawnTick = now + Math.max(10, Math.round(stage.spawnIntervalTicks() / diff.spawnRateScale(playerCount)));
+        }
     }
 
-    private Mob spawnOne(ServerLevel level, String archetypeId, HuntMapDef.Vec3i rp,
-                         HuntDifficulty diff, int playerCount, List<ServerPlayer> targets) {
-        HuntConfig.EnemyDef def = HuntLoader.enemies().getOrDefault(archetypeId,
-                HuntConfig.EnemyDef.defaults().get("walker"));
-        Zombie mob = "minecraft:husk".equals(def.baseEntity())
-                ? new Husk(EntityType.HUSK, level)
-                : new Zombie(EntityType.ZOMBIE, level);
-        BlockPos bp = new BlockPos(rp.x(), rp.y(), rp.z());
-        double jitterX = (random.nextDouble() - 0.5) * 1.4;
-        double jitterZ = (random.nextDouble() - 0.5) * 1.4;
-        mob.moveTo(bp.getX() + 0.5 + jitterX, bp.getY(), bp.getZ() + 0.5 + jitterZ, random.nextFloat() * 360f, 0f);
+    private Candidate choose(ServerLevel level, HuntMapDef.StageDef stage, HuntWaves.Spawn spawn,
+                             List<ServerPlayer> living, HuntMapDef.Vec3i origin, HuntMapDef.Vec3i anchor) {
+        boolean dedicated = !spawn.nest().isEmpty() && stage.portals().stream()
+                .anyMatch(p -> p.requiresNest().equals(spawn.nest()));
+        List<Candidate> candidates = new ArrayList<>();
+        int sum = 0;
+        for (var portal : stage.portals()) {
+            if (!spawn.accepts(portal, dedicated)) continue;
+            var rel = portal.pos().resolve(origin, anchor);
+            BlockPos pos = new BlockPos(rel.x(), rel.y(), rel.z());
+            if (!level.isLoaded(pos)) continue; // Never generate terrain or jump to a different room.
+            Vec3 center = Vec3.atBottomCenterOf(pos);
+            double dist = nearest(living, center).position().distanceToSqr(center);
+            if (dist < 3.5 * 3.5 || dist > RANGE_SQ) continue;
+            String kind = spawn.kind().isEmpty() ? pick(portal.enemyPool()) : spawn.kind();
+            var def = HuntLoader.enemies().getOrDefault(kind, WALKER);
+            if (!fits(level, pos, CoopProfile.get(def.coopVariant()).scale())) continue;
+            int weight = portal.weight() * (dist >= 8 * 8 && dist <= 28 * 28 ? 3 : 1);
+            candidates.add(new Candidate(pos, def, weight));
+            sum += weight;
+        }
+        if (sum == 0) return null;
+        int roll = random.nextInt(sum);
+        for (var candidate : candidates) if ((roll -= candidate.weight()) < 0) return candidate;
+        return null;
+    }
+
+    static boolean fits(ServerLevel level, BlockPos pos, float scale) {
+        if (!level.isLoaded(pos) || !level.isInWorldBounds(pos) || !level.getWorldBorder().isWithinBounds(pos)
+                || !level.getBlockState(pos.below()).isFaceSturdy(level, pos.below(), Direction.UP)
+                || !level.getFluidState(pos).isEmpty()) return false;
+        double radius = 0.31 * scale;
+        Vec3 feet = Vec3.atBottomCenterOf(pos);
+        var body = new AABB(feet.x - radius, feet.y, feet.z - radius,
+                feet.x + radius, feet.y + 2 * scale, feet.z + radius);
+        return level.noCollision(body) && level.getEntitiesOfClass(LivingEntity.class, body,
+                e -> e.isAlive() && !e.isSpectator()).isEmpty();
+    }
+
+    private boolean spawn(ServerLevel level, Candidate candidate, HuntWaves.Spawn request, List<ServerPlayer> targets,
+                          HuntDifficulty diff, int playerCount, int now) {
+        var def = candidate.def();
+        var pos = candidate.pos();
+        float damage = def.attackDamage() * diff.damageMultiplier;
+        HuntMob mob = new HuntMob(level, def, damage, now);
+        mob.moveTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, random.nextFloat() * 360f, 0f);
         float hp = def.maxHp() * diff.mobHpScale(playerCount);
-        var maxHpAttr = mob.getAttribute(Attributes.MAX_HEALTH);
-        if (maxHpAttr != null) maxHpAttr.setBaseValue(hp);
+        mob.getAttribute(Attributes.MAX_HEALTH).setBaseValue(hp);
         mob.setHealth(hp);
-        var spdAttr = mob.getAttribute(Attributes.MOVEMENT_SPEED);
-        if (spdAttr != null) spdAttr.setBaseValue(def.speed());
-        var atkAttr = mob.getAttribute(Attributes.ATTACK_DAMAGE);
-        if (atkAttr != null) atkAttr.setBaseValue(def.attackDamage() * diff.damageMultiplier);
-        var followAttr = mob.getAttribute(Attributes.FOLLOW_RANGE);
-        if (followAttr != null) followAttr.setBaseValue(64.0);
-        mob.setCustomName(Component.literal("§e" + def.name()));
-        mob.setCustomNameVisible(false);
-        mob.setPersistenceRequired();
+        mob.getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(def.speed());
+        mob.getAttribute(Attributes.ATTACK_DAMAGE).setBaseValue(damage);
+        mob.getAttribute(Attributes.FOLLOW_RANGE).setBaseValue(64.0);
+        mob.getAttribute(Attributes.SPAWN_REINFORCEMENTS_CHANCE).setBaseValue(0);
+        // Archetypes use tags. Custom names also make vanilla log every kill of the horde.
         mob.addTag(MOB_TAG);
         mob.addTag(ARCHETYPE_TAG_PREFIX + def.id());
-        if (!targets.isEmpty()) {
-            mob.setTarget(targets.get(random.nextInt(targets.size())));
+        active.put(mob.getUUID(), new TrackedMob(mob, request));
+        if (!level.addFreshEntity(mob)) {
+            active.remove(mob.getUUID());
+            return false;
         }
-        level.addFreshEntity(mob);
         CoopEnemyTracker.registerOrRefresh(mob, def.coopVariant());
-        return mob;
+        mob.setTarget(nearest(targets, mob.position()));
+        return true;
     }
 
-    public void onMobDeath(UUID uuid) {
-        active.remove(uuid);
-    }
+    public void onMobDeath(UUID uuid) { active.remove(uuid); }
 
     public void clearAll() {
-        for (TrackedMob tm : active.values()) {
-            if (tm.entity.isAlive()) tm.entity.discard();
-        }
+        for (var tm : active.values()) if (!tm.mob.isRemoved()) tm.mob.discard();
         active.clear();
-        reserve.clear();
+        waves.load(0);
+        blockedSince = 0;
     }
 
-    private HuntMapDef.PortalDef pickPortal(List<HuntMapDef.PortalDef> portals, Vec3 nearLocal) {
-        if (portals.isEmpty()) {
-            return new HuntMapDef.PortalDef("default", HuntMapDef.Vec3i.ZERO, List.of("walker"), 1);
-        }
-        if (nearLocal != null && portals.size() > 1) {
-            List<HuntMapDef.PortalDef> sorted = new ArrayList<>(portals);
-            sorted.sort(Comparator.comparingDouble(p ->
-                    Math.pow(p.pos().x() - nearLocal.x, 2) + Math.pow(p.pos().z() - nearLocal.z, 2)));
-            int pickFrom = Math.min(2, sorted.size());
-            return sorted.get(random.nextInt(pickFrom));
-        }
-        int totalWeight = portals.stream().mapToInt(HuntMapDef.PortalDef::weight).sum();
-        int roll = random.nextInt(Math.max(1, totalWeight));
-        int acc = 0;
-        for (var p : portals) {
-            acc += p.weight();
-            if (roll < acc) return p;
-        }
-        return portals.get(0);
+    private String pick(List<String> pool) {
+        return pool.isEmpty() ? "walker" : pool.get(random.nextInt(pool.size()));
     }
 
-    private String pickEnemy(HuntMapDef.PortalDef portal) {
-        if (portal == null || portal.enemyPool().isEmpty()) return "walker";
-        return portal.enemyPool().get(random.nextInt(portal.enemyPool().size()));
-    }
-
-    private static Vec3 centroid(List<ServerPlayer> players) {
-        if (players.isEmpty()) return null;
-        double x = 0, y = 0, z = 0;
-        for (ServerPlayer p : players) {
-            x += p.getX();
-            y += p.getY();
-            z += p.getZ();
-        }
-        return new Vec3(x / players.size(), y / players.size(), z / players.size());
+    private static ServerPlayer nearest(List<ServerPlayer> players, Vec3 pos) {
+        ServerPlayer result = players.getFirst();
+        for (ServerPlayer p : players) if (p.distanceToSqr(pos) < result.distanceToSqr(pos)) result = p;
+        return result;
     }
 }

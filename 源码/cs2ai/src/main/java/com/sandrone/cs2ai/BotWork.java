@@ -2,6 +2,8 @@ package com.sandrone.cs2ai;
 
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.LinkedHashMap;
+import java.util.UUID;
 
 /** Shared server-tick budget. Active targets always get a safety check before attacking. */
 final class BotWork {
@@ -14,6 +16,55 @@ final class BotWork {
     private int remainingAcoustic;
     private int extraRays;
     private long rays, deferred;
+    private long raidRays, raidSkipped, environmentReads, environmentHits;
+    private long tossFailures, tossCached;
+
+    // The same server budget is shared across zones. Keep Bot references out of the queue.
+    // A caller must keep asking; otherwise its place expires after one tick.
+    final class Slot {
+        private final LinkedHashMap<UUID, Integer> waiting = new LinkedHashMap<>();
+        private int used = Integer.MIN_VALUE;
+        private long calls, delayed, nanos;
+
+        boolean take(UUID id, int now) {
+            while (!waiting.isEmpty() && (waiting.firstEntry().getValue() < now - 1
+                    || waiting.firstEntry().getValue() > now)) waiting.pollFirstEntry();
+            waiting.put(id, now);
+            if (used == now || !waiting.firstEntry().getKey().equals(id)) {
+                if (measuring) delayed++;
+                return false;
+            }
+            waiting.remove(id);
+            used = now;
+            if (measuring) calls++;
+            return true;
+        }
+
+        void finish(long start) { if (start != 0) nanos += System.nanoTime() - start; }
+        void resetStats() { calls = delayed = nanos = 0; }
+
+        String stats(String name) {
+            return String.format(Locale.ROOT, " · %s %d 次 %.2f ms 推迟 %d", name, calls, nanos / 1e6, delayed);
+        }
+    }
+
+    final Slot raidPost = new Slot();
+    final Slot raidThrow = new Slot();
+
+    void raidRay() { if (measuring) { rays++; raidRays++; } }
+    // Cold, fully occluded pairs share two alternating batches. Never defer twice in a row.
+    boolean raidProbe(int observer, UUID id, int now, int last) {
+        if (now - last != 1 || ((observer ^ id.hashCode() ^ now) & 1) == 0) return true;
+        if (measuring) raidSkipped++;
+        return false;
+    }
+    void environment(boolean cached) {
+        if (!measuring) return;
+        if (cached) environmentHits++;
+        else environmentReads++;
+    }
+    void throwFailed() { if (measuring) tossFailures++; }
+    void throwCached() { if (measuring) tossCached++; }
 
     String remaining() {
         return "预算 路" + remainingPaths + " 视" + remainingAcquisitions + " 听" + remainingAcoustic + " 射线" + extraRays;
@@ -111,7 +162,10 @@ final class BotWork {
     void start() {
         measuring = true;
         ticks = 0;
-        rays = deferred = 0;
+        rays = deferred = raidRays = raidSkipped = environmentReads = environmentHits = 0;
+        tossFailures = tossCached = 0;
+        raidPost.resetStats();
+        raidThrow.resetStats();
         sightChecks = sightTime = tickSightChecks = peakSightChecks = paths = pathTime = 0;
         shots = hits = blockedShots = cancelledProjectiles = 0;
         damage = 0;
@@ -130,7 +184,11 @@ final class BotWork {
                 measuring ? "开启" : "停止", ticks, percentile(samples, .50), percentile(samples, .95),
                 percentile(samples, .99), server.length, percentile(server, .50), percentile(server, .95), percentile(server, .99),
                 sightChecks, sightTime / 1e6, peakSightChecks, paths, pathTime / 1e6, shots, hits, damage, blockedShots, cancelledProjectiles)
-                + " · 视觉采样 " + rays + " · 额外采样受限 " + deferred;
+                + " · 视觉采样 " + rays + " · 额外采样受限 " + deferred
+                + " · 破冰船视觉射线 " + raidRays + " 隔帧 " + raidSkipped
+                + " · 环境读取 " + environmentReads + " 复用 " + environmentHits
+                + raidPost.stats("掩体") + raidThrow.stats("投掷求解")
+                + " 无解 " + tossFailures + " 失败复用 " + tossCached;
     }
 
     private static double percentile(long[] samples, double p) {

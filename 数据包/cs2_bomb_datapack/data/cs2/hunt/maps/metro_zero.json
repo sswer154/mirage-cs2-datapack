@@ -1,0 +1,1379 @@
+{
+  "id": "metro_zero",
+  "name": "0号封锁线 · 疫源地铁",
+  "parSeconds": 1800,
+  "anchorOrigin": [0, 0, 0],
+  "spawnOffset": [0, 0, 0],
+  "safehouses": [
+    {
+      "id": "start",
+      "pos": [0, 0, 0],
+      "radius": 8
+    },
+    {
+      "id": "local_shop",
+      "pos": [201, -6, 16],
+      "radius": 7
+    },
+    {
+      "id": "s2",
+      "pos": [374, -6, -1],
+      "radius": 7
+    },
+    {
+      "id": "pitSafe",
+      "pos": [256, -6, 72],
+      "radius": 7
+    },
+    {
+      "id": "drainSafe",
+      "pos": [25, -12, 124],
+      "radius": 7
+    },
+    {
+      "id": "quarantine",
+      "pos": [205, -12, 148],
+      "radius": 7
+    },
+    {
+      "id": "s3",
+      "pos": [317, -12, 157],
+      "radius": 8
+    }
+  ],
+  "interactions": [
+    {
+      "action": "READY",
+      "stageId": "substation",
+      "area": [356, -3, 8, 356, -3, 8],
+      "blocks": ["minecraft:lever"]
+    },
+    {
+      "action": "READY",
+      "stageId": "locks",
+      "area": [22, -9, 94, 22, -9, 94],
+      "blocks": ["minecraft:lever"]
+    },
+    {
+      "action": "TRAP",
+      "stageId": "reactor",
+      "trapId": "reactor_crate",
+      "safeOnly": true,
+      "area": [318, -12, 163, 320, -11, 163],
+      "blocks": ["minecraft:waxed_cut_copper", "minecraft:sea_lantern"]
+    },
+    {
+      "action": "SHOP",
+      "area": [-7, 0, -8, 7, 3, -8],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern", "minecraft:iron_trapdoor", "minecraft:waxed_weathered_cut_copper"]
+    },
+    {
+      "action": "SHOP",
+      "area": [-7, 0, 8, 7, 3, 8],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern", "minecraft:iron_trapdoor", "minecraft:waxed_weathered_cut_copper"]
+    },
+    {
+      "action": "SHOP",
+      "area": [196, -6, 9, 206, -3, 9],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern", "minecraft:iron_trapdoor", "minecraft:waxed_weathered_cut_copper"]
+    },
+    {
+      "action": "SHOP",
+      "area": [196, -6, 23, 206, -3, 23],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern", "minecraft:iron_trapdoor", "minecraft:waxed_weathered_cut_copper"]
+    },
+    {
+      "action": "SHOP",
+      "area": [369, -6, -8, 379, -3, -8],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern", "minecraft:iron_trapdoor", "minecraft:waxed_weathered_cut_copper"]
+    },
+    {
+      "action": "SHOP",
+      "area": [251, -6, 66, 261, -3, 66],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern", "minecraft:iron_trapdoor", "minecraft:waxed_weathered_cut_copper"]
+    },
+    {
+      "action": "SHOP",
+      "area": [251, -6, 78, 261, -3, 78],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern", "minecraft:iron_trapdoor", "minecraft:waxed_weathered_cut_copper"]
+    },
+    {
+      "action": "SHOP",
+      "area": [19, -12, 120, 19, -10, 128],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern"]
+    },
+    {
+      "action": "SHOP",
+      "area": [31, -12, 120, 31, -10, 128],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern"]
+    },
+    {
+      "action": "SHOP",
+      "area": [200, -12, 142, 210, -9, 142],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern", "minecraft:iron_trapdoor", "minecraft:waxed_weathered_cut_copper"]
+    },
+    {
+      "action": "SHOP",
+      "area": [200, -12, 154, 210, -9, 154],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern", "minecraft:iron_trapdoor", "minecraft:waxed_weathered_cut_copper"]
+    },
+    {
+      "action": "SHOP",
+      "area": [311, -12, 150, 323, -9, 150],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern", "minecraft:iron_trapdoor", "minecraft:waxed_weathered_cut_copper"]
+    },
+    {
+      "action": "SHOP",
+      "area": [311, -12, 164, 316, -9, 164],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern", "minecraft:iron_trapdoor", "minecraft:waxed_weathered_cut_copper"]
+    }
+  ],
+  "destructibles": [
+    {
+      "id": "zero_shutter",
+      "name": "0 号口血肉路障",
+      "kind": "BARRICADE",
+      "pos": [183, 0, 16],
+      "maxHp": 520,
+      "coinReward": 260,
+      "frenzyReward": 12,
+      "boxMin": [184, 0, 14],
+      "boxMax": [184, 2, 18]
+    },
+    {
+      "id": "plaza_nest",
+      "name": "疏散点临时巢",
+      "kind": "NEST",
+      "pos": [112, 0, 5],
+      "maxHp": 290,
+      "coinReward": 210,
+      "frenzyReward": 12,
+      "spawnPool": ["walker", "runner"],
+      "spawnIntervalTicks": 150
+    },
+    {
+      "id": "mall_nest",
+      "name": "商街感染源",
+      "kind": "NEST",
+      "pos": [249, -6, 9],
+      "maxHp": 450,
+      "coinReward": 250,
+      "frenzyReward": 12,
+      "spawnPool": ["runner", "spitter", "walker"],
+      "spawnIntervalTicks": 128
+    },
+    {
+      "id": "nest",
+      "name": "检修层母巢",
+      "kind": "NEST",
+      "pos": [301, -10, 24],
+      "maxHp": 380,
+      "coinReward": 310,
+      "frenzyReward": 12,
+      "spawnPool": ["runner", "walker", "runner", "spitter"],
+      "spawnIntervalTicks": 100
+    },
+    {
+      "id": "freight_n",
+      "name": "货运北巢",
+      "kind": "NEST",
+      "pos": [305, -6, 57],
+      "maxHp": 470,
+      "coinReward": 180,
+      "frenzyReward": 12,
+      "spawnPool": ["runner", "brute"],
+      "spawnIntervalTicks": 150
+    },
+    {
+      "id": "freight_s",
+      "name": "货运南巢",
+      "kind": "NEST",
+      "pos": [288, -6, 90],
+      "maxHp": 470,
+      "coinReward": 180,
+      "frenzyReward": 12,
+      "spawnPool": ["spitter", "walker"],
+      "spawnIntervalTicks": 150
+    },
+    {
+      "id": "pumpNest",
+      "name": "进水口母巢",
+      "kind": "NEST",
+      "pos": [154, -6, 58],
+      "maxHp": 620,
+      "coinReward": 300,
+      "frenzyReward": 12,
+      "spawnPool": ["runner", "boomer", "walker"],
+      "spawnIntervalTicks": 108
+    },
+    {
+      "id": "filterNest",
+      "name": "滤床增援巢",
+      "kind": "NEST",
+      "pos": [91, -12, 91],
+      "maxHp": 400,
+      "coinReward": 180,
+      "frenzyReward": 12,
+      "spawnPool": ["spitter", "runner"],
+      "spawnIntervalTicks": 140
+    },
+    {
+      "id": "hatch_n",
+      "name": "孵化中枢北巢",
+      "kind": "NEST",
+      "pos": [290, -12, 136],
+      "maxHp": 680,
+      "coinReward": 300,
+      "frenzyReward": 12,
+      "spawnPool": ["runner", "spitter"],
+      "spawnIntervalTicks": 124
+    },
+    {
+      "id": "hatch_s",
+      "name": "孵化中枢南巢",
+      "kind": "NEST",
+      "pos": [290, -12, 176],
+      "maxHp": 680,
+      "coinReward": 300,
+      "frenzyReward": 12,
+      "spawnPool": ["brute", "boomer"],
+      "spawnIntervalTicks": 140
+    },
+    {
+      "id": "road_barrel",
+      "name": "燃料油桶",
+      "kind": "EXPLOSIVE_BARREL",
+      "pos": [46, 0, -5],
+      "maxHp": 24,
+      "coinReward": 0,
+      "frenzyReward": 0,
+      "aoeRadius": 6,
+      "aoeDamage": 90
+    },
+    {
+      "id": "barrel",
+      "name": "燃料油桶",
+      "kind": "EXPLOSIVE_BARREL",
+      "pos": [174, 0, 8],
+      "maxHp": 24,
+      "coinReward": 0,
+      "frenzyReward": 0,
+      "aoeRadius": 6,
+      "aoeDamage": 90
+    },
+    {
+      "id": "yard_barrel",
+      "name": "燃料油桶",
+      "kind": "EXPLOSIVE_BARREL",
+      "pos": [366, -6, 62],
+      "maxHp": 24,
+      "coinReward": 0,
+      "frenzyReward": 0,
+      "aoeRadius": 6,
+      "aoeDamage": 90
+    },
+    {
+      "id": "chill",
+      "name": "液氮罐",
+      "kind": "CRYO_CANISTER",
+      "pos": [86, -12, 180],
+      "maxHp": 24,
+      "coinReward": 0,
+      "frenzyReward": 0,
+      "aoeRadius": 7,
+      "aoeDamage": 20
+    },
+    {
+      "id": "wardCryo",
+      "name": "液氮罐",
+      "kind": "CRYO_CANISTER",
+      "pos": [247, -12, 158],
+      "maxHp": 24,
+      "coinReward": 0,
+      "frenzyReward": 0,
+      "aoeRadius": 7,
+      "aoeDamage": 20
+    },
+    {
+      "id": "pillar_north",
+      "name": "北侧冷却柱",
+      "kind": "BOSS_PILLAR",
+      "pos": [356, -12, 146],
+      "maxHp": 270,
+      "coinReward": 150,
+      "frenzyReward": 12
+    },
+    {
+      "id": "pillar_south",
+      "name": "南侧冷却柱",
+      "kind": "BOSS_PILLAR",
+      "pos": [356, -12, 168],
+      "maxHp": 270,
+      "coinReward": 150,
+      "frenzyReward": 12
+    }
+  ],
+  "traps": [
+    {
+      "id": "substation_grid",
+      "name": "变电室高压电网",
+      "type": "ELECTRIC_GRID",
+      "pos": [342, -6, -2],
+      "radius": 7,
+      "cost": 180,
+      "durationTicks": 200,
+      "cooldownTicks": 400,
+      "damagePerPulse": 11
+    },
+    {
+      "id": "lock_grid",
+      "name": "泄压阀电网",
+      "type": "ELECTRIC_GRID",
+      "pos": [38, -12, 86],
+      "radius": 8,
+      "cost": 180,
+      "durationTicks": 200,
+      "cooldownTicks": 400,
+      "damagePerPulse": 11
+    },
+    {
+      "id": "purge_corridor",
+      "name": "消毒熔炎闸门",
+      "type": "PURGE_GATE",
+      "pos": [122, -12, 173],
+      "radius": 10,
+      "cost": 220,
+      "durationTicks": 40,
+      "cooldownTicks": 600,
+      "damagePerPulse": 180
+    },
+    {
+      "id": "reactor_crate",
+      "name": "限时重火力补给箱",
+      "type": "HEAVY_CRATE",
+      "pos": [319, -12, 162],
+      "radius": 3.0,
+      "cost": 400,
+      "durationTicks": 1200,
+      "cooldownTicks": 1200,
+      "weaponId": "tacz:rpg7"
+    },
+    {
+      "id": "ammo_substation",
+      "name": "变电室弹药补给点",
+      "type": "AMMO_STATION",
+      "pos": [346, -6, -1],
+      "radius": 5.0,
+      "cost": 90,
+      "durationTicks": 20,
+      "cooldownTicks": 100,
+      "damagePerPulse": 0,
+      "weaponId": ""
+    },
+    {
+      "id": "ammo_pump",
+      "name": "泵房入口弹药补给点",
+      "type": "AMMO_STATION",
+      "pos": [176, -6, 72],
+      "radius": 5.0,
+      "cost": 90,
+      "durationTicks": 20,
+      "cooldownTicks": 100,
+      "damagePerPulse": 0,
+      "weaponId": ""
+    },
+    {
+      "id": "ammo_locks",
+      "name": "泄压阀弹药补给点",
+      "type": "AMMO_STATION",
+      "pos": [25, -12, 86],
+      "radius": 5.0,
+      "cost": 90,
+      "durationTicks": 20,
+      "cooldownTicks": 100,
+      "damagePerPulse": 0,
+      "weaponId": ""
+    },
+    {
+      "id": "ammo_reactor",
+      "name": "反应堆应急弹药点",
+      "type": "AMMO_STATION",
+      "pos": [341, -12, 157],
+      "radius": 5.0,
+      "cost": 100,
+      "durationTicks": 20,
+      "cooldownTicks": 900,
+      "damagePerPulse": 0,
+      "weaponId": ""
+    }
+  ],
+  "bosses": [
+    {
+      "id": "shield_butcher",
+      "name": "重装盾锤屠夫",
+      "coopVariant": "elite",
+      "baseEntity": "minecraft:husk",
+      "baseHp": 2600,
+      "moveSpeed": 0.27,
+      "chargeSpeed": 0.9,
+      "stunTicks": 120,
+      "enragePct": 0.45,
+      "parts": [
+        {
+          "id": "front_shield",
+          "name": "正面巨盾",
+          "min": [-0.8, 0.2, 0.45],
+          "max": [0.8, 2.0, 1.0],
+          "rotateWithBody": true,
+          "damageMultiplier": 0.15
+        },
+        {
+          "id": "torso",
+          "name": "躯干",
+          "min": [-0.6, 0.2, -0.45],
+          "max": [0.6, 2.35, 0.45],
+          "rotateWithBody": true,
+          "damageMultiplier": 1.0
+        },
+        {
+          "id": "back_core",
+          "name": "背部核心",
+          "min": [-0.45, 0.9, -1.0],
+          "max": [0.45, 1.9, -0.45],
+          "rotateWithBody": true,
+          "damageMultiplier": 2.0,
+          "breakHp": 500,
+          "disablesSkill": "butcher_charge"
+        }
+      ],
+      "skills": [
+        {
+          "id": "butcher_charge",
+          "name": "重装冲锋",
+          "type": "CHARGE_WALL",
+          "telegraphTicks": 35,
+          "cooldownTicks": 140,
+          "width": 3.0,
+          "length": 26,
+          "damage": 11,
+          "lethal": false,
+          "weight": 3
+        },
+        {
+          "id": "butcher_slam",
+          "name": "震荡重锤",
+          "type": "SHOCKWAVE_RING",
+          "telegraphTicks": 30,
+          "cooldownTicks": 110,
+          "radius": 7.5,
+          "damage": 8,
+          "lethal": false,
+          "weight": 3
+        }
+      ]
+    },
+    {
+      "id": "crimson_archon",
+      "name": "猩红母巢执政官",
+      "coopVariant": "boss",
+      "baseEntity": "minecraft:husk",
+      "baseHp": 4600,
+      "moveSpeed": 0.29,
+      "chargeSpeed": 0.95,
+      "stunTicks": 120,
+      "enragePct": 0.4,
+      "channelTicks": 160,
+      "pillarIds": ["pillar_north", "pillar_south"],
+      "parts": [
+        {
+          "id": "torso",
+          "name": "执政官甲壳",
+          "min": [-0.7, 0.2, -0.6],
+          "max": [0.7, 2.2, 0.6],
+          "rotateWithBody": true,
+          "damageMultiplier": 1.0
+        },
+        {
+          "id": "head_core",
+          "name": "猩红核冠",
+          "min": [-0.45, 2.0, -0.45],
+          "max": [0.45, 2.8, 0.45],
+          "rotateWithBody": true,
+          "damageMultiplier": 1.85
+        },
+        {
+          "id": "right_arm",
+          "name": "裂隙炮臂",
+          "min": [0.55, 0.9, -0.4],
+          "max": [1.25, 1.9, 0.6],
+          "rotateWithBody": true,
+          "damageMultiplier": 1.2,
+          "breakHp": 700,
+          "disablesSkill": "archon_sweep"
+        }
+      ],
+      "skills": [
+        {
+          "id": "archon_sweep",
+          "name": "血刃横扫",
+          "type": "CONE_SWEEP",
+          "telegraphTicks": 30,
+          "cooldownTicks": 100,
+          "radius": 8.0,
+          "angleDeg": 110,
+          "damage": 9,
+          "lethal": false,
+          "weight": 3
+        },
+        {
+          "id": "archon_ult",
+          "name": "母巢共振冲击",
+          "type": "PILLAR_ULTIMATE",
+          "telegraphTicks": 40,
+          "cooldownTicks": 260,
+          "radius": 24.0,
+          "damage": 20,
+          "lethal": true,
+          "weight": 2
+        },
+        {
+          "id": "archon_summon",
+          "name": "唤潮增援",
+          "type": "SUMMON_MINIONS",
+          "telegraphTicks": 25,
+          "cooldownTicks": 200,
+          "damage": 1,
+          "lethal": false,
+          "phase2Only": true,
+          "weight": 2
+        },
+        {
+          "id": "archon_hell_ring",
+          "name": "裂隙喷发",
+          "type": "SHOCKWAVE_RING",
+          "telegraphTicks": 25,
+          "cooldownTicks": 90,
+          "radius": 10.0,
+          "damage": 12,
+          "lethal": true,
+          "phase2Only": true,
+          "hellOnly": true,
+          "weight": 3
+        },
+        {
+          "id": "archon_pulse",
+          "name": "核心脉冲",
+          "type": "SHOCKWAVE_RING",
+          "radius": 6.5,
+          "telegraphTicks": 32,
+          "cooldownTicks": 140,
+          "damage": 7,
+          "lethal": false,
+          "weight": 1
+        }
+      ]
+    }
+  ],
+  "stages": [
+    {
+      "id": "street",
+      "act": 1,
+      "name": "01 封锁街口 · 清理车阵",
+      "type": "CLEAR_BREACH",
+      "next": ["square"],
+      "arrival": [-8, 0, -8, 8, 4, 8],
+      "objectivePos": [39, 0, 0],
+      "objectiveRadius": 5,
+      "teleportOffset": [0, 0, 0],
+      "briefing": "先在安全屋购买装备，再全员确认。沿地面白箭头前进，战斗中靠近倒地队友可救援。",
+      "isCheckpoint": true,
+      "checkpointCoins": 300,
+      "assembly": true,
+      "confirm": true,
+      "supplyRounds": 135,
+      "destructibleIds": ["road_barrel"],
+      "gates": [
+        [67, 0, -3, 67, 4, 3]
+      ],
+      "waveBudget": 33,
+      "spawnIntervalTicks": 124,
+      "portals": [
+        {
+          "id": "street_1",
+          "pos": [23, 0, -19],
+          "enemyPool": ["walker", "walker", "walker", "runner"],
+          "weight": 3
+        },
+        {
+          "id": "street_2",
+          "pos": [38, 0, 15],
+          "enemyPool": ["walker", "walker", "walker", "runner"],
+          "weight": 2
+        },
+        {
+          "id": "street_3",
+          "pos": [55, 0, -14],
+          "enemyPool": ["walker", "walker", "walker", "runner"],
+          "weight": 2
+        },
+        {
+          "id": "street_4",
+          "pos": [62, 0, 9],
+          "enemyPool": ["walker", "walker", "walker", "runner"],
+          "weight": 2
+        }
+      ]
+    },
+    {
+      "id": "square",
+      "act": 1,
+      "name": "02 疏散广场 · 摧毁临时巢",
+      "type": "NEST_PURGE",
+      "next": ["hall"],
+      "arrival": [79, 0, -25, 130, 4, 29],
+      "objectivePos": [112, 0, 5],
+      "objectiveRadius": 5,
+      "teleportOffset": [84, 0, 0],
+      "briefing": "广场中部偏东有一座红色母巢。集中火力摧毁它即可通过。",
+      "supplyRounds": 85,
+      "destructibleIds": ["plaza_nest"],
+      "gates": [
+        [131, 0, 13, 131, 5, 19]
+      ],
+      "waveBudget": 30,
+      "spawnIntervalTicks": 86,
+      "portals": [
+        {
+          "id": "square_1",
+          "pos": [86, 0, 22],
+          "enemyPool": ["walker", "walker", "runner", "spitter"],
+          "weight": 3
+        },
+        {
+          "id": "square_2",
+          "pos": [115, 0, 25],
+          "enemyPool": ["walker", "walker", "runner", "spitter"],
+          "weight": 2
+        },
+        {
+          "id": "square_3",
+          "pos": [123, 0, -10],
+          "enemyPool": ["walker", "walker", "runner", "spitter"],
+          "weight": 2
+        },
+        {
+          "id": "square_4",
+          "pos": [97, 0, -20],
+          "enemyPool": ["walker", "walker", "runner", "spitter"],
+          "weight": 2
+        }
+      ]
+    },
+    {
+      "id": "hall",
+      "act": 1,
+      "name": "03 检票大厅 · 击穿 0 号口",
+      "type": "CLEAR_BREACH",
+      "next": ["mall"],
+      "arrival": [144, 0, 0, 183, 4, 32],
+      "objectivePos": [183, 0, 16],
+      "objectiveRadius": 5,
+      "teleportOffset": [148, 0, 16],
+      "briefing": "穿过站钟下方，射击尽头的 0 号口路障。闸门打通后下楼补给。",
+      "destructibleIds": ["zero_shutter", "barrel"],
+      "entryGates": [
+        [184, 0, 14, 184, 2, 18]
+      ],
+      "waveBudget": 33,
+      "spawnIntervalTicks": 92,
+      "portals": [
+        {
+          "id": "hall_1",
+          "pos": [150, 0, 28],
+          "enemyPool": ["walker", "walker", "runner", "brute"],
+          "weight": 3
+        },
+        {
+          "id": "hall_2",
+          "pos": [165, 0, 4],
+          "enemyPool": ["walker", "walker", "runner", "brute"],
+          "weight": 2
+        },
+        {
+          "id": "hall_3",
+          "pos": [176, 0, 27],
+          "enemyPool": ["walker", "walker", "runner", "brute"],
+          "weight": 2
+        },
+        {
+          "id": "hall_4",
+          "pos": [178, 0, 4],
+          "enemyPool": ["walker", "walker", "runner", "brute"],
+          "weight": 2
+        }
+      ]
+    },
+    {
+      "id": "mall",
+      "act": 2,
+      "name": "04 换乘商街 · 清巢补给",
+      "type": "NEST_PURGE",
+      "next": ["platform"],
+      "arrival": [195, -6, 9, 207, -2, 23],
+      "objectivePos": [249, -6, 9],
+      "objectiveRadius": 5,
+      "teleportOffset": [201, -6, 16],
+      "briefing": "在商街入口的安全屋补给，向东穿过商铺，摧毁出口旁的母巢。",
+      "isCheckpoint": true,
+      "checkpointCoins": 350,
+      "assembly": true,
+      "confirm": true,
+      "supplyRounds": 85,
+      "destructibleIds": ["mall_nest"],
+      "gates": [
+        [264, -6, -5, 264, -2, 1]
+      ],
+      "waveBudget": 42,
+      "spawnIntervalTicks": 86,
+      "portals": [
+        {
+          "id": "mall_1",
+          "pos": [222, -6, 24],
+          "enemyPool": ["walker", "runner", "runner", "spitter", "brute"],
+          "weight": 3
+        },
+        {
+          "id": "mall_2",
+          "pos": [232, -6, -14],
+          "enemyPool": ["walker", "runner", "runner", "spitter", "brute"],
+          "weight": 2
+        },
+        {
+          "id": "mall_3",
+          "pos": [257, -6, 22],
+          "enemyPool": ["walker", "runner", "runner", "spitter", "brute"],
+          "weight": 2
+        },
+        {
+          "id": "mall_4",
+          "pos": [258, -6, -9],
+          "enemyPool": ["walker", "runner", "runner", "spitter", "brute"],
+          "weight": 2
+        }
+      ]
+    },
+    {
+      "id": "platform",
+      "act": 2,
+      "name": "05 停运站台 · 分路清剿",
+      "type": "CLEAR_BREACH",
+      "next": ["substation"],
+      "arrival": [274, -10, -19, 326, -2, 28],
+      "objectivePos": [302, -6, -3],
+      "objectiveRadius": 5,
+      "teleportOffset": [277, -6, -2],
+      "briefing": "沿站台直行，或从右侧橙色楼梯下到检修层。摧毁下层母巢可切断变电室背后的增援。",
+      "supplyRounds": 125,
+      "destructibleIds": ["nest"],
+      "gates": [
+        [327, -6, -5, 327, -2, 1]
+      ],
+      "waveBudget": 42,
+      "spawnIntervalTicks": 132,
+      "portals": [
+        {
+          "id": "platform_1",
+          "pos": [281, -6, -5],
+          "enemyPool": ["walker", "runner", "spitter", "brute", "walker"],
+          "weight": 3
+        },
+        {
+          "id": "platform_2",
+          "pos": [299, -6, 2],
+          "enemyPool": ["walker", "runner", "spitter", "brute", "walker"],
+          "weight": 2
+        },
+        {
+          "id": "platform_3",
+          "pos": [321, -6, -5],
+          "enemyPool": ["walker", "runner", "spitter", "brute", "walker"],
+          "weight": 2
+        },
+        {
+          "id": "service_1",
+          "pos": [285, -10, 24],
+          "enemyPool": ["walker", "runner", "spitter", "brute", "walker"],
+          "weight": 2,
+          "requiresNest": "nest"
+        },
+        {
+          "id": "service_2",
+          "pos": [317, -10, 24],
+          "enemyPool": ["walker", "runner", "spitter", "brute", "walker"],
+          "weight": 2,
+          "requiresNest": "nest"
+        }
+      ]
+    },
+    {
+      "id": "substation",
+      "act": 2,
+      "name": "06 牵引变电室 · 合闸守电 60 秒",
+      "type": "HOLD_TIMER",
+      "next": ["siding"],
+      "arrival": [337, -6, -17, 362, -1, 14],
+      "objectivePos": [349, -6, -1],
+      "objectiveRadius": 16,
+      "teleportOffset": [349, -6, -1],
+      "briefing": "全员进入变电室，右击控制台拉杆或点击确认。至少一人留在防守区，入口有电网。",
+      "assembly": true,
+      "confirm": true,
+      "durationSeconds": 60,
+      "destructibleIds": ["nest"],
+      "trapIds": ["substation_grid", "ammo_substation"],
+      "gates": [
+        [363, -6, -4, 363, -2, 2]
+      ],
+      "waveBudget": 48,
+      "spawnIntervalTicks": 78,
+      "portals": [
+        {
+          "id": "power_1",
+          "pos": [343, -6, 10],
+          "enemyPool": ["walker", "runner", "brute", "runner", "spitter"],
+          "weight": 3
+        },
+        {
+          "id": "power_2",
+          "pos": [353, -6, -13],
+          "enemyPool": ["walker", "runner", "brute", "runner", "spitter"],
+          "weight": 2
+        },
+        {
+          "id": "power_3",
+          "pos": [358, -6, 10],
+          "enemyPool": ["walker", "runner", "brute", "runner", "spitter"],
+          "weight": 2
+        },
+        {
+          "id": "power_4",
+          "pos": [338, -6, -12],
+          "enemyPool": ["walker", "runner", "brute", "runner", "spitter"],
+          "weight": 2,
+          "requiresNest": "nest"
+        }
+      ]
+    },
+    {
+      "id": "siding",
+      "act": 3,
+      "name": "07 折返线 · 穿过列车",
+      "type": "CLEAR_BREACH",
+      "next": ["freight"],
+      "arrival": [368, -6, -8, 380, -2, 6],
+      "objectivePos": [362, -6, 72],
+      "objectiveRadius": 5,
+      "teleportOffset": [374, -6, -1],
+      "briefing": "沿折返线向南穿过列车，清理敌潮后向西进入货运库。",
+      "isCheckpoint": true,
+      "checkpointCoins": 380,
+      "assembly": true,
+      "confirm": true,
+      "supplyRounds": 120,
+      "gates": [
+        [339, -6, 69, 339, -2, 75]
+      ],
+      "waveBudget": 42,
+      "spawnIntervalTicks": 130,
+      "portals": [
+        {
+          "id": "siding_1",
+          "pos": [345, -6, 30],
+          "enemyPool": ["runner", "walker", "walker", "boomer", "spitter", "brute"],
+          "weight": 3
+        },
+        {
+          "id": "siding_2",
+          "pos": [375, -6, 52],
+          "enemyPool": ["runner", "walker", "walker", "boomer", "spitter", "brute"],
+          "weight": 2
+        },
+        {
+          "id": "siding_3",
+          "pos": [369, -6, 84],
+          "enemyPool": ["runner", "walker", "walker", "boomer", "spitter", "brute"],
+          "weight": 2
+        },
+        {
+          "id": "siding_4",
+          "pos": [344, -6, 61],
+          "enemyPool": ["runner", "walker", "walker", "boomer", "spitter", "brute"],
+          "weight": 2
+        },
+        {
+          "id": "siding_5",
+          "pos": [350, -6, 85],
+          "enemyPool": ["runner", "walker", "walker", "boomer", "spitter", "brute"],
+          "weight": 2
+        }
+      ],
+      "destructibleIds": ["yard_barrel"]
+    },
+    {
+      "id": "freight",
+      "act": 3,
+      "name": "08 货运中转库 · 双点拆巢",
+      "type": "NEST_PURGE",
+      "next": ["depot"],
+      "arrival": [273, -6, 49, 324, -2, 100],
+      "objectivePos": [301, -6, 72],
+      "objectiveRadius": 5,
+      "teleportOffset": [320, -6, 72],
+      "briefing": "货物区南北各有一座母巢。摧毁两座后向西进入检修库前室。",
+      "supplyRounds": 75,
+      "destructibleIds": ["freight_n", "freight_s"],
+      "gates": [
+        [272, -6, 69, 272, -2, 75]
+      ],
+      "waveBudget": 54,
+      "spawnIntervalTicks": 72,
+      "portals": [
+        {
+          "id": "freight_1",
+          "pos": [318, -6, 93],
+          "enemyPool": ["runner", "runner", "spitter", "boomer", "brute", "walker"],
+          "weight": 3
+        },
+        {
+          "id": "freight_2",
+          "pos": [307, -6, 51],
+          "enemyPool": ["runner", "runner", "spitter", "boomer", "brute", "walker"],
+          "weight": 2
+        },
+        {
+          "id": "freight_3",
+          "pos": [279, -6, 55],
+          "enemyPool": ["runner", "runner", "spitter", "boomer", "brute", "walker"],
+          "weight": 2
+        },
+        {
+          "id": "freight_4",
+          "pos": [282, -6, 95],
+          "enemyPool": ["runner", "runner", "spitter", "boomer", "brute", "walker"],
+          "weight": 2
+        },
+        {
+          "id": "freight_5",
+          "pos": [297, -6, 96],
+          "enemyPool": ["runner", "runner", "spitter", "boomer", "brute", "walker"],
+          "weight": 2
+        }
+      ]
+    },
+    {
+      "id": "depot",
+      "act": 3,
+      "name": "09 转向架检修库 · 盾锤屠夫",
+      "type": "BOSS_ARENA",
+      "next": ["pump"],
+      "arrival": [250, -6, 66, 262, -2, 78],
+      "objectivePos": [219, -6, 72],
+      "objectiveRadius": 5,
+      "teleportOffset": [234, -6, 72],
+      "briefing": "确认后全员进场。将屠夫引向实墙，避开冲锋，趁硬直射击发光的背核。",
+      "isCheckpoint": true,
+      "checkpointCoins": 400,
+      "assembly": true,
+      "confirm": true,
+      "arena": [200, -6, 56, 238, -2, 88],
+      "bossId": "shield_butcher",
+      "gates": [
+        [199, -6, 69, 199, -2, 75]
+      ],
+      "entryGates": [
+        [239, -6, 69, 239, -2, 75]
+      ],
+      "waveBudget": 18,
+      "spawnIntervalTicks": 186,
+      "portals": [
+        {
+          "id": "depot_1",
+          "pos": [233, -6, 60],
+          "enemyPool": ["walker", "runner", "walker", "spitter"],
+          "weight": 3
+        },
+        {
+          "id": "depot_2",
+          "pos": [207, -6, 84],
+          "enemyPool": ["walker", "runner", "walker", "spitter"],
+          "weight": 2
+        },
+        {
+          "id": "depot_3",
+          "pos": [232, -6, 84],
+          "enemyPool": ["walker", "runner", "walker", "spitter"],
+          "weight": 2
+        },
+        {
+          "id": "depot_4",
+          "pos": [205, -6, 60],
+          "enemyPool": ["walker", "runner", "walker", "spitter"],
+          "weight": 2
+        }
+      ]
+    },
+    {
+      "id": "pump",
+      "act": 4,
+      "name": "10 泵房 · 清理进水口",
+      "type": "NEST_PURGE",
+      "next": ["filter"],
+      "arrival": [142, -6, 49, 182, -2, 96],
+      "objectivePos": [154, -6, 58],
+      "objectiveRadius": 5,
+      "teleportOffset": [178, -6, 72],
+      "briefing": "沿西侧管道进入泵房，清除进水口附近的母巢。",
+      "supplyRounds": 75,
+      "destructibleIds": ["pumpNest"],
+      "trapIds": ["ammo_pump"],
+      "gates": [
+        [141, -6, 73, 141, -2, 79]
+      ],
+      "waveBudget": 45,
+      "spawnIntervalTicks": 78,
+      "portals": [
+        {
+          "id": "pump_1",
+          "pos": [177, -6, 89],
+          "enemyPool": ["walker", "runner", "brute", "spitter", "runner", "boomer"],
+          "weight": 3
+        },
+        {
+          "id": "pump_2",
+          "pos": [171, -6, 54],
+          "enemyPool": ["walker", "runner", "brute", "spitter", "runner", "boomer"],
+          "weight": 2
+        },
+        {
+          "id": "pump_3",
+          "pos": [146, -6, 87],
+          "enemyPool": ["walker", "runner", "brute", "spitter", "runner", "boomer"],
+          "weight": 2
+        },
+        {
+          "id": "pump_4",
+          "pos": [148, -6, 54],
+          "enemyPool": ["walker", "runner", "brute", "spitter", "runner", "boomer"],
+          "weight": 2
+        }
+      ]
+    },
+    {
+      "id": "filter",
+      "act": 4,
+      "name": "11 沉淀池 · 清剿滤床",
+      "type": "CLEAR_BREACH",
+      "next": ["locks"],
+      "arrival": [66, -12, 52, 126, -8, 102],
+      "objectivePos": [100, -12, 76],
+      "objectiveRadius": 5,
+      "teleportOffset": [121, -12, 76],
+      "briefing": "下楼清理滤床敌潮。西南侧母巢会不断增援，可先打掉。",
+      "supplyRounds": 130,
+      "destructibleIds": ["filterNest"],
+      "gates": [
+        [65, -12, 83, 65, -8, 89]
+      ],
+      "waveBudget": 45,
+      "spawnIntervalTicks": 130,
+      "portals": [
+        {
+          "id": "filter_1",
+          "pos": [121, -12, 60],
+          "enemyPool": ["walker", "runner", "runner", "spitter", "brute", "boomer"],
+          "weight": 3
+        },
+        {
+          "id": "filter_2",
+          "pos": [105, -12, 97],
+          "enemyPool": ["walker", "runner", "runner", "spitter", "brute", "boomer"],
+          "weight": 2
+        },
+        {
+          "id": "filter_3",
+          "pos": [85, -12, 57],
+          "enemyPool": ["walker", "runner", "runner", "spitter", "brute", "boomer"],
+          "weight": 2
+        },
+        {
+          "id": "filter_4",
+          "pos": [70, -12, 97],
+          "enemyPool": ["walker", "runner", "runner", "spitter", "brute", "boomer"],
+          "weight": 2
+        }
+      ]
+    },
+    {
+      "id": "locks",
+      "act": 4,
+      "name": "12 防洪闸 · 守住泄压阀",
+      "type": "HOLD_TIMER",
+      "next": ["drain"],
+      "arrival": [5, -12, 66, 46, -7, 105],
+      "objectivePos": [25, -12, 86],
+      "objectiveRadius": 22,
+      "teleportOffset": [25, -12, 86],
+      "briefing": "在泄压阀附近集结，右击拉杆或点击确认。防守结束后向南进入撤离准备间。",
+      "assembly": true,
+      "confirm": true,
+      "durationSeconds": 65,
+      "trapIds": ["lock_grid", "ammo_locks"],
+      "gates": [
+        [22, -12, 112, 28, -8, 112]
+      ],
+      "waveBudget": 48,
+      "spawnIntervalTicks": 84,
+      "portals": [
+        {
+          "id": "locks_1",
+          "pos": [44, -12, 61],
+          "enemyPool": ["runner", "walker", "spitter", "runner", "brute", "elite"],
+          "weight": 3
+        },
+        {
+          "id": "locks_2",
+          "pos": [9, -12, 70],
+          "enemyPool": ["runner", "walker", "spitter", "runner", "brute", "elite"],
+          "weight": 2
+        },
+        {
+          "id": "locks_3",
+          "pos": [9, -12, 103],
+          "enemyPool": ["runner", "walker", "spitter", "runner", "brute", "elite"],
+          "weight": 2
+        },
+        {
+          "id": "locks_4",
+          "pos": [42, -12, 106],
+          "enemyPool": ["runner", "walker", "spitter", "runner", "brute", "elite"],
+          "weight": 2
+        }
+      ]
+    },
+    {
+      "id": "drain",
+      "act": 4,
+      "name": "13 排水总渠 · 四桥撤离 90 秒",
+      "type": "ESCAPE_RUN",
+      "next": ["ward"],
+      "arrival": [19, -12, 118, 31, -8, 130],
+      "objectivePos": [205, -12, 148],
+      "objectiveRadius": 6,
+      "teleportOffset": [25, -12, 124],
+      "briefing": "确认后限时 90 秒。沿白箭头向东撤离，可通过四座桥换岸。所有未阵亡队员都须抵达隔离区中心。",
+      "isCheckpoint": true,
+      "checkpointCoins": 400,
+      "assembly": true,
+      "confirm": true,
+      "durationSeconds": 90,
+      "destructibleIds": ["chill"],
+      "trapIds": ["purge_corridor"],
+      "gates": [
+        [212, -12, 145, 212, -8, 151]
+      ],
+      "entryGates": [
+        [22, -12, 131, 28, -8, 131]
+      ],
+      "waveBudget": 72,
+      "spawnIntervalTicks": 64,
+      "portals": [
+        {
+          "id": "vent_1",
+          "pos": [32, -12, 143],
+          "enemyPool": ["walker", "runner", "runner", "boomer", "walker", "spitter"],
+          "weight": 3
+        },
+        {
+          "id": "vent_2",
+          "pos": [52, -12, 155],
+          "enemyPool": ["walker", "runner", "runner", "boomer", "walker", "spitter"],
+          "weight": 2
+        },
+        {
+          "id": "vent_3",
+          "pos": [89, -12, 166],
+          "enemyPool": ["walker", "runner", "runner", "boomer", "walker", "spitter"],
+          "weight": 2
+        },
+        {
+          "id": "vent_4",
+          "pos": [113, -12, 180],
+          "enemyPool": ["walker", "runner", "runner", "boomer", "walker", "spitter"],
+          "weight": 2
+        },
+        {
+          "id": "vent_5",
+          "pos": [130, -12, 166],
+          "enemyPool": ["walker", "runner", "runner", "boomer", "walker", "spitter"],
+          "weight": 2
+        },
+        {
+          "id": "vent_6",
+          "pos": [163, -12, 155],
+          "enemyPool": ["walker", "runner", "runner", "boomer", "walker", "spitter"],
+          "weight": 2
+        },
+        {
+          "id": "vent_7",
+          "pos": [185, -12, 141],
+          "enemyPool": ["walker", "runner", "runner", "boomer", "walker", "spitter"],
+          "weight": 2
+        }
+      ]
+    },
+    {
+      "id": "ward",
+      "act": 5,
+      "name": "14 隔离病区 · 清出隔离带",
+      "type": "CLEAR_BREACH",
+      "next": ["incubator"],
+      "arrival": [199, -12, 142, 211, -8, 154],
+      "objectivePos": [240, -12, 149],
+      "objectiveRadius": 5,
+      "teleportOffset": [205, -12, 148],
+      "briefing": "先在隔离区整备。确认后进入病区，射击蓝色液氮罐可减速敌人。",
+      "isCheckpoint": true,
+      "checkpointCoins": 500,
+      "assembly": true,
+      "confirm": true,
+      "supplyRounds": 135,
+      "destructibleIds": ["wardCryo"],
+      "gates": [
+        [266, -12, 154, 266, -8, 160]
+      ],
+      "waveBudget": 48,
+      "spawnIntervalTicks": 126,
+      "portals": [
+        {
+          "id": "ward_1",
+          "pos": [223, -12, 130],
+          "enemyPool": ["walker", "runner", "brute", "runner", "spitter", "elite", "boomer"],
+          "weight": 3
+        },
+        {
+          "id": "ward_2",
+          "pos": [233, -12, 173],
+          "enemyPool": ["walker", "runner", "brute", "runner", "spitter", "elite", "boomer"],
+          "weight": 2
+        },
+        {
+          "id": "ward_3",
+          "pos": [251, -12, 130],
+          "enemyPool": ["walker", "runner", "brute", "runner", "spitter", "elite", "boomer"],
+          "weight": 2
+        },
+        {
+          "id": "ward_4",
+          "pos": [260, -12, 172],
+          "enemyPool": ["walker", "runner", "brute", "runner", "spitter", "elite", "boomer"],
+          "weight": 2
+        }
+      ]
+    },
+    {
+      "id": "incubator",
+      "act": 5,
+      "name": "15 孵化中枢 · 捣毁双巢",
+      "type": "NEST_PURGE",
+      "next": ["reactor"],
+      "arrival": [277, -12, 127, 302, -8, 188],
+      "objectivePos": [291, -12, 157],
+      "objectiveRadius": 5,
+      "teleportOffset": [281, -12, 157],
+      "briefing": "孵化室南北各有一个母巢。摧毁两座后在东侧最后一间安全屋集合。",
+      "destructibleIds": ["hatch_n", "hatch_s"],
+      "gates": [
+        [303, -12, 154, 303, -8, 160]
+      ],
+      "waveBudget": 68,
+      "spawnIntervalTicks": 70,
+      "portals": [
+        {
+          "id": "incubator_1",
+          "pos": [281, -12, 132],
+          "enemyPool": ["runner", "spitter", "boomer", "brute", "walker", "elite", "runner"],
+          "weight": 3
+        },
+        {
+          "id": "incubator_2",
+          "pos": [298, -12, 146],
+          "enemyPool": ["runner", "spitter", "boomer", "brute", "walker", "elite", "runner"],
+          "weight": 2
+        },
+        {
+          "id": "incubator_3",
+          "pos": [298, -12, 182],
+          "enemyPool": ["runner", "spitter", "boomer", "brute", "walker", "elite", "runner"],
+          "weight": 2
+        },
+        {
+          "id": "incubator_4",
+          "pos": [282, -12, 173],
+          "enemyPool": ["runner", "spitter", "boomer", "brute", "walker", "elite", "runner"],
+          "weight": 2
+        }
+      ]
+    },
+    {
+      "id": "reactor",
+      "act": 5,
+      "name": "16 0 号反应堆 · 猩红母巢执政官",
+      "type": "BOSS_ARENA",
+      "next": [],
+      "arrival": [310, -12, 150, 324, -8, 164],
+      "objectivePos": [356, -12, 157],
+      "objectiveRadius": 5,
+      "teleportOffset": [339, -12, 157],
+      "briefing": "右侧橙色箱可购限时重武器。确认后进入终战，射击亮起的冷却柱打断共振，击破炮臂可禁用横扫。",
+      "isCheckpoint": true,
+      "checkpointCoins": 500,
+      "assembly": true,
+      "confirm": true,
+      "arena": [335, -12, 136, 377, -8, 178],
+      "bossId": "crimson_archon",
+      "destructibleIds": ["pillar_north", "pillar_south"],
+      "trapIds": ["reactor_crate", "ammo_reactor"],
+      "entryGates": [
+        [334, -12, 154, 334, -8, 160]
+      ],
+      "waveBudget": 18,
+      "spawnIntervalTicks": 220,
+      "portals": [
+        {
+          "id": "archon_1",
+          "pos": [345, -12, 144],
+          "enemyPool": ["walker", "runner", "spitter", "runner"],
+          "weight": 3
+        },
+        {
+          "id": "archon_2",
+          "pos": [368, -12, 144],
+          "enemyPool": ["walker", "runner", "spitter", "runner"],
+          "weight": 2
+        },
+        {
+          "id": "archon_3",
+          "pos": [345, -12, 170],
+          "enemyPool": ["walker", "runner", "spitter", "runner"],
+          "weight": 2
+        },
+        {
+          "id": "archon_4",
+          "pos": [368, -12, 170],
+          "enemyPool": ["walker", "runner", "spitter", "runner"],
+          "weight": 2
+        }
+      ]
+    }
+  ]
+}

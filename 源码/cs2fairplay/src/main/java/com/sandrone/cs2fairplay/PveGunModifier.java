@@ -7,21 +7,27 @@ import net.minecraft.server.level.ServerPlayer;
 
 /** Public linear gun modifier hook for external PvE modes (e.g. cs2pve Hunt). */
 public record PveGunModifier(int damageBonusPct, int pierceBonusPct, int rateBonusPct,
-                             int reloadBonusPct, boolean noAmmoConsume) {
-    public static final PveGunModifier NONE = new PveGunModifier(0, 0, 0, 0, false);
+                             int reloadBonusPct, boolean noAmmoConsume, int reloadMoveBonusPct) {
+    public static final PveGunModifier NONE = new PveGunModifier(0, 0, 0, 0, false, 0);
 
     private static final Map<ServerPlayer, PveGunModifier> EXTERNAL = new IdentityHashMap<>();
+
+    public PveGunModifier(int damageBonusPct, int pierceBonusPct, int rateBonusPct,
+                          int reloadBonusPct, boolean noAmmoConsume) {
+        this(damageBonusPct, pierceBonusPct, rateBonusPct, reloadBonusPct, noAmmoConsume, 0);
+    }
 
     public PveGunModifier {
         damageBonusPct = Math.clamp(damageBonusPct, 0, 300);
         pierceBonusPct = Math.clamp(pierceBonusPct, 0, 100);
         rateBonusPct = Math.clamp(rateBonusPct, 0, 100);
         reloadBonusPct = Math.clamp(reloadBonusPct, 0, 150);
+        reloadMoveBonusPct = Math.clamp(reloadMoveBonusPct, 0, 100);
     }
 
     public boolean isEmpty() {
         return damageBonusPct == 0 && pierceBonusPct == 0 && rateBonusPct == 0
-                && reloadBonusPct == 0 && !noAmmoConsume;
+                && reloadBonusPct == 0 && !noAmmoConsume && reloadMoveBonusPct == 0;
     }
 
     public static void syncExternal(ServerPlayer player, PveGunModifier modifier) {

@@ -6,6 +6,7 @@ import com.tacz.guns.api.item.IGun;
 import com.tacz.guns.resource.modifier.AttachmentCacheProperty;
 import com.tacz.guns.resource.modifier.AttachmentPropertyManager;
 import com.tacz.guns.resource.pojo.data.gun.ExtraDamage.DistanceDamagePair;
+import com.tacz.guns.resource.pojo.data.gun.MoveSpeed;
 import java.util.LinkedList;
 import java.util.Objects;
 import net.minecraft.resources.ResourceLocation;
@@ -43,6 +44,7 @@ final class ChallengeGunTaCZ {
         var damage = cache.getCache(GunProperties.DAMAGE);
         float armor = cache.getCache(GunProperties.ARMOR_IGNORE);
         int rate = cache.getCache(GunProperties.ROUNDS_PER_MINUTE);
+        MoveSpeed moveSpeed = rules.reloadMoveBonusPct() == 0 ? null : optionalMoveSpeed(cache);
         if (rules.damageBonus() != 0) {
             // Keep every distance breakpoint and replace the whole list. Shared pack data stays untouched.
             var copy = new LinkedList<DistanceDamagePair>();
@@ -54,16 +56,32 @@ final class ChallengeGunTaCZ {
         if (rules.pierceBonus() != 0) {
             cache.setCache(GunProperties.ARMOR_IGNORE, rules.armorIgnore(armor));
         }
-        if (rules.rate() != 0) {
+        if (rules.rateBonus() != 0) {
             cache.setCache(GunProperties.ROUNDS_PER_MINUTE, rules.rpm(rate));
+        }
+        if (moveSpeed != null) {
+            cache.setCache(GunProperties.MOVE_SPEED, new MoveSpeed(
+                    moveSpeed.getBaseMultiplier(),
+                    moveSpeed.getAimMultiplier(),
+                    rules.reloadMoveMultiplier(moveSpeed.getReloadMultiplier())));
         }
         // postChangeEvent returns early for an empty hand. Restore the last live cache in place too.
         // Setting the entire cache to null would break a delayed TaCZ subshot still referencing the shooter.
         return () -> {
             if (rules.damageBonus() != 0) cache.setCache(GunProperties.DAMAGE, damage);
             if (rules.pierceBonus() != 0) cache.setCache(GunProperties.ARMOR_IGNORE, armor);
-            if (rules.rate() != 0) cache.setCache(GunProperties.ROUNDS_PER_MINUTE, rate);
+            if (rules.rateBonus() != 0) cache.setCache(GunProperties.ROUNDS_PER_MINUTE, rate);
+            if (moveSpeed != null) cache.setCache(GunProperties.MOVE_SPEED, moveSpeed);
         };
+    }
+
+    private static MoveSpeed optionalMoveSpeed(AttachmentCacheProperty cache) {
+        // TaCZ 1.1.8 calls getValue() on the map entry even when the gun pack omitted this property.
+        try {
+            return cache.getCache(GunProperties.MOVE_SPEED);
+        } catch (NullPointerException missingEntry) {
+            return null;
+        }
     }
 
     private static void tick(PlayerTickEvent.Post event) {

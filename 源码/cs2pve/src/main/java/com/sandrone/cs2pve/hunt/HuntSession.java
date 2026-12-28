@@ -2,9 +2,12 @@ package com.sandrone.cs2pve.hunt;
 
 import com.sandrone.cs2coopmodels.Cs2CoopModels;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -13,16 +16,15 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.phys.Vec3;
 
-/** Full lifecycle coordinator for one active Hunt / Zombie Scenario match. */
+/** One hunt. Preparation, approach, activation and completion are distinct transitions. */
 public final class HuntSession {
     public static final String MEMBER_TAG = "cs2_hunt_member";
     public static final String DOWN_TAG = "cs2_hunt_down";
     public static final String ENTRY_INV_KEY = "cs2hunt:entry_inventory";
-    private static final int DOWN_BLEED_TICKS = 400; // 20s
+    private static final int DOWN_BLEED_TICKS = 400;
 
     public final MinecraftServer server;
     public final ServerLevel level;
@@ -30,20 +32,26 @@ public final class HuntSession {
     public final HuntDifficulty difficulty;
     public final HuntMapDef.Vec3i anchor;
     public final HuntStageGraph graph;
-    public final HuntDestructibleManager destructibles = new HuntDestructibleManager();
+    public final HuntDestructibleManager destructibles;
     public final HuntTrapManager traps = new HuntTrapManager();
     public final HuntHordeDirector horde = new HuntHordeDirector();
     public final HuntFrenzy frenzy = new HuntFrenzy();
     public final HuntCheckpoint checkpoint = new HuntCheckpoint();
     public final HuntStats stats = new HuntStats();
 
+    private final HuntRoute route = new HuntRoute();
+    private final HuntStageArea area;
+    final HuntGunHits gunHits = new HuntGunHits();
+    private final HuntGates gates;
     private final Map<UUID, HuntPlayerState> players = new LinkedHashMap<>();
+    private final Map<UUID, HuntLoadout> savedGear = new HashMap<>();
+    private final Set<UUID> entered = new HashSet<>();
+    private final Set<UUID> shopping = new HashSet<>();
     private final List<HuntBoss> bosses = new ArrayList<>();
+    private final Set<HuntBoss> defeated = new HashSet<>();
     private final int startPlayerCount;
     private int elapsedTicks;
-    private int stageTicks;
-    private int stageTimerRemaining;
-    private int hudSyncTick;
+    private boolean prompted;
     private boolean ended;
     private boolean debugMode;
 
@@ -56,7 +64,10 @@ public final class HuntSession {
         this.difficulty = difficulty;
         this.anchor = new HuntMapDef.Vec3i(anchorPos.getX(), anchorPos.getY(), anchorPos.getZ());
         this.graph = new HuntStageGraph(map);
-        this.startPlayerCount = Math.max(1, squad.size());
+        this.area = new HuntStageArea(this);
+        this.gates = new HuntGates(level, map, anchorPos);
+        this.destructibles = new HuntDestructibleManager(gates);
+        this.startPlayerCount = squad.size();
         int startCoins = HuntLoader.shop().startCoins();
         for (ServerPlayer p : squad) {
             HuntFrenzySpec spec = chosenSpecs.getOrDefault(p.getUUID(), HuntFrenzySpec.FIREPOWER);
@@ -68,345 +79,475 @@ public final class HuntSession {
     public boolean hasMember(UUID id) { return players.containsKey(id); }
     public boolean isEnded() { return ended; }
     public int elapsedSeconds() { return elapsedTicks / 20; }
+    public HuntMapDef.StageDef currentStage() { return graph.current(); }
+    public boolean insideArena(BlockPos pos) {
+        return currentStage() == null || area.contains(currentStage().arena(), pos);
+    }
+
+    public boolean isCombatant(ServerPlayer p) {
+        if (p == null || ended || checkpoint.isVoting() || p.level() != level || p.hasDisconnected()) return false;
+        var ps = players.get(p.getUUID());
+        return ps != null && ps.standing() && !p.isSpectator() && p.isAlive();
+    }
 
     public List<ServerPlayer> onlineMembers() {
-        List<ServerPlayer> list = new ArrayList<>();
+        var online = new ArrayList<ServerPlayer>();
         for (UUID id : players.keySet()) {
             ServerPlayer p = server.getPlayerList().getPlayer(id);
-            if (p != null) list.add(p);
+            if (p != null && !p.hasDisconnected()) online.add(p);
         }
-        return list;
+        return online;
     }
 
     public List<ServerPlayer> livingMembers() {
-        List<ServerPlayer> list = new ArrayList<>();
-        for (ServerPlayer p : onlineMembers()) {
-            HuntPlayerState st = players.get(p.getUUID());
-            if (st != null && !st.downed && !st.eliminated && !p.isSpectator() && p.isAlive()) {
-                list.add(p);
-            }
-        }
-        return list;
+        return onlineMembers().stream().filter(this::isCombatant).toList();
     }
 
     public boolean begin() {
-        List<ServerPlayer> squad = onlineMembers();
-        if (squad.isEmpty()) return false;
-        // Preflight inventories first before mutating any player
-        for (ServerPlayer p : squad) {
-            if (!HuntFairPlayBridge.preflightInventory(p)) {
-                broadcast("§c[猎场] 无法开局：" + p.getScoreboardName() + " 的背包快照预检失败。");
+        var squad = onlineMembers();
+        if (squad.isEmpty() || squad.size() > 4 || squad.size() != startPlayerCount) return false;
+        for (var p : squad) {
+            if (!HuntReturn.canEnter(p)) {
+                broadcast("§c[猎场] " + p.getScoreboardName() + " 仍有其他对局或未完成的背包返还。");
                 return false;
             }
         }
-        HuntMapDef.Vec3i sp = map.spawnOffset().resolve(map.anchorOrigin(), anchor);
-        for (ServerPlayer p : squad) {
-            p.getPersistentData().putBoolean(ENTRY_INV_KEY, true);
-            p.addTag(MEMBER_TAG);
-            p.removeTag(DOWN_TAG);
-            if (!HuntFairPlayBridge.saveInventory(p)) {
-                Cs2CoopModels.LOGGER.error("[cs2hunt] saveInventory failed for {}", p.getUUID());
+        try {
+            gates.install(route);
+            for (var p : squad) {
+                if (!HuntReturn.save(p)) throw new IllegalStateException("无法保存 " + p.getScoreboardName() + " 的背包");
+                entered.add(p.getUUID());
             }
-            p.setGameMode(GameType.ADVENTURE);
-            p.teleportTo(level, sp.x() + 0.5, sp.y(), sp.z() + 0.5, p.getYRot(), p.getXRot());
+            for (var p : squad) {
+                HuntLoadout.clear(p);
+                resetPlayer(p);
+                if (!HuntShop.giveStarterLoadout(p)) throw new IllegalStateException("初始装备不可用，请检查猎场商店与枪包");
+            }
+            var first = currentStage();
+            var look = first.arrival() == null ? null : first.objectivePos();
+            area.move(squad, map.spawnOffset(), null, look);
+            broadcast("§6§l[猎场] §f" + map.name() + "（" + difficulty.label + "）开战！狂热蓄满后按绑定键（默认 V）或输入 §e/cs2hunt frenzy§f。");
+            prepare(false);
+            return !ended;
+        } catch (RuntimeException | LinkageError e) {
+            abort(e);
+            return false;
+        }
+    }
+
+    private void resetPlayer(ServerPlayer p) {
+        var ps = players.get(p.getUUID());
+        HuntFrenzy.cancel(p, ps);
+        p.setCamera(p);
+        p.setGameMode(GameType.ADVENTURE);
+        if (p.gameMode.getGameModeForPlayer() != GameType.ADVENTURE) {
+            throw new IllegalStateException("无法切换至冒险模式");
+        }
+        p.removeTag(DOWN_TAG);
+        p.removeAllEffects();
+        p.setAbsorptionAmount(0);
+        p.clearFire();
+        HuntShop.applyHealthAttribute(p, ps, false);
+        p.setHealth(p.getMaxHealth());
+        p.getFoodData().setFoodLevel(20);
+        p.getFoodData().setSaturation(5);
+        HuntFairPlayBridge.syncGunModifier(p, ps);
+    }
+
+    private void prepare(boolean restart) {
+        var stage = currentStage();
+        route.prepare(stage);
+        prompted = false;
+        traps.loadStage(map, stage, map.anchorOrigin(), anchor);
+        if (restart) {
+            area.move(onlineMembers(), stage.regroupPoint(), stage.arena() == null ? null : stage.arrival(), stage.objectivePos());
+            gates.install(route);
+        }
+        if (checkpoint.stageId().isEmpty() || stage.isCheckpoint() && stage.arrival() == null) saveCheckpoint(stage);
+        broadcast("§e[阶段 " + graph.indexOfCurrent() + "/" + graph.totalStages() + "] §f" + stage.name());
+        if (!stage.briefing().isBlank()) broadcast("§b" + stage.briefing());
+        tryActivate();
+        syncHudImmediate();
+    }
+
+    private void saveCheckpoint(HuntMapDef.StageDef stage) {
+        if (stage.id().equals(checkpoint.stageId())) return;
+        int bonus = difficulty.checkpointCoinBonus(startPlayerCount, stage.checkpointCoins());
+        var rescued = new ArrayList<ServerPlayer>();
+        savedGear.clear();
+        for (var p : onlineMembers()) {
+            var ps = players.get(p.getUUID());
+            if (ps.eliminated || ps.downed || p.isSpectator()) {
+                revivePlayer(p, null);
+                rescued.add(p);
+            }
+            if (ps.heavyTicks > 0) expireHeavy(p, ps);
+            ps.coins += bonus;
             p.setHealth(p.getMaxHealth());
             p.getFoodData().setFoodLevel(20);
-            HuntShop.giveStarterLoadout(p);
-            HuntPlayerState ps = players.get(p.getUUID());
-            HuntFairPlayBridge.syncGunModifier(p, ps);
+            HuntTaCZBridge.checkpointAmmo(p, ps);
+            savedGear.put(p.getUUID(), HuntLoadout.capture(p));
+            HuntLoadout.sync(p);
         }
-        enterStage(graph.current(), false);
-        broadcast("§6§l[猎场] §f" + map.name() + "（" + difficulty.label + "）开战！按 §eV§f 释放狂热大招。");
+        if (!rescued.isEmpty()) area.move(rescued, stage.regroupPoint(), null, stage.objectivePos());
+        checkpoint.save(stage.id(), players);
+        route.save();
+        HuntFairPlayBridge.clearBlood(server);
+        broadcast("§a[检查点] 全队复活、回血补弹" + (bonus > 0 ? "，每人 +" + bonus + " 金币" : "") + "。");
+    }
+
+    private List<UUID> present() {
+        return livingMembers().stream().filter(p -> area.contains(currentStage().arrival(), p.blockPosition()))
+                .map(ServerPlayer::getUUID).toList();
+    }
+
+    private int required() {
+        return HuntRoute.required(players.values());
+    }
+
+    public boolean ready(ServerPlayer p) {
+        if (!isCombatant(p) || route.active() || !currentStage().confirm()) {
+            p.sendSystemMessage(Component.literal("§e当前阶段无需确认。"));
+            return false;
+        }
+        if (currentStage().isCheckpoint() && !checkpoint.stageId().equals(currentStage().id())) {
+            p.sendSystemMessage(Component.literal("§e请先到达检查点，等待全队复活。"));
+            return false;
+        }
+        if (!route.approve(p.getUUID(), present(), required())) {
+            p.sendSystemMessage(Component.literal("§e需要全员进入集结区。已确认的队员无需重复确认。"));
+            return false;
+        }
+        broadcast("§a[集结] " + p.getScoreboardName() + " 已确认（" + route.confirmed() + "/" + required() + "）。");
         return true;
     }
 
-    public void debugJumpStage(String stageId) {
-        debugMode = true;
-        graph.jumpTo(stageId);
-        // Grant sensible mid-game upgrades & coins in debug mode
-        for (ServerPlayer p : onlineMembers()) {
-            HuntPlayerState ps = players.get(p.getUUID());
-            ps.coins = Math.max(ps.coins, 2500);
-            HuntFairPlayBridge.syncGunModifier(p, ps);
+    private void tryActivate() {
+        var stage = currentStage();
+        var present = present();
+        if (!present.isEmpty() && stage.isCheckpoint() && !stage.id().equals(checkpoint.stageId())) {
+            saveCheckpoint(stage);
+            present = present();
         }
-        enterStage(graph.current(), true);
-        broadcast("§d[调试] 已跳转至阶段：" + stageId);
-    }
-
-    public void debugSpawnBoss(String bossId) {
-        debugMode = true;
-        HuntBossDef def = map.bosses().get(bossId);
-        if (def == null) {
-            broadcast("§c[调试] 未知 Boss：" + bossId);
-            return;
-        }
-        clearBosses();
-        HuntMapDef.Vec3i sp = map.spawnOffset().resolve(map.anchorOrigin(), anchor);
-        HuntBoss boss = new HuntBoss(level, def, new BlockPos(sp.x() + 8, sp.y(), sp.z()),
-                difficulty, startPlayerCount);
-        bosses.add(boss);
-        stats.resetBossWindow();
-        broadcast("§d[调试] 已单开 Boss 战：" + def.name());
-    }
-
-    private void enterStage(HuntMapDef.StageDef stage, boolean teleportSquad) {
-        if (stage == null) {
-            finishVictory();
-            return;
-        }
-        clearBosses();
-        destructibles.clearAllAndRestoreBlocks(level);
-        horde.clearAll();
-        stageTicks = 0;
-        stageTimerRemaining = stage.durationSeconds() * 20;
-        traps.loadStage(map, stage, map.anchorOrigin(), anchor);
-
-        if (stage.isCheckpoint() || checkpoint.stageId().isEmpty()) {
-            int bonus = difficulty.checkpointCoinBonus(startPlayerCount, stage.checkpointCoins());
-            for (ServerPlayer p : onlineMembers()) {
-                HuntPlayerState ps = players.get(p.getUUID());
-                if (ps != null) {
-                    if (bonus > 0) ps.coins += bonus;
-                    if (ps.eliminated || ps.downed || p.isSpectator()) {
-                        revivePlayer(p, null);
-                    }
-                    HuntShop.applyHealthAttribute(p, ps, false);
-                    p.setHealth(p.getMaxHealth());
-                    HuntTaCZBridge.refillAmmo(p, HuntUpgrades.ammoRefillMultiplier(ps.logisticsLv), 60);
-                }
-            }
-            checkpoint.save(stage.id(), players);
-            HuntFairPlayBridge.clearBlood(server);
-            if (bonus > 0) broadcast("§a[检查点] 已激活！全员回复/复活，获得 +" + bonus + " 金币。");
-        }
-
-        if (teleportSquad) {
-            HuntMapDef.Vec3i tp = stage.teleportOffset().resolve(map.anchorOrigin(), anchor);
-            for (ServerPlayer p : onlineMembers()) {
-                p.teleportTo(level, tp.x() + 0.5, tp.y(), tp.z() + 0.5, p.getYRot(), p.getXRot());
+        int required = required();
+        boolean assembled = route.assembled(present, required);
+        if (!assembled) prompted = false;
+        if (assembled && stage.confirm() && !prompted) {
+            prompted = true;
+            String label = switch (stage.type()) {
+                case BOSS_ARENA -> "完成补给后，点击确认入场";
+                case HOLD_TIMER -> "点击确认合闸";
+                case ESCAPE_RUN -> "点击确认限时撤离";
+                default -> "点击确认出发";
+            };
+            for (var p : livingMembers()) {
+                p.sendSystemMessage(HuntCommands.action("§6[集结] §e" + label + " §7/cs2hunt ready", "ready"));
             }
         }
-
-        float objScale = difficulty.objectiveHpScale(startPlayerCount);
-        for (String dId : stage.destructibleIds()) {
-            HuntMapDef.DestructibleDef d = map.destructible(dId);
-            if (d == null) continue;
-            boolean initVuln = d.kind() != HuntDestructible.Kind.BOSS_PILLAR;
-            destructibles.spawn(level, d, map.anchorOrigin(), anchor, objScale, initVuln);
+        if (!route.activate(present, required)) return;
+        if (!stage.openEntryOnActivation()) {
+            for (var p : livingMembers()) if (HuntShop.isShop(p.containerMenu)) p.closeContainer();
+            area.move(livingMembers(), stage.teleportOffset(), stage.arena(), stage.objectivePos());
         }
-
-        if (stage.type() == HuntMapDef.StageType.BOSS_ARENA && !stage.bossId().isEmpty()) {
-            HuntBossDef bDef = map.bosses().get(stage.bossId());
-            if (bDef != null) {
-                HuntMapDef.Vec3i bp = stage.objectivePos().resolve(map.anchorOrigin(), anchor);
-                HuntBoss b = new HuntBoss(level, bDef, new BlockPos(bp.x(), bp.y(), bp.z()),
-                        difficulty, startPlayerCount);
-                bosses.add(b);
-                stats.resetBossWindow();
-                if (!bDef.twinId().isEmpty() && map.bosses().containsKey(bDef.twinId())) {
-                    HuntBoss twin = new HuntBoss(level, map.bosses().get(bDef.twinId()),
-                            new BlockPos(bp.x() + 5, bp.y(), bp.z()), difficulty, startPlayerCount);
-                    bosses.add(twin);
-                }
-                broadcast("§4§l[Boss 战] " + bDef.name() + " 登场！");
+        for (var id : stage.destructibleIds()) {
+            if (route.destroyed(id) || destructibles.get(id) != null) continue;
+            var def = map.destructible(id);
+            area.hold(def.pos());
+            var obj = destructibles.spawn(level, def, map.anchorOrigin(), anchor, difficulty.objectiveHpScale(startPlayerCount),
+                    def.kind() != HuntDestructible.Kind.BOSS_PILLAR, stage.openEntryOnActivation() ? stage.id() : null);
+            if (obj == null || !obj.anchor.isAlive()) throw new IllegalStateException("目标生成失败 " + id);
+        }
+        // Transfer overlapping entry cells directly to the barricade before opening the rest.
+        if (stage.openEntryOnActivation()) gates.release(stage.id(), true);
+        if (stage.type() == HuntMapDef.StageType.BOSS_ARENA) {
+            HuntBossDef def = map.bosses().get(stage.bossId());
+            bosses.add(new HuntBoss(level, def, area.hold(stage.objectivePos()), difficulty, startPlayerCount));
+            stats.resetBossWindow();
+            if (!def.twinId().isEmpty() && map.bosses().containsKey(def.twinId())) {
+                var twin = map.bosses().get(def.twinId());
+                bosses.add(new HuntBoss(level, twin, area.hold(stage.objectivePos().add(new HuntMapDef.Vec3i(5, 0, 0))),
+                        difficulty, startPlayerCount));
             }
+            broadcast("§4§l[首领战] " + def.name() + " 登场！");
         }
-
         horde.loadStage(stage, difficulty, startPlayerCount, server.getTickCount());
-        broadcast("§e[阶段 " + graph.indexOfCurrent() + "/" + graph.totalStages() + "] §f" + stage.name());
-        syncHudImmediate();
+        if (stage.arrival() != null) broadcast("§b[任务] " + objectiveText());
     }
 
     public void tick() {
         if (ended) return;
+        try {
+            update();
+        } catch (RuntimeException | LinkageError e) {
+            abort(e);
+        }
+    }
+
+    private void update() {
         elapsedTicks++;
-        stageTicks++;
-        List<ServerPlayer> online = onlineMembers();
+        area.tick();
+        for (var p : onlineMembers()) if (p.level() != level) leave(p);
+        var online = onlineMembers();
         if (online.isEmpty()) {
             close("全员离线，猎场结束。");
             return;
         }
-
         if (checkpoint.isVoting()) {
-            var outcome = checkpoint.tickVote(difficulty, online.size());
-            if (outcome == HuntCheckpoint.VoteOutcome.RETRY) {
-                retryFromCheckpoint();
-            } else if (outcome == HuntCheckpoint.VoteOutcome.QUIT) {
-                close("§c[猎场] 团灭，已退出对局。");
-            }
+            var result = checkpoint.tickVote(difficulty, online.size());
+            if (result == HuntCheckpoint.VoteOutcome.RETRY) retryFromCheckpoint();
+            else if (result == HuntCheckpoint.VoteOutcome.QUIT) close("§c[猎场] 本局已结束。");
+            else if (elapsedTicks % 20 == 0) syncHudImmediate();
             return;
         }
-
-        // Tick frenzy & downed bleed timers
-        HuntBoss primaryBoss = bosses.isEmpty() ? null : bosses.get(0);
-        for (ServerPlayer p : online) {
-            HuntPlayerState ps = players.get(p.getUUID());
-            if (ps == null) continue;
-            frenzy.tick(level, p, ps, online, primaryBoss);
+        for (var p : online) {
+            var ps = players.get(p.getUUID());
+            if (ps.heavyTicks > 0 && route.active() && --ps.heavyTicks == 0) expireHeavy(p, ps);
+            frenzy.tick(level, p, ps, online, bosses.isEmpty() ? null : bosses.getFirst(), this);
             if (ps.downed && !ps.eliminated) {
-                ps.downRemainingTicks--;
-                // Check nearby standing teammate rescue (within 2.8 blocks)
-                for (ServerPlayer mate : livingMembers()) {
-                    if (mate.distanceToSqr(p) <= 2.8 * 2.8) {
+                for (var mate : livingMembers()) {
+                    if (mate.distanceToSqr(p) <= 2.8 * 2.8 && mate.hasLineOfSight(p)) {
                         revivePlayer(p, mate);
                         break;
                     }
                 }
-                if (ps.downed && ps.downRemainingTicks <= 0) {
-                    eliminatePlayer(p, ps);
+                if (ps.downed && --ps.downRemainingTicks <= 0) eliminatePlayer(p, ps);
+            }
+            if (elapsedTicks % 20 == 0 && isCombatant(p)) {
+                if (HuntDeployment.METRO.equals(map.id()) && ps.emergencyDue(elapsedTicks)
+                        && HuntTaCZBridge.starterRounds(p, ps, 17, true) == 17) {
+                    ps.emergencyReceived(elapsedTicks);
+                    p.sendSystemMessage(Component.literal("§e[应急] 已补充 17 发手枪备弹，请换弹。"));
                 }
+                if (isInSafehouse(p)) {
+                    if (shopping.add(p.getUUID())) {
+                        p.sendSystemMessage(HuntCommands.action("§a[安全屋] §e点击购买武器、补给或升级 §7/cs2hunt shop", "shop"));
+                    }
+                } else shopping.remove(p.getUUID());
+                traps.suggest(p);
             }
         }
-
-        List<ServerPlayer> living = livingMembers();
-        if (living.isEmpty() && !debugMode) {
-            checkpoint.beginWipeVote(difficulty);
-            broadcast("§c§l[猎场] 小队团灭！输入 §e/cs2hunt vote retry§c 从检查点重试，或 §e/cs2hunt vote quit§c 结束（"
-                    + checkpoint.voteSecondsLeft() + "s）。");
+        var living = livingMembers();
+        if (living.isEmpty()) {
+            wipe("小队团灭");
             return;
         }
+        var stage = currentStage();
+        traps.tick(level, living, this);
+        if (!route.active()) tryActivate();
+        else {
+            if (stage.arena() != null) {
+                var outside = online.stream().filter(p -> !p.isSpectator() && !insideArena(p.blockPosition())).toList();
+                area.move(outside, stage.teleportOffset(), stage.arena(), stage.objectivePos());
+            }
+            tickEncounter(stage, living, online);
+        }
+        if (!ended && elapsedTicks % 5 == 0) syncHudImmediate();
+    }
 
-        HuntMapDef.StageDef stage = graph.current();
-        if (stage == null) return;
-
-        traps.tick(level, living);
-        destructibles.syncBarViewers(online);
-        horde.tick(level, stage, difficulty, living, map.anchorOrigin(), anchor,
-                server.getTickCount(), startPlayerCount);
-
-        // Nest periodic spawning
+    private void tickEncounter(HuntMapDef.StageDef stage, List<ServerPlayer> living, List<ServerPlayer> online) {
         int now = server.getTickCount();
+        destructibles.syncBarViewers(online);
         for (var obj : destructibles.all()) {
-            if (obj.def.kind() == HuntDestructible.Kind.NEST && !obj.state.isDestroyed() && now >= obj.nextSpawnTick) {
-                String poolId = obj.def.spawnPool().isEmpty() ? "walker" : obj.def.spawnPool().get(0);
-                horde.enqueue(poolId, 2);
+            if (obj.state.isDestroyed()) continue;
+            if (!obj.anchor.isAlive()) throw new IllegalStateException("任务目标意外消失 " + obj.def.id());
+            if (obj.def.kind() == HuntDestructible.Kind.NEST && now >= obj.nextSpawnTick) {
+                horde.reinforce(obj.def);
                 obj.nextSpawnTick = now + obj.def.spawnIntervalTicks();
             }
         }
-
-        // Boss tick + twin sync
-        for (HuntBoss b : bosses) {
+        horde.tick(level, stage, difficulty, living, map.anchorOrigin(), anchor, now, startPlayerCount);
+        for (var b : bosses) {
             b.syncBar(online);
+            if (!b.isAlive() && !defeated.contains(b)) throw new IllegalStateException("首领异常离场 " + b.def().name());
             b.tick(level, difficulty, living, this);
         }
         if (bosses.size() >= 2) {
             bosses.get(0).tickTwinLink(bosses.get(1), this);
             bosses.get(1).tickTwinLink(bosses.get(0), this);
         }
-
-        // Check stage completion
-        checkStageCompletion(stage, living);
-
-        // Periodic HUD + Telegraph broadcast (4 Hz / every 5 ticks)
-        hudSyncTick++;
-        if (hudSyncTick >= 5) {
-            hudSyncTick = 0;
-            syncHudAndTelegraphs(online, stage);
+        if (livingMembers().isEmpty()) {
+            wipe("小队团灭");
+            return;
+        }
+        switch (stage.type()) {
+            case CLEAR_BREACH -> {
+                boolean breach = stage.arrival() != null && stage.destructibleIds().stream()
+                        .anyMatch(id -> map.destructible(id).kind() == HuntDestructible.Kind.BARRICADE);
+                if (remaining(HuntDestructible.Kind.BARRICADE) == 0 && (breach || horde.remainingWave() == 0)) advance(null);
+            }
+            case NEST_PURGE -> {
+                if (remaining(HuntDestructible.Kind.NEST) == 0) advance(null);
+            }
+            case HOLD_TIMER -> {
+                if (route.countdown(stage.arrival() == null || inObjective() > 0)) advance(null);
+            }
+            case ESCAPE_RUN -> {
+                if (route.escaped(inObjective(), required())) advance(null);
+                else if (route.countdown(true)) wipe("未在时限内全员撤离");
+            }
+            case BOSS_ARENA -> {
+                if (!bosses.isEmpty() && defeated.containsAll(bosses)) advance(null);
+            }
+            case BRANCH_CHOICE -> {
+                if (route.countdown(true)) advance(null);
+            }
         }
     }
 
-    private void checkStageCompletion(HuntMapDef.StageDef stage, List<ServerPlayer> living) {
-        switch (stage.type()) {
-            case CLEAR_BREACH -> {
-                boolean barriersCleared = destructibles.all().stream()
-                        .filter(o -> o.def.kind() == HuntDestructible.Kind.BARRICADE)
-                        .allMatch(o -> o.state.isDestroyed());
-                if (barriersCleared && (stage.waveBudget() == 0 || horde.remainingTotal() == 0)) {
-                    enterStage(graph.advance(null), false);
-                }
-            }
-            case NEST_PURGE -> {
-                boolean nestsCleared = destructibles.all().stream()
-                        .filter(o -> o.def.kind() == HuntDestructible.Kind.NEST)
-                        .allMatch(o -> o.state.isDestroyed());
-                if (nestsCleared) enterStage(graph.advance(null), false);
-            }
-            case HOLD_TIMER -> {
-                if (stageTimerRemaining > 0) {
-                    stageTimerRemaining--;
-                    if (stageTimerRemaining == 0) enterStage(graph.advance(null), false);
-                }
-            }
-            case ESCAPE_RUN -> {
-                if (stageTimerRemaining > 0) stageTimerRemaining--;
-                else if (stageTicks % 20 == 0) {
-                    for (ServerPlayer p : living) {
-                        p.hurt(level.damageSources().magic(), 2.0f * difficulty.damageMultiplier);
-                    }
-                }
-                HuntMapDef.Vec3i target = stage.objectivePos().resolve(map.anchorOrigin(), anchor);
-                double rSq = stage.objectiveRadius() * stage.objectiveRadius();
-                boolean reached = living.stream().anyMatch(p ->
-                        p.position().distanceToSqr(target.x() + 0.5, target.y(), target.z() + 0.5) <= rSq);
-                if (reached) enterStage(graph.advance(null), false);
-            }
-            case BOSS_ARENA -> {
-                if (!bosses.isEmpty() && bosses.stream().noneMatch(HuntBoss::isAlive)) {
-                    enterStage(graph.advance(null), false);
-                }
-            }
-            case BRANCH_CHOICE -> {
-                // Default advances after timer unless a branch was selected via command
-                if (stageTimerRemaining > 0) {
-                    stageTimerRemaining--;
-                    if (stageTimerRemaining == 0) enterStage(graph.advance(null), false);
-                }
+    private int remaining(HuntDestructible.Kind kind) {
+        return (int) currentStage().destructibleIds().stream()
+                .filter(id -> map.destructible(id).kind() == kind && !route.destroyed(id)).count();
+    }
+
+    private int inObjective() {
+        var stage = currentStage();
+        Vec3 target = Vec3.atBottomCenterOf(area.world(stage.objectivePos()));
+        double r = stage.objectiveRadius();
+        return (int) livingMembers().stream().filter(p -> p.position().distanceToSqr(target) <= r * r).count();
+    }
+
+    private void advance(String branch) {
+        var previous = currentStage();
+        route.finish();
+        if (!previous.openEntryOnActivation()) gates.release(previous.id(), true);
+        gates.release(previous.id(), false);
+        if (previous.supplyRounds() > 0) {
+            for (var player : onlineMembers()) {
+                int supplied = HuntTaCZBridge.starterRounds(player, players.get(player.getUUID()), previous.supplyRounds(), false);
+                if (supplied > 0) player.sendSystemMessage(Component.literal("§a[补给] 手枪备弹 +" + supplied));
             }
         }
+        var next = graph.advance(branch);
+        if (next == null) {
+            finishVictory();
+            return;
+        }
+        clearEncounter(next);
+        prepare(false);
+    }
+
+    private void clearEncounter(HuntMapDef.StageDef next) {
+        clearBosses();
+        horde.clearAll();
+        traps.clear();
+        // Keep a wounded optional nest targetable during the entire approach to the substation.
+        var objectives = destructibles.all();
+        boolean carry = next != null && objectives.stream().anyMatch(o -> o.def.kind() == HuntDestructible.Kind.NEST
+                && !o.state.isDestroyed() && next.destructibleIds().contains(o.def.id()))
+                && objectives.stream().noneMatch(o -> o.def.kind() == HuntDestructible.Kind.BARRICADE);
+        if (carry) {
+            for (var obj : objectives) {
+                if (obj.def.kind() != HuntDestructible.Kind.NEST || obj.state.isDestroyed()
+                        || !next.destructibleIds().contains(obj.def.id())) destructibles.remove(obj.def.id());
+            }
+        } else destructibles.clearAllAndRestoreBlocks(level);
+        area.retire();
+        if (carry) for (var obj : destructibles.all()) area.hold(obj.def.pos());
+    }
+
+    private void expireHeavy(ServerPlayer p, HuntPlayerState ps) {
+        HuntTaCZBridge.expireHeavy(p, ps.heavyGun);
+        ps.heavyTicks = 0;
+        ps.heavyGun = "";
+        HuntFairPlayBridge.syncGunModifier(p, ps);
+        p.sendSystemMessage(Component.literal("§e[补给] 临时重武器已收回。"));
+    }
+
+    private void wipe(String reason) {
+        clearEncounter(null);
+        checkpoint.beginWipeVote(difficulty);
+        boolean retry = difficulty.canRetry(checkpoint.retriesUsed());
+        for (var p : onlineMembers()) {
+            HuntFrenzy.cancel(p, players.get(p.getUUID()));
+            p.setGameMode(GameType.SPECTATOR);
+            p.sendSystemMessage(Component.literal("§c[猎场] " + reason + "。")
+                    .append(retry ? HuntCommands.action("§e[从检查点重试] ", "vote retry") : Component.literal("重试次数已用尽。"))
+                    .append(HuntCommands.action("§f[结束本局] ", "vote quit"))
+                    .append("§7" + checkpoint.voteSecondsLeft() + " 秒，过半立即生效"
+                            + (retry ? "，超时平票默认重试。" : "。")));
+        }
+        syncHudImmediate();
+    }
+
+    private void retryFromCheckpoint() {
+        graph.jumpTo(checkpoint.stageId());
+        route.rewind();
+        shopping.clear();
+        for (var p : onlineMembers()) {
+            var ps = players.get(p.getUUID());
+            ps.restore(checkpoint.snapshotOf(p.getUUID()));
+            HuntLoadout.clear(p);
+            resetPlayer(p);
+            savedGear.get(p.getUUID()).restore(p);
+        }
+        prepare(true);
+        broadcast("§e[重试] 返回「" + currentStage().name() + "」，已重试 " + checkpoint.retriesUsed() + " 次。");
     }
 
     public boolean isInSafehouse(ServerPlayer player) {
+        if (!isCombatant(player)) return false;
         if (debugMode) return true;
         for (var sh : map.safehouses()) {
-            HuntMapDef.Vec3i sp = sh.pos().resolve(map.anchorOrigin(), anchor);
-            double rSq = sh.radius() * sh.radius();
-            if (player.position().distanceToSqr(sp.x() + 0.5, sp.y(), sp.z() + 0.5) <= rSq) {
-                return true;
-            }
+            double r = sh.radius();
+            if (player.position().distanceToSqr(Vec3.atBottomCenterOf(area.world(sh.pos()))) <= r * r) return true;
         }
         return false;
     }
 
     public void rewardSquadCoins(int amount) {
         if (amount <= 0) return;
-        for (HuntPlayerState ps : players.values()) ps.coins += amount;
+        for (var ps : players.values()) ps.coins += amount;
     }
 
     public void rewardSquadFrenzy(int amount) {
         if (amount <= 0) return;
-        for (HuntPlayerState ps : players.values()) ps.addFrenzyCharge(amount);
+        for (var ps : players.values()) ps.addFrenzyCharge(amount);
+    }
+
+    public void onObjectiveDestroyed(String id) {
+        if (!route.destroy(id)) return;
+        var d = map.destructible(id);
+        if (d != null && d.kind() == HuntDestructible.Kind.NEST) {
+            horde.stopNest(id);
+            if (currentStage().portals().stream().anyMatch(p -> id.equals(p.requiresNest()))) {
+                broadcast("§a[支线] " + d.name() + " 已清除，对应增援口已关闭。");
+            }
+        }
     }
 
     public void onBossDefeated(HuntBoss boss) {
+        if (!bosses.contains(boss) || !defeated.add(boss)) return;
         HuntStats.Entry mvp = stats.bossMvp();
-        String mvpMsg = mvp == null ? "" : " | Boss MVP: §e" + mvp.name + "§f（"
+        String mvpMsg = mvp == null ? "" : " | 首领战 MVP §e" + mvp.name + "§f（"
                 + String.format("%.1f%%", stats.bossWindowSharePct(mvp.uuid)) + "）";
-        broadcast("§6§l[Boss 击破] §a" + boss.def().name() + " 已被消灭！" + mvpMsg);
+        broadcast("§6§l[首领击破] §a" + boss.def().name() + " 已被消灭！" + mvpMsg);
         rewardSquadCoins(600);
     }
 
     public void onPillarBroken(String pillarId) {
-        for (HuntBoss b : bosses) b.onPillarBroken(pillarId, this);
+        for (var b : bosses) b.onPillarBroken(pillarId, this);
     }
 
     public void handleMobKill(ServerPlayer killer, LivingEntity victim, boolean headshot) {
-        HuntPlayerState ps = players.get(killer.getUUID());
-        if (ps == null) return;
-        String arch = HuntHordeDirector.archetypeOf(victim);
-        HuntConfig.EnemyDef def = HuntLoader.enemies().getOrDefault(arch,
-                HuntConfig.EnemyDef.defaults().get("walker"));
-        int coins = def.coinReward() + (headshot ? 10 : 0);
-        ps.coins += coins;
+        if (!horde.owns(victim)) return;
+        boolean pays = horde.paysBounty(victim.getUUID());
+        horde.onMobDeath(victim.getUUID());
+        if (!isCombatant(killer)) return;
+        var ps = players.get(killer.getUUID());
+        var def = HuntLoader.enemies().get(HuntHordeDirector.archetypeOf(victim));
+        if (pays && def != null) ps.coins += def.coinReward() + (headshot ? 10 : 0);
         stats.recordKill(killer.getUUID(), killer.getScoreboardName(), headshot);
         frenzy.onKill(killer, ps, headshot);
-        horde.onMobDeath(victim.getUUID());
     }
 
     public void handlePlayerLethalDamage(ServerPlayer player) {
         HuntPlayerState ps = players.get(player.getUUID());
-        if (ps == null || ps.downed || ps.eliminated) return;
+        if (ps == null || !ps.standing() || checkpoint.isVoting()) return;
+        HuntFrenzy.cancel(player, ps);
         ps.downed = true;
         ps.downRemainingTicks = DOWN_BLEED_TICKS;
+        player.stopUsingItem();
+        if (HuntShop.isShop(player.containerMenu)) player.closeContainer();
         player.addTag(DOWN_TAG);
         player.setHealth(1.0f);
         stats.recordDown(player.getUUID(), player.getScoreboardName());
@@ -416,10 +557,9 @@ public final class HuntSession {
     public void revivePlayer(ServerPlayer target, ServerPlayer rescuer) {
         HuntPlayerState ps = players.get(target.getUUID());
         if (ps == null) return;
-        ps.downed = false;
-        ps.downRemainingTicks = 0;
-        ps.eliminated = false;
+        ps.revive();
         target.removeTag(DOWN_TAG);
+        target.setCamera(target);
         target.setGameMode(GameType.ADVENTURE);
         target.setHealth(Math.max(8f, target.getMaxHealth() * 0.5f));
         if (rescuer != null) {
@@ -436,31 +576,13 @@ public final class HuntSession {
         broadcast("§7[阵亡] " + p.getScoreboardName() + " 失血阵亡，已进入观战（下个检查点自动复活）。");
     }
 
-    private void retryFromCheckpoint() {
-        String cpStage = checkpoint.stageId().isEmpty() ? map.stages().get(0).id() : checkpoint.stageId();
-        for (ServerPlayer p : onlineMembers()) {
-            HuntPlayerState ps = players.get(p.getUUID());
-            if (ps != null) {
-                ps.restore(checkpoint.snapshotOf(p.getUUID()));
-                p.removeTag(DOWN_TAG);
-                p.setGameMode(GameType.ADVENTURE);
-                HuntShop.applyHealthAttribute(p, ps, false);
-                p.setHealth(p.getMaxHealth());
-                HuntFairPlayBridge.syncGunModifier(p, ps);
-            }
-        }
-        graph.jumpTo(cpStage);
-        enterStage(graph.current(), true);
-        broadcast("§e[检查点重试] 已回溯至「" + cpStage + "」（已重试 " + checkpoint.retriesUsed() + " 次）。");
-    }
-
     private void finishVictory() {
         HuntGrading.Result grade = HuntGrading.evaluate(
                 difficulty, elapsedSeconds(), map.parSeconds(),
                 checkpoint.retriesUsed(), stats.totalDowns());
         List<HuntStats.Entry> ranked = stats.ranked();
         String mvpName = ranked.isEmpty() ? "" : ranked.get(0).name;
-        HuntRecords.recordClear(map.id(), difficulty, grade, mvpName);
+        if (!debugMode) HuntRecords.recordClear(map.id(), difficulty, grade, mvpName);
         broadcast("§6§l[通关] §f" + map.name() + "（" + difficulty.label + "） 评级：§e§l" + grade.rank().label
                 + " §f| 分数 " + grade.score() + " | 耗时 " + grade.elapsedSeconds() + "s");
         for (int i = 0; i < Math.min(4, ranked.size()); i++) {
@@ -469,119 +591,193 @@ public final class HuntSession {
                     + " §e" + String.format("%.1f%%", stats.dpsSharePct(e.uuid))
                     + " §7| 击杀 " + e.kills + " | 拆障 " + Math.round(e.objectiveDamage) + " | 救援 " + e.revives);
         }
-        close("§a[猎场] 本局结算完毕，已返回原背包。");
+        close("§a[猎场] 本局结算完毕。");
     }
 
     public boolean activateFrenzy(ServerPlayer player) {
-        HuntPlayerState ps = players.get(player.getUUID());
-        return frenzy.activate(level, player, ps, onlineMembers(), this);
+        if (!isCombatant(player)) return false;
+        return frenzy.activate(level, player, players.get(player.getUUID()), onlineMembers(), this);
     }
 
-    public void chooseBranch(String branchStageId) {
-        HuntMapDef.StageDef cur = graph.current();
-        if (cur == null || cur.type() != HuntMapDef.StageType.BRANCH_CHOICE) return;
-        if (cur.next().contains(branchStageId)) {
-            enterStage(graph.advance(branchStageId), false);
+    public boolean chooseBranch(String id) {
+        var stage = currentStage();
+        if (!route.active() || stage.type() != HuntMapDef.StageType.BRANCH_CHOICE || !stage.next().contains(id)) return false;
+        try {
+            advance(id);
+            return true;
+        } catch (RuntimeException | LinkageError e) {
+            abort(e);
+            return false;
         }
     }
 
     public HuntBoss bossByEntity(LivingEntity entity) {
-        for (HuntBoss b : bosses) {
-            if (b.entity() == entity) return b;
-        }
+        for (var b : bosses) if (b.entity() == entity) return b;
         return null;
     }
 
     public boolean handleIncomingDamage(LivingEntity victim, DamageSource source, float amount) {
-        HuntDestructibleManager.ActiveObjective obj = destructibles.byEntity(victim);
+        if (ended || victim.level() != level) return false;
+        var obj = destructibles.byEntity(victim);
         if (obj != null) {
             destructibles.handleDamage(level, obj, source, amount, this);
             return true;
         }
-        HuntBoss boss = bossByEntity(victim);
-        if (boss != null) {
-            return boss.onIncomingDamage(level, source, amount, this);
-        }
-        if (victim instanceof ServerPlayer sp && players.containsKey(sp.getUUID())) {
-            HuntPlayerState ps = players.get(sp.getUUID());
-            if (ps != null && ps.downed) return true;
-            if (sp.getHealth() - amount <= 0f) {
-                handlePlayerLethalDamage(sp);
-                return true;
-            }
-        } else if (HuntHordeDirector.isHuntMob(victim) && source.getEntity() instanceof ServerPlayer sp) {
-            stats.recordDamage(sp.getUUID(), sp.getScoreboardName(), amount, false, false);
-            HuntPlayerState ps = players.get(sp.getUUID());
-            frenzy.addDamageCharge(ps, amount, victim.getMaxHealth());
+        var boss = bossByEntity(victim);
+        if (boss != null) return boss.onIncomingDamage(level, source, amount, this);
+        if (victim instanceof ServerPlayer p && hasMember(p.getUUID())) {
+            if (!isCombatant(p) || source.getEntity() instanceof ServerPlayer) return true;
+        } else if (horde.owns(victim) && source.getEntity() instanceof ServerPlayer p) {
+            if (!isCombatant(p)) return true;
+            float applied = Math.min(amount, victim.getHealth());
+            stats.recordDamage(p.getUUID(), p.getScoreboardName(), applied, false, false);
+            frenzy.addDamageCharge(players.get(p.getUUID()), applied, victim.getMaxHealth());
         }
         return false;
     }
 
-    public void syncHudImmediate() {
-        HuntMapDef.StageDef stage = graph.current();
-        if (stage != null) syncHudAndTelegraphs(onlineMembers(), stage);
-    }
-
-    private void syncHudAndTelegraphs(List<ServerPlayer> online, HuntMapDef.StageDef stage) {
-        List<HuntTelegraph> tele = new ArrayList<>();
-        for (HuntBoss b : bosses) {
-            for (HuntTelegraph t : b.telegraphs()) {
-                if (t.visibleOn(difficulty)) tele.add(t);
-            }
+    public String objectiveText() {
+        var stage = currentStage();
+        if (stage == null) return "已完成";
+        if (checkpoint.isVoting()) return "重试投票 " + checkpoint.voteSecondsLeft() + " 秒";
+        if (!route.active()) {
+            int arrived = present().size();
+            if (arrived == 0) return stage.assembly() || stage.confirm() ? "前往集结区" : "前往下一处任务点";
+            if (arrived < required()) return "集结 " + arrived + "/" + required();
+            if (stage.confirm()) return "确认 " + route.confirmed() + "/" + required() + " /cs2hunt ready";
+            return "队员已到达";
         }
-        int timerSec = stageTimerRemaining > 0 ? Math.ceilDiv(stageTimerRemaining, 20) : -1;
-        String objective = switch (stage.type()) {
-            case CLEAR_BREACH -> "摧毁路障并清理敌潮";
-            case HOLD_TIMER -> "守点坚持 " + Math.max(0, timerSec) + "s";
-            case ESCAPE_RUN -> "限时撤离至目标点 " + Math.max(0, timerSec) + "s";
-            case NEST_PURGE -> "清除剩余母巢";
-            case BOSS_ARENA -> "击败 Boss";
+        return switch (stage.type()) {
+            case CLEAR_BREACH -> stage.arrival() != null && remaining(HuntDestructible.Kind.BARRICADE) > 0
+                    ? "集中射击 0 号口路障" : (remaining(HuntDestructible.Kind.BARRICADE) > 0 ? "击穿路障 · " : "")
+                    + "敌潮剩余 " + horde.remainingWave();
+            case HOLD_TIMER -> stage.arrival() != null && inObjective() == 0
+                    ? "计时暂停，返回防守区" : "守住防线 " + route.seconds() + " 秒";
+            case ESCAPE_RUN -> "撤离 " + inObjective() + "/" + required() + " · " + route.seconds() + " 秒";
+            case NEST_PURGE -> "清除母巢 · 剩余 " + remaining(HuntDestructible.Kind.NEST);
+            case BOSS_ARENA -> "击败" + map.bosses().get(stage.bossId()).name();
             case BRANCH_CHOICE -> "选择前进分支";
         };
-        for (ServerPlayer p : online) {
-            HuntPlayerState ps = players.get(p.getUUID());
-            if (ps == null) continue;
+    }
+
+    public void syncHudImmediate() {
+        var stage = currentStage();
+        if (stage == null || ended) return;
+        List<HuntTelegraph> tele = new ArrayList<>();
+        for (var b : bosses) {
+            for (var t : b.telegraphs()) if (t.visibleOn(difficulty)) tele.add(t);
+        }
+        horde.collectWarnings(tele, difficulty);
+        int timer = route.seconds() > 0 && !checkpoint.isVoting() ? route.seconds() : -1;
+        String objective = objectiveText();
+        String title = stage.act() == 0 ? stage.name() : "第" + stage.act() + "幕 · " + stage.name();
+        for (var p : onlineMembers()) {
+            var ps = players.get(p.getUUID());
             HuntWire.sendHud(p, new HuntWire.HudPayload(
-                    true, map.name(), stage.name(), objective,
+                    true, map.name(), title, objective,
                     graph.indexOfCurrent(), graph.totalStages(),
                     ps.coins, ps.frenzyCharge, ps.frenzyActiveTicks, ps.spec.id,
                     stats.dpsSharePct(p.getUUID()),
                     ps.attackLv, ps.healthLv, ps.handlingLv, ps.logisticsLv,
-                    timerSec, isInSafehouse(p)));
+                    timer, isInSafehouse(p)));
             HuntWire.sendTelegraphs(p, tele);
+            if (elapsedTicks % 20 == 0 && HuntBossWire.connected(p) && !p.connection.hasChannel(HuntWire.HudPayload.TYPE)) {
+                p.displayClientMessage(Component.literal("§6" + title + " §f" + objective), true);
+            }
         }
     }
 
     public void broadcast(String message) {
-        Component c = Component.literal(message);
-        for (ServerPlayer p : onlineMembers()) p.sendSystemMessage(c);
+        var text = Component.literal(message);
+        for (var p : onlineMembers()) p.sendSystemMessage(text);
+    }
+
+    public void debugJumpStage(String id) {
+        debugMode = true;
+        try {
+            clearEncounter(null);
+            checkpoint.resetVote();
+            graph.jumpTo(id);
+            route.debugJump(map, id);
+            for (var p : onlineMembers()) {
+                var ps = players.get(p.getUUID());
+                ps.coins = Math.max(ps.coins, 2500);
+                ps.revive();
+                resetPlayer(p);
+            }
+            prepare(true);
+            broadcast("§d[调试] 已跳转至 " + id + "，本局不写入战绩。");
+        } catch (RuntimeException | LinkageError e) {
+            abort(e);
+        }
+    }
+
+    public void debugSpawnBoss(String bossId) {
+        HuntBossDef def = map.bosses().get(bossId);
+        if (def == null) {
+            broadcast("§c[调试] 未知首领 " + bossId);
+            return;
+        }
+        for (var stage : map.stages()) {
+            if (stage.bossId().equals(bossId) && stage.arena() != null) {
+                debugJumpStage(stage.id());
+                return;
+            }
+        }
+        debugMode = true;
+        try {
+            clearBosses();
+            var pos = area.hold(map.spawnOffset().add(new HuntMapDef.Vec3i(8, 0, 0)));
+            bosses.add(new HuntBoss(level, def, pos, difficulty, startPlayerCount));
+            stats.resetBossWindow();
+            broadcast("§d[调试] 已单开首领战 " + def.name());
+        } catch (RuntimeException | LinkageError e) {
+            abort(e);
+        }
     }
 
     private void clearBosses() {
-        for (HuntBoss b : bosses) b.kill();
+        for (var b : bosses) b.kill();
         bosses.clear();
+        defeated.clear();
+    }
+
+    public void leave(ServerPlayer p) {
+        UUID id = p.getUUID();
+        if (players.remove(id) == null) return;
+        checkpoint.remove(id);
+        savedGear.remove(id);
+        shopping.remove(id);
+        if (entered.remove(id)) HuntReturn.restore(p);
+        if (players.isEmpty()) close("");
+        else broadcast("§7[猎场] " + p.getScoreboardName() + " 已离队，剩余 " + players.size() + " 人。");
+    }
+
+    private void abort(Throwable failure) {
+        Cs2CoopModels.LOGGER.error("[cs2hunt] Aborting {} at {}", map.id(), graph.currentId(), failure);
+        close("§c[猎场] 本局已中止，" + failure.getMessage());
     }
 
     public void close(String reason) {
         if (ended) return;
         ended = true;
-        clearBosses();
-        horde.clearAll();
-        traps.clear();
-        destructibles.clearAllAndRestoreBlocks(level);
-        HuntFairPlayBridge.clearBlood(server);
-        for (ServerPlayer p : onlineMembers()) {
-            if (reason != null && !reason.isEmpty()) p.sendSystemMessage(Component.literal(reason));
-            HuntFairPlayBridge.clearGunModifier(p);
-            var maxHp = p.getAttribute(Attributes.MAX_HEALTH);
-            if (maxHp != null) maxHp.setBaseValue(20.0);
-            p.setHealth(Math.min(p.getHealth(), 20.0f));
-            HuntWire.sendHud(p, HuntWire.HudPayload.CLEAR);
-            HuntWire.sendTelegraphs(p, List.of());
-            boolean ok = HuntFairPlayBridge.restoreInventory(p);
-            p.removeTag(MEMBER_TAG);
-            p.removeTag(DOWN_TAG);
-            if (ok) p.getPersistentData().remove(ENTRY_INV_KEY);
+        try {
+            clearEncounter(null);
+        } catch (RuntimeException | LinkageError failure) {
+            Cs2CoopModels.LOGGER.error("[cs2hunt] Encounter cleanup failed", failure);
+        } finally {
+            try {
+                gates.clear();
+            } finally {
+                area.clear();
+            }
         }
+        if (!entered.isEmpty()) HuntFairPlayBridge.clearBlood(server);
+        for (var p : onlineMembers()) {
+            if (reason != null && !reason.isEmpty()) p.sendSystemMessage(Component.literal(reason));
+            if (entered.remove(p.getUUID())) HuntReturn.restore(p);
+        }
+        players.clear();
+        savedGear.clear();
     }
 }

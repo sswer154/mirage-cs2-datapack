@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.gradle.userdev' version '7.1.39'
 }
 
-version = '0.3.7'
+version = '0.3.8'
 group = 'com.sandrone.cs2footsteps'
 
 base {
@@ -50,3 +50,12 @@ tasks.withType(JavaCompile).configureEach {
 
 def explosionAudioResources = providers.gradleProperty('explosionAudioResources')
 sourceSets.main.resources.srcDir(explosionAudioResources.orElse('generated-explosion-audio'))
+
+tasks.register('smokeRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2footsteps.SmokeClientRegression'
+}
+tasks.named('check') {
+    dependsOn 'smokeRegression'
+}

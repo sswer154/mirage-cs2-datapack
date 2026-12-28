@@ -66,6 +66,7 @@ public final class RaidLoop {
     private static final Map<UUID, Member> squad = new LinkedHashMap<>();
     // Outlives a spectator leaving the squad. The next raid must never inherit these boxes.
     private static final Map<UUID, CorpseLoot.PlayerBox> fallen = new LinkedHashMap<>();
+    private static final java.util.Map<UUID, RaidSceneWire.State> scenes = new java.util.HashMap<>();
     private static final Set<UUID> atmosphereViewers = new HashSet<>();
     private static final ReconnectWindow reconnect = new ReconnectWindow();
     private static ServerLevel level;
@@ -1162,6 +1163,41 @@ public final class RaidLoop {
         return new ClientboundSetTimePacket(gameTime, 18000L, false);
     }
 
+    static boolean rescuing(ServerPlayer player) {
+        var m = squad.get(player.getUUID());
+        return run != null && m != null && m.player == player && m.up() && m.target != null && m.target.bleed > 0;
+    }
+
+    static int weatherTick() {
+        return run == null ? 0 : RaidRules.LIMIT - run.left;
+    }
+
+    static boolean snowingForRun() {
+        return run != null && shouldSnow(run.stage);
+    }
+
+    static boolean snowing(RaidZones match) {
+        return zones == match && snowingForRun();
+    }
+
+    static void fired(ServerPlayer player, int now) {
+        if (zones == null || run == null || paused() || !zones.participating(player)) return;
+        var cache = com.tacz.guns.api.entity.IGunOperator.fromLivingEntity(player).getCacheProperty();
+        if (!suppressed(cache)) zones.recordFlash(player.getUUID(), now);
+    }
+
+    static boolean suppressed(com.tacz.guns.resource.modifier.AttachmentCacheProperty cache) {
+        if (cache == null) return false;
+        try {
+            var silence = cache.getCache(com.tacz.guns.api.GunProperties.SILENCE);
+            return silence != null && Boolean.TRUE.equals(silence.right());
+        } catch (NullPointerException | ClassCastException missingModifier) {
+            // TaCZ 1.1.8 dereferences a missing modifier on a not-yet-evaluated cache.
+            // A missing or incompatible property must not break the gun event.
+            return false;
+        }
+    }
+
     static boolean shouldSnow(int stage) {
         return stage >= 2;
     }
@@ -1178,7 +1214,7 @@ public final class RaidLoop {
         return false;
     }
 
-    private static boolean ownsAtmosphere(ServerPlayer player) {
+    static boolean ownsAtmosphere(ServerPlayer player) {
         return run != null && player != null && player.level() == level
                 && (squad.containsKey(player.getUUID()) || atmosphereViewers.contains(player.getUUID()));
     }
@@ -1214,6 +1250,8 @@ public final class RaidLoop {
                 player.connection.send(new ClientboundGameEventPacket(
                         ClientboundGameEventPacket.THUNDER_LEVEL_CHANGE, lvl.getThunderLevel(1.0F)));
                 RaidAtmosphereWire.sync(player, false);
+                scenes.remove(player.getUUID());
+                RaidSceneWire.send(player, new net.minecraft.nbt.CompoundTag());
             }
         } finally {
             sendingAtmosphere = prev;
@@ -1278,8 +1316,23 @@ public final class RaidLoop {
         checkTeam();
     }
 
+    private static void syncScene(ServerPlayer p, boolean participant, boolean snow) {
+        var lights = world.lighting();
+        if (lights == null || lights.offset == null || p == null || p.level() != level || p.hasDisconnected()) return;
+        int elapsed = zones.events.outageAge();
+        var now = new RaidSceneWire.State(participant && p.isAlive() && !p.isSpectator(), snow,
+                elapsed >= 0, reconnect.paused());
+        var prev = scenes.get(p.getUUID());
+        // Correct visual drift once per gust cycle, even after prolonged low server TPS.
+        if (now.equals(prev) && (!snow || now.paused() || weatherTick() % 240 != 0
+                || elapsed >= 0 && elapsed < 14)) return;
+        scenes.put(p.getUUID(), now);
+        RaidSceneWire.send(p, RaidSceneWire.describe(lights, prev, now, elapsed));
+    }
+
     private static void syncViewers(boolean showStatus) {
         boolean snow = shouldSnow(run.stage);
+        for (var member : squad.values()) syncScene(member.player, !member.dead, snow);
         var currentViewers = new HashSet<UUID>();
         for (var p : level.getServer().getPlayerList().getPlayers()) {
             if (p.level() != level || squad.containsKey(p.getUUID()) || !p.isSpectator()) continue;
@@ -1288,6 +1341,7 @@ public final class RaidLoop {
                     || p.getTags().contains("cs2_raid_casting");
             if (!castingRaid) continue;
             currentViewers.add(p.getUUID());
+            syncScene(p, false, snow);
             if (atmosphereViewers.add(p.getUUID())) {
                 syncRaidAtmosphere(p, true, snow);
             }
@@ -1465,6 +1519,7 @@ public final class RaidLoop {
 
     private static void disconnect(ServerPlayer p) {
         atmosphereViewers.remove(p.getUUID());
+        scenes.remove(p.getUUID());
         var m = squad.get(p.getUUID());
         if (closing || m == null || m.player != p) return;
         if (run == null) {
@@ -1634,6 +1689,7 @@ public final class RaidLoop {
         fallen.clear();
         squad.clear();
         atmosphereViewers.clear();
+        scenes.clear();
         sendingAtmosphere = null;
         ballot = new RaidBallot();
         reconnect.clear();

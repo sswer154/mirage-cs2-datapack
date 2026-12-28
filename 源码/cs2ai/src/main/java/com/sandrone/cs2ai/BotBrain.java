@@ -41,6 +41,7 @@ final class BotBrain {
     private final double weaponSight;
     private final java.util.function.BiConsumer<TrainingBot, Contact> reportContact;
     private final BotWork work;
+    BotWork work() { return work; }
     private final BotDebug debug;
     private static final int VISUAL_MEMORY_TICKS = 130;
     private static final int ACQUISITION_CANDIDATES = 4;
