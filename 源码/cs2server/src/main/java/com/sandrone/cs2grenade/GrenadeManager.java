@@ -541,7 +541,7 @@ public final class GrenadeManager {
         GrenadeManager.tickSmoke();
         GrenadeManager.tickSmokeHiss(paused, Util.getMillis());
         GrenadeManager.tickFires();
-        TeargasCloud.tick();
+        TeargasCloud.tick(serverRef, SMOKE_ZONES);
         if (++sweepTimer >= 80) {
             sweepTimer = 0;
             if (shouldRunSweep(startupSweepPending, !ACTIVE.isEmpty(), !SMOKE_ZONES.isEmpty(),
@@ -622,7 +622,7 @@ public final class GrenadeManager {
     }
 
     public static boolean inTeargas(LivingEntity entity) {
-        return TeargasCloud.affects(entity);
+        return TeargasCloud.affects(entity, SMOKE_ZONES);
     }
 
     /** Clear this raid's projectiles and tear gas without touching legacy match state. */
@@ -805,6 +805,7 @@ public final class GrenadeManager {
             if (before <= 0) continue;
             Cs2Grenade.debug("\u6e05\u7406\u6b8b\u7559\u70df\u7247 {} \u4e2a", before);
         }
+        for (ServerLevel level : server.getAllLevels()) TeargasCloud.clear(level);
         SMOKE_ZONES.forEach(GrenadeManager::removeSmoke);
         SMOKE_ZONES.clear();
         stopAllSmokeHiss(server);
@@ -1506,7 +1507,6 @@ public final class GrenadeManager {
     }
 
     public static boolean hasActiveSmoke(ServerLevel level) {
-        if (TeargasCloud.active(level)) return true;
         if (SMOKE_ZONES.isEmpty() || serverRef == null || level == null) {
             return false;
         }
@@ -1520,12 +1520,11 @@ public final class GrenadeManager {
     }
 
     public static List<SmokeVolume> activeSmokeVolumes(ServerLevel level) {
-        if ((SMOKE_ZONES.isEmpty() && !TeargasCloud.active(level)) || serverRef == null || level == null) {
+        if (SMOKE_ZONES.isEmpty() || serverRef == null || level == null) {
             return List.of();
         }
         int now = serverRef.getTickCount();
         ArrayList<SmokeVolume> result = new ArrayList<>();
-        TeargasCloud.volumes(level, result);
         for (SmokeZone s : SMOKE_ZONES) {
             if (s.level != level) continue;
             int remaining = s.lifeTicks - (now - s.startTick);
@@ -1544,12 +1543,11 @@ public final class GrenadeManager {
 
     public static boolean isRayOccludedBySmoke(ServerLevel level, Vec3 start, Vec3 end, boolean includeTeargas) {
         if (level == null) return false;
-        if (includeTeargas && TeargasCloud.obscures(level, start, end)) return true;
         if (SMOKE_ZONES.isEmpty() || serverRef == null) return false;
         int now = serverRef.getTickCount();
         SmokeRay ray = null;
         for (SmokeZone s : SMOKE_ZONES) {
-            if (s.level != level || !s.opaque(now)) continue;
+            if (s.level != level || !s.opaque(now) || (s.teargas && !includeTeargas)) continue;
             if (ray == null) ray = new SmokeRay(start, end);
             if (ray.obscured(s.grid, s.frontAt(now), s.holes, now - s.startTick)) return true;
         }
@@ -1559,7 +1557,7 @@ public final class GrenadeManager {
     private static boolean smokeCovers(ServerLevel level, Vec3 pos) {
         if (SMOKE_ZONES.isEmpty()) return false;
         int now = level.getServer().getTickCount();
-        for (SmokeZone s : SMOKE_ZONES) if (s.level == level && s.covers(pos, now)) return true;
+        for (SmokeZone s : SMOKE_ZONES) if (s.level == level && !s.teargas && s.covers(pos, now)) return true;
         return false;
     }
 
@@ -1691,7 +1689,7 @@ public final class GrenadeManager {
 
     private static void smokeExplode(Grenade g, Vec3 pos) {
         var zone = new SmokeZone(g.level, pos, g.level.getServer().getTickCount(), g.type,
-                ++smokeVolumeId, g.display, g.raid);
+                ++smokeVolumeId, g.display, g.raid, g.icebreaker);
         if (zone.grid.cells.length == 0) {
             if (g.display != null) g.display.discard();
             return;
@@ -1940,8 +1938,9 @@ public final class GrenadeManager {
     private static void explode(Grenade g, Vec3 pos) {
         ServerLevel level = g.level;
         if (g.raid && "teargas".equals(g.type.effect())) {
+            // Timed detonation can occur in midair. Do not leave a floating canister there.
             if (g.display != null) g.display.discard();
-            TeargasCloud.release(level, pos, g.type);
+            smokeExplode(g, pos);
             return;
         }
         if (g.raid && ("he".equals(g.type.effect()) || "impact".equals(g.type.effect()))) {
@@ -2045,7 +2044,7 @@ public final class GrenadeManager {
         final ServerLevel level;
         final LivingEntity thrower;
         final GrenadeType type;
-        final boolean raid;
+        final boolean raid, icebreaker;
         final Arena breach;
         Vec3 vel;
         Vec3 lastPos;
@@ -2067,6 +2066,8 @@ public final class GrenadeManager {
             this.thrower = thrower;
             this.type = type;
             this.raid = RaidGrenades.participant(thrower);
+            // Snapshot the mode before a death, disconnect or round change can remove the tag.
+            this.icebreaker = raid && thrower.getTags().contains("cs2_icebreaker");
             this.breach = DoorRecovery.arm(level, thrower, type.effect(), raid);
             this.vel = vel;
             this.lastPos = display == null ? Vec3.ZERO : display.position();

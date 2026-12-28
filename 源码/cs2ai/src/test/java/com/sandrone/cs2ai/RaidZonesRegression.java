@@ -32,6 +32,30 @@ public final class RaidZonesRegression {
                 "patrol points shifted once");
     }
 
+    private static void legacyWedge(JsonObject base) {
+        var stock = base.getAsJsonArray("botZones").get(5).getAsJsonObject();
+        var old = stock.deepCopy();
+        var spawn = old.getAsJsonArray("spawns").get(3).getAsJsonObject();
+        spawn.add("feet", JsonParser.parseString("[11,80,46]"));
+        spawn.add("pos", JsonParser.parseString("[11.5,80,46.5]"));
+        spawn.addProperty("yaw", 170);
+        old.getAsJsonArray("patrolPoints").set(3, spawn.get("feet").deepCopy());
+        for (var offset : List.of(BlockPos.ZERO, new BlockPos(1028, -19, -2912))) {
+            var map = base.deepCopy();
+            var zones = map.getAsJsonArray("botZones");
+            zones.set(5, RaidZoneUpgrade.translated(old, offset));
+            var custom = map.deepCopy();
+            custom.getAsJsonArray("botZones").get(5).getAsJsonObject().getAsJsonArray("spawns")
+                    .get(3).getAsJsonObject().addProperty("yaw", 33);
+            var expected = custom.deepCopy();
+            RaidZoneUpgrade.upgrade(custom, base, offset);
+            check(custom.equals(expected), "preserve custom east corridor post " + offset);
+            RaidZoneUpgrade.upgrade(map, base, offset);
+            RaidZoneUpgrade.upgrade(map, base, offset);
+            check(zones.get(5).equals(RaidZoneUpgrade.translated(stock, offset)), "migrate stairs once " + offset);
+        }
+    }
+
     private static void legacyTopDeck(JsonObject base) {
         var offset = new BlockPos(1028, -19, -2912);
         var old = JsonParser.parseString("""
@@ -145,10 +169,19 @@ public final class RaidZonesRegression {
             check(wedgeZone.id().equals("BotZoneWedge"), "wedge zone index");
             check(wedgeZone.patrolPoints().size() == 20, "raw patrol points untouched");
             check(wedgeZone.placements().stream().anyMatch(u -> u.role() == BotRole.BLACK_DIV_ELITE
-                    && u.pos().equals(new Vec3(offset.getX() + 11.5, offset.getY() + 80.0, offset.getZ() + 46.5))),
-                    "elite BotZoneWedge_04 spawn untouched");
+                    && u.pos().equals(new Vec3(offset.getX() + 1.5, offset.getY() + 80.0, offset.getZ() + 66.5))),
+                    "elite BotZoneWedge_04 in stairwell");
             var filtered = RaidZones.filterWedgePatrol(wedgeZone.patrolPoints(), excluded);
-            check(filtered.size() == 19, "only patrol #4 filtered, got " + filtered.size());
+            check(filtered.size() == 20 && filtered.contains(Vec3.atBottomCenterOf(offset.offset(1, 80, 66))),
+                    "stairwell patrol retained, got " + filtered.size());
+            var entrance = RaidShipDoors.read(map).chainApproach();
+            for (var p : List.of(offset.offset(10, 80, 33), offset.offset(11, 80, 36), offset.offset(21, 83, 42))) {
+                check(entrance.contains(Vec3.atBottomCenterOf(p)), "guard entrance " + p);
+            }
+            for (var p : List.of(offset.offset(1, 80, 66), offset.offset(11, 80, 43), offset.offset(11, 84, 36))) {
+                check(!entrance.contains(Vec3.atBottomCenterOf(p)), "allow stairwell, inner passage and 4F " + p);
+            }
+            check(filtered.stream().noneMatch(entrance::contains), "no patrol into entrance");
             check(filtered.contains(new Vec3(offset.getX() + 0.5, offset.getY() + 80.0, offset.getZ() + 50.5))
                     && filtered.contains(new Vec3(offset.getX() + 10.5, offset.getY() + 80.0, offset.getZ() + 76.5))
                     && filtered.contains(new Vec3(offset.getX() - 10.5, offset.getY() + 80.0, offset.getZ() + 46.5))
@@ -187,6 +220,7 @@ public final class RaidZonesRegression {
                 "BotZoneChain", "BotZoneWedge", "BotZoneRooms");
         legacyTopDeck(data);
         legacyPatrol(data);
+        legacyWedge(data);
         int[][] sizes = {{10, 4, 3, 5, 3, 4, 5}, {11, 6, 4, 6, 3, 5, 5},
                          {12, 8, 5, 7, 3, 6, 5}, {13, 8, 5, 8, 3, 6, 5}};
         int[] stages = {1, 2, 3, 4, 4, 5, 6};

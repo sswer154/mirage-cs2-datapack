@@ -107,12 +107,12 @@ public final class RaidRegression {
                 && RaidCombat.acceptsEnter(BotRole.BLACK_DIV_ELITE)
                 && RaidCombat.acceptsEnter(BotRole.KNIGHT)
                 && RaidCombat.acceptsEnter(BotRole.ROGUE), "only Wedge ignores pure ENTER notice");
-        check(RaidCombat.ignoresTeargas(BotRole.BLACK_DIV)
-                && RaidCombat.ignoresTeargas(BotRole.BLACK_DIV_ELITE)
-                && RaidCombat.ignoresTeargas(BotRole.WEDGE)
-                && !RaidCombat.ignoresTeargas(BotRole.ROGUE)
-                && !RaidCombat.ignoresTeargas(BotRole.KNIGHT)
-                && !RaidCombat.ignoresTeargas(null), "blackfox teargas immunity");
+        check(RaidCombat.immuneToGasEffects(BotRole.BLACK_DIV)
+                && RaidCombat.immuneToGasEffects(BotRole.BLACK_DIV_ELITE)
+                && RaidCombat.immuneToGasEffects(BotRole.WEDGE)
+                && !RaidCombat.immuneToGasEffects(BotRole.ROGUE)
+                && !RaidCombat.immuneToGasEffects(BotRole.KNIGHT)
+                && !RaidCombat.immuneToGasEffects(null), "blackfox teargas immunity");
         var rifle = ResourceLocation.parse("tacz:m4a1");
         var awm = ResourceLocation.parse("tacz:ai_awp");
         for (int n = 1; n <= 4; n++)

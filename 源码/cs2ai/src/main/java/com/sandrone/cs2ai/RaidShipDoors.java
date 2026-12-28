@@ -63,6 +63,12 @@ record RaidShipDoors(BlockPos offset, List<RaidRules.Box> entrances, List<RaidRu
         return List.of(offset.offset(10, 80, 36), offset.offset(11, 80, 36));
     }
 
+    // D116 opens into the foyer. Leave the D117 threshold and its straight approach
+    // clear, while the rest of the east passage remains usable during a fight.
+    AABB chainApproach() {
+        return AABB.encapsulatingFullBlocks(offset.offset(10, 80, 33), offset.offset(21, 83, 42));
+    }
+
     // 3F east corridor (X=10..12, Z=36..71 including D117 threshold and D121 doorway)
     // and post-chain-door east foyer (X=10..21, Z=33..36), 3F deck only (Y=80..83).
     List<AABB> wedgeRoamExcluded() {

@@ -74,12 +74,12 @@ final class RaidGrenadeRegression {
                 && gas.cloudRadius() == 3.5 && gas.pierceDamage() == 0, "teargas profile");
         check(!GrenadeManager.isRayOccludedBySmoke(null, start, end, false)
                 && !GrenadeManager.isRayOccludedBySmoke(null, start, end, true), "smoke occlusion overload");
-        Vec3 top = new Vec3(0, 5, 0);
-        check(RaidGrenadeRules.obscures(start, 3.5, top, top.reverse()), "vertical through cloud");
-        check(RaidGrenadeRules.obscures(start, 3.5, start, end), "inside cloud");
-        check(!RaidGrenadeRules.obscures(start, 3.5, top, top.scale(2)), "finite ray");
-        check(!RaidGrenadeRules.obscures(start, 3.5, start, start), "zero-length ray");
-        check(!RaidGrenadeRules.obscures(start, 3.5, new Vec3(-5, 3.5, 0), new Vec3(5, 3.5, 0)), "tangent");
+        check(RaidGrenadeRules.cloudTicks(true, "smoke", 20) == 800, "Icebreaker smoke");
+        check(RaidGrenadeRules.cloudTicks(false, "smoke", 20) == 400
+                && RaidGrenadeRules.cloudTicks(false, "smoke", 28) == 560, "non-raid config unchanged");
+        check(RaidGrenadeRules.cloudTicks(true, gas.effect(), gas.cloudSeconds()) == 600
+                && RaidGrenadeRules.cloudTicks(false, gas.effect(), gas.cloudSeconds()) == 600,
+                "tear gas retains its duration");
         System.out.println("Raid grenade regression passed");
     }
 }

@@ -137,6 +137,7 @@ final class BotBrain {
     private net.minecraft.world.phys.AABB expeditionBounds;
     private List<net.minecraft.world.phys.AABB> roamExcluded = List.of();
     private boolean avoidRoamExcluded;
+    private net.minecraft.world.phys.AABB raidApproachLimit;
     private boolean reachedRoute;
     private State state = State.IDLE;
     private LivingEntity candidate;
@@ -352,6 +353,15 @@ final class BotBrain {
         return expeditionBounds == null || expeditionBounds.contains(point);
     }
 
+    void setRaidApproachLimit(net.minecraft.world.phys.AABB area) {
+        raidApproachLimit = area;
+    }
+
+    // Movement only. The player detection boundary and the right to return fire stay unchanged.
+    boolean blocksRaidApproach(Vec3 point) {
+        return raidApproachLimit != null && point != null && raidApproachLimit.contains(point);
+    }
+
     void setRoamExcluded(List<net.minecraft.world.phys.AABB> areas) {
         roamExcluded = areas == null ? List.of() : List.copyOf(areas);
     }
@@ -374,7 +384,8 @@ final class BotBrain {
     }
 
     boolean roamBlocksDoor(BlockPos pos) {
-        return strictRoamExclusion() && inRoamExcluded(pos.getX(), pos.getY(), pos.getZ());
+        return (raidApproachLimit != null && raidApproachLimit.contains(pos.getX() + .5, pos.getY(), pos.getZ() + .5))
+                || strictRoamExclusion() && inRoamExcluded(pos.getX(), pos.getY(), pos.getZ());
     }
 
     void clearRoamAvoidance() {
@@ -386,10 +397,14 @@ final class BotBrain {
 
     boolean insideRaidNode(int x, int y, int z) {
         if (expeditionBounds != null && !expeditionBounds.contains(x + .5, y, z + .5)) return false;
+        // A pushed unit must be able to path back out. Destinations inside are always forbidden.
+        if (raidApproachLimit != null && raidApproachLimit.contains(x + .5, y, z + .5)
+                && !raidApproachLimit.contains(bot.position())) return false;
         return !(strictRoamExclusion() && inRoamExcluded(x, y, z));
     }
 
     boolean inArea(Vec3 point) {
+        if (blocksRaidApproach(point)) return false;
         if (state == State.FIRE_ESCAPE && point.distanceToSqr(bot.position()) <= 12 * 12) return true;
         if (expeditionBounds != null) return expeditionBounds.contains(point);
         if (bot.mode == TrainingBot.Mode.DEATHMATCH
@@ -2913,10 +2928,9 @@ final class BotBrain {
     }
 
     private boolean canSee(Vec3 origin, Vec3 target) {
-        boolean includeTeargas = bot.raid == null || !RaidCombat.ignoresTeargas(bot.raid.role);
         return knownChunks(origin, target)
                 && !com.sandrone.cs2grenade.VisibilityGeometry.solidWallBetween(bot, origin, target, false)
-                && !GrenadeManager.isRayOccludedBySmoke(level, origin, target, includeTeargas);
+                && !GrenadeManager.isRayOccludedBySmoke(level, origin, target);
     }
 
     private boolean knownChunks(Vec3 origin, Vec3 target) {
@@ -2947,7 +2961,7 @@ final class BotBrain {
             avoidRoamExcluded = roaming;
             raidRoute.reset();
         }
-        if (roaming && inRoamExcluded(goal)) {
+        if (blocksRaidApproach(goal) || roaming && inRoamExcluded(goal)) {
             stop();
             raidRoute.reset();
             return;

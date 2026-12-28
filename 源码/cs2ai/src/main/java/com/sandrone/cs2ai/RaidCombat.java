@@ -267,6 +267,8 @@ final class RaidCombat {
     }
 
     private boolean investigate(RaidInvestigation.Event event, Vec3 point, int now, UUID id) {
+        // Reject the entire entrance lead, including the sweep around its origin.
+        if (bot.brain.blocksRaidApproach(point)) return false;
         // A heard shot is still a location hint, including when it was radioed by a peer.
         if (event == RaidInvestigation.Event.REPORT || event == RaidInvestigation.Event.FIGHT) {
             if (target != null && !target.getUUID().equals(id)) return false;
@@ -349,16 +351,16 @@ final class RaidCombat {
         lastSeen = null;
     }
 
-    static boolean ignoresTeargas(BotRole role) {
+    static boolean immuneToGasEffects(BotRole role) {
         return role != null && role.blackFox();
     }
 
     private boolean smokeOccluded(Vec3 start, Vec3 end) {
-        return GrenadeManager.isRayOccludedBySmoke(level, start, end, !ignoresTeargas(role));
+        return GrenadeManager.isRayOccludedBySmoke(level, start, end);
     }
 
     private boolean blinded() {
-        return bot.hasEffect(MobEffects.BLINDNESS) || (!ignoresTeargas(role) && GrenadeManager.inTeargas(bot));
+        return bot.hasEffect(MobEffects.BLINDNESS) || (!immuneToGasEffects(role) && GrenadeManager.inTeargas(bot));
     }
 
     private boolean clear(Vec3 point) {
@@ -414,6 +416,8 @@ final class RaidCombat {
         ServerPlayer best = null;
         for (var player : level.players()) {
             if (!sensesThroughCover(role, bot.position(), player.position()) || !accepts(player)) continue;
+            // A personal proximity hint must not supply live coordinates through smoke.
+            if (smokeOccluded(bot.getEyePosition(), player.getBoundingBox().getCenter())) continue;
             // On the ship, close sensing is personal. Only a confirmed visual can be relayed.
             if (bot.raidMatch == null) {
                 for (var peer : peers) {
@@ -687,7 +691,8 @@ final class RaidCombat {
             int remaining = role.warmMemory - Math.max(role.hotMemory, age);
             forget(target);
             contact = false;
-            if (searchOrigin != null && remaining > 0 && investigation.offerSearch(searchOrigin, dir, now, remaining, duty)) {
+            if (searchOrigin != null && !bot.brain.blocksRaidApproach(searchOrigin) && remaining > 0
+                    && investigation.offerSearch(searchOrigin, dir, now, remaining, duty)) {
                 investigating = id;
             }
         }

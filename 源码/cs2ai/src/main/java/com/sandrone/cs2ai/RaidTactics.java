@@ -395,8 +395,7 @@ final class RaidTactics {
                     || !bot.brain.withinExpeditionBounds(end) || !RaidMovement.lane(bot, from, end)) return false;
             Vec3 eye = end.add(0, bot.getEyeHeight(), 0);
             return bot.brain.blocksClear(eye, sight)
-                    && !GrenadeManager.isRayOccludedBySmoke((ServerLevel) bot.level(), eye, sight,
-                            !RaidCombat.ignoresTeargas(bot.raid.role));
+                    && !GrenadeManager.isRayOccludedBySmoke((ServerLevel) bot.level(), eye, sight);
         });
     }
 

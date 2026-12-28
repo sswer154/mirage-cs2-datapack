@@ -1,39 +1,24 @@
 package com.sandrone.cs2grenade;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.core.Holder;
-import net.minecraft.core.particles.DustParticleOptions;
-import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.Vec3;
-import org.joml.Vector3f;
 
-/** Server-thread only. Geometry, particles and exposure use the same center and radius. */
-record TeargasCloud(ServerLevel level, Vec3 center, double radius, int start, int duration) {
-    private static final List<TeargasCloud> ACTIVE = new ArrayList<>();
+/** Chemical effects only. SmokeZone is the single source of occupancy, cuts and lifetime. */
+final class TeargasCloud {
+    private TeargasCloud() {}
+
     private static final Map<ServerPlayer, Exposure> EXPOSED = new HashMap<>();
-    private static final DustParticleOptions HAZE = new DustParticleOptions(new Vector3f(.49f, .53f, .37f), 1.6f);
-
-    static void release(ServerLevel level, Vec3 at, GrenadeType type) {
-        var cloud = new TeargasCloud(level, at.add(0, .75, 0),
-                Math.clamp(type.cloudRadius(), 1.0, 8.0), level.getServer().getTickCount(),
-                Math.clamp(type.cloudSeconds(), 1, 60) * 20);
-        ACTIVE.add(cloud);
-        cloud.emit(0);
-        cloud.affectPlayers();
-    }
 
     static void clear(ServerLevel level) {
-        ACTIVE.removeIf(cloud -> cloud.level == level);
         EXPOSED.entrySet().removeIf(entry -> {
             if (entry.getValue().level != level) return false;
             entry.getValue().removeEffects(entry.getKey());
@@ -41,83 +26,52 @@ record TeargasCloud(ServerLevel level, Vec3 center, double radius, int start, in
         });
     }
 
-    static boolean active(ServerLevel level) {
-        for (var cloud : ACTIVE) if (cloud.level == level) return true;
-        return false;
-    }
-
-    static void volumes(ServerLevel level, List<GrenadeManager.SmokeVolume> result) {
-        for (var cloud : ACTIVE) {
-            if (cloud.level != level) continue;
-            Vec3 c = cloud.center;
-            result.add(new GrenadeManager.SmokeVolume(level.dimension(), c.x, c.y, c.z, cloud.radius,
-                    cloud.start + cloud.duration - level.getServer().getTickCount()));
-        }
-    }
-
-    static boolean obscures(ServerLevel level, Vec3 start, Vec3 end) {
-        for (var cloud : ACTIVE) {
-            if (cloud.level == level && RaidGrenadeRules.obscures(cloud.center, cloud.radius, start, end)) return true;
-        }
-        return false;
-    }
-
-    static boolean affects(LivingEntity entity) {
-        if (ACTIVE.isEmpty() || !entity.isAlive() || entity.isSpectator()
+    static boolean affects(LivingEntity entity, List<SmokeZone> zones) {
+        if (zones.isEmpty() || !entity.isAlive() || entity.isSpectator()
                 || !RaidGrenadeRules.susceptible(entity.getTags())) return false;
-        for (var cloud : ACTIVE) if (cloud.contains(entity)) return true;
+        for (var zone : zones) {
+            if (zone.teargas && zone.level == entity.level()
+                    && zone.covers(entity.getBoundingBox().getCenter(), zone.level.getServer().getTickCount()))
+                return true;
+        }
         return false;
     }
 
-    private boolean contains(LivingEntity entity) {
-        Vec3 at = entity.getBoundingBox().getCenter();
-        return level == entity.level() && at.distanceToSqr(center) <= radius * radius
-                && RaidGrenades.clear(level, center, at, entity);
-    }
-
-    static void tick() {
-        if (ACTIVE.isEmpty() && EXPOSED.isEmpty()) return;
-        ACTIVE.removeIf(cloud -> cloud.level.getServer().getTickCount() - cloud.start >= cloud.duration);
-        for (var cloud : ACTIVE) {
-            int age = cloud.level.getServer().getTickCount() - cloud.start;
-            if (age % 4 == 0) cloud.emit(age);
-            cloud.affectPlayers();
-        }
+    static void tick(MinecraftServer server, List<SmokeZone> zones) {
+        if (server == null || zones.isEmpty() && EXPOSED.isEmpty()) return;
+        // A damage callback can end the raid and clear its volumes. Never damage players
+        // while iterating the volume list. Overlapping clouds share one clock per player.
+        if (hasGas(zones)) applyPlayers(server, zones);
         EXPOSED.entrySet().removeIf(entry -> {
-            ServerPlayer player = entry.getKey();
-            Exposure exposure = entry.getValue();
-            if (exposure.lastTick == exposure.level.getServer().getTickCount() && player.level() == exposure.level)
-                return false;
-            exposure.removeEffects(player);
-            return true;
+            var p = entry.getKey();
+            var exposure = entry.getValue();
+            if (exposure.level == p.level() && exposure.lastTick == server.getTickCount()) return false;
+            exposure.removeEffects(p);
+            // A momentary bullet hole must not reset the once-per-second damage cap.
+            return exposure.level != p.level() || server.getTickCount() >= exposure.nextHit;
         });
     }
 
-    private void affectPlayers() {
-        for (var player : level.getEntitiesOfClass(ServerPlayer.class, new AABB(center, center).inflate(radius))) {
-            if (!player.isAlive() || player.isSpectator() || !RaidGrenadeRules.susceptible(player.getTags())
-                    || !contains(player)) continue;
-            EXPOSED.computeIfAbsent(player, p -> new Exposure(level)).apply(player);
+    private static boolean hasGas(List<SmokeZone> zones) {
+        for (var zone : zones) if (zone.teargas) return true;
+        return false;
+    }
+
+    private static void applyPlayers(MinecraftServer server, List<SmokeZone> zones) {
+        for (var level : server.getAllLevels()) {
+            for (var player : level.players()) {
+                if (!affects(player, zones)) continue;
+                var exposure = EXPOSED.get(player);
+                if (exposure == null || exposure.level != level) {
+                    if (exposure != null) exposure.removeEffects(player);
+                    exposure = new Exposure(level);
+                    EXPOSED.put(player, exposure);
+                }
+                exposure.apply(player);
+            }
         }
     }
 
-    // Translucent chemical mist: marks the hazard volume without acting as an opaque smoke wall.
-    private void emit(int age) {
-        level.sendParticles(ParticleTypes.SMOKE, center.x, center.y, center.z, 8,
-                radius * .35, radius * .25, radius * .35, .005);
-        for (int i = 0; i < 18; i++) {
-            boolean rim = i < 12;
-            double y = 1 - 2 * ((rim ? i : i - 12) + .5) / (rim ? 12 : 6);
-            double angle = i * 2.3999632297 + age * .14;
-            double r = radius * (rim ? .88 : .48);
-            double horizontal = Math.sqrt(1 - y * y) * r;
-            var point = center.add(horizontal * Math.cos(angle), y * r, horizontal * Math.sin(angle));
-            double spread = radius * (rim ? .12 : .18);
-            level.sendParticles(HAZE, point.x, point.y, point.z, rim ? 3 : 4, spread, spread, spread, 0);
-        }
-    }
-
-    // Overlapping clouds share a clock. Never remove pre-existing effects or stronger replacements.
     private static final class Exposure {
         final ServerLevel level;
         int lastTick = -1;
@@ -164,6 +118,8 @@ record TeargasCloud(ServerLevel level, Vec3 center, double radius, int start, in
         void removeEffects(ServerPlayer player) {
             remove(player, blindness);
             remove(player, slow);
+            blindness = slow = null;
+            nextRefresh = 0;
         }
 
         private void remove(ServerPlayer player, MobEffectInstance effect) {
