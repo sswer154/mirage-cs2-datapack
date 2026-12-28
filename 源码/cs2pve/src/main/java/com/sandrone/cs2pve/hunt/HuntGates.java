@@ -2,6 +2,7 @@ package com.sandrone.cs2pve.hunt;
 
 import com.sandrone.cs2coopmodels.Cs2CoopModels;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -11,8 +12,9 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -21,10 +23,12 @@ import net.minecraft.world.phys.AABB;
 /** Temporary physical shutters. No fill commands, persistent chunk forcing or writes outside the declared air. */
 final class HuntGates {
     private record Gate(String stage, boolean entry, BlockPos min, BlockPos max) {}
-    private record Change(BlockState original, BlockState placed) {}
+    private record Change(BlockState original, BlockState placed, BlockState previousGate) {
+        Change(BlockState original, BlockState placed) { this(original, placed, null); }
+    }
 
     // A separate SavedData file in each dimension. Only persist the two air variants
-    // and the three exact shutter states we own, never arbitrary block NBT.
+    // and the exact shutter and barricade states we own, never arbitrary block NBT.
     private static final class Journal extends SavedData {
         static final String KEY = "cs2hunt_gates";
         static final Factory<Journal> FACTORY = new Factory<>(Journal::new, Journal::load);
@@ -34,18 +38,33 @@ final class HuntGates {
             var journal = new Journal();
             for (Tag row : root.getList("cells", Tag.TAG_COMPOUND)) {
                 var cell = (CompoundTag) row;
-                Block block = switch (cell.getString("placed")) {
-                    case "gray" -> Blocks.GRAY_CONCRETE;
-                    case "yellow" -> Blocks.YELLOW_CONCRETE;
-                    case "light" -> Blocks.SHROOMLIGHT;
-                    default -> null;
-                };
+                Block block = material(cell.getString("placed"));
+                Block previous = block == Blocks.NETHERRACK ? material(cell.getString("previousGate")) : null;
                 if (block == null || !cell.contains("pos", Tag.TAG_LONG) || !cell.contains("cave", Tag.TAG_BYTE)) continue;
                 var air = cell.getBoolean("cave") ? Blocks.CAVE_AIR : Blocks.AIR;
                 journal.pending.put(BlockPos.of(cell.getLong("pos")),
-                        new Change(air.defaultBlockState(), block.defaultBlockState()));
+                        new Change(air.defaultBlockState(), block.defaultBlockState(),
+                                previous == null || previous == Blocks.NETHERRACK ? null : previous.defaultBlockState()));
             }
             return journal;
+        }
+
+        private static Block material(String id) {
+            return switch (id) {
+                case "gray" -> Blocks.GRAY_CONCRETE;
+                case "yellow" -> Blocks.YELLOW_CONCRETE;
+                case "light" -> Blocks.SHROOMLIGHT;
+                case "barricade" -> Blocks.NETHERRACK;
+                default -> null;
+            };
+        }
+
+        private static String key(BlockState state) {
+            if (state.is(Blocks.GRAY_CONCRETE)) return "gray";
+            if (state.is(Blocks.YELLOW_CONCRETE)) return "yellow";
+            if (state.is(Blocks.SHROOMLIGHT)) return "light";
+            if (state.is(Blocks.NETHERRACK)) return "barricade";
+            throw new IllegalArgumentException("Unsupported temporary block " + state);
         }
 
         @Override
@@ -55,8 +74,8 @@ final class HuntGates {
                 var row = new CompoundTag();
                 row.putLong("pos", pos.asLong());
                 row.putBoolean("cave", change.original().is(Blocks.CAVE_AIR));
-                row.putString("placed", change.placed().is(Blocks.SHROOMLIGHT) ? "light"
-                        : change.placed().is(Blocks.YELLOW_CONCRETE) ? "yellow" : "gray");
+                row.putString("placed", key(change.placed()));
+                if (change.previousGate() != null) row.putString("previousGate", key(change.previousGate()));
                 rows.add(row);
             });
             root.put("cells", rows);
@@ -73,9 +92,29 @@ final class HuntGates {
             var journal = level.getDataStorage().get(Journal.FACTORY, Journal.KEY);
             if (journal == null || journal.pending.isEmpty()) continue;
             int total = journal.pending.size();
+            // Chunks save independently. Accept an older shutter only if every handoff cell
+            // in that chunk still shows its shutter. A lone replacement is an external edit.
+            var priorChunks = new LinkedHashMap<ChunkPos, Boolean>();
+            var unreadable = new HashSet<ChunkPos>();
+            for (var entry : journal.pending.entrySet()) {
+                var previous = entry.getValue().previousGate();
+                if (previous == null) continue;
+                var pos = entry.getKey();
+                var chunk = new ChunkPos(pos);
+                try {
+                    boolean matches = level.isInWorldBounds(pos) && level.getBlockState(pos).equals(previous);
+                    priorChunks.merge(chunk, matches, Boolean::logicalAnd);
+                } catch (RuntimeException e) {
+                    unreadable.add(chunk);
+                    Cs2CoopModels.LOGGER.error("[cs2hunt] Cannot check previous shutter at {}", pos, e);
+                }
+            }
             for (var pos : List.copyOf(journal.pending.keySet())) {
                 try {
-                    restoreCell(level, pos, journal.pending.get(pos));
+                    var change = journal.pending.get(pos);
+                    var chunk = new ChunkPos(pos);
+                    if (unreadable.contains(chunk)) continue;
+                    restoreCell(level, pos, change, Boolean.TRUE.equals(priorChunks.get(chunk)));
                     journal.forget(pos);
                 } catch (RuntimeException e) {
                     Cs2CoopModels.LOGGER.error("[cs2hunt] Gate recovery pending at {} {}", level.dimension(), pos, e);
@@ -139,7 +178,6 @@ final class HuntGates {
     void install(HuntRoute route) {
         String error = validate(route);
         if (error != null) throw new IllegalStateException(error);
-        var journal = level.getDataStorage().computeIfAbsent(Journal.FACTORY, Journal.KEY);
         var writes = new LinkedHashMap<BlockPos, Change>();
         for (Gate gate : gates) {
             if (route.cleared(gate.stage())) {
@@ -160,19 +198,52 @@ final class HuntGates {
                 writes.put(pos, new Change(old, placed));
             }
         }
+        apply(writes);
+    }
+
+    void placeBarricade(String entryStage, Iterable<BlockPos> cells, Map<BlockPos, BlockState> snapshot) {
+        var writes = new LinkedHashMap<BlockPos, Change>();
+        var wall = Blocks.NETHERRACK.defaultBlockState();
+        var entries = gates.stream().filter(g -> g.entry() && g.stage().equals(entryStage))
+                .map(g -> AABB.encapsulatingFullBlocks(g.min(), g.max())).toList();
+        for (var cursor : cells) {
+            var pos = cursor.immutable();
+            var state = level.getBlockState(pos);
+            var gate = changes.get(pos);
+            if (gate != null && state.equals(gate.placed()) && !state.is(Blocks.NETHERRACK)
+                    && entries.stream().anyMatch(box -> box.contains(pos.getX(), pos.getY(), pos.getZ()))) {
+                writes.put(pos, new Change(gate.original(), wall, state));
+            } else if ((state.is(Blocks.AIR) || state.is(Blocks.CAVE_AIR)) && level.getBlockEntity(pos) == null) {
+                writes.put(pos, new Change(state, wall));
+            }
+        }
+        writes.forEach((pos, change) -> snapshot.put(pos, change.original()));
+        apply(writes);
+    }
+
+    void restoreBarricade(Map<BlockPos, BlockState> snapshot) {
+        for (var pos : snapshot.keySet()) {
+            var change = changes.get(pos);
+            if (change != null && change.placed().is(Blocks.NETHERRACK)) restore(pos);
+        }
+        snapshot.clear();
+    }
+
+    private void apply(Map<BlockPos, Change> writes) {
         if (writes.isEmpty()) return;
+        var journal = level.getDataStorage().computeIfAbsent(Journal.FACTORY, Journal.KEY);
         // Persist the complete plan once, before a single chunk can save a newly closed gate.
         // A crash during installation leaves air in the untouched cells, which recovery ignores.
         journal.pending.putAll(writes);
         journal.setDirty();
         level.getDataStorage().save();
-        changes.putAll(writes);
         for (var entry : writes.entrySet()) {
             var pos = entry.getKey();
             var placed = entry.getValue().placed();
             if (!level.setBlock(pos, placed, Block.UPDATE_CLIENTS) || !level.getBlockState(pos).equals(placed)) {
                 throw new IllegalStateException("闸门放置失败 " + pos.toShortString());
             }
+            changes.put(pos, entry.getValue());
         }
     }
 
@@ -183,22 +254,27 @@ final class HuntGates {
     }
 
     private void open(Gate gate) {
-        for (var pos : BlockPos.betweenClosed(gate.min(), gate.max())) restore(pos.immutable());
+        for (var pos : BlockPos.betweenClosed(gate.min(), gate.max())) {
+            var change = changes.get(pos);
+            if (change != null && !change.placed().is(Blocks.NETHERRACK)) restore(pos.immutable());
+        }
     }
 
     private void restore(BlockPos pos) {
         Change change = changes.get(pos);
         if (change == null) return;
-        restoreCell(level, pos, change);
+        restoreCell(level, pos, change, false);
         level.getDataStorage().computeIfAbsent(Journal.FACTORY, Journal.KEY).forget(pos);
         changes.remove(pos);
     }
 
-    private static void restoreCell(ServerLevel level, BlockPos pos, Change change) {
+    private static void restoreCell(ServerLevel level, BlockPos pos, Change change, boolean allowPreviousGate) {
         if (!level.isInWorldBounds(pos)) throw new IllegalStateException("闸门超界 " + pos.toShortString());
         // Gates can be several hundred blocks behind the last player by now.
         if (!level.isLoaded(pos)) level.getChunk(pos);
-        if (level.getBlockState(pos).equals(change.placed())
+        var current = level.getBlockState(pos);
+        // On disk the chunk can still contain the closed gate from before the handoff.
+        if ((current.equals(change.placed()) || (allowPreviousGate && current.equals(change.previousGate())))
                 && (!level.setBlock(pos, change.original(), Block.UPDATE_CLIENTS)
                 || !level.getBlockState(pos).equals(change.original()))) {
             throw new IllegalStateException("闸门复原失败 " + pos.toShortString());

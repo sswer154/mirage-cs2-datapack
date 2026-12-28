@@ -3,6 +3,7 @@ package com.sandrone.cs2pve.hunt;
 import java.util.List;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -10,11 +11,28 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /** Server runtime for the 3-choice pre-match Frenzy ultimate system. */
 public final class HuntFrenzy {
+    private static final ResourceLocation SPEED = ResourceLocation.fromNamespaceAndPath("cs2hunt", "frenzy_speed");
+
+    static void clearSpeed(ServerPlayer player) {
+        var speed = player.getAttribute(Attributes.MOVEMENT_SPEED);
+        if (speed != null) speed.removeModifier(SPEED);
+    }
+
+    static void cancel(ServerPlayer player, HuntPlayerState ps) {
+        clearSpeed(player);
+        if (ps.frenzyActiveTicks > 0) {
+            ps.frenzyActiveTicks = 0;
+            HuntFairPlayBridge.syncGunModifier(player, ps);
+        }
+    }
+
     public void onKill(ServerPlayer player, HuntPlayerState ps, boolean headshot) {
         if (ps == null) return;
         ps.addFrenzyCharge(headshot ? HuntFrenzySpec.HEADSHOT_CHARGE : HuntFrenzySpec.KILL_CHARGE);
@@ -32,6 +50,12 @@ public final class HuntFrenzy {
     public boolean activate(ServerLevel level, ServerPlayer player, HuntPlayerState ps,
                             List<ServerPlayer> squad, HuntSession session) {
         if (!session.isCombatant(player) || ps == null || !ps.activateFrenzy()) return false;
+        var speed = player.getAttribute(Attributes.MOVEMENT_SPEED);
+        if (speed != null) {
+            speed.removeModifier(SPEED);
+            speed.addTransientModifier(new AttributeModifier(SPEED, ps.spec.moveSpeedPct / 100.0,
+                    AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+        }
         if (ps.effectiveNoAmmoConsume()) HuntTaCZBridge.topOffCurrentMagazineIfEmpty(player);
         HuntFairPlayBridge.syncGunModifier(player, ps);
         Vec3 pos = player.position();
@@ -58,20 +82,15 @@ public final class HuntFrenzy {
                      List<ServerPlayer> squad, HuntBoss activeBoss, HuntSession session) {
         if (ps == null || ps.frenzyActiveTicks <= 0) return;
         if (!session.isCombatant(player)) {
-            ps.frenzyActiveTicks = 0;
-            HuntFairPlayBridge.syncGunModifier(player, ps);
+            cancel(player, ps);
             return;
         }
         ps.frenzyActiveTicks--;
-        int amp = ps.spec.moveSpeedPct >= 25 ? 1 : 0;
-        if (ps.frenzyActiveTicks % 20 == 0) {
-            player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SPEED, 30, amp, false, false, true));
-            if (ps.spec == HuntFrenzySpec.MEDIC) {
-                double rSq = HuntFrenzySpec.MEDIC_RADIUS * HuntFrenzySpec.MEDIC_RADIUS;
-                for (ServerPlayer mate : squad) {
-                    if (session.isCombatant(mate) && mate.position().distanceToSqr(player.position()) <= rSq) {
-                        mate.heal(1.5f);
-                    }
+        if (ps.spec == HuntFrenzySpec.MEDIC && ps.frenzyActiveTicks % 20 == 0) {
+            double rSq = HuntFrenzySpec.MEDIC_RADIUS * HuntFrenzySpec.MEDIC_RADIUS;
+            for (ServerPlayer mate : squad) {
+                if (session.isCombatant(mate) && mate.position().distanceToSqr(player.position()) <= rSq) {
+                    mate.heal(1.5f);
                 }
             }
         }
@@ -90,6 +109,7 @@ public final class HuntFrenzy {
             HuntEffects.particles(session, ParticleTypes.SNOWFLAKE, c.x, c.y + 0.5, c.z, 18, r * 0.45, 0.3, r * 0.45, 0.02);
         }
         if (ps.frenzyActiveTicks == 0) {
+            clearSpeed(player);
             HuntFairPlayBridge.syncGunModifier(player, ps);
         }
     }

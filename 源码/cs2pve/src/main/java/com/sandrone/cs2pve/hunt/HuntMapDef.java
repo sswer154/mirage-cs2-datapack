@@ -171,6 +171,10 @@ public record HuntMapDef(
         return null;
     }
 
+    static boolean canSelect(String mapId, boolean operator) {
+        return HuntDeployment.METRO.equals(mapId) || operator;
+    }
+
     public static HuntMapDef fromJson(String json) {
         JsonObject root = JsonParser.parseString(json).getAsJsonObject();
         String id = HuntConfig.str(root, "id", "unnamed");

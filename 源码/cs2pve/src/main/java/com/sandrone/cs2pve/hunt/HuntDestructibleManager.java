@@ -20,14 +20,18 @@ import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.projectile.Projectile;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /** Server runtime manager for Hunt barricades, spawn nests, boss pillars, and hazard barrels. */
 public final class HuntDestructibleManager {
+    private final HuntGates gates;
+
+    HuntDestructibleManager(HuntGates gates) {
+        this.gates = gates;
+    }
+
     public static final String ENTITY_TAG = "cs2_hunt_destructible";
 
     public static final class ActiveObjective {
@@ -53,7 +57,7 @@ public final class HuntDestructibleManager {
 
     public ActiveObjective spawn(ServerLevel level, HuntMapDef.DestructibleDef def,
                                  HuntMapDef.Vec3i origin, HuntMapDef.Vec3i anchor,
-                                 float hpScale, boolean vulnerable) {
+                                 float hpScale, boolean vulnerable, String entryStage) {
         remove(def.id());
         HuntMapDef.Vec3i rel = def.pos().resolve(origin, anchor);
         BlockPos pos = new BlockPos(rel.x(), rel.y(), rel.z());
@@ -93,13 +97,7 @@ public final class HuntDestructibleManager {
             int x0 = Math.min(minR.x(), maxR.x()), x1 = Math.max(minR.x(), maxR.x());
             int y0 = Math.min(minR.y(), maxR.y()), y1 = Math.max(minR.y(), maxR.y());
             int z0 = Math.min(minR.z(), maxR.z()), z1 = Math.max(minR.z(), maxR.z());
-            for (BlockPos bp : BlockPos.betweenClosed(x0, y0, z0, x1, y1, z1)) {
-                BlockPos imm = bp.immutable();
-                BlockState old = level.getBlockState(imm);
-                if (old.isAir() && level.setBlock(imm, Blocks.NETHERRACK.defaultBlockState(), Block.UPDATE_CLIENTS)) {
-                    obj.blockSnapshot.put(imm, old);
-                }
-            }
+            gates.placeBarricade(entryStage, BlockPos.betweenClosed(x0, y0, z0, x1, y1, z1), obj.blockSnapshot);
             obj.bossBar = new ServerBossEvent(Component.literal("§c路障 · " + def.name()),
                     BossEvent.BossBarColor.RED, BossEvent.BossBarOverlay.PROGRESS);
         } else if (def.kind() == HuntDestructible.Kind.BOSS_PILLAR) {
@@ -153,7 +151,7 @@ public final class HuntDestructibleManager {
                 || byId.get(obj.def.id()) != obj) return HuntDestructible.HitResult.IGNORED;
         Object projectileKey = source.getDirectEntity() instanceof Projectile proj ? proj : null;
         String channel = source.typeHolder().getRegisteredName();
-        HuntConfig.WeaponCategory cat = HuntTaCZBridge.classifyHeld(shooter);
+        HuntConfig.WeaponCategory cat = HuntTaCZBridge.classifyHit(source, shooter);
         boolean explosive = source.is(net.minecraft.tags.DamageTypeTags.IS_EXPLOSION);
         HuntDestructible.HitResult res = obj.state.applyDamage(projectileKey, channel, rawAmount, cat, explosive);
         if (!res.accepted()) return res;
@@ -215,15 +213,8 @@ public final class HuntDestructibleManager {
         session.onObjectiveDestroyed(obj.def.id());
     }
 
-    private static void restore(ActiveObjective obj) {
-        var level = obj.anchor.level();
-        for (var entry : obj.blockSnapshot.entrySet()) {
-            // Do not erase pre-existing blocks or external edits made during the encounter.
-            if (level.getBlockState(entry.getKey()).is(Blocks.NETHERRACK)) {
-                level.setBlock(entry.getKey(), entry.getValue(), Block.UPDATE_CLIENTS);
-            }
-        }
-        obj.blockSnapshot.clear();
+    private void restore(ActiveObjective obj) {
+        gates.restoreBarricade(obj.blockSnapshot);
     }
 
     public void remove(String id) {

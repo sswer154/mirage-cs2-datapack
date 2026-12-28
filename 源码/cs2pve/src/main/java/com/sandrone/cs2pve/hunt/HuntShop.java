@@ -64,12 +64,17 @@ public final class HuntShop {
             player.sendSystemMessage(Component.literal("§c金币不足，需要 " + cost + "（当前 " + ps.coins + "）。"));
             return false;
         }
+        if (track == HuntUpgrades.Track.LOGISTICS) {
+            var before = HuntLoadout.capture(player);
+            if (!HuntTaCZBridge.upgradeLogisticsGear(player, cur + 1)) {
+                before.restore(player);
+                player.sendSystemMessage(Component.literal("§c后勤升级失败，已恢复装备，未扣金币。请检查背包空间和弹药类型。"));
+                return false;
+            }
+        }
         ps.coins -= cost;
         ps.setUpgradeLevel(track, cur + 1);
         applyHealthAttribute(player, ps, true);
-        if (track == HuntUpgrades.Track.LOGISTICS) {
-            HuntTaCZBridge.upgradeLogisticsGear(player, ps);
-        }
         HuntFairPlayBridge.syncGunModifier(player, ps);
         player.playNotifySound(SoundEvents.PLAYER_LEVELUP, SoundSource.PLAYERS, 0.8f, 1.35f);
         String extra = switch (track) {

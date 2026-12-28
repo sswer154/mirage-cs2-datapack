@@ -104,7 +104,7 @@ final class HuntDeployment extends SavedData {
 
     static Site resolve(CommandSourceStack src, HuntMapDef map) {
         if (!METRO.equals(map.id())) {
-            if (src.hasPermission(2)) return new Site(src.getLevel(), BlockPos.containing(src.getPosition()));
+            if (HuntMapDef.canSelect(map.id(), src.hasPermission(2))) return new Site(src.getLevel(), BlockPos.containing(src.getPosition()));
             fail(src, "测试地图仅允许管理员在当前位置启动。");
             return null;
         }

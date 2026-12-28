@@ -70,6 +70,7 @@ final class HuntReturn {
 
     static boolean restore(ServerPlayer p) {
         if (!pending(p)) return true;
+        HuntFrenzy.clearSpeed(p);
         // FairPlay deliberately refuses to consume the attachment once a connection is gone.
         // The persistent key protects it from other modes until onLogin retries the whole operation.
         if (!p.isAlive() || p.hasDisconnected() || !p.server.isRunning()) return false;

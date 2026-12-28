@@ -72,7 +72,8 @@ public final class HuntCommands {
 
         root.then(Commands.literal("join")
                 .then(Commands.argument("map", StringArgumentType.word())
-                        .suggests((ctx, b) -> SharedSuggestionProvider.suggest(HuntLoader.mapIds(), b))
+                        .suggests((ctx, b) -> SharedSuggestionProvider.suggest(HuntLoader.mapIds().stream()
+                                .filter(id -> HuntMapDef.canSelect(id, ctx.getSource().hasPermission(2))), b))
                         .executes(ctx -> join(ctx.getSource(), StringArgumentType.getString(ctx, "map"), "normal"))
                         .then(Commands.argument("difficulty", StringArgumentType.word())
                                 .suggests((ctx, b) -> SharedSuggestionProvider.suggest(DIFFS, b))
@@ -192,7 +193,8 @@ public final class HuntCommands {
                 .then(Commands.literal("preview")
                         .executes(ctx -> preview(ctx.getSource(), lobbyMapId))
                         .then(Commands.argument("mapId", StringArgumentType.word())
-                                .suggests((ctx, b) -> SharedSuggestionProvider.suggest(HuntLoader.mapIds(), b))
+                                .suggests((ctx, b) -> SharedSuggestionProvider.suggest(HuntLoader.mapIds().stream()
+                                        .filter(id -> HuntMapDef.canSelect(id, ctx.getSource().hasPermission(2))), b))
                                 .executes(ctx -> preview(ctx.getSource(), StringArgumentType.getString(ctx, "mapId")))))
                 .then(Commands.literal("stop").executes(ctx -> {
                     clearAll("§e[调试] 管理员已中止猎场对局。");
@@ -206,14 +208,17 @@ public final class HuntCommands {
         if (HuntDeployment.METRO.equals(mapId) && HuntBossWire.connected(p)
                 && !p.connection.hasChannel(HuntBossWire.PosePayload.TYPE)) {
             p.sendSystemMessage(Component.literal("§e[0 号封锁线] 客户端未加载新版 cs2pve，可能缺少首领模型和技能预警。"
-                    + "建议更新至 cs2pve 1.1.2 或更高版本，可继续参赛。"));
+                    + "建议更新至 cs2pve 1.1.3 或更高版本，可继续参赛。"));
         }
     }
 
     private static int join(CommandSourceStack src, String mapId, String diffStr) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         if (active() != null) return fail(src, "当前已有猎场对局正在进行。");
         HuntMapDef def = HuntLoader.map(mapId);
-        if (def == null) return fail(src, "未找到地图：" + mapId + "（已加载：" + HuntLoader.mapIds() + "）");
+        if (def == null) return fail(src, "未找到地图：" + mapId);
+        if (!HuntMapDef.canSelect(def.id(), src.hasPermission(2))) {
+            return fail(src, "测试地图仅限管理员选择。请使用 /cs2hunt join metro_zero normal。");
+        }
         ServerPlayer p = src.getPlayerOrException();
         if (!DIFFS.contains(diffStr)) return fail(src, "请指定 normal、hard 或 hell。");
         if (!lobby.isEmpty() && (!lobbyMapId.equals(mapId) || lobbyDiff != HuntDifficulty.parse(diffStr))) {

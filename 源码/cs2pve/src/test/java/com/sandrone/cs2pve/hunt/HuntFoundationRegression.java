@@ -16,6 +16,11 @@ public final class HuntFoundationRegression {
     }
 
     public static void main(String[] args) throws Exception {
+        // Ordinary players must not claim the shared lobby through a test map.
+        check(HuntMapDef.canSelect("metro_zero", false), "public Metro lobby");
+        check(!HuntMapDef.canSelect("whitebox_test", false), "whitebox hidden before joining");
+        check(HuntMapDef.canSelect("whitebox_test", true), "operator test lobby");
+
         // 1. Difficulty & 1-4 player scaling
         check(HuntDifficulty.NORMAL.activeMobCap(1) == 24, "1p cap 24");
         check(HuntDifficulty.NORMAL.activeMobCap(2) == 28, "2p cap 28");
@@ -156,8 +161,42 @@ public final class HuntFoundationRegression {
         HuntCheckpoint cp = new HuntCheckpoint();
         cp.beginWipeVote(HuntDifficulty.HARD);
         cp.vote(p1, true);
-        check(cp.tickVote(HuntDifficulty.HARD, 2) == HuntCheckpoint.VoteOutcome.RETRY, "1/2 majority retries");
+        check(cp.tickVote(HuntDifficulty.HARD, 2) == HuntCheckpoint.VoteOutcome.PENDING, "1/2 cannot force retry");
+        cp.vote(p2, true);
+        check(cp.tickVote(HuntDifficulty.HARD, 2) == HuntCheckpoint.VoteOutcome.RETRY, "2/2 retries");
         check(cp.retriesUsed() == 1, "Retry counter incremented");
+        cp.beginWipeVote(HuntDifficulty.HARD);
+        cp.vote(p1, false);
+        cp.vote(p2, false);
+        check(cp.tickVote(HuntDifficulty.HARD, 4) == HuntCheckpoint.VoteOutcome.PENDING, "2/4 cannot force quit");
+        cp.vote(UUID.randomUUID(), false);
+        check(cp.tickVote(HuntDifficulty.HARD, 4) == HuntCheckpoint.VoteOutcome.QUIT, "3/4 quits immediately");
+        cp.beginWipeVote(HuntDifficulty.HARD);
+        cp.vote(p1, false);
+        cp.vote(p2, true);
+        for (int i = 1; i < HuntCheckpoint.VOTE_DURATION_TICKS; i++) {
+            check(cp.tickVote(HuntDifficulty.HARD, 2) == HuntCheckpoint.VoteOutcome.PENDING, "tie waits for timeout");
+        }
+        check(cp.tickVote(HuntDifficulty.HARD, 2) == HuntCheckpoint.VoteOutcome.RETRY, "tie retries once");
+        cp.beginWipeVote(HuntDifficulty.HARD);
+        for (int i = 1; i < 60; i++) cp.tickVote(HuntDifficulty.HARD, 2);
+        check(cp.tickVote(HuntDifficulty.HARD, 2) == HuntCheckpoint.VoteOutcome.QUIT && cp.retriesUsed() == 2,
+                "empty vote cannot exceed retry budget");
+        cp = new HuntCheckpoint();
+        cp.beginWipeVote(HuntDifficulty.NORMAL);
+        for (int i = 1; i < HuntCheckpoint.VOTE_DURATION_TICKS; i++) cp.tickVote(HuntDifficulty.NORMAL, 3);
+        check(cp.tickVote(HuntDifficulty.NORMAL, 3) == HuntCheckpoint.VoteOutcome.RETRY, "no votes defaults to retry");
+        cp.beginWipeVote(HuntDifficulty.NORMAL);
+        cp.vote(p1, false);
+        check(cp.tickVote(HuntDifficulty.NORMAL, 2) == HuntCheckpoint.VoteOutcome.PENDING, "1/2 cannot force quit");
+        check(cp.tickVote(HuntDifficulty.NORMAL, 1) == HuntCheckpoint.VoteOutcome.QUIT, "recalculate after departure");
+
+        cp.beginWipeVote(HuntDifficulty.NORMAL);
+        cp.vote(p1, false);
+        for (int i = 1; i < HuntCheckpoint.VOTE_DURATION_TICKS; i++) {
+            check(cp.tickVote(HuntDifficulty.NORMAL, 2) == HuntCheckpoint.VoteOutcome.PENDING, "one quit waits");
+        }
+        check(cp.tickVote(HuntDifficulty.NORMAL, 2) == HuntCheckpoint.VoteOutcome.QUIT, "plurality wins on timeout");
 
         // 9. Stage DAG cycle/unreachable rejection
         HuntMapDef cyclic = HuntMapDef.fromJson("""

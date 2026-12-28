@@ -32,7 +32,7 @@ public final class HuntSession {
     public final HuntDifficulty difficulty;
     public final HuntMapDef.Vec3i anchor;
     public final HuntStageGraph graph;
-    public final HuntDestructibleManager destructibles = new HuntDestructibleManager();
+    public final HuntDestructibleManager destructibles;
     public final HuntTrapManager traps = new HuntTrapManager();
     public final HuntHordeDirector horde = new HuntHordeDirector();
     public final HuntFrenzy frenzy = new HuntFrenzy();
@@ -66,6 +66,7 @@ public final class HuntSession {
         this.graph = new HuntStageGraph(map);
         this.area = new HuntStageArea(this);
         this.gates = new HuntGates(level, map, anchorPos);
+        this.destructibles = new HuntDestructibleManager(gates);
         this.startPlayerCount = squad.size();
         int startCoins = HuntLoader.shop().startCoins();
         for (ServerPlayer p : squad) {
@@ -136,6 +137,7 @@ public final class HuntSession {
 
     private void resetPlayer(ServerPlayer p) {
         var ps = players.get(p.getUUID());
+        HuntFrenzy.cancel(p, ps);
         p.setCamera(p);
         p.setGameMode(GameType.ADVENTURE);
         if (p.gameMode.getGameModeForPlayer() != GameType.ADVENTURE) {
@@ -243,9 +245,7 @@ public final class HuntSession {
             }
         }
         if (!route.activate(present, required)) return;
-        if (stage.openEntryOnActivation()) {
-            gates.release(stage.id(), true);
-        } else {
+        if (!stage.openEntryOnActivation()) {
             for (var p : livingMembers()) if (HuntShop.isShop(p.containerMenu)) p.closeContainer();
             area.move(livingMembers(), stage.teleportOffset(), stage.arena(), stage.objectivePos());
         }
@@ -254,9 +254,11 @@ public final class HuntSession {
             var def = map.destructible(id);
             area.hold(def.pos());
             var obj = destructibles.spawn(level, def, map.anchorOrigin(), anchor, difficulty.objectiveHpScale(startPlayerCount),
-                    def.kind() != HuntDestructible.Kind.BOSS_PILLAR);
+                    def.kind() != HuntDestructible.Kind.BOSS_PILLAR, stage.openEntryOnActivation() ? stage.id() : null);
             if (obj == null || !obj.anchor.isAlive()) throw new IllegalStateException("目标生成失败 " + id);
         }
+        // Transfer overlapping entry cells directly to the barricade before opening the rest.
+        if (stage.openEntryOnActivation()) gates.release(stage.id(), true);
         if (stage.type() == HuntMapDef.StageType.BOSS_ARENA) {
             HuntBossDef def = map.bosses().get(stage.bossId());
             bosses.add(new HuntBoss(level, def, area.hold(stage.objectivePos()), difficulty, startPlayerCount));
@@ -455,11 +457,13 @@ public final class HuntSession {
         checkpoint.beginWipeVote(difficulty);
         boolean retry = difficulty.canRetry(checkpoint.retriesUsed());
         for (var p : onlineMembers()) {
+            HuntFrenzy.cancel(p, players.get(p.getUUID()));
             p.setGameMode(GameType.SPECTATOR);
             p.sendSystemMessage(Component.literal("§c[猎场] " + reason + "。")
                     .append(retry ? HuntCommands.action("§e[从检查点重试] ", "vote retry") : Component.literal("重试次数已用尽。"))
                     .append(HuntCommands.action("§f[结束本局] ", "vote quit"))
-                    .append("§7" + checkpoint.voteSecondsLeft() + " 秒"));
+                    .append("§7" + checkpoint.voteSecondsLeft() + " 秒，过半立即生效"
+                            + (retry ? "，超时平票默认重试。" : "。")));
         }
         syncHudImmediate();
     }
@@ -538,6 +542,7 @@ public final class HuntSession {
     public void handlePlayerLethalDamage(ServerPlayer player) {
         HuntPlayerState ps = players.get(player.getUUID());
         if (ps == null || !ps.standing() || checkpoint.isVoting()) return;
+        HuntFrenzy.cancel(player, ps);
         ps.downed = true;
         ps.downRemainingTicks = DOWN_BLEED_TICKS;
         player.stopUsingItem();
