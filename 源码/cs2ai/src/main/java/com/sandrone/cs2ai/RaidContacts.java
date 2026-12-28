@@ -44,7 +44,8 @@ final class RaidContacts {
         if (fix == null || fix.source == Source.SIGHT || !fix.fresh(now, 160)) return false;
         var track = tracks.computeIfAbsent(fix.player, ignored -> new Track());
         if (fix.source == Source.SOUND || fix.source == Source.HIT) {
-            if (track.sound != null && track.sound.tick >= fix.tick) return false;
+            if (track.sound != null && (track.sound.tick > fix.tick || track.sound.tick == fix.tick
+                    && (fix.source != Source.HIT || track.sound.source == Source.HIT))) return false;
             track.sound = fix;
             return true;
         }

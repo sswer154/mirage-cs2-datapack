@@ -45,6 +45,13 @@ final class RaidManeuver {
         return lastSeen;
     }
 
+    // Compare new observations to the original anchor, not to the predicted point three
+    // blocks beyond it. Only keep a previously planned angle for the life of its order.
+    static boolean guarding(Vec3 anchor, RaidOrders.Sighting sight, int now) {
+        return anchor != null && sight != null && sight.fresh(now, 59)
+                && sight.point().distanceToSqr(anchor) <= 6.25;
+    }
+
     static boolean canPush(boolean ready, double distanceSqr, boolean enemyReload, int guardShot, int now) {
         return ready && distanceSqr > 9 && (enemyReload || guardShot >= 0 && now >= guardShot && now - guardShot <= 10);
     }

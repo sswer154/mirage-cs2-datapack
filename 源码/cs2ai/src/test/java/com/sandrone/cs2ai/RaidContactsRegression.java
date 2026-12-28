@@ -51,6 +51,8 @@ final class RaidContactsRegression {
         check(RaidCombat.impact(left, new Vec3(2, -1, 0), null).equals(left.add(-6, 0, 0))
                 && RaidCombat.impact(left, null, right).equals(right)
                 && RaidCombat.impact(left, null, null).equals(left), "impact uses approach, blast, or victim");
+        check(local.receive(RaidContacts.Fix.signal(a, left, 408, peer, RaidContacts.Source.SOUND), 408),
+                "simultaneous sound");
         check(local.receive(RaidContacts.Fix.signal(a, right, 408, peer, RaidContacts.Source.HIT), 408)
                 && local.search(a, 409, 1100, board).point().equals(left), "delayed hit is not a sighting");
         local.forget(a);

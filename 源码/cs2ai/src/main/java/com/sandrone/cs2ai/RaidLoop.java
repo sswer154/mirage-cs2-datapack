@@ -1181,8 +1181,21 @@ public final class RaidLoop {
     }
 
     static void fired(ServerPlayer player, int now) {
-        if (zones != null && run != null && !paused() && zones.participating(player))
-            zones.recordFlash(player.getUUID(), now);
+        if (zones == null || run == null || paused() || !zones.participating(player)) return;
+        var cache = com.tacz.guns.api.entity.IGunOperator.fromLivingEntity(player).getCacheProperty();
+        if (!suppressed(cache)) zones.recordFlash(player.getUUID(), now);
+    }
+
+    static boolean suppressed(com.tacz.guns.resource.modifier.AttachmentCacheProperty cache) {
+        if (cache == null) return false;
+        try {
+            var silence = cache.getCache(com.tacz.guns.api.GunProperties.SILENCE);
+            return silence != null && Boolean.TRUE.equals(silence.right());
+        } catch (NullPointerException | ClassCastException missingModifier) {
+            // TaCZ 1.1.8 dereferences a missing modifier on a not-yet-evaluated cache.
+            // A missing or incompatible property must not break the gun event.
+            return false;
+        }
     }
 
     static boolean shouldSnow(int stage) {

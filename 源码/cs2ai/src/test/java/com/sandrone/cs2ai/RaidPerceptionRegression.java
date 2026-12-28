@@ -76,6 +76,21 @@ final class RaidPerceptionRegression {
         var head = vision.observe(A, 0, 5, BotRole.WEDGE, 64, false, false, BOX, EYE.y, ORIGIN, EYE::equals,
                 () -> { throw new AssertionError("close contact should skip weather"); });
         check(head.confirmed() && head.mask() == 2, "instant close sight");
+        var hand = RaidPerception.extra(BOX, ORIGIN, 7);
+        var shadow = new Environment(0, Posture.CRAWLING, true, Weather.THUNDER, 0, false);
+        var partial = new RaidPerception();
+        for (int tick = 1; tick <= 8; tick++) {
+            var rear = partial.observe(A, 5, tick, BotRole.ROGUE, 64, false, false, BOX, EYE.y, ORIGIN,
+                    hand::equals, () -> shadow);
+            check(rear.mask() == 0, "no peripheral recognition from a hidden fingertip");
+        }
+        var front = partial.observe(A, 5, 9, BotRole.ROGUE, 64, true, false, BOX, EYE.y,
+                ORIGIN, hand::equals, () -> shadow);
+        check(front.mask() != 0 && !front.confirmed(), "a close fingertip in the cone still needs exposure");
+        check(RaidPerception.Frame.warning(hand, ORIGIN, EYE, ORIGIN::equals).equals(ORIGIN)
+                && RaidPerception.Frame.warning(hand, ORIGIN, EYE, EYE::equals).equals(EYE)
+                && RaidPerception.Frame.warning(hand, ORIGIN, EYE, p -> false) == null,
+                "warning checks opposite side and overhead without falling back to a damaging shot");
         var leg = RaidPerception.extra(BOX, ORIGIN, 5);
         check(head.choose(AimEscalation.Stage.LIMB, leg, EYE::equals).equals(EYE), "head only at low aim");
         check(head.choose(AimEscalation.Stage.AIR, leg, EYE::equals).equals(leg), "intentional miss");

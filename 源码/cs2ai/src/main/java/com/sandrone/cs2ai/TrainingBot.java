@@ -224,6 +224,8 @@ final class TrainingBot extends Vindicator {
         return fallback;
     }
 
+    boolean treating() { return treatment != null; }
+
     boolean committedTreatment() {
         return treatment != null && treatment.finishAt() != 0;
     }

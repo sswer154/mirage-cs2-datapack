@@ -71,7 +71,8 @@ final class RaidCommandRegression {
             board.report(A, EDGE, t, SCOUT, false, false, false);
         }
         check(!board.repeatedCover(A, EDGE, 30), "same-frame observers and continuous exposure are not peeks");
-        board.report(A, EDGE, 34);
+        board.report(A, EDGE, 34, SCOUT, false, false, false);
+        board.occluded(A, SCOUT, 35);
         check(!board.repeatedCover(A, EDGE, 34), "ignore a brief visibility flicker");
         board.report(A, EDGE.add(.5, 0, 0), 40);
         check(board.repeatedCover(A, EDGE, 40) && !board.repeatedCover(B, EDGE, 40)
@@ -83,13 +84,24 @@ final class RaidCommandRegression {
         check(!board.repeatedCover(A, EDGE, 160), "long absence starts a new track");
         board.report(A, EDGE.add(0, 2, 0), 170);
         check(!board.repeatedCover(A, EDGE, 170), "another deck cannot create a peek");
-        board.report(A, EDGE, 180);
-        board.report(A, EDGE, 190);
-        board.report(A, OTHER, 191);
-        check(!board.repeatedCover(A, EDGE, 191), "moving out of the area invalidates the old cover");
-        board.report(A, OTHER, 210);
+        board.report(A, EDGE, 180, SCOUT, false, false, false);
+        board.report(A, EDGE, 190, SCOUT, false, false, false);
+        check(!board.repeatedCover(A, EDGE, 190), "a blind observer or skipped scans are not proof of cover");
+        board.occluded(A, WEDGE, 191);
+        board.report(A, EDGE, 196, SCOUT, false, false, false);
+        check(!board.repeatedCover(A, EDGE, 196), "an unrelated observer cannot create a peek");
+        board.occluded(A, SCOUT, 197);
+        board.report(A, EDGE, 197, WEDGE, false, false, false);
+        board.report(A, EDGE, 204, WEDGE, false, false, false);
+        check(!board.repeatedCover(A, EDGE, 204), "a teammate still seeing cancels the loss");
+        board.occluded(A, WEDGE, 205);
+        board.report(A, EDGE, 210);
+        check(board.repeatedCover(A, EDGE, 210), "real occlusion followed by a peek");
+        board.report(A, OTHER, 211);
+        check(!board.repeatedCover(A, EDGE, 211), "moving out of the area invalidates the old cover");
+        board.report(A, OTHER, 220);
         board.forget(A);
-        check(!board.repeatedCover(A, OTHER, 210), "down erases the remembered angle");
+        check(!board.repeatedCover(A, OTHER, 220), "down erases the remembered angle");
     }
 
     private static void focus() {
@@ -144,10 +156,14 @@ final class RaidCommandRegression {
                 && board.directive(REAR, A, search, 11) == RaidOrders.Directive.FLANK,
                 "second pair controls exit and circles");
         check(board.directive(REAR, B, hold, 12) == RaidOrders.Directive.NONE, "do not direct the wrong contact");
+        check(board.directive(FRONT, B, search, 12) == RaidOrders.Directive.NONE
+                && board.directive(FRONT, A, hold, 12) == RaidOrders.Directive.PIN,
+                "front searcher switching to a close threat does not inherit the partner's pin");
         board.report(A, EDGE, 12, SCOUT, false, false, true);
         check(board.directive(FRONT, A, search, 12) == RaidOrders.Directive.FLANK
                 && board.directive(FRONT, A, hold, 12) == RaidOrders.Directive.BLOCK,
                 "observed reload opens a coordinated push");
+        board.occluded(A, SCOUT, 13);
         board.report(A, EDGE, 18);
         check(board.directive(FRONT, A, hold, 18) == RaidOrders.Directive.BLOCK, "counter repeated use of an angle");
         board.withdraw(19);

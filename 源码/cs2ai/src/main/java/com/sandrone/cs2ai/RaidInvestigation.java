@@ -27,6 +27,9 @@ final class RaidInvestigation {
 
     boolean offer(Event reason, Vec3 position, int now) {
         if (origin != null && now < expiresAt) {
+            // A noise (including a grenade landing) may suggest a direction, not
+            // relocate a confirmed search or reset its deadline, even for the same player.
+            if (event == Event.SEARCH && reason == Event.FIGHT) return false;
             // A knight can rally through ordinary report cooldown. A fresh casualty still takes priority.
             if (event == Event.RALLY && reason != Event.LOSS && now < nextReport) return false;
             if (event == Event.LOSS && reason == Event.RALLY && now < nextReport) return false;
@@ -51,8 +54,7 @@ final class RaidInvestigation {
     }
 
     boolean offerSearch(Vec3 lastPos, Vec3 moveDir, int now, int duration, RaidPairs.Duty duty) {
-        if (origin != null && now < expiresAt && (event == Event.LOSS || event == Event.FIGHT)
-                && now < nextReport) return false;
+        if (origin != null && now < expiresAt && event == Event.LOSS && now < nextReport) return false;
         origin = lastPos;
         point = null;
         if (moveDir != null) {

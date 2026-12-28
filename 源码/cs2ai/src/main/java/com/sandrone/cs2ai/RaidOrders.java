@@ -30,6 +30,7 @@ final class RaidOrders {
         private Sighting last;
         private Vec3 peek;
         private int peekAt;
+        private boolean lostBehindCover;
 
         void observe(UUID observer, Vec3 point, int now, boolean sniper, boolean rescuing, boolean reloading) {
             // A dozen bots seeing a player on the same tick still make one observation.
@@ -43,12 +44,13 @@ final class RaidOrders {
                 }
                 // A player must actually leave the team's view and reappear at
                 // the same edge. Continuous exposure cannot refresh this window.
-                if (elapsed >= 5 && elapsed <= PEEK_WINDOW && near(point, last.point)) {
+                if (lostBehindCover && elapsed >= 5 && elapsed <= PEEK_WINDOW && near(point, last.point)) {
                     peek = last.point;
                     peekAt = now;
                 }
             }
             if (peek != null && (now - peekAt > PEEK_WINDOW || !near(peek, point))) peek = null;
+            lostBehindCover = false;
             last = new Sighting(point, now, observer, motion, sniper, rescuing, reloading);
         }
 
@@ -65,6 +67,19 @@ final class RaidOrders {
     private final ArrayDeque<Integer> shots = new ArrayDeque<>();
     private final LinkedHashMap<UUID, Integer> queue = new LinkedHashMap<>();
     private int nextShot;
+    private int nextSolve;
+
+    // Failure consumes computation time, never a grenade. Persist across squad reformation.
+    boolean maySolve(int now) { return now >= nextSolve; }
+    void solved(int now, boolean thrown) { nextSolve = now + (thrown ? 42 : 16); }
+
+    void occluded(UUID player, UUID observer, int now) {
+        var track = contacts.get(player);
+        if (track == null || !track.last.fresh(now, PEEK_WINDOW) || track.last.tick == now) return;
+        // Only the last actual viewer can establish a loss. A teammate's subsequent
+        // sighting (including on this tick) clears the evidence.
+        if (observer.equals(track.last.observer)) track.lostBehindCover = true;
+    }
     private boolean longGap;
     private final Map<UUID, Track> contacts = new HashMap<>();
     private final Map<UUID, Volley> volleys = new HashMap<>();
@@ -136,7 +151,7 @@ final class RaidOrders {
     boolean pin(UUID lane, UUID target, int now) {
         UUID ordered = focus(now);
         if (ordered == null) return false;
-        if (!ordered.equals(target)) return lane.equals(front) && now < frontUntil;
+        if (!ordered.equals(target)) return false;
         if (front == null || now >= frontUntil) front = lane;
         if (!front.equals(lane)) return false;
         frontUntil = now + 15;
@@ -256,9 +271,8 @@ final class RaidOrders {
     Directive directive(UUID lane, UUID target, RaidPairs.Duty duty, int now) {
         if (covering(now)) return Directive.PIN;
         UUID ordered = focus(now);
-        if (ordered == null) return Directive.NONE;
+        if (ordered == null || !ordered.equals(target)) return Directive.NONE;
         boolean frontPair = pin(lane, target, now);
-        if (!ordered.equals(target)) return frontPair ? Directive.PIN : Directive.NONE;
         var sight = recentIntel(target, now);
         if (sight == null) return Directive.NONE;
         if (frontPair && !reloading(target, now) && !repeatedCover(target, sight.point, now)

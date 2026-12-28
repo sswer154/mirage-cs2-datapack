@@ -218,7 +218,7 @@ public final class RaidTacticsRegression {
         board.command(d, a, Vec3.ZERO, 50);
         check(board.clustered(a, 50) && board.focus(50).equals(c), "focus isolated contact");
         check(board.pin(a, c, 50) && !board.pin(b, c, 50), "pin and circle");
-        check(board.pin(a, b, 64), "brief focus mismatch preserves pin");
+        check(!board.pin(a, b, 64), "switching targets releases this member from the pin");
         check(board.pin(b, c, 65), "replace lost front");
         var safer = new RaidOrders();
         safer.attacked(a, 100);
@@ -316,6 +316,7 @@ public final class RaidTacticsRegression {
         RaidContactsRegression.verify();
         RaidPerceptionRegression.verify();
         RaidCommandRegression.verify();
+        RaidBudgetRegression.verify();
         RaidManeuverRegression.verify();
         RaidInvestigationRegression.verify();
         RaidPairsRegression.verify();

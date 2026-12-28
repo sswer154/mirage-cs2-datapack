@@ -36,7 +36,14 @@ final class RaidCombat {
     private boolean sighted;
     private int reportAt;
     private final RaidInvestigation investigation = new RaidInvestigation();
-    private RaidContacts.Fix pendingReport;
+    private RaidContacts.Fix pendingReport, incoming;
+
+    // Only the victim may look along an incoming projectile or toward its blast.
+    // Keep this short reflex separate from the search origin, deadline and firing permissions.
+    private Vec3 incomingDirection(int now) {
+        if (incoming == null || !incoming.fresh(now, 12)) return null;
+        return incoming.point();
+    }
     private final RaidContacts memory = new RaidContacts();
     private final RaidPerception perception = new RaidPerception();
     private UUID investigating;
@@ -128,8 +135,9 @@ final class RaidCombat {
         var point = pursuit(impact(bot.position(), velocity, blast));
         var id = player.getUUID();
         var hit = RaidContacts.Fix.signal(id, point, now, bot.getUUID(), RaidContacts.Source.HIT);
+        if (point.subtract(bot.position()).horizontalDistanceSqr() > .01) incoming = hit;
         if (!memory.receive(hit, now)) return;
-        if (target == null) investigate(RaidInvestigation.Event.FIGHT, point, now, id);
+        if (target == null && !investigation.searching(now)) investigate(RaidInvestigation.Event.FIGHT, point, now, id);
         if (!role.blackFox()) pendingReport = hit;
     }
 
@@ -242,11 +250,13 @@ final class RaidCombat {
 
     private void alert(ServerPlayer actor, RaidContacts.Fix fix, boolean partner) {
         if (!actor.getUUID().equals(fix.player()) || !accepts(actor)) return;
+        if (bot.raidMatch != null && fix.source() == RaidContacts.Source.PROXIMITY) return;
         int now = level.getServer().getTickCount();
         if (!memory.receive(fix, now)) return;
         // Remember reports about other players, without switching targets or gaining visual credit.
         if (target != null && target != actor || !partner && bot.distanceToSqr(fix.point()) > rangeSquared) return;
-        if (fix.source() == RaidContacts.Source.REPORT && investigating != null
+        if ((fix.source() == RaidContacts.Source.REPORT || fix.source() == RaidContacts.Source.PROXIMITY)
+                && investigating != null
                 && !investigating.equals(fix.player()) && investigation.searching(now)) return;
         if (sighted && lastContactAt >= fix.tick()) return;
         if (role.blackFox() || role == BotRole.KNIGHT) wake();
@@ -299,7 +309,7 @@ final class RaidCombat {
         memory.clear();
         investigation.clear();
         investigating = null;
-        pendingReport = null;
+        pendingReport = incoming = null;
         target = null;
         lastSeen = null;
         tactics.release();
@@ -311,6 +321,7 @@ final class RaidCombat {
         perception.forget(player.getUUID());
         memory.forget(player.getUUID());
         if (pendingReport != null && pendingReport.player().equals(player.getUUID())) pendingReport = null;
+        if (incoming != null && incoming.player().equals(player.getUUID())) incoming = null;
         if (player.getUUID().equals(investigating)) {
             if (target == null && investigation.moving() && !tactics.evading()) bot.brain.stop();
             investigation.clear();
@@ -355,8 +366,25 @@ final class RaidCombat {
         return bot.brain.blocksClear(eye, point) && !smokeOccluded(eye, point);
     }
 
+    private boolean smokeInScan;
+
+    private boolean scanRay(Vec3 point) {
+        bot.brain.work().raidRay();
+        var eye = bot.getEyePosition();
+        if (!bot.brain.blocksClear(eye, point)) return false;
+        if (!smokeOccluded(eye, point)) return true;
+        smokeInScan = true;
+        return false;
+    }
+
     private boolean sees(ServerPlayer player) {
-        if (bot.raidMatch != null) return perception.sees(bot, player, level.getServer().getTickCount(), this::clear);
+        if (bot.raidMatch != null) {
+            var work = bot.brain.work();
+            long started = work.measure();
+            boolean seen = perception.sees(bot, player, level.getServer().getTickCount(), this::scanRay);
+            work.sight(started);
+            return seen;
+        }
         return clear(player.getEyePosition()) || clear(player.getBoundingBox().getCenter());
     }
 
@@ -386,11 +414,13 @@ final class RaidCombat {
         ServerPlayer best = null;
         for (var player : level.players()) {
             if (!sensesThroughCover(role, bot.position(), player.position()) || !accepts(player)) continue;
-            // Report every close contact immediately, even when already fighting another player.
-            for (var peer : peers) {
-                if (peer != bot && peer.isAlive() && sameZone(peer) && proximityRole(peer.raid.role)) {
-                    peer.raid.alert(player, RaidContacts.Fix.signal(player.getUUID(), player.position(),
-                            level.getServer().getTickCount(), bot.getUUID(), RaidContacts.Source.PROXIMITY), false);
+            // On the ship, close sensing is personal. Only a confirmed visual can be relayed.
+            if (bot.raidMatch == null) {
+                for (var peer : peers) {
+                    if (peer != bot && peer.isAlive() && sameZone(peer) && proximityRole(peer.raid.role)) {
+                        peer.raid.alert(player, RaidContacts.Fix.signal(player.getUUID(), player.position(),
+                                level.getServer().getTickCount(), bot.getUUID(), RaidContacts.Source.PROXIMITY), false);
+                    }
                 }
             }
             if (player == target || best == null || best != target && bot.distanceToSqr(player) < bot.distanceToSqr(best)) {
@@ -414,7 +444,8 @@ final class RaidCombat {
         Vec3 dir = toPlayer.normalize();
         Vec3 look = bot.getLookAngle().multiply(1, 0, 1);
         if (look.lengthSqr() > 1.0e-4 && look.normalize().dot(dir) >= role.fovCos) return true;
-        Vec3 clue = investigation.activeGoal();
+        Vec3 clue = incomingDirection(now);
+        if (clue == null) clue = investigation.activeGoal();
         if (clue == null && now < watchUntil) clue = casualty;
         if (clue != null) {
             Vec3 clueDir = clue.subtract(bot.position()).multiply(1, 0, 1);
@@ -448,9 +479,14 @@ final class RaidCombat {
             boolean tracked = player == target && sighted && lastVisualAt == now - 1;
             int parts;
             if (match != null) {
-                boolean storm = match.stormAt(player.blockPosition());
-                var frame = perception.observe(level, bot, player, role, now, inVisionCone(player, now), tracked,
-                        storm, storm ? RaidLighting.gust(RaidLoop.weatherTick()) : 0, match.flashed(id, now), this::clear);
+                var work = bot.brain.work();
+                long started = work.measure();
+                smokeInScan = false;
+                var frame = perception.observe(bot, player, role, now, inVisionCone(player, now), tracked,
+                        player == target, this::scanRay);
+                work.sight(started);
+                if (frame.blocked() && !smokeInScan && role.blackFox())
+                    board.occluded(id, bot.getUUID(), now);
                 if (!frame.confirmed()) continue;
                 parts = frame.mask();
             } else {
@@ -603,10 +639,20 @@ final class RaidCombat {
         var nearby = searching ? senseNearby(peers) : null;
         // An elite's short-range sense behind cover must not mask a visible player.
         boolean observed = searching && (fox || nearby == null) && scan(now);
-        if (!observed && nearby != null && (nearby != target || !sighted)) acquire(nearby);
+        if (!observed && nearby != null) {
+            if (bot.raidMatch == null) {
+                if (nearby != target || !sighted) acquire(nearby);
+            } else if (nearby != target) {
+                target = nearby;
+                sighted = false;
+                prediction.clear();
+                throwing.reset();
+            }
+        }
         boolean contact = observed || nearby != null;
         boolean visible = observed || nearby != null && bot.raidMatch == null;
         if (contact) {
+            if (visible) incoming = null;
             if (fox || role == BotRole.KNIGHT) wake();
             if (fox && observed)
                 throwing.observe(target.getUUID(), target.position(), target.getLookAngle(), target.getEyeHeight(), now);
@@ -625,7 +671,7 @@ final class RaidCombat {
             reportAt = now + 10;
         }
         pendingReport = null;
-        if (searching && patrol.lost(target != null, visible, role.hotMemory) && !bot.committedTreatment()) {
+        if (searching && patrol.lost(target != null, contact, role.hotMemory) && !bot.committedTreatment()) {
             var id = target.getUUID();
             var board = bot.raidMatch == null ? null : bot.raidMatch.sightings(zoneId, role);
             var intel = memory.search(id, now, role.warmMemory, board);
@@ -672,7 +718,7 @@ final class RaidCombat {
                             Vec3 from = point.add(0, bot.getEyeHeight(), 0), to = watch.add(0, 1.2, 0);
                             return bot.brain.blocksClear(from, to) && !smokeOccluded(from, to);
                         }) : null;
-        if (wasMoving && clue == null && !investigation.dwelling(now)) {
+        if (searching && wasMoving && clue == null && !investigation.dwelling(now)) {
             investigation.clear();
             bot.brain.stop();
         }
@@ -705,6 +751,13 @@ final class RaidCombat {
             bot.brain.clearRoamAvoidance();
             roam.reset();
             bot.aimWeapon(false, now);
+            return;
+        }
+        Vec3 hit = incomingDirection(now);
+        if (!visible && hit != null && !bot.committedTreatment()) {
+            if (target == null) RaidMovement.brake(bot);
+            bot.brain.turnToward(hit.add(0, 1.2, 0));
+            bot.aimWeapon(fox && !bot.isReloading() && !bot.emptyMagazine(), now);
             return;
         }
         if (watching && tactics.canPatrol(now)) {
@@ -750,12 +803,19 @@ final class RaidCombat {
         }
         crossingShot = early != null;
         Vec3 guard = visible || crossingShot ? null : tactics.guardWatch(now);
+        double offset = visible && !crossingShot ? .55 + .40 * bot.getRandom().nextDouble() : 0;
         Vec3 point = crossingShot ? early.add(0, 1.2, 0) : visible ? aim.point(bot.getEyePosition(), target.getBoundingBox(), target.getEyeY(),
-                side, .55 + .40 * bot.getRandom().nextDouble()) : (guard == null ? lastSeen : guard).add(0, 1.2, 0);
+                side, offset) : (guard == null ? lastSeen : guard).add(0, 1.2, 0);
         if (visible && !crossingShot && bot.raidMatch != null) {
             var frame = perception.current(target.getUUID(), now);
             if (frame == null) return;
-            point = frame.choose(aim.stage(), point, this::clear);
+            if (aim.stage() == AimEscalation.Stage.AIR && permit && now >= nextShot && aim.ready(now)) {
+                var box = target.getBoundingBox();
+                Vec3 opposite = aim.point(bot.getEyePosition(), box, target.getEyeY(), -side, offset);
+                Vec3 above = box.getCenter().add(0, box.getYsize() * .5 + .65, 0);
+                point = RaidPerception.Frame.warning(point, opposite, above, this::clear);
+                if (point == null) return; // Never redirect a deliberate warning onto a body part.
+            } else point = frame.choose(aim.stage(), point, this::clear);
         }
         Vec3 toward = point.subtract(bot.getEyePosition());
         float yaw = (float) Math.toDegrees(Math.atan2(-toward.x, toward.z));

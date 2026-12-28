@@ -24,8 +24,15 @@ final class RaidPerception {
     private static final int ROTATING = 2;
     private final Map<UUID, Track> tracks = new HashMap<>();
 
-    record Frame(boolean confirmed, int mask, Vec3 exposed) {
-        static final Frame NONE = new Frame(false, 0, null);
+    record Frame(boolean confirmed, int mask, Vec3 exposed, boolean blocked) {
+        static final Frame NONE = new Frame(false, 0, null, false);
+        static final Frame BLOCKED = new Frame(false, 0, null, true);
+
+        static Vec3 warning(Vec3 planned, Vec3 opposite, Vec3 above, Predicate<Vec3> clear) {
+            if (clear.test(planned)) return planned;
+            if (clear.test(opposite)) return opposite;
+            return clear.test(above) ? above : null;
+        }
 
         Vec3 choose(AimEscalation.Stage stage, Vec3 intended, Predicate<Vec3> clear) {
             // Retain the deliberate first miss. Later stages prefer their regular point
@@ -38,7 +45,7 @@ final class RaidPerception {
     private static final class Track {
         final BotVision parts = new BotVision(WEIGHTS);
         int last = Integer.MIN_VALUE;
-        int rotation;
+        int rotation, occluded;
         int preferred = -1;
         double gain;
         int moving;
@@ -63,12 +70,17 @@ final class RaidPerception {
                 t.preferred, t.rotation, clear).mask != 0;
     }
 
-    Frame observe(ServerLevel level, TrainingBot bot, ServerPlayer player, BotRole role, int now,
-                  boolean inCone, boolean tracked, boolean storm, float gust, boolean flash,
-                  Predicate<Vec3> clear) {
-        return observe(player.getUUID(), bot.getId(), now, role, bot.distanceToSqr(player), inCone, tracked,
+    Frame observe(TrainingBot bot, ServerPlayer player, BotRole role, int now,
+                  boolean inCone, boolean tracked, boolean currentTarget, Predicate<Vec3> clear) {
+        UUID id = player.getUUID();
+        double distance = bot.distanceToSqr(player);
+        var work = bot.brain.work();
+        var t = tracks.get(id);
+        if (!currentTarget && distance > 256 && inCone && t != null && t.occluded >= 5
+                && !work.raidProbe(bot.getId(), id, now, t.last)) return Frame.NONE;
+        return observe(id, bot.getId(), now, role, distance, inCone, tracked,
                 player.getBoundingBox(), player.getEyeY(), bot.getEyePosition(), clear,
-                () -> environment(level, player, storm, gust, flash));
+                () -> bot.raidMatch.environment(player, now, work));
     }
 
     // Isolate world reads behind a lazy supplier. No ray or block reads for targets out of cone,
@@ -85,17 +97,21 @@ final class RaidPerception {
             t.previous = null;
         }
         t.last = now;
-        boolean instant = tracked || distanceSq <= 64;
-        boolean looking = instant || inCone;
-        Sample sample = looking ? probe(box, eyeY, origin, t.preferred, t.rotation, clear) : Sample.NONE;
-        if (looking && (sample.mask & CORE) == 0) t.rotation = (t.rotation + ROTATING) % EXTRA;
+        boolean peripheral = !tracked && !inCone;
+        boolean looking = !peripheral || distanceSq <= 64;
+        // Keep the original close-range head/torso reaction. A sliver of a hand or
+        // foot must be inside the cone and accumulate actual exposure, even up close.
+        Sample sample = looking ? probe(box, eyeY, origin, t.preferred, t.rotation, clear, peripheral) : Sample.NONE;
+        boolean instant = tracked || distanceSq <= 64 && (sample.mask & CORE) != 0;
+        if (!peripheral && (sample.mask & CORE) == 0) t.rotation = (t.rotation + ROTATING) % EXTRA;
+        t.occluded = !peripheral && sample.mask == 0 ? Math.min(5, t.occluded + 1) : 0;
         double confidence = t.parts.sample(sample.mask, sample.tested, now);
         if (sample.mask == 0) {
             t.gain = Math.max(0, t.gain - (looking ? .12 : .25));
             t.previous = null;
             t.moving = 0;
             t.preferred = -1;
-            return t.frame = Frame.NONE;
+            return t.frame = peripheral ? Frame.NONE : Frame.BLOCKED;
         }
         t.preferred = sample.best;
         Vec3 center = box.getCenter();
@@ -111,7 +127,7 @@ final class RaidPerception {
             // Even a stationary hand in deep cover is detectable through a sustained clear ray.
             t.gain = Math.min(1, t.gain + Math.max(.018, step));
         }
-        return t.frame = new Frame(t.gain >= 1, sample.mask, sample.exposed);
+        return t.frame = new Frame(t.gain >= 1, sample.mask, sample.exposed, false);
     }
 
     record Sample(int mask, int tested, int best, Vec3 exposed) {
@@ -119,6 +135,11 @@ final class RaidPerception {
     }
 
     static Sample probe(AABB box, double eyeY, Vec3 origin, int preferred, int rotation, Predicate<Vec3> clear) {
+        return probe(box, eyeY, origin, preferred, rotation, clear, false);
+    }
+
+    private static Sample probe(AABB box, double eyeY, Vec3 origin, int preferred, int rotation,
+                                Predicate<Vec3> clear, boolean coreOnly) {
         Vec3 center = box.getCenter();
         Vec3 eye = new Vec3(center.x, eyeY, center.z);
         int mask = (clear.test(center) ? 1 : 0) | (clear.test(eye) ? 2 : 0);
@@ -126,6 +147,7 @@ final class RaidPerception {
             boolean torso = (mask & 1) != 0;
             return new Sample(mask, CORE, torso ? 0 : 1, torso ? center : eye);
         }
+        if (coreOnly) return new Sample(0, CORE, -1, null);
         int tested = CORE, best = -1;
         Vec3 exposed = null;
         // Re-test last tick's exposed limb before rotating. Occlusion can never be
@@ -188,7 +210,7 @@ final class RaidPerception {
         }
     }
 
-    private static Environment environment(ServerLevel level, ServerPlayer player, boolean storm,
+    static Environment environment(ServerLevel level, ServerPlayer player, boolean storm,
                                            float gust, boolean flash) {
         var feet = player.blockPosition();
         var eye = BlockPos.containing(player.getEyePosition());
