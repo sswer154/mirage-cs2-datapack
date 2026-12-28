@@ -66,6 +66,7 @@ public final class RaidLoop {
     private static final Map<UUID, Member> squad = new LinkedHashMap<>();
     // Outlives a spectator leaving the squad. The next raid must never inherit these boxes.
     private static final Map<UUID, CorpseLoot.PlayerBox> fallen = new LinkedHashMap<>();
+    private static final java.util.Map<UUID, RaidSceneWire.State> scenes = new java.util.HashMap<>();
     private static final Set<UUID> atmosphereViewers = new HashSet<>();
     private static final ReconnectWindow reconnect = new ReconnectWindow();
     private static ServerLevel level;
@@ -1214,6 +1215,8 @@ public final class RaidLoop {
                 player.connection.send(new ClientboundGameEventPacket(
                         ClientboundGameEventPacket.THUNDER_LEVEL_CHANGE, lvl.getThunderLevel(1.0F)));
                 RaidAtmosphereWire.sync(player, false);
+                scenes.remove(player.getUUID());
+                RaidSceneWire.send(player, new net.minecraft.nbt.CompoundTag());
             }
         } finally {
             sendingAtmosphere = prev;
@@ -1278,8 +1281,21 @@ public final class RaidLoop {
         checkTeam();
     }
 
+    private static void syncScene(ServerPlayer p, boolean participant, boolean snow) {
+        var lights = world.lighting();
+        if (lights == null || lights.offset == null || p == null || p.level() != level || p.hasDisconnected()) return;
+        int elapsed = zones.events.outageAge();
+        var now = new RaidSceneWire.State(participant && p.isAlive() && !p.isSpectator(), snow,
+                elapsed >= 0, reconnect.paused());
+        var prev = scenes.get(p.getUUID());
+        if (now.equals(prev)) return;
+        scenes.put(p.getUUID(), now);
+        RaidSceneWire.send(p, RaidSceneWire.describe(lights, prev, now, elapsed));
+    }
+
     private static void syncViewers(boolean showStatus) {
         boolean snow = shouldSnow(run.stage);
+        for (var member : squad.values()) syncScene(member.player, !member.dead, snow);
         var currentViewers = new HashSet<UUID>();
         for (var p : level.getServer().getPlayerList().getPlayers()) {
             if (p.level() != level || squad.containsKey(p.getUUID()) || !p.isSpectator()) continue;
@@ -1288,6 +1304,7 @@ public final class RaidLoop {
                     || p.getTags().contains("cs2_raid_casting");
             if (!castingRaid) continue;
             currentViewers.add(p.getUUID());
+            syncScene(p, false, snow);
             if (atmosphereViewers.add(p.getUUID())) {
                 syncRaidAtmosphere(p, true, snow);
             }
@@ -1465,6 +1482,7 @@ public final class RaidLoop {
 
     private static void disconnect(ServerPlayer p) {
         atmosphereViewers.remove(p.getUUID());
+        scenes.remove(p.getUUID());
         var m = squad.get(p.getUUID());
         if (closing || m == null || m.player != p) return;
         if (run == null) {
@@ -1634,6 +1652,7 @@ public final class RaidLoop {
         fallen.clear();
         squad.clear();
         atmosphereViewers.clear();
+        scenes.clear();
         sendingAtmosphere = null;
         ballot = new RaidBallot();
         reconnect.clear();

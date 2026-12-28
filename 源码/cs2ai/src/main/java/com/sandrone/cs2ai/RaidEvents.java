@@ -38,7 +38,8 @@ final class RaidEvents {
 
     private final ServerLevel level;
     private final RaidDeployment.Signals plan;
-    private List<BlockPos> terminals = List.of(), dark = List.of();
+    private List<BlockPos> terminals = List.of();
+    private RaidLighting power;
     private TrainingBot courier, escort;
     private Event active;
     private int remaining, entered;
@@ -66,8 +67,9 @@ final class RaidEvents {
                 case BLACKOUT -> {
                     terminals = plan.breakers().stream().filter(p -> level.getBlockState(p).is(Blocks.BLAST_FURNACE)).toList();
                     if (terminals.isEmpty()) return;
-                    dark = world.lightsOut(level, plan.lamps());
-                    if (dark.isEmpty()) { terminals = List.of(); return; }
+                    if (!world.lightsOut(level, plan.lamps())) { terminals = List.of(); return; }
+                    power = world.lighting();
+                    RaidLoop.radio(SoundEvents.COPPER_BULB_TURN_OFF);
                     clue = "轮机舱照明中断。B1 两侧走道靠船尾的高炉均可恢复供电，也可摸黑通过";
                 }
                 case CONVOY -> {
@@ -94,7 +96,10 @@ final class RaidEvents {
         }
     }
 
+    int outageAge() { return active == Event.BLACKOUT ? WINDOW - remaining : -1; }
+
     void tick() {
+        if (power != null) power.tick(level);
         if (active == null) return;
         if (--remaining <= 0) end("窗口已结束");
         else if (active == Event.CONVOY && (!courier.isAlive() || courier.isRemoved()
@@ -113,12 +118,12 @@ final class RaidEvents {
 
     private void end(String text) {
         if (active == null) return;
-        if (!dark.isEmpty()) RaidWorld.lightsOn(level, dark);
+        if (active == Event.BLACKOUT) power.restorePower(level);
         if (courier != null && courier.isAlive()) courier.raid.opening(List.of());
         if (escort != null && escort.isAlive()) escort.raid.opening(List.of());
         RaidLoop.announce("§7" + active.name + " · " + text);
         active = null;
-        terminals = dark = List.of();
+        terminals = List.of();
         courier = escort = null;
         remaining = 0;
     }

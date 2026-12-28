@@ -269,6 +269,7 @@ public final class RaidWorldRegression {
         invalid.getAsJsonObject("collectibles").getAsJsonObject("captain").addProperty("high", 90);
         reject(map, invalid, "collectible rates exceed 100 percent");
         RaidDoorRegression.bootstrap();
+        RaidLightingRegression.verify(plan, read("lighting.json"), read("encounters.json"));
         RaidCollectiblesRegression.verify(map, loot);
         RaidThrowablesRegression.verify(map, loot, read("loadout.json"));
         RaidShipDoorsRegression.verify(map, plan);
