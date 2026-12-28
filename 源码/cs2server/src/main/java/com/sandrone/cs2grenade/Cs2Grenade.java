@@ -3,6 +3,7 @@ package com.sandrone.cs2grenade;
 import com.mojang.logging.LogUtils;
 import com.sandrone.cs2taczcompat.CoverRules;
 import com.sandrone.cs2taczcompat.DoorRecovery;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
@@ -65,6 +66,7 @@ public class Cs2Grenade {
         modBus.addListener(GrenadeSoundPayload::register);
         modBus.addListener(C4WavePayload::register);
         modBus.addListener(SmokeVolumePayload::register);
+        modBus.addListener(GrenadeThrowPayload::register);
         NeoForge.EVENT_BUS.addListener(SmokeProjectiles::start);
         NeoForge.EVENT_BUS.addListener(SmokeProjectiles::impact);
         NeoForge.EVENT_BUS.addListener(SmokeProjectiles::end);
@@ -88,6 +90,24 @@ public class Cs2Grenade {
         NeoForge.EVENT_BUS.addListener(this::onItemToss);
         NeoForge.EVENT_BUS.addListener(this::onEntityInteract);
         NeoForge.EVENT_BUS.addListener(this::onEntityInteractSpecific);
+        NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, true, (PlayerInteractEvent.RightClickBlock e) -> {
+            if (e.getEntity() instanceof ServerPlayer sp
+                    && (e.isCanceled() || e.getCancellationResult().consumesAction())) {
+                GrenadeManager.markWorldInteract(sp);
+            }
+        });
+        NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, true, (PlayerInteractEvent.EntityInteract e) -> {
+            if (e.getEntity() instanceof ServerPlayer sp
+                    && (e.isCanceled() || e.getCancellationResult().consumesAction())) {
+                GrenadeManager.markWorldInteract(sp);
+            }
+        });
+        NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, true, (PlayerInteractEvent.EntityInteractSpecific e) -> {
+            if (e.getEntity() instanceof ServerPlayer sp
+                    && (e.isCanceled() || e.getCancellationResult().consumesAction())) {
+                GrenadeManager.markWorldInteract(sp);
+            }
+        });
         c4Objective.register(NeoForge.EVENT_BUS);
         NeoForge.EVENT_BUS.addListener(this::onServerTick);
         NeoForge.EVENT_BUS.addListener(this::onPlayerLoggedOut);
@@ -158,6 +178,7 @@ public class Cs2Grenade {
             C4Plant.cancel(player, false);
             C4Defuse.cancel(player);
             c4Sfx.playerLoggedOut(player);
+            GrenadeManager.onLogout(player);
             GrenadeManager.forgetSmoke(player);
             GrenadeManager.clearSmokeListener(player);
             GrenadeManager.clearMaskOnReturn(player);
@@ -218,6 +239,7 @@ public class Cs2Grenade {
     private void onItemToss(net.neoforged.neoforge.event.entity.item.ItemTossEvent event) {
         if (event.getPlayer() instanceof net.minecraft.server.level.ServerPlayer sp) {
             SurgeryKit.requestCancel(sp, sp.getServer() == null ? 0 : sp.getServer().getTickCount());
+            GrenadeManager.cancelPin(sp);
         }
     }
 
@@ -301,6 +323,10 @@ public class Cs2Grenade {
             if (SurgeryKit.tryStart(player, stack, player.getServer().getTickCount())) {
                 event.setCanceled(true);
             }
+            return;
+        }
+        if (GrenadeSoundPayload.supports(player, GrenadeThrowPayload.TYPE.id())) {
+            event.setCanceled(true);
             return;
         }
         if (GrenadeManager.requestThrow(player)) {
