@@ -2,9 +2,9 @@ package com.sandrone.cs2pve.hunt;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -19,12 +19,15 @@ import net.minecraft.world.phys.Vec3;
 final class HuntStageArea {
     private static final TicketType<ChunkPos> OBJECTIVE = TicketType.create(
             "cs2hunt_objective", Comparator.comparingLong(ChunkPos::toLong));
-    private final Set<ChunkPos> held = new HashSet<>();
+    private final Tickets tickets;
     private final ServerLevel level;
     private final HuntMapDef.Vec3i offset;
 
     HuntStageArea(HuntSession session) {
         this.level = session.level;
+        this.tickets = new Tickets(
+                chunk -> level.getChunkSource().addRegionTicket(OBJECTIVE, chunk, 2, chunk),
+                chunk -> level.getChunkSource().removeRegionTicket(OBJECTIVE, chunk, 2, chunk));
         this.offset = session.anchor.sub(session.map.anchorOrigin());
     }
 
@@ -42,15 +45,61 @@ final class HuntStageArea {
         if (!level.isInWorldBounds(pos) || !level.getWorldBorder().isWithinBounds(pos)) {
             throw new IllegalStateException("目标超出地图边界 " + pos.toShortString());
         }
-        var chunk = new ChunkPos(pos);
-        if (held.add(chunk)) level.getChunkSource().addRegionTicket(OBJECTIVE, chunk, 2, chunk);
+        tickets.hold(new ChunkPos(pos));
         if (!level.isLoaded(pos)) level.getChunk(pos);
         return pos;
     }
 
-    void clear() {
-        for (var chunk : held) level.getChunkSource().removeRegionTicket(OBJECTIVE, chunk, 2, chunk);
-        held.clear();
+    void retire() { tickets.retire(); }
+    void tick() { tickets.tick(); }
+    void clear() { tickets.clear(); }
+
+    /** One ticket per chunk. A new stage can reclaim a shared chunk without an unload/reload pair. */
+    static final class Tickets {
+        private static final long ACTIVE = -1;
+        private static final int GRACE_TICKS = 2;
+        private static final int RELEASES_PER_TICK = 2;
+        private final LinkedHashMap<ChunkPos, Long> deadlines = new LinkedHashMap<>();
+        private final Consumer<ChunkPos> acquire;
+        private final Consumer<ChunkPos> release;
+        private long tick;
+
+        Tickets(Consumer<ChunkPos> acquire, Consumer<ChunkPos> release) {
+            this.acquire = acquire;
+            this.release = release;
+        }
+
+        void hold(ChunkPos chunk) {
+            if (!deadlines.containsKey(chunk)) acquire.accept(chunk);
+            deadlines.put(chunk, ACTIVE);
+        }
+
+        void retire() {
+            deadlines.replaceAll((chunk, deadline) -> deadline == ACTIVE ? tick + GRACE_TICKS : deadline);
+        }
+
+        void tick() {
+            tick++;
+            var entries = deadlines.entrySet().iterator();
+            int remaining = RELEASES_PER_TICK;
+            while (remaining > 0 && entries.hasNext()) {
+                var entry = entries.next();
+                long deadline = entry.getValue();
+                if (deadline == ACTIVE || deadline > tick) continue;
+                release.accept(entry.getKey());
+                entries.remove();
+                remaining--;
+            }
+        }
+
+        void clear() {
+            // No callbacks or references may outlive this session, even when ticking stops.
+            var entries = deadlines.keySet().iterator();
+            while (entries.hasNext()) {
+                release.accept(entries.next());
+                entries.remove();
+            }
+        }
     }
 
     /** Reserve every foot position before moving anyone. Never put the fourth player inside a gate. */

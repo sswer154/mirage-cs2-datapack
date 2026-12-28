@@ -285,6 +285,7 @@ public final class HuntSession {
 
     private void update() {
         elapsedTicks++;
+        area.tick();
         for (var p : onlineMembers()) if (p.level() != level) leave(p);
         var online = onlineMembers();
         if (online.isEmpty()) {
@@ -440,7 +441,7 @@ public final class HuntSession {
                         || !next.destructibleIds().contains(obj.def.id())) destructibles.remove(obj.def.id());
             }
         } else destructibles.clearAllAndRestoreBlocks(level);
-        area.clear();
+        area.retire();
         if (carry) for (var obj : destructibles.all()) area.hold(obj.def.pos());
     }
 
@@ -765,8 +766,11 @@ public final class HuntSession {
         } catch (RuntimeException | LinkageError failure) {
             Cs2CoopModels.LOGGER.error("[cs2hunt] Encounter cleanup failed", failure);
         } finally {
-            gates.clear();
-            area.clear();
+            try {
+                gates.clear();
+            } finally {
+                area.clear();
+            }
         }
         if (!entered.isEmpty()) HuntFairPlayBridge.clearBlood(server);
         for (var p : onlineMembers()) {

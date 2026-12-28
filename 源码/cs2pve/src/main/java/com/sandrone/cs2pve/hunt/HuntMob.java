@@ -10,7 +10,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.monster.Zombie;
 
 /** Server-only behaviour on a vanilla wire type. In particular, a hunt must not create untracked world mobs. */
-final class HuntMob extends Zombie {
+public final class HuntMob extends Zombie {
     private final HuntConfig.EnemyDef def;
     private final float damage;
     private HuntTelegraph warning;

@@ -126,6 +126,7 @@ final class HuntGates {
     }
 
     private final ServerLevel level;
+    private int deferred;
     private final List<Gate> gates = new ArrayList<>();
     private final Map<BlockPos, Change> changes = new LinkedHashMap<>();
 
@@ -263,6 +264,14 @@ final class HuntGates {
     private void restore(BlockPos pos) {
         Change change = changes.get(pos);
         if (change == null) return;
+        // Requesting a remote chunk while the server is unloading it can reactivate a stale
+        // unload task. Leave its write-ahead record intact for normal startup recovery.
+        if (!level.getServer().isRunning() && (!level.isLoaded(pos)
+                || level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null)) {
+            changes.remove(pos);
+            deferred++;
+            return;
+        }
         restoreCell(level, pos, change, false);
         level.getDataStorage().computeIfAbsent(Journal.FACTORY, Journal.KEY).forget(pos);
         changes.remove(pos);
@@ -288,6 +297,11 @@ final class HuntGates {
             } catch (RuntimeException e) {
                 Cs2CoopModels.LOGGER.error("[cs2hunt] Unable to restore gate at {}", pos, e);
             }
+        }
+        if (deferred > 0) {
+            Cs2CoopModels.LOGGER.info("[cs2hunt] Deferred {} unloaded gate cells in {} until startup",
+                    deferred, level.dimension());
+            deferred = 0;
         }
     }
 }

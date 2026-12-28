@@ -114,6 +114,36 @@ public final class CoopModelsRegression {
         checkNear(headEastScaled.maxY, 2.55, 1e-5, "scaled head maxY");
     }
 
+    private static void verifyHuntMotion() {
+        var body = new AABB(-.3, 0, -.3, .3, 2, .3);
+        var head = new AABB(-.25, 1.5, -.25, .25, 2, .25);
+        for (int dir : new int[]{-1, 1}) {
+            var step = CoopHitboxResolver.huntBackstep(0, 0, .2 * dir);
+            checkNear(step.z, -.2 * dir, 1e-9, "only one tick of hunt motion");
+            for (double y : new double[]{.75, 1.75}) {
+                var start = new Vec3(-3, y, 0);
+                var end = new Vec3(2, y, 0);
+                check(CoopHitboxResolver.clip(body, head, start, end).isPresent(), "current hunt pose");
+                var side = new Vec3(0, 0, -.38 * dir);
+                check(CoopHitboxResolver.clip(body, head, start.add(side), end.add(side)).isEmpty(), "off center");
+                var hit = CoopHitboxResolver.clip(body.move(step), head.move(step),
+                        start.add(side), end.add(side)).orElseThrow();
+                check(CoopHitboxResolver.contactBounds(head.move(step)).contains(hit) == (y > 1.5),
+                        "matching historic head and torso");
+                var old = new Vec3(0, 0, -.9 * dir);
+                check(CoopHitboxResolver.clip(body.move(step), head.move(step), start.add(old), end.add(old)).isEmpty(),
+                        "no hit at 4.5 ticks");
+            }
+        }
+        checkNear(CoopHitboxResolver.huntBackstep(.3, 0, .3).length(), .2, 1e-9, "diagonal cap");
+        checkNear(CoopHitboxResolver.huntBackstep(.04, .1, 0).x, -.04, 1e-9, "slow motion");
+        checkNear(CoopHitboxResolver.huntBackstep(.04, .1, 0).y, 0, 1e-9, "no vertical backstep");
+        check(CoopHitboxResolver.huntBackstep(0, 0, 0).equals(Vec3.ZERO), "stationary");
+        check(CoopHitboxResolver.huntBackstep(4, 0, 0).equals(Vec3.ZERO), "teleport");
+        check(CoopHitboxResolver.huntBackstep(.1, 1, 0).equals(Vec3.ZERO), "jump");
+        check(CoopHitboxResolver.huntBackstep(Double.NaN, 0, 0).equals(Vec3.ZERO), "invalid position");
+    }
+
     private static void verifyMovingHitboxes() {
         Vec3 feet = new Vec3(-128.375, 70, 233.5);
         for (var p : CoopProfile.defaultProfiles().values()) {
@@ -272,6 +302,7 @@ public final class CoopModelsRegression {
         verifyProfileRoundTrip();
         verifyHitboxGeometry();
         verifyMovingHitboxes();
+        verifyHuntMotion();
         verifyNewDefaultsAndMigration();
         verifyWire();
         verifyTextures();

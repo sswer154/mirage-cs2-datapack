@@ -4,9 +4,11 @@ import io.netty.buffer.Unpooled;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
 
 /** Pure-Java end-to-end regression suite covering every Hunt foundation subsystem & datapack JSON. */
@@ -15,7 +17,37 @@ public final class HuntFoundationRegression {
         if (!ok) throw new AssertionError(msg);
     }
 
+    private static void verifyStageTickets() {
+        var acquired = new ArrayList<ChunkPos>();
+        var released = new ArrayList<ChunkPos>();
+        var tickets = new HuntStageArea.Tickets(acquired::add, released::add);
+        for (int i = 0; i < 6; i++) tickets.hold(new ChunkPos(i, -1));
+        tickets.hold(new ChunkPos(0, -1));
+        tickets.retire();
+        tickets.hold(new ChunkPos(0, -1));
+        tickets.tick();
+        check(acquired.size() == 6 && released.isEmpty(), "shared objective retained through handoff");
+        tickets.hold(new ChunkPos(1, -1));
+        tickets.tick();
+        check(released.equals(List.of(new ChunkPos(2, -1), new ChunkPos(3, -1))), "bounded release");
+        tickets.retire();
+        tickets.hold(new ChunkPos(4, -1));
+        tickets.tick();
+        check(released.size() == 3 && released.get(2).x == 5, "older deadlines not extended");
+        tickets.tick();
+        check(released.size() == 5 && !released.contains(new ChunkPos(4, -1)), "retained nest never dropped");
+        tickets.hold(new ChunkPos(7, 1));
+        tickets.retire();
+        tickets.hold(new ChunkPos(8, 1));
+        tickets.clear();
+        tickets.clear();
+        tickets.tick();
+        check(acquired.size() == 8 && released.size() == 8 && released.containsAll(acquired),
+                "end flushes both active and pending tickets exactly once");
+    }
+
     public static void main(String[] args) throws Exception {
+        verifyStageTickets();
         // Ordinary players must not claim the shared lobby through a test map.
         check(HuntMapDef.canSelect("metro_zero", false), "public Metro lobby");
         check(!HuntMapDef.canSelect("whitebox_test", false), "whitebox hidden before joining");
