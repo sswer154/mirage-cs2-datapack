@@ -93,7 +93,48 @@ public final class RaidRegression {
         check(aim.progress() == 0 && !aim.ready(424), "target loss " + role);
     }
 
+    private static void smokeResponse() {
+        var random = net.minecraft.util.RandomSource.create(1328);
+        var shooter = new java.util.UUID(13, 28);
+        var axis = RaidSuppression.direction(new Vec3(-8, 0, 0));
+        check(axis.distanceToSqr(new Vec3(1, 0, 0)) < 1e-9, "incoming reversed");
+        check(RaidSuppression.direction(Vec3.ZERO) == null
+                && RaidSuppression.direction(new Vec3(0, -1, 0)) == null
+                && RaidSuppression.direction(new Vec3(Double.NaN, 0, 0)) == null, "no false bearing");
+        var profiles = List.of(new RaidSuppression.Profile(8, 3, 5, 8, 3, 100),
+                new RaidSuppression.Profile(5, 5, 7, 5, 2, 80),
+                new RaidSuppression.Profile(3, 6, 9, 4, 1.5, 60));
+        int j = 0;
+        for (var role : List.of(BotRole.BLACK_DIV, BotRole.BLACK_DIV_ELITE, BotRole.WEDGE)) {
+            var p = profiles.get(j++);
+            check(p.equals(RaidSuppression.profile(role)), "suppression profile " + role);
+            for (int i = 0; i < 1000; i++) {
+                var dir = RaidSuppression.scatter(axis, p, random);
+                check(Math.abs(dir.length() - 1) < 1e-8 && dir.x > 0
+                        && Math.abs(Math.toDegrees(Math.atan2(dir.z, dir.x))) <= p.yaw()
+                        && Math.abs(Math.toDegrees(Math.asin(dir.y))) <= p.pitch(), "scatter " + role);
+            }
+            var reaction = new RaidSuppression();
+            check(!reaction.begin(role, shooter, axis, -1, 0, random), "no smoke");
+            check(reaction.begin(role, shooter, axis, 5, 0, random), "start");
+            check(!reaction.begin(role, shooter, axis, 5, 1, random), "no extension");
+            reaction.forget(new java.util.UUID(0, 0));
+            check(reaction.active(), "unrelated player");
+            reaction.forget(shooter);
+            check(!reaction.active() && !reaction.available(p.cooldown() - 1)
+                    && reaction.available(p.cooldown()), "invalidate without clearing cooldown");
+        }
+        for (var role : List.of(BotRole.KNIGHT, BotRole.ROGUE))
+            check(!new RaidSuppression().begin(role, shooter, axis, 1, 5, random), "non-fox");
+        var box = new AABB(4, 0, -.3, 5, 2, .3);
+        check(RaidSuppression.blocks(box, new Vec3(0, 1, 0), new Vec3(10, 1, 0)), "ally crosses");
+        check(!RaidSuppression.blocks(box, new Vec3(0, 1, 0), new Vec3(-10, 1, 0)), "ally behind");
+        check(!RaidSuppression.blocks(box, new Vec3(0, 3, 0), new Vec3(10, 3, 0)), "another deck");
+        System.out.println("Raid suppression profiles, 3000 scatter samples, cooldown and friendly lanes passed");
+    }
+
     public static void main(String[] args) {
+        smokeResponse();
         for (var role : BotRole.values()) for (int delay = 5; delay <= 8; delay++)
             for (boolean covered : new boolean[]{false, true}) icebreakerTiming(role, delay, covered);
         for (int i = 5; i <= 8; i++) for (boolean fast : new boolean[]{false, true})

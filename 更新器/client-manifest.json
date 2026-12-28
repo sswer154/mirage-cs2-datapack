@@ -3,10 +3,10 @@
   "files": [
     {
       "path": "模组/mods/客户端模组/cs2ai-0.5.30.jar",
-      "size": 1017429,
+      "size": 1028699,
       "version": "0.5.30",
-      "sha": "3dfc10b7c012ffb74452e2b39bba9248fd272916",
-      "sha256": "2f22027d4ca3b17cc435c33fc59e67e273240202bd372faaacd2e213c848a2c5"
+      "sha": "bcfa1ea619d566c5336aa176ba02a00ccfd4c2f3",
+      "sha256": "6537efc0270dca904ba794628b8917f1285350b62edda972d16720e2541d0769"
     },
     {
       "path": "模组/mods/客户端模组/cs2fairplay-0.8.4.jar",

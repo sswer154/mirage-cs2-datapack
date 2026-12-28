@@ -168,8 +168,11 @@ final class RaidTactics {
         cycle.expose(now, duration, budget);
     }
 
-    boolean tick(TrainingBot bot, BotRole role, String zoneId, LivingEntity target, Vec3 lastSeen,
-                 boolean los, int now, RaidPairs.Duty assignment, Vec3 expectedExit, boolean crossing, boolean patrolShot) {
+    boolean canRespond(int now) {
+        return now >= forcedHideUntil && state != Phase.HEAL && !evading();
+    }
+
+    boolean emergency(TrainingBot bot, BotRole role, String zoneId, Vec3 lastSeen, int now) {
         bot.updateMagazine(now);
         bot.updatePosture(now);
         boolean ice = bot.raidMatch != null;
@@ -177,7 +180,7 @@ final class RaidTactics {
         if ((role.blackFox() || ice) && dodge.tick(bot, zoneId, now)) {
             if (state != Phase.EVADE) release();
             state = Phase.EVADE;
-            return false;
+            return true;
         }
         bot.sprint(false, now);
         if (ice && bot.hasEffect(net.minecraft.world.effect.MobEffects.BLINDNESS)) {
@@ -188,8 +191,14 @@ final class RaidTactics {
             }
             state = Phase.EVADE;
             dodge.blinded(bot, lastSeen, now);
-            return false;
+            return true;
         }
+        return false;
+    }
+
+    boolean tick(TrainingBot bot, BotRole role, String zoneId, LivingEntity target, Vec3 lastSeen,
+                 boolean los, int now, RaidPairs.Duty assignment, Vec3 expectedExit, boolean crossing, boolean patrolShot) {
+        boolean ice = bot.raidMatch != null;
         // Returning to the reserved post must outlive the downed target. A new
         // contact during this time may be tracked without abandoning the return.
         if (now < forcedHideUntil && post != null) {

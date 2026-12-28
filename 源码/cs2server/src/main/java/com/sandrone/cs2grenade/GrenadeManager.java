@@ -59,6 +59,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import net.minecraft.world.entity.projectile.Projectile;
 import java.util.Optional;
 import java.util.PriorityQueue;
 import java.util.Set;
@@ -808,6 +809,7 @@ public final class GrenadeManager {
         for (ServerLevel level : server.getAllLevels()) TeargasCloud.clear(level);
         SMOKE_ZONES.forEach(GrenadeManager::removeSmoke);
         SMOKE_ZONES.clear();
+        SMOKE_PASSAGES.clear();
         stopAllSmokeHiss(server);
     }
 
@@ -1487,11 +1489,73 @@ public final class GrenadeManager {
 
     static boolean trackingSmoke() { return !SMOKE_ZONES.isEmpty(); }
 
-    static void traceSmoke(ServerLevel level, Vec3 from, Vec3 to) {
+    // A shot may cross the smoke several ticks before the damage event. Keep only
+    // a weak key and scalar evidence, never the shooter, a target position or a world.
+    private record Passage(int volume, int tick) {}
+    private static final Map<Projectile, Passage> SMOKE_PASSAGES = new java.util.WeakHashMap<>();
+
+    static void traceSmoke(ServerLevel level, Projectile round, Vec3 from, Vec3 to) {
         if (SMOKE_ZONES.isEmpty() || from.distanceToSqr(to) < 1e-8) return;
         int now = level.getServer().getTickCount();
         var ray = new SmokeRay(from, to);
-        for (SmokeZone zone : SMOKE_ZONES) if (zone.level == level) zone.bullet(ray, now);
+        boolean record = round.getOwner() instanceof ServerPlayer p && p.getTags().contains("cs2_icebreaker");
+        for (SmokeZone zone : SMOKE_ZONES) {
+            if (zone.level != level) continue;
+            // Measure before this round opens its own hole. A pre-existing clear channel does not count.
+            if (record && zone.opaque(now) && ray.obscured(zone.grid, zone.frontAt(now), zone.holes, now - zone.startTick)) {
+                SMOKE_PASSAGES.put(round, new Passage(zone.volumeId, now));
+                record = false;
+            }
+            zone.bullet(ray, now);
+        }
+    }
+
+    /** A negative id means there is no evidence of an actual obscured segment before this hit. */
+    public static int smokePassage(Projectile round, LivingEntity victim) {
+        if (SMOKE_ZONES.isEmpty() || !(round.level() instanceof ServerLevel level) || victim.level() != level) return -1;
+        int now = level.getServer().getTickCount();
+        Passage prior = SMOKE_PASSAGES.get(round);
+        if (prior != null && now >= prior.tick && now - prior.tick <= 20 && activeSmoke(level, prior.volume))
+            return prior.volume;
+
+        // TaCZ can apply damage before its end-of-tick movement and hole callback.
+        // Project only as far as the hit, never along a ray behind the victim or back to the owner.
+        Vec3 from = SmokeProjectiles.segmentStart(round);
+        Vec3 travel = round.getDeltaMovement();
+        double length = travel.length();
+        if (!Double.isFinite(length) || length < 1e-5) return -1;
+        Vec3 direction = travel.scale(1 / length);
+        var body = victim.getBoundingBox();
+        if (body.contains(from)) return -1;
+        double distance = body.getCenter().subtract(from).dot(direction);
+        if (!(distance >= .5 && distance <= length + 1)) return -1;
+        // A defender at the edge of the cloud may have only their back in the smoke.
+        // Stop at the near face. For compensated hits outside the current box, retain
+        // the projection along the real shot, bounded by the current tick of flight.
+        Vec3 end = from.add(direction.scale(Math.min(length, distance)));
+        var ray = new SmokeRay(from, body.clip(from, end).orElse(end));
+        for (SmokeZone zone : SMOKE_ZONES) {
+            if (zone.level == level && zone.opaque(now)
+                    && ray.obscured(zone.grid, zone.frontAt(now), zone.holes, now - zone.startTick)) return zone.volumeId;
+        }
+        return -1;
+    }
+
+    public static boolean activeSmoke(ServerLevel level, int id) {
+        int now = level.getServer().getTickCount();
+        for (SmokeZone zone : SMOKE_ZONES) {
+            if (zone.volumeId == id && zone.level == level && zone.opaque(now)) return true;
+        }
+        return false;
+    }
+
+    /** Holes cut by bullets are not walkable corridors for a repositioning unit. */
+    public static boolean insideSmoke(ServerLevel level, Vec3 point) {
+        int now = level.getServer().getTickCount();
+        for (SmokeZone zone : SMOKE_ZONES) {
+            if (zone.level == level && zone.opaque(now) && zone.grid.contains(point, zone.frontAt(now))) return true;
+        }
+        return false;
     }
 
     static void forgetSmoke(ServerPlayer player) {
