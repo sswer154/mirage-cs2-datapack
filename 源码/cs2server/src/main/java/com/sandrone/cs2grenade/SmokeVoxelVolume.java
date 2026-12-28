@@ -22,29 +22,59 @@ final class SmokeVoxelVolume {
     static SmokeVoxelVolume create(ServerLevel level, Vec3 origin, double radius, int budget) {
         Vec3 seed = origin.add(0, .015625, 0);
         BlockPos base = BlockPos.containing(seed);
+        if ((openMask(level, base) & part(seed.x, seed.y, seed.z)) == 0) {
+            Vec3 reachable = nearbySeed(level, seed);
+            if (reachable == null) return new SmokeVoxelVolume(base, 0, radius, budget, (x, y, z) -> 0);
+            seed = reachable;
+        }
+        BlockPos anchor = BlockPos.containing(seed);
         var pos = new BlockPos.MutableBlockPos();
-        return new SmokeVoxelVolume(base, part(seed.x, seed.y, seed.z), radius, budget, (x, y, z) -> {
-            pos.set(base.getX() + x, base.getY() + y, base.getZ() + z);
-            if (level.isOutsideBuildHeight(pos) || !level.hasChunkAt(pos)) return 0;
-            var state = level.getBlockState(pos);
-            if (state.isAir()) return 255;
-            if (state.getBlock() instanceof DoorBlock && !state.getValue(DoorBlock.OPEN)) return 0;
-            var shape = state.getCollisionShape(level, pos);
-            if (shape.isEmpty()) return 255;
-            if (state.isCollisionShapeFullBlock(level, pos)) return 0;
-            int mask = 255;
-            for (var box : shape.toAabbs()) {
-                int blocked = 255;
-                if (box.maxX <= .5) blocked &= 0x55;
-                if (box.minX >= .5) blocked &= 0xaa;
-                if (box.maxY <= .5) blocked &= 0x33;
-                if (box.minY >= .5) blocked &= 0xcc;
-                if (box.maxZ <= .5) blocked &= 0x0f;
-                if (box.minZ >= .5) blocked &= 0xf0;
-                mask &= ~blocked;
+        return new SmokeVoxelVolume(anchor, part(seed.x, seed.y, seed.z), radius, budget,
+                (x, y, z) -> openMask(level, pos.setWithOffset(anchor, x, y, z)));
+    }
+
+    // A thin fence post or pane can overlap every half-cell while leaving room beside it.
+    // Only seed free space reachable from the canister through the real collision shapes.
+    private static Vec3 nearbySeed(ServerLevel level, Vec3 seed) {
+        BlockPos origin = BlockPos.containing(seed);
+        if (!level.hasChunkAt(origin) || level.isOutsideBuildHeight(origin)) return null;
+        Vec3 best = null;
+        double nearest = 1.5 * 1.5;
+        for (BlockPos pos : BlockPos.betweenClosed(origin.offset(-1, -1, -1), origin.offset(1, 1, 1))) {
+            int mask = openMask(level, pos);
+            for (; mask != 0; mask &= mask - 1) {
+                int bit = Integer.numberOfTrailingZeros(mask);
+                Vec3 point = new Vec3(pos.getX() + ((bit & 1) == 0 ? .25 : .75),
+                        pos.getY() + ((bit & 2) == 0 ? .25 : .75), pos.getZ() + ((bit & 4) == 0 ? .25 : .75));
+                double d = point.distanceToSqr(seed);
+                if (d >= nearest || GrenadeManager.clipSmoke(level, null, seed, point) != null) continue;
+                nearest = d;
+                best = point;
             }
-            return mask;
-        });
+        }
+        return best;
+    }
+
+    private static int openMask(ServerLevel level, BlockPos pos) {
+        if (level.isOutsideBuildHeight(pos) || !level.hasChunkAt(pos)) return 0;
+        var state = level.getBlockState(pos);
+        if (state.isAir()) return 255;
+        if (state.getBlock() instanceof DoorBlock && !state.getValue(DoorBlock.OPEN)) return 0;
+        var shape = state.getCollisionShape(level, pos);
+        if (shape.isEmpty()) return 255;
+        if (state.isCollisionShapeFullBlock(level, pos)) return 0;
+        int mask = 255;
+        for (var box : shape.toAabbs()) {
+            int blocked = 255;
+            if (box.maxX <= .5) blocked &= 0x55;
+            if (box.minX >= .5) blocked &= 0xaa;
+            if (box.maxY <= .5) blocked &= 0x33;
+            if (box.minY >= .5) blocked &= 0xcc;
+            if (box.maxZ <= .5) blocked &= 0x0f;
+            if (box.minZ >= .5) blocked &= 0xf0;
+            mask &= ~blocked;
+        }
+        return mask;
     }
 
     // Walk only across shared faces. Even within one partial cell two disconnected
@@ -69,9 +99,8 @@ final class SmokeVoxelVolume {
         Arrays.fill(free, (short)-1);
         int root = index(0, 0, 0), count = 0, deepest = 0;
         int first = space.open(0, 0, 0);
-        if (first != 0) {
-            // A canister can rest exactly against a stair's collision box.
-            occupied[root] = (byte)connected((first & seed) == 0 ? Integer.lowestOneBit(first) : seed, first);
+        if ((first & seed) != 0) {
+            occupied[root] = (byte)connected(seed, first);
             queue[count++] = root;
         }
         int pathLimit = (int)Math.ceil(Math.min(6, radius) * 1.6);

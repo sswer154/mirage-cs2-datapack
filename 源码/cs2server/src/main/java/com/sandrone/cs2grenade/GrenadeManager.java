@@ -1074,7 +1074,7 @@ public final class GrenadeManager {
     private static final int PROJECTILE_CHUNK_WAIT_TICKS = 100;
 
     /** 弹体正下方 0.08 格内有没有碰撞面，用来判断是不是贴着地面在滑。 */
-    private static BlockHitResult clipSmoke(ServerLevel level, Entity thrower, Vec3 from, Vec3 to) {
+    static BlockHitResult clipSmoke(ServerLevel level, Entity thrower, Vec3 from, Vec3 to) {
         // 栅栏等碰撞体会伸入上一格，普通方块射线可能不会访问其所在的格子。
         BlockHitResult nearest = null;
         double distance = Double.POSITIVE_INFINITY;
