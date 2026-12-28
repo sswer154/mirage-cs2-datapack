@@ -41,6 +41,93 @@
       "radius": 8
     }
   ],
+  "interactions": [
+    {
+      "action": "READY",
+      "stageId": "substation",
+      "area": [356, -3, 8, 356, -3, 8],
+      "blocks": ["minecraft:lever"]
+    },
+    {
+      "action": "READY",
+      "stageId": "locks",
+      "area": [22, -9, 94, 22, -9, 94],
+      "blocks": ["minecraft:lever"]
+    },
+    {
+      "action": "TRAP",
+      "stageId": "reactor",
+      "trapId": "reactor_crate",
+      "safeOnly": true,
+      "area": [318, -12, 163, 320, -11, 163],
+      "blocks": ["minecraft:waxed_cut_copper", "minecraft:sea_lantern"]
+    },
+    {
+      "action": "SHOP",
+      "area": [-7, 0, -8, 7, 3, -8],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern", "minecraft:iron_trapdoor", "minecraft:waxed_weathered_cut_copper"]
+    },
+    {
+      "action": "SHOP",
+      "area": [-7, 0, 8, 7, 3, 8],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern", "minecraft:iron_trapdoor", "minecraft:waxed_weathered_cut_copper"]
+    },
+    {
+      "action": "SHOP",
+      "area": [196, -6, 9, 206, -3, 9],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern", "minecraft:iron_trapdoor", "minecraft:waxed_weathered_cut_copper"]
+    },
+    {
+      "action": "SHOP",
+      "area": [196, -6, 23, 206, -3, 23],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern", "minecraft:iron_trapdoor", "minecraft:waxed_weathered_cut_copper"]
+    },
+    {
+      "action": "SHOP",
+      "area": [369, -6, -8, 379, -3, -8],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern", "minecraft:iron_trapdoor", "minecraft:waxed_weathered_cut_copper"]
+    },
+    {
+      "action": "SHOP",
+      "area": [251, -6, 66, 261, -3, 66],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern", "minecraft:iron_trapdoor", "minecraft:waxed_weathered_cut_copper"]
+    },
+    {
+      "action": "SHOP",
+      "area": [251, -6, 78, 261, -3, 78],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern", "minecraft:iron_trapdoor", "minecraft:waxed_weathered_cut_copper"]
+    },
+    {
+      "action": "SHOP",
+      "area": [19, -12, 120, 19, -10, 128],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern"]
+    },
+    {
+      "action": "SHOP",
+      "area": [31, -12, 120, 31, -10, 128],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern"]
+    },
+    {
+      "action": "SHOP",
+      "area": [200, -12, 142, 210, -9, 142],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern", "minecraft:iron_trapdoor", "minecraft:waxed_weathered_cut_copper"]
+    },
+    {
+      "action": "SHOP",
+      "area": [200, -12, 154, 210, -9, 154],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern", "minecraft:iron_trapdoor", "minecraft:waxed_weathered_cut_copper"]
+    },
+    {
+      "action": "SHOP",
+      "area": [311, -12, 150, 323, -9, 150],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern", "minecraft:iron_trapdoor", "minecraft:waxed_weathered_cut_copper"]
+    },
+    {
+      "action": "SHOP",
+      "area": [311, -12, 164, 316, -9, 164],
+      "blocks": ["minecraft:warped_planks", "minecraft:sea_lantern", "minecraft:iron_trapdoor", "minecraft:waxed_weathered_cut_copper"]
+    }
+  ],
   "destructibles": [
     {
       "id": "zero_shutter",

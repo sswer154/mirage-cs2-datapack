@@ -84,6 +84,19 @@ public final class HuntTaCZBridge {
         }
     }
 
+    static boolean isGun(ItemStack stack) {
+        return PRESENT && Inner.isGun(stack);
+    }
+
+    static String ammoForGun(String id) {
+        if (!PRESENT || id == null || id.isBlank()) return "";
+        try {
+            return Inner.ammoForGun(id);
+        } catch (LinkageError | RuntimeException ignored) {
+            return "";
+        }
+    }
+
     static String primaryAmmoIdString(ServerPlayer player) {
         if (!PRESENT || player == null) return "";
         try {
@@ -259,6 +272,15 @@ public final class HuntTaCZBridge {
     }
 
     private static final class Inner {
+        static boolean isGun(ItemStack stack) {
+            return stack.getItem() instanceof IGun;
+        }
+
+        static String ammoForGun(String id) {
+            return TimelessAPI.getCommonGunIndex(ResourceLocation.parse(id))
+                    .map(index -> index.getGunData().getAmmoId()).map(ResourceLocation::toString).orElse("");
+        }
+
         static String gunId(ItemStack stack) {
             if (stack.getItem() instanceof IGun gun) {
                 ResourceLocation id = gun.getGunId(stack);
@@ -382,6 +404,13 @@ public final class HuntTaCZBridge {
             for (int i = 0; i < inv.getContainerSize(); i++) {
                 ItemStack stack = inv.getItem(i);
                 if (!isPrimaryGun(stack) || !(stack.getItem() instanceof IGun gun)) continue;
+                if (gun.useInventoryAmmo(stack)) {
+                    // Old builds wrote GunData's default magazine to belt-fed weapons.
+                    gun.setCurrentAmmoCount(stack, 0);
+                    gun.setBulletInBarrel(stack, false);
+                    CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.remove(MAG_PCT_TAG));
+                    continue;
+                }
                 ResourceLocation gid = gun.getGunId(stack);
                 if (gid == null) continue;
                 var idx = TimelessAPI.getCommonGunIndex(gid).orElse(null);
@@ -450,7 +479,7 @@ public final class HuntTaCZBridge {
                     .setAmmoCount(0).setAmmoInBarrel(false).build(p.registryAccess());
             if (gun.isEmpty() || !idStr.equals(gunId(gun))) return false;
 
-            if (data.getAmmoAmount() > 0 && gun.getItem() instanceof IGun gunApi) {
+            if (gun.getItem() instanceof IGun gunApi && !gunApi.useInventoryAmmo(gun) && data.getAmmoAmount() > 0) {
                 if (isPrimary && !isMagExcluded(idStr, data.getAmmoAmount())) {
                     int magPct = HuntUpgrades.magazineBonusPct(logisticsLv);
                     if (magPct > 0) {
@@ -513,7 +542,8 @@ public final class HuntTaCZBridge {
                     }
                 } else if (stack.getItem() instanceof IGun gun
                         && classifyStack(stack) != HuntConfig.WeaponCategory.LAUNCHER) {
-                    if (gun.getCurrentAmmoCount(stack) > 0 || gun.hasBulletInBarrel(stack)) return false;
+                    if (!gun.useInventoryAmmo(stack)
+                            && (gun.getCurrentAmmoCount(stack) > 0 || gun.hasBulletInBarrel(stack))) return false;
                     var idx = TimelessAPI.getCommonGunIndex(gun.getGunId(stack)).orElse(null);
                     if (idx != null) compatible.add(idx.getGunData().getAmmoId());
                 }

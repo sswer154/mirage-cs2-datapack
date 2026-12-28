@@ -120,16 +120,38 @@ final class ChallengeGunRegression {
         undoMove.run();
         check(mobility.getCache(GunProperties.MOVE_SPEED) == origSpeed,
                 "clearing restores original MoveSpeed instance");
+        for (int bonus : new int[]{10, 30}) {
+            var external = ChallengeGunRules.fromModifier(new PveGunModifier(0, 0, bonus, 0, false, 30));
+            var test = cache(original);
+            test.setCache(GunProperties.ROUNDS_PER_MINUTE, 600);
+            // An absent MOVE_SPEED entry must not break other modifiers or their undo callback.
+            slots(test).remove(GunProperties.MOVE_SPEED.name());
+            var reset = ChallengeGunTaCZ.apply(test, external);
+            check(external.rate() == 0 && test.getCache(GunProperties.ROUNDS_PER_MINUTE) == 600 + bonus * 6,
+                    "external-only upgrades and frenzy change actual RPM");
+            reset.run();
+            check(test.getCache(GunProperties.ROUNDS_PER_MINUTE) == 600
+                    && !slots(test).containsKey(GunProperties.MOVE_SPEED.name()), "optional speed and RPM reset");
+        }
+        var nullSpeed = cache(original);
+        slots(nullSpeed).put(GunProperties.MOVE_SPEED.name(), new CacheValue<MoveSpeed>(null));
+        ChallengeGunTaCZ.apply(nullSpeed, ChallengeGunRules.fromModifier(
+                new PveGunModifier(0, 0, 0, 0, false, 30))).run();
+        check(nullSpeed.getCache(GunProperties.MOVE_SPEED) == null, "explicit null move_speed preserved");
         injectionSites();
     }
 
     /** No live launch or pack registry. Seed the typed property slots normally filled by TaCZ eval(). */
     @SuppressWarnings("unchecked")
-    private static AttachmentCacheProperty cache(LinkedList<DistanceDamagePair> original) throws Exception {
-        var result = new AttachmentCacheProperty();
+    private static Map<String, CacheValue<?>> slots(AttachmentCacheProperty result) throws Exception {
         var slots = AttachmentCacheProperty.class.getDeclaredField("cacheValues");
         slots.setAccessible(true);
-        var values = (Map<String, CacheValue<?>>) slots.get(result);
+        return (Map<String, CacheValue<?>>) slots.get(result);
+    }
+
+    private static AttachmentCacheProperty cache(LinkedList<DistanceDamagePair> original) throws Exception {
+        var result = new AttachmentCacheProperty();
+        var values = slots(result);
         values.put(GunProperties.DAMAGE.name(), new CacheValue<>(original));
         values.put(GunProperties.ARMOR_IGNORE.name(), new CacheValue<>(.8f));
         values.put(GunProperties.ROUNDS_PER_MINUTE.name(), new CacheValue<>(1400));

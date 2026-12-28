@@ -7,7 +7,7 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.Projectile;
-import net.minecraft.world.level.block.Blocks;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.common.NeoForge;
@@ -21,6 +21,7 @@ import net.neoforged.neoforge.event.entity.player.ItemEntityPickupEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerContainerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
@@ -35,12 +36,17 @@ public final class HuntBootstrap {
         var bus = NeoForge.EVENT_BUS;
         bus.addListener((AddReloadListenerEvent e) -> e.addListener(new HuntLoader()));
         bus.addListener(HuntCommands::register);
+        bus.addListener((ServerStartedEvent e) -> HuntGates.recover(e.getServer()));
+        if (HuntTaCZBridge.available()) HuntGunHits.TaCZ.register(bus);
         bus.addListener(EventPriority.HIGHEST, HuntBootstrap::onDamage);
         bus.addListener(EventPriority.HIGHEST, HuntBootstrap::onDeath);
         bus.addListener(HuntBootstrap::onTarget);
         bus.addListener((ServerTickEvent.Post e) -> {
             HuntSession s = HuntCommands.active();
-            if (s != null) s.tick();
+            if (s != null) {
+                s.gunHits.clear();
+                s.tick();
+            }
         });
         bus.addListener((ServerStoppingEvent e) -> HuntCommands.onServerStopping());
         bus.addListener((PlayerEvent.PlayerLoggedInEvent e) -> {
@@ -95,25 +101,29 @@ public final class HuntBootstrap {
         e.setUseBlock(TriState.FALSE);
         var s = HuntCommands.active();
         if (s == null || !s.isCombatant(p) || e.getHand() != InteractionHand.MAIN_HAND) return;
+        // Leave gun use to TaCZ, including ADS aimed at the station, its floor or a nearby locker.
+        if (p.level() != s.level || s.currentStage() == null || HuntTaCZBridge.isGun(p.getMainHandItem())) return;
         var pos = e.getPos();
-        String ammoTrap = s.traps.nearestAmmoStation(p, pos, 3.5);
-        if (ammoTrap != null) {
-            s.traps.activate(s.level, p, s.stateOf(p.getUUID()), ammoTrap, s);
-            e.setCancellationResult(InteractionResult.SUCCESS);
-            e.setCanceled(true);
-            return;
+        var local = new HuntMapDef.Vec3i(pos.getX(), pos.getY(), pos.getZ()).sub(s.anchor).add(s.map.anchorOrigin());
+        String block = BuiltInRegistries.BLOCK.getKey(s.level.getBlockState(pos).getBlock()).toString();
+        var point = s.map.interactionAt(local, block, s.currentStage().id());
+        if (point != null) {
+            switch (point.action()) {
+                case READY -> s.ready(p);
+                case TRAP -> {
+                    if (point.safeOnly() && !s.isInSafehouse(p)) return;
+                    s.traps.activate(s.level, p, s.stateOf(p.getUUID()), point.trapId(), s);
+                }
+                case SHOP -> {
+                    if (!s.isInSafehouse(p)) return;
+                    HuntShop.open(p, s.stateOf(p.getUUID()), s, p.isShiftKeyDown());
+                }
+            }
+        } else {
+            String station = s.traps.nearestAmmoStation(p, pos, 3.5);
+            if (station == null) return;
+            s.traps.activate(s.level, p, s.stateOf(p.getUUID()), station, s);
         }
-        if (!HuntDeployment.METRO.equals(s.map.id())) return;
-        var state = s.level.getBlockState(pos);
-        int x = pos.getX() - s.anchor.x(), y = pos.getY() - s.anchor.y(), z = pos.getZ() - s.anchor.z();
-        if (state.is(Blocks.LEVER) && ((x == 356 && y == -3 && z == 8) || (x == 22 && y == -9 && z == 94))) {
-            s.ready(p);
-        } else if (s.isInSafehouse(p) && x >= 318 && x <= 320 && z == 163 && (y == -11 || y == -12)) {
-            s.traps.activate(s.level, p, s.stateOf(p.getUUID()), "reactor_crate", s);
-        } else if (s.isInSafehouse(p) && (state.is(Blocks.SEA_LANTERN) || state.is(Blocks.IRON_TRAPDOOR)
-                || state.is(Blocks.WARPED_PLANKS) || state.is(Blocks.WAXED_WEATHERED_CUT_COPPER))) {
-            HuntShop.open(p, s.stateOf(p.getUUID()), s, p.isShiftKeyDown());
-        } else return;
         e.setCancellationResult(InteractionResult.SUCCESS);
         e.setCanceled(true);
     }
@@ -158,7 +168,8 @@ public final class HuntBootstrap {
             if (p.getHealth() <= 0) p.setHealth(1.0f);
         } else if (s.horde.owns(event.getEntity())) {
             if (event.getSource().getEntity() instanceof ServerPlayer killer && s.isCombatant(killer)) {
-                s.handleMobKill(killer, event.getEntity(), false);
+                boolean headshot = s.gunHits.consume(event.getEntity(), killer, event.getSource());
+                s.handleMobKill(killer, event.getEntity(), headshot);
             } else {
                 s.horde.onMobDeath(event.getEntity().getUUID());
             }

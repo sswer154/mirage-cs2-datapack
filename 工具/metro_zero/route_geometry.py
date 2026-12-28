@@ -28,6 +28,19 @@ def at(x, y, z):
     return int(raw[y - y0, z - z0, x - x0])
 
 
+# Resolve click targets against the final voxel palette, not just the planned safehouse positions.
+targets = set()
+for point in m["interactions"]:
+    x1, y1, z1, x2, y2, z2 = point["area"]
+    found = set()
+    for cell in itertools.product(range(x1, x2 + 1), range(y1, y2 + 1), range(z1, z2 + 1)):
+        if str(pal[at(*cell)]).split("[")[0] in point["blocks"]:
+            found.add(cell)
+    assert found and not (targets & found), point
+    targets.update(found)
+print("Interaction zones", len(m["interactions"]), "clickable blocks", len(targets))
+
+
 pts = {(int(x + x0), int(y + y0), int(z + z0)) for y, z, x in np.argwhere(landing) if -15 <= y + y0 <= 8}
 g = {}
 for x, y, z in pts:

@@ -206,7 +206,7 @@ public final class HuntCommands {
         if (HuntDeployment.METRO.equals(mapId) && HuntBossWire.connected(p)
                 && !p.connection.hasChannel(HuntBossWire.PosePayload.TYPE)) {
             p.sendSystemMessage(Component.literal("§e[0 号封锁线] 客户端未加载新版 cs2pve，可能缺少首领模型和技能预警。"
-                    + "建议更新至 cs2pve 1.1.1 或更高版本，可继续参赛。"));
+                    + "建议更新至 cs2pve 1.1.2 或更高版本，可继续参赛。"));
         }
     }
 

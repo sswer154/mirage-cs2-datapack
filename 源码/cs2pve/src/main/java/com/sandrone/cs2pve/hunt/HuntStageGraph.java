@@ -65,6 +65,17 @@ public final class HuntStageGraph {
         if (gates.stream().mapToLong(HuntMapDef.Box::volume).sum() > 8192) {
             errors.add("全图闸门超过 8192 格");
         }
+        for (var point : map.interactions()) {
+            var stage = byId.get(point.stageId());
+            if (!point.stageId().isEmpty() && stage == null) errors.add("交互点阶段不存在 " + point.stageId());
+            if (point.action() == HuntMapDef.InteractionAction.READY && (stage == null || !stage.confirm())) {
+                errors.add("集结开关必须绑定可确认的阶段 " + point.stageId());
+            }
+            if (point.action() == HuntMapDef.InteractionAction.TRAP && (map.trap(point.trapId()) == null
+                    || stage == null || !stage.trapIds().contains(point.trapId()))) {
+                errors.add("交互点未绑定本阶段机关 " + point.trapId());
+            }
+        }
         // Check missing target edges
         for (var s : byId.values()) {
             for (String next : s.next()) {
@@ -126,6 +137,11 @@ public final class HuntStageGraph {
                 long blocks = (Math.abs(a.x() - (long) b.x()) + 1) * (Math.abs(a.y() - (long) b.y()) + 1)
                         * (Math.abs(a.z() - (long) b.z()) + 1);
                 if (blocks > 512) errors.add("路障过大 " + obj.id());
+            }
+        }
+        for (var point : map.interactions()) {
+            if (!bounds.contains(point.area().min()) || !bounds.contains(point.area().max())) {
+                errors.add("交互点超出投影 " + point.area());
             }
         }
         for (var t : map.traps()) if (!bounds.contains(t.pos())) errors.add("机关超出投影 " + t.id());

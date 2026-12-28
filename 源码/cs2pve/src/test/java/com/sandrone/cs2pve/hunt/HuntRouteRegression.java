@@ -196,6 +196,25 @@ public final class HuntRouteRegression {
         var validation = HuntStageGraph.validate(map);
         check(validation.valid(), "metro graph " + validation.errors());
         check(map.stages().size() >= 15, "missing encounters");
+        var lever = new HuntMapDef.Vec3i(356, -3, 8);
+        check(map.interactionAt(lever, "minecraft:lever", "substation").action()
+                == HuntMapDef.InteractionAction.READY, "substation lever");
+        check(map.interactionAt(lever, "minecraft:lever", "locks") == null
+                && map.interactionAt(lever, "minecraft:stone", "substation") == null, "wrong stage or material");
+        check(map.interactionAt(new HuntMapDef.Vec3i(319, -11, 163), "minecraft:sea_lantern", "reactor")
+                .trapId().equals("reactor_crate"), "case light triggers heavy crate, not shop");
+        check(map.interactionAt(new HuntMapDef.Vec3i(0, 2, -8), "minecraft:sea_lantern", "street")
+                .action() == HuntMapDef.InteractionAction.SHOP, "marked shop wall");
+        check(map.interactionAt(new HuntMapDef.Vec3i(0, -1, 2), "minecraft:sea_lantern", "street") == null,
+                "decorative light must not open shop");
+        var custom = HuntMapDef.fromJson("""
+                {"id":"other","interactions":[{"action":"SHOP","area":[3,4,5,3,4,5],"blocks":["test:vendor"]}]}
+                """);
+        check(custom.interactionAt(new HuntMapDef.Vec3i(3,4,5), "test:vendor", "a") != null,
+                "custom map and block ID");
+        check(!HuntStageGraph.validate(HuntMapDef.fromJson(Files.readString(dir.resolve("maps/metro_zero.json"))
+                .replace("\"trapId\": \"reactor_crate\"", "\"trapId\": \"missing\""))).valid(),
+                "invalid interaction reference");
         var shop = HuntConfig.ShopConfig.fromJson(Files.readString(dir.resolve("shop.json")));
         check(shop.starters().stream().anyMatch(i -> i.isGun() && i.ammoAmount() >= 180), "insufficient starter rounds");
         check(map.stages().get(0).supplyRounds() + map.stages().get(1).supplyRounds() >= 220, "act I supplies");

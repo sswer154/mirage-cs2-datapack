@@ -41,6 +41,7 @@ public final class HuntSession {
 
     private final HuntRoute route = new HuntRoute();
     private final HuntStageArea area;
+    final HuntGunHits gunHits = new HuntGunHits();
     private final HuntGates gates;
     private final Map<UUID, HuntPlayerState> players = new LinkedHashMap<>();
     private final Map<UUID, HuntLoadout> savedGear = new HashMap<>();

@@ -44,7 +44,7 @@ final class ChallengeGunTaCZ {
         var damage = cache.getCache(GunProperties.DAMAGE);
         float armor = cache.getCache(GunProperties.ARMOR_IGNORE);
         int rate = cache.getCache(GunProperties.ROUNDS_PER_MINUTE);
-        MoveSpeed moveSpeed = cache.getCache(GunProperties.MOVE_SPEED);
+        MoveSpeed moveSpeed = rules.reloadMoveBonusPct() == 0 ? null : optionalMoveSpeed(cache);
         if (rules.damageBonus() != 0) {
             // Keep every distance breakpoint and replace the whole list. Shared pack data stays untouched.
             var copy = new LinkedList<DistanceDamagePair>();
@@ -56,10 +56,10 @@ final class ChallengeGunTaCZ {
         if (rules.pierceBonus() != 0) {
             cache.setCache(GunProperties.ARMOR_IGNORE, rules.armorIgnore(armor));
         }
-        if (rules.rate() != 0) {
+        if (rules.rateBonus() != 0) {
             cache.setCache(GunProperties.ROUNDS_PER_MINUTE, rules.rpm(rate));
         }
-        if (moveSpeed != null && rules.reloadMoveBonusPct() != 0) {
+        if (moveSpeed != null) {
             cache.setCache(GunProperties.MOVE_SPEED, new MoveSpeed(
                     moveSpeed.getBaseMultiplier(),
                     moveSpeed.getAimMultiplier(),
@@ -71,8 +71,17 @@ final class ChallengeGunTaCZ {
             if (rules.damageBonus() != 0) cache.setCache(GunProperties.DAMAGE, damage);
             if (rules.pierceBonus() != 0) cache.setCache(GunProperties.ARMOR_IGNORE, armor);
             if (rules.rateBonus() != 0) cache.setCache(GunProperties.ROUNDS_PER_MINUTE, rate);
-            if (moveSpeed != null && rules.reloadMoveBonusPct() != 0) cache.setCache(GunProperties.MOVE_SPEED, moveSpeed);
+            if (moveSpeed != null) cache.setCache(GunProperties.MOVE_SPEED, moveSpeed);
         };
+    }
+
+    private static MoveSpeed optionalMoveSpeed(AttachmentCacheProperty cache) {
+        // TaCZ 1.1.8 calls getValue() on the map entry even when the gun pack omitted this property.
+        try {
+            return cache.getCache(GunProperties.MOVE_SPEED);
+        } catch (NullPointerException missingEntry) {
+            return null;
+        }
     }
 
     private static void tick(PlayerTickEvent.Post event) {

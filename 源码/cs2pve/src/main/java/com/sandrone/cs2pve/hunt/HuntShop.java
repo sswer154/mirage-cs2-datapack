@@ -133,6 +133,13 @@ public final class HuntShop {
                 ? HuntTaCZBridge.ammoIdString(player.getInventory().getItem(oldSlot)) : "";
         var before = HuntLoadout.capture(player);
         if (oldSlot >= 0) player.getInventory().setItem(oldSlot, ItemStack.EMPTY);
+        if (!oldSidearmAmmo.isEmpty()) {
+            String newAmmo = HuntTaCZBridge.ammoForGun(item.itemId());
+            if (!newAmmo.isEmpty() && !oldSidearmAmmo.equals(newAmmo)
+                    && !oldSidearmAmmo.equals(HuntTaCZBridge.primaryAmmoIdString(player))) {
+                HuntTaCZBridge.clearLooseAmmo(player, oldSidearmAmmo);
+            }
+        }
         if (!grantShopItem(player, item, ps.logisticsLv)) {
             before.restore(player);
             player.sendSystemMessage(Component.literal("§c发放失败，未扣金币。请检查背包空间、武器和弹药类型。"));
@@ -143,11 +150,6 @@ public final class HuntShop {
             if (isSidearm) {
                 ps.sidearmGun = item.itemId();
                 ps.sidearmCredit = item.tradeInRefund();
-                String newAmmo = HuntTaCZBridge.ammoIdString(player.getInventory().getItem(1));
-                String primaryAmmo = HuntTaCZBridge.primaryAmmoIdString(player);
-                if (!oldSidearmAmmo.isEmpty() && !oldSidearmAmmo.equals(newAmmo) && !oldSidearmAmmo.equals(primaryAmmo)) {
-                    HuntTaCZBridge.clearLooseAmmo(player, oldSidearmAmmo);
-                }
             } else {
                 ps.tradeGun = item.itemId();
                 ps.tradeCredit = item.tradeInRefund();
@@ -315,11 +317,12 @@ public final class HuntShop {
             };
             List<String> lore = new ArrayList<>();
             int refund = 0;
-            if (it.isGun() && it.tradeInEligible()) {
+            boolean equipped = it.isGun() && HuntTaCZBridge.findGun(owner, it.itemId()) >= 0;
+            if (!equipped && it.isGun() && it.tradeInEligible()) {
                 boolean isSidearm = cat == HuntConfig.WeaponCategory.PISTOL;
                 String tracked = isSidearm ? state.sidearmGun : state.tradeGun;
                 int credit = isSidearm ? state.sidearmCredit : state.tradeCredit;
-                if (!tracked.isEmpty() && !tracked.equals(it.itemId())) {
+                if (!tracked.equals(it.itemId()) && HuntTaCZBridge.findGun(owner, tracked) >= 0) {
                     refund = Math.min(credit, it.cost());
                 }
             }
@@ -336,7 +339,7 @@ public final class HuntShop {
             } else {
                 lore.add("§7消耗品/防具");
             }
-            container.setItem(slot, icon(iconItem, "§f" + it.name(), lore));
+            container.setItem(slot, icon(iconItem, (equipped ? "§a[已装备] §f" : "§f") + it.name(), lore));
         }
 
         private void populateUpgrades() {

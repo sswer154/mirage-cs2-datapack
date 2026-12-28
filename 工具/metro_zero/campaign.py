@@ -12,6 +12,41 @@ def pretty(obj):
     return re.sub(r"\[\s+([^\[\]{}]*?)\s+\]", lambda m: "[" + re.sub(r",\s+", ", ", m[1]) + "]", src) + "\n"
 
 
+def interactions():
+    """Use the actual dispenser walls from kit.supply. Floor markers and ceiling lights are decorative."""
+    points = [
+        dict(action="READY", stageId="substation", area=[356, -3, 8, 356, -3, 8], blocks=["minecraft:lever"]),
+        dict(action="READY", stageId="locks", area=[22, -9, 94, 22, -9, 94], blocks=["minecraft:lever"]),
+        dict(
+            action="TRAP",
+            stageId="reactor",
+            trapId="reactor_crate",
+            safeOnly=True,
+            area=[318, -12, 163, 320, -11, 163],
+            blocks=["minecraft:waxed_cut_copper", "minecraft:sea_lantern"],
+        ),
+    ]
+    materials = [
+        "minecraft:warped_planks",
+        "minecraft:sea_lantern",
+        "minecraft:iron_trapdoor",
+        "minecraft:waxed_weathered_cut_copper",
+    ]
+    for room in ("start", "shop", "midSafe", "pitSafe", "drainSafe", "quarantine", "lastSafe"):
+        x, z, end_x, end_z, y, _ = R[room]
+        if room == "drainSafe":
+            for i in (x + 1, end_x - 1):
+                points.append(dict(action="SHOP", area=[i, y, z + 3, i, y + 2, end_z - 3], blocks=materials[:2]))
+            continue
+        for j in (z + 1, end_z - 1):
+            if room == "midSafe" and j == end_z - 1:
+                continue
+            # The orange heavy-weapon case occupies the east end of the last back wall.
+            right = 316 if room == "lastSafe" and j == end_z - 1 else end_x - 2
+            points.append(dict(action="SHOP", area=[x + 2, y, j, right, y + 3, j], blocks=materials))
+    return points
+
+
 def make(whitebox):
     safe = [
         ("start", 8),
@@ -463,6 +498,7 @@ def make(whitebox):
         anchorOrigin=[0, 0, 0],
         spawnOffset=[0, 0, 0],
         safehouses=[dict(id=k, pos=P[k], radius=r) for k, r in safe],
+        interactions=interactions(),
         destructibles=obj,
         traps=traps,
         bosses=bosses,

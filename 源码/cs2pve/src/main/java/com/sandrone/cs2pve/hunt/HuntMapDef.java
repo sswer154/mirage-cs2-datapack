@@ -20,7 +20,8 @@ public record HuntMapDef(
         List<DestructibleDef> destructibles,
         List<TrapDef> traps,
         Map<String, HuntBossDef> bosses,
-        List<SafehouseDef> safehouses) {
+        List<SafehouseDef> safehouses,
+        List<InteractionDef> interactions) {
 
     public record Vec3i(int x, int y, int z) {
         public static final Vec3i ZERO = new Vec3i(0, 0, 0);
@@ -157,6 +158,19 @@ public record HuntMapDef(
 
     public record SafehouseDef(String id, Vec3i pos, int radius) {}
 
+    public enum InteractionAction { READY, SHOP, TRAP }
+
+    public record InteractionDef(InteractionAction action, Box area, List<String> blocks,
+                                 String stageId, String trapId, boolean safeOnly) {}
+
+    public InteractionDef interactionAt(Vec3i pos, String block, String stageId) {
+        for (var point : interactions) {
+            if ((point.stageId().isEmpty() || point.stageId().equals(stageId))
+                    && point.area().contains(pos) && point.blocks().contains(block)) return point;
+        }
+        return null;
+    }
+
     public static HuntMapDef fromJson(String json) {
         JsonObject root = JsonParser.parseString(json).getAsJsonObject();
         String id = HuntConfig.str(root, "id", "unnamed");
@@ -212,6 +226,21 @@ public record HuntMapDef(
                 if (b.id().isBlank() || bosses.putIfAbsent(b.id(), b) != null) {
                     throw new IllegalArgumentException("Boss ID 为空或重复 " + b.id());
                 }
+            }
+        }
+
+        List<InteractionDef> interactions = new ArrayList<>();
+        if (root.has("interactions")) {
+            for (var el : root.getAsJsonArray("interactions")) {
+                var point = el.getAsJsonObject();
+                var action = InteractionAction.valueOf(HuntConfig.str(point, "action", ""));
+                var blocks = readStrings(point, "blocks");
+                if (blocks.isEmpty() || blocks.stream().anyMatch(idStr -> !idStr.matches("[a-z0-9_.-]+:[a-z0-9_./-]+"))) {
+                    throw new IllegalArgumentException("交互点必须指定完整方块 ID");
+                }
+                interactions.add(new InteractionDef(action, readBox(point.get("area")), List.copyOf(blocks),
+                        HuntConfig.str(point, "stageId", ""), HuntConfig.str(point, "trapId", ""),
+                        point.has("safeOnly") && point.get("safeOnly").getAsBoolean()));
             }
         }
 
@@ -274,7 +303,7 @@ public record HuntMapDef(
 
         return new HuntMapDef(id, name, parSeconds, anchorOrigin, spawnOffset,
                 List.copyOf(stages), List.copyOf(destructibles), List.copyOf(traps),
-                Map.copyOf(bosses), List.copyOf(safehouses));
+                Map.copyOf(bosses), List.copyOf(safehouses), List.copyOf(interactions));
     }
 
     static Vec3i readVec(JsonObject o, String key, Vec3i fallback) {
