@@ -364,6 +364,7 @@ final class RaidZones {
 
     void onDown(ServerPlayer player) {
         // The health clamp and this event precede the DOWN tag on the player.
+        players.remove(player);
         clearContact(player, true);
     }
 
@@ -381,9 +382,10 @@ final class RaidZones {
     }
 
     void update(ServerPlayer player, int stage) {
-        players.add(player);
         String current = "";
-        if (player.level() == level && standing(player)) {
+        if (player.level() == level && standing(player) && !player.isCreative()
+                && !player.isRemoved() && !player.hasDisconnected()) {
+            players.add(player);
             if (stage >= 2) checkEngineMid(player);
             checkBend(player);
             for (var zone : zones) {
@@ -392,6 +394,9 @@ final class RaidZones {
                     break;
                 }
             }
+        } else if (players.remove(player)) {
+            // Also revoke personal and shared contact when switching to a non-combatant mode.
+            clearContact(player, false);
         }
         String wanted = current;
         player.getTags().removeIf(tag -> tag.startsWith(RaidCombat.PREFIX) && !tag.equals(wanted));
