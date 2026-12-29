@@ -29,9 +29,13 @@ final class BotGrenades {
 
     static Throw choose(TrainingBot bot, Vec3 contact, boolean behindCover) {
         double distance = bot.distanceToSqr(contact);
-        if (distance < 36 || distance > 36 * 36 || bot.getDeltaMovement().horizontalDistanceSqr() > .025) return null;
+        boolean deathmatch = bot.mode == TrainingBot.Mode.DEATHMATCH;
+        double maxSpeedSqr = deathmatch ? .09 : .025;
+        if (distance < 36 || distance > 36 * 36 || bot.getDeltaMovement().horizontalDistanceSqr() > maxSpeedSqr) return null;
         if (distance > 24 * 24 && bot.getRandom().nextInt(4) != 0) return null;
-        String kind = behindCover && distance >= 12 * 12 ? "smoke" : distance < 14 * 14 ? "he" : "flash";
+        String kind = deathmatch
+                ? (distance < 16 * 16 || behindCover ? "he" : "flash")
+                : (behindCover && distance >= 12 * 12 ? "smoke" : distance < 14 * 14 ? "he" : "flash");
         boolean low = bot.isShiftKeyDown() || behindCover;
         if (!bot.configuredUtilities()) return new Throw(kind, low);
         var item = bot.grenade(kind);
