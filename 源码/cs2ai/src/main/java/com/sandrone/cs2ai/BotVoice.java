@@ -59,14 +59,35 @@ final class BotVoice {
         TAGILLA_GRENADE_EVADE("tagilla.grenade_evade", true),
         TAGILLA_RELOAD("tagilla.reload"),
         TAGILLA_HEAL("tagilla.heal"),
-        TAGILLA_DEATH("tagilla.death", true);
+        TAGILLA_DEATH("tagilla.death", true),
+        RESHALA_SPOT("reshala.spot"),
+        RESHALA_GRENADE_THROW("reshala.grenade_throw"),
+        RESHALA_GRENADE_EVADE("reshala.grenade_evade", true),
+        RESHALA_RELOAD("reshala.reload"),
+        RESHALA_HEAL("reshala.heal"),
+        RESHALA_DEATH("reshala.death", true),
+        SANITAR_SPOT("sanitar.spot"),
+        SANITAR_STIM("sanitar.stim"),
+        SANITAR_GRENADE_THROW("sanitar.grenade_throw"),
+        SANITAR_GRENADE_EVADE("sanitar.grenade_evade", true),
+        SANITAR_RELOAD("sanitar.reload"),
+        SANITAR_HEAL("sanitar.heal"),
+        SANITAR_DEATH("sanitar.death", true),
+        GLUHAR_SPOT("gluhar.spot"),
+        GLUHAR_ASSAULT("gluhar.assault"),
+        GLUHAR_GRENADE_THROW("gluhar.grenade_throw"),
+        GLUHAR_GRENADE_EVADE("gluhar.grenade_evade", true),
+        GLUHAR_RELOAD("gluhar.reload"),
+        GLUHAR_HEAL("gluhar.heal"),
+        GLUHAR_DEATH("gluhar.death", true);
 
         final String path;
         final boolean urgent;
 
         boolean death() {
             return this == DEATH || this == ROGUE_DEATH || this == KNIGHT_DEATH || this == WEDGE_DEATH
-                    || this == KILLA_DEATH || this == TAGILLA_DEATH;
+                    || this == KILLA_DEATH || this == TAGILLA_DEATH
+                    || this == RESHALA_DEATH || this == SANITAR_DEATH || this == GLUHAR_DEATH;
         }
 
         boolean wedge() {
@@ -78,11 +99,14 @@ final class BotVoice {
             if (urgent) return 80;
             return switch (this) {
                 case GRENADE_THROW, ROGUE_GRENADE_THROW, WEDGE_GRENADE_THROW, GAS,
-                     KILLA_GRENADE_THROW, TAGILLA_GRENADE_THROW, TAGILLA_MELEE -> 60;
+                     KILLA_GRENADE_THROW, TAGILLA_GRENADE_THROW, TAGILLA_MELEE,
+                     RESHALA_GRENADE_THROW, SANITAR_GRENADE_THROW, SANITAR_STIM, GLUHAR_GRENADE_THROW -> 60;
                 case SPOT, ROGUE_SPOT, WEDGE_SPOT, AGGRO,
-                     KILLA_SPOT, KILLA_AGGRO, TAGILLA_SPOT, TAGILLA_AGGRO, TAGILLA_RALLY -> 50;
+                     KILLA_SPOT, KILLA_AGGRO, TAGILLA_SPOT, TAGILLA_AGGRO, TAGILLA_RALLY,
+                     RESHALA_SPOT, SANITAR_SPOT, GLUHAR_SPOT, GLUHAR_ASSAULT -> 50;
                 case FLANK, PEEK -> 40;
-                case HEAL, ROGUE_HEAL, WEDGE_HEAL, KNIGHT_HEAL, KILLA_HEAL, TAGILLA_HEAL -> 30;
+                case HEAL, ROGUE_HEAL, WEDGE_HEAL, KNIGHT_HEAL, KILLA_HEAL, TAGILLA_HEAL,
+                     RESHALA_HEAL, SANITAR_HEAL, GLUHAR_HEAL -> 30;
                 default -> 20;
             };
         }
@@ -140,6 +164,9 @@ final class BotVoice {
             case ROGUE -> Cue.ROGUE_SPOT;
             case BOSS_KILLA -> Cue.KILLA_SPOT;
             case BOSS_TAGILLA -> Cue.TAGILLA_SPOT;
+            case BOSS_RESHALA, GUARD_RESHALA -> Cue.RESHALA_SPOT;
+            case BOSS_SANITAR, GUARD_SANITAR -> Cue.SANITAR_SPOT;
+            case BOSS_GLUHAR, GUARD_GLUHAR_ASSAULT, GUARD_GLUHAR_SCOUT, GUARD_GLUHAR_SECURITY -> Cue.GLUHAR_SPOT;
         };
     }
 
@@ -151,6 +178,9 @@ final class BotVoice {
             case ROGUE -> Cue.ROGUE_GRENADE_THROW;
             case BOSS_KILLA -> Cue.KILLA_GRENADE_THROW;
             case BOSS_TAGILLA -> Cue.TAGILLA_GRENADE_THROW;
+            case BOSS_RESHALA, GUARD_RESHALA -> Cue.RESHALA_GRENADE_THROW;
+            case BOSS_SANITAR, GUARD_SANITAR -> Cue.SANITAR_GRENADE_THROW;
+            case BOSS_GLUHAR, GUARD_GLUHAR_ASSAULT, GUARD_GLUHAR_SCOUT, GUARD_GLUHAR_SECURITY -> Cue.GLUHAR_GRENADE_THROW;
         };
     }
 
@@ -162,6 +192,9 @@ final class BotVoice {
             case ROGUE -> Cue.ROGUE_GRENADE_EVADE;
             case BOSS_KILLA -> Cue.KILLA_GRENADE_EVADE;
             case BOSS_TAGILLA -> Cue.TAGILLA_GRENADE_EVADE;
+            case BOSS_RESHALA, GUARD_RESHALA -> Cue.RESHALA_GRENADE_EVADE;
+            case BOSS_SANITAR, GUARD_SANITAR -> Cue.SANITAR_GRENADE_EVADE;
+            case BOSS_GLUHAR, GUARD_GLUHAR_ASSAULT, GUARD_GLUHAR_SCOUT, GUARD_GLUHAR_SECURITY -> Cue.GLUHAR_GRENADE_EVADE;
         };
     }
 
@@ -173,6 +206,9 @@ final class BotVoice {
             case ROGUE -> Cue.ROGUE_RELOAD;
             case BOSS_KILLA -> Cue.KILLA_RELOAD;
             case BOSS_TAGILLA -> Cue.TAGILLA_RELOAD;
+            case BOSS_RESHALA, GUARD_RESHALA -> Cue.RESHALA_RELOAD;
+            case BOSS_SANITAR, GUARD_SANITAR -> Cue.SANITAR_RELOAD;
+            case BOSS_GLUHAR, GUARD_GLUHAR_ASSAULT, GUARD_GLUHAR_SCOUT, GUARD_GLUHAR_SECURITY -> Cue.GLUHAR_RELOAD;
         };
     }
 
@@ -184,6 +220,9 @@ final class BotVoice {
             case ROGUE -> Cue.ROGUE_HEAL;
             case BOSS_KILLA -> Cue.KILLA_HEAL;
             case BOSS_TAGILLA -> Cue.TAGILLA_HEAL;
+            case BOSS_RESHALA, GUARD_RESHALA -> Cue.RESHALA_HEAL;
+            case BOSS_SANITAR, GUARD_SANITAR -> Cue.SANITAR_HEAL;
+            case BOSS_GLUHAR, GUARD_GLUHAR_ASSAULT, GUARD_GLUHAR_SCOUT, GUARD_GLUHAR_SECURITY -> Cue.GLUHAR_HEAL;
         };
     }
 
@@ -195,6 +234,9 @@ final class BotVoice {
             case ROGUE -> Cue.ROGUE_DEATH;
             case BOSS_KILLA -> Cue.KILLA_DEATH;
             case BOSS_TAGILLA -> Cue.TAGILLA_DEATH;
+            case BOSS_RESHALA, GUARD_RESHALA -> Cue.RESHALA_DEATH;
+            case BOSS_SANITAR, GUARD_SANITAR -> Cue.SANITAR_DEATH;
+            case BOSS_GLUHAR, GUARD_GLUHAR_ASSAULT, GUARD_GLUHAR_SCOUT, GUARD_GLUHAR_SECURITY -> Cue.GLUHAR_DEATH;
         };
     }
 
@@ -206,7 +248,8 @@ final class BotVoice {
         if (end < 0) return true;
         String folder = path.substring(6, end);
         return switch (folder) {
-            case "blackdiv", "rogue", "knight", "wedge", "killa", "tagilla" -> cue.path.startsWith("voice." + folder + ".");
+            case "blackdiv", "rogue", "knight", "wedge", "killa", "tagilla", "reshala", "sanitar", "gluhar" ->
+                    cue.path.startsWith("voice." + folder + ".");
             default -> true;
         };
     }
@@ -221,6 +264,9 @@ final class BotVoice {
             case ROGUE -> "voice.rogue.";
             case BOSS_KILLA -> "voice.killa.";
             case BOSS_TAGILLA -> "voice.tagilla.";
+            case BOSS_RESHALA, GUARD_RESHALA -> "voice.reshala.";
+            case BOSS_SANITAR, GUARD_SANITAR -> "voice.sanitar.";
+            case BOSS_GLUHAR, GUARD_GLUHAR_ASSAULT, GUARD_GLUHAR_SCOUT, GUARD_GLUHAR_SECURITY -> "voice.gluhar.";
         });
     }
 

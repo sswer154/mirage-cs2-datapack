@@ -3,6 +3,7 @@ package com.sandrone.cs2ai;
 import com.tacz.guns.api.TimelessAPI;
 import com.tacz.guns.api.item.attachment.AttachmentType;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.IntUnaryOperator;
@@ -33,9 +34,23 @@ final class RaidWeapons {
     static final ResourceLocation AA12 = ResourceLocation.parse("tacz:aa12");
     static final ResourceLocation M1014 = ResourceLocation.parse("tacz:m1014");
     static final ResourceLocation M870 = ResourceLocation.parse("tacz:m870");
+    static final ResourceLocation FN_FAL = ResourceLocation.parse("tacz:fn_fal");
+    static final ResourceLocation HK_G3 = ResourceLocation.parse("tacz:hk_g3");
+    static final ResourceLocation VECTOR45 = ResourceLocation.parse("tacz:vector45");
+    static final ResourceLocation UZI = ResourceLocation.parse("tacz:uzi");
+    static final ResourceLocation HK_MP5A5 = ResourceLocation.parse("tacz:hk_mp5a5");
+    static final ResourceLocation SKS_TACTICAL = ResourceLocation.parse("tacz:sks_tactical");
+    static final ResourceLocation EXTENDED_MAG_2 = ResourceLocation.parse("tacz:extended_mag_2");
 
     static final List<ResourceLocation> ROGUE_POOL = List.of(AK47, M16A4, UMP45, SCAR_L);
     static final List<ResourceLocation> BLACK_FOX_POOL = List.of(M4A1, P90);
+    static final List<ResourceLocation> RESHALA_POOL = List.of(AK47, VECTOR45, UZI);
+    static final List<ResourceLocation> RESHALA_GUARD_POOL = List.of(AK47, HK_MP5A5, M4A1);
+    static final List<ResourceLocation> SANITAR_POOL = List.of(SKS_TACTICAL, HK_MP5A5);
+    static final List<ResourceLocation> SANITAR_GUARD_POOL = List.of(M1014, AK47, SKS_TACTICAL);
+    static final List<ResourceLocation> GLUHAR_ASSAULT_POOL = List.of(AK47, RPK);
+    static final List<ResourceLocation> GLUHAR_SCOUT_POOL = List.of(AK47, HK_MP5A5, UMP45);
+    static final List<ResourceLocation> GLUHAR_SECURITY_POOL = List.of(SCAR_H, M1014, AK47);
 
     private RaidWeapons() {}
 
@@ -75,7 +90,39 @@ final class RaidWeapons {
                 var gun = firstPresent(gunExists, AA12, M1014, M870);
                 yield gun == null ? null : new Spec(gun, Map.of());
             }
+            case BOSS_RESHALA -> randomWithFallback(RESHALA_POOL, M4A1, nextInt, gunExists);
+            case GUARD_RESHALA -> randomWithFallback(RESHALA_GUARD_POOL, M4A1, nextInt, gunExists);
+            case BOSS_SANITAR -> {
+                var gun = pickRandom(SANITAR_POOL, nextInt, gunExists);
+                if (gun == null) gun = firstPresent(gunExists, M870, AK47);
+                if (gun == null) yield null;
+                var attachments = new EnumMap<AttachmentType, ResourceLocation>(AttachmentType.class);
+                if (attachmentExists.test(SILENCER_URSUS)) attachments.put(AttachmentType.MUZZLE, SILENCER_URSUS);
+                if (SKS_TACTICAL.equals(gun) && attachmentExists.test(EXTENDED_MAG_2)) {
+                    attachments.put(AttachmentType.EXTENDED_MAG, EXTENDED_MAG_2);
+                }
+                yield new Spec(gun, attachments.isEmpty() ? Map.of() : Map.copyOf(attachments));
+            }
+            case GUARD_SANITAR -> randomWithFallback(SANITAR_GUARD_POOL, M4A1, nextInt, gunExists);
+            case BOSS_GLUHAR -> {
+                var gun = firstPresent(gunExists, FN_FAL, SCAR_H, HK_G3, AK47);
+                if (gun == null) yield null;
+                var attachments = FN_FAL.equals(gun) && attachmentExists.test(EXTENDED_MAG_3)
+                        ? Map.of(AttachmentType.EXTENDED_MAG, EXTENDED_MAG_3)
+                        : Map.<AttachmentType, ResourceLocation>of();
+                yield new Spec(gun, attachments);
+            }
+            case GUARD_GLUHAR_ASSAULT -> randomWithFallback(GLUHAR_ASSAULT_POOL, M4A1, nextInt, gunExists);
+            case GUARD_GLUHAR_SCOUT -> randomWithFallback(GLUHAR_SCOUT_POOL, M4A1, nextInt, gunExists);
+            case GUARD_GLUHAR_SECURITY -> randomWithFallback(GLUHAR_SECURITY_POOL, M4A1, nextInt, gunExists);
         };
+    }
+
+    private static Spec randomWithFallback(List<ResourceLocation> pool, ResourceLocation fallback,
+                                           IntUnaryOperator nextInt, Predicate<ResourceLocation> gunExists) {
+        var gun = pickRandom(pool, nextInt, gunExists);
+        if (gun == null && gunExists.test(fallback)) gun = fallback;
+        return gun == null ? null : new Spec(gun, Map.of());
     }
 
     static void equipMeleeIfNeeded(TrainingBot bot, BotRole role) {

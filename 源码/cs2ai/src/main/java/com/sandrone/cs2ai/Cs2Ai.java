@@ -327,6 +327,10 @@ public final class Cs2Ai {
                                             builder.suggest("killa");
                                             builder.suggest("tagilla");
                                             builder.suggest("duo");
+                                            builder.suggest("reshala");
+                                            builder.suggest("sanitar");
+                                            builder.suggest("gluhar");
+                                            builder.suggest("random");
                                             return builder.buildFuture();
                                         })
                                         .then(Commands.argument("pos", Vec3Argument.vec3())
@@ -403,8 +407,45 @@ public final class Cs2Ai {
                 source.sendSuccess(() -> Component.literal("已生成 Killa #" + killa.getId() + " 与 Tagilla #" + tagilla.getId() + " · 战区 " + zone), false);
                 yield 2;
             }
-            default -> fail(source, "类型可选 killa、tagilla 或 duo。");
+            case "reshala" -> spawnBossSquad(source, BotRole.BOSS_RESHALA, List.of(
+                    BotRole.GUARD_RESHALA, BotRole.GUARD_RESHALA, BotRole.GUARD_RESHALA, BotRole.GUARD_RESHALA),
+                    TerminalBossSquad.Kind.RESHALA, pos, zone, "Reshala");
+            case "sanitar" -> spawnBossSquad(source, BotRole.BOSS_SANITAR, List.of(
+                    BotRole.GUARD_SANITAR, BotRole.GUARD_SANITAR),
+                    TerminalBossSquad.Kind.SANITAR, pos, zone, "Sanitar");
+            case "gluhar" -> spawnBossSquad(source, BotRole.BOSS_GLUHAR, List.of(
+                    BotRole.GUARD_GLUHAR_ASSAULT, BotRole.GUARD_GLUHAR_ASSAULT,
+                    BotRole.GUARD_GLUHAR_SCOUT, BotRole.GUARD_GLUHAR_SCOUT,
+                    BotRole.GUARD_GLUHAR_SECURITY, BotRole.GUARD_GLUHAR_SECURITY),
+                    TerminalBossSquad.Kind.GLUHAR, pos, zone, "Glukhar");
+            case "random" -> {
+                var picked = TerminalBossSquad.rollZ08(source.getLevel().random::nextInt);
+                yield spawnBossCmd(source, picked.name().toLowerCase(java.util.Locale.ROOT), pos, zone);
+            }
+            default -> fail(source, "类型可选 killa、tagilla、duo、reshala、sanitar、gluhar 或 random。");
         };
+    }
+
+    private int spawnBossSquad(CommandSourceStack source, BotRole bossRole, List<BotRole> guardRoles,
+                               TerminalBossSquad.Kind kind, Vec3 pos, String zone, String label) {
+        var boss = spawnTerminalBoss(source, bossRole, pos, zone);
+        if (boss == null) return 0;
+        var squad = new TerminalBossSquad(kind, boss.getUUID(), boss.position(), guardRoles.size());
+        boss.raid.attachSquad(squad);
+        int spawnedGuards = 0;
+        for (int i = 0; i < guardRoles.size(); i++) {
+            double angle = (2.0 * Math.PI * i) / guardRoles.size();
+            Vec3 offset = pos.add(Math.cos(angle) * 2.4, 0, Math.sin(angle) * 2.4);
+            var guard = spawnTerminalBoss(source, guardRoles.get(i), offset, zone);
+            if (guard == null) guard = spawnTerminalBoss(source, guardRoles.get(i), pos, zone);
+            if (guard == null) continue;
+            guard.raid.attachSquad(squad);
+            spawnedGuards++;
+        }
+        squad.setAliveGuards(spawnedGuards);
+        int count = spawnedGuards;
+        source.sendSuccess(() -> Component.literal("已生成 " + label + " 小队（1 + " + count + "） · 战区 " + zone), false);
+        return 1 + spawnedGuards;
     }
 
     private TrainingBot spawnTerminalBoss(CommandSourceStack source, BotRole role, Vec3 pos, String zone) {

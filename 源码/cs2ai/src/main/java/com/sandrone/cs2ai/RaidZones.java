@@ -157,6 +157,14 @@ final class RaidZones {
                     case "wedge" -> BotRole.WEDGE;
                     case "boss_killa" -> BotRole.BOSS_KILLA;
                     case "boss_tagilla" -> BotRole.BOSS_TAGILLA;
+                    case "boss_reshala" -> BotRole.BOSS_RESHALA;
+                    case "guard_reshala" -> BotRole.GUARD_RESHALA;
+                    case "boss_sanitar" -> BotRole.BOSS_SANITAR;
+                    case "guard_sanitar" -> BotRole.GUARD_SANITAR;
+                    case "boss_gluhar" -> BotRole.BOSS_GLUHAR;
+                    case "guard_gluhar_assault" -> BotRole.GUARD_GLUHAR_ASSAULT;
+                    case "guard_gluhar_scout" -> BotRole.GUARD_GLUHAR_SCOUT;
+                    case "guard_gluhar_security" -> BotRole.GUARD_GLUHAR_SECURITY;
                     default -> throw new IllegalArgumentException("未知破冰船兵种 " + entry);
                 };
                 if (role == BotRole.WEDGE) bosses++;

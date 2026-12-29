@@ -43,6 +43,14 @@ final class RaidGearLayer extends RenderLayer<Vindicator, PlayerModel<Vindicator
         rigs.put(BotRole.WEDGE, buildWedgeFallback());
         rigs.put(BotRole.BOSS_KILLA, buildBossKilla());
         rigs.put(BotRole.BOSS_TAGILLA, buildBossTagilla());
+        rigs.put(BotRole.BOSS_RESHALA, buildBossReshala());
+        rigs.put(BotRole.GUARD_RESHALA, buildGuardReshala());
+        rigs.put(BotRole.BOSS_SANITAR, buildBossSanitar());
+        rigs.put(BotRole.GUARD_SANITAR, buildGuardSanitar());
+        rigs.put(BotRole.BOSS_GLUHAR, buildBossGluhar());
+        rigs.put(BotRole.GUARD_GLUHAR_ASSAULT, buildGuardGluharAssault());
+        rigs.put(BotRole.GUARD_GLUHAR_SCOUT, buildGuardGluharScout());
+        rigs.put(BotRole.GUARD_GLUHAR_SECURITY, buildGuardGluharSecurity());
     }
 
     @Override
@@ -258,6 +266,125 @@ final class RaidGearLayer extends RenderLayer<Vindicator, PlayerModel<Vindicator
         addBox(br, "avs_mag_m", 16, 0, -0.9f, 5.4f, -3.9f, 1.8f, 3.0f, 0.9f);
         addBox(br, "avs_mag_r", 16, 0, 1.6f, 5.4f, -3.9f, 1.8f, 3.0f, 0.9f);
         addBox(br, "avs_patch", 48, 0, -1.6f, 2.6f, -3.55f, 3.2f, 1.2f, 0.35f);
+        return bake(hm, bm);
+    }
+
+    /** Reshala: unarmored bomber jacket collar + gold chain belt pouch. */
+    private static GearRig buildBossReshala() {
+        var hm = new MeshDefinition();
+        var hr = hm.getRoot();
+        addBox(hr, "ear_piece", 40, 0, 3.9f, -4.4f, -1.2f, 0.8f, 1.8f, 1.8f);
+        var bm = new MeshDefinition();
+        var br = bm.getRoot();
+        addBox(br, "collar_l", 24, 0, -4.3f, -0.4f, -2.5f, 2.0f, 1.4f, 5.0f);
+        addBox(br, "collar_r", 24, 0, 2.3f, -0.4f, -2.5f, 2.0f, 1.4f, 5.0f);
+        addBox(br, "belt_pouch", 8, 8, -2.4f, 9.2f, -3.0f, 4.8f, 2.0f, 1.0f);
+        return bake(hm, bm);
+    }
+
+    /** Reshala guard: dark helmet + heavy chest rig + backpack. */
+    private static GearRig buildGuardReshala() {
+        var hm = new MeshDefinition();
+        var hr = hm.getRoot();
+        addBox(hr, "helmet", 8, 0, -4.5f, -8.6f, -4.5f, 9.0f, 4.0f, 9.0f);
+        addBox(hr, "visor", 0, 0, -4.1f, -5.2f, -4.9f, 8.2f, 1.6f, 0.8f);
+        var bm = new MeshDefinition();
+        var br = bm.getRoot();
+        addBox(br, "rig", 0, 0, -3.9f, 1.8f, -3.1f, 7.8f, 6.4f, 1.3f);
+        addBox(br, "mag_l", 8, 0, -3.4f, 5.2f, -3.7f, 1.8f, 3.0f, 0.9f);
+        addBox(br, "mag_r", 8, 0, 1.6f, 5.2f, -3.7f, 1.8f, 3.0f, 0.9f);
+        addBox(br, "pack", 16, 0, -3.4f, 1.5f, 2.1f, 6.8f, 7.2f, 2.5f);
+        return bake(hm, bm);
+    }
+
+    /** Sanitar: glasses frame + large blue-white field medical pack. */
+    private static GearRig buildBossSanitar() {
+        var hm = new MeshDefinition();
+        var hr = hm.getRoot();
+        addBox(hr, "glasses_l", 0, 8, -3.3f, -4.5f, -4.5f, 2.4f, 1.4f, 0.5f);
+        addBox(hr, "glasses_r", 0, 8, 0.9f, -4.5f, -4.5f, 2.4f, 1.4f, 0.5f);
+        var bm = new MeshDefinition();
+        var br = bm.getRoot();
+        addBox(br, "med_bag_body", 0, 8, -3.8f, 1.4f, 2.2f, 7.6f, 8.4f, 3.4f);
+        addBox(br, "med_bag_cross_v", 48, 0, -0.7f, 3.2f, 5.5f, 1.4f, 4.2f, 0.4f);
+        addBox(br, "med_bag_cross_h", 48, 0, -2.1f, 4.6f, 5.5f, 4.2f, 1.4f, 0.4f);
+        addBox(br, "waist_kit", 32, 0, -3.6f, 6.8f, -3.2f, 7.2f, 2.4f, 1.1f);
+        return bake(hm, bm);
+    }
+
+    /** Sanitar guard: dark ZSh helmet + tactical carrier + side med pouch. */
+    private static GearRig buildGuardSanitar() {
+        var hm = new MeshDefinition();
+        var hr = hm.getRoot();
+        addBox(hr, "zsh_helmet", 0, 0, -4.6f, -8.7f, -4.6f, 9.2f, 4.5f, 9.2f);
+        addBox(hr, "zsh_visor", 0, 8, -3.9f, -5.0f, -5.0f, 7.8f, 1.6f, 0.8f);
+        var bm = new MeshDefinition();
+        var br = bm.getRoot();
+        addBox(br, "plate", 0, 0, -4.0f, 1.6f, -3.1f, 8.0f, 6.6f, 1.3f);
+        addBox(br, "med_pouch", 48, 0, -3.8f, 4.8f, -3.7f, 2.2f, 2.6f, 0.9f);
+        addBox(br, "pack", 0, 8, -3.2f, 1.8f, 2.1f, 6.4f, 7.0f, 2.4f);
+        return bake(hm, bm);
+    }
+
+    /** Glukhar: heavy headset + tan TV-110 plate carrier + shoulder pads. */
+    private static GearRig buildBossGluhar() {
+        var hm = new MeshDefinition();
+        var hr = hm.getRoot();
+        addBox(hr, "headset_band", 40, 0, -4.3f, -8.4f, -0.8f, 8.6f, 0.9f, 1.6f);
+        addBox(hr, "ear_l", 40, 0, -5.1f, -5.2f, -1.6f, 1.0f, 2.9f, 3.2f);
+        addBox(hr, "ear_r", 40, 0, 4.1f, -5.2f, -1.6f, 1.0f, 2.9f, 3.2f);
+        var bm = new MeshDefinition();
+        var br = bm.getRoot();
+        addBox(br, "tv110_front", 24, 0, -4.2f, 1.4f, -3.4f, 8.4f, 7.4f, 1.5f);
+        addBox(br, "tv110_back", 24, 0, -4.2f, 1.4f, 2.1f, 8.4f, 7.2f, 1.4f);
+        addBox(br, "mag_1", 16, 0, -3.6f, 5.4f, -4.0f, 1.9f, 3.2f, 0.9f);
+        addBox(br, "mag_2", 16, 0, -0.95f, 5.4f, -4.0f, 1.9f, 3.2f, 0.9f);
+        addBox(br, "mag_3", 16, 0, 1.7f, 5.4f, -4.0f, 1.9f, 3.2f, 0.9f);
+        addBox(br, "pauldron_l", 24, 0, -5.9f, -0.2f, -2.4f, 2.1f, 3.0f, 4.8f);
+        addBox(br, "pauldron_r", 24, 0, 3.8f, -0.2f, -2.4f, 2.1f, 3.0f, 4.8f);
+        return bake(hm, bm);
+    }
+
+    /** Glukhar assault: 6B47 olive helmet + assault plate carrier. */
+    private static GearRig buildGuardGluharAssault() {
+        var hm = new MeshDefinition();
+        var hr = hm.getRoot();
+        addBox(hr, "helmet_6b47", 16, 0, -4.5f, -8.6f, -4.5f, 9.0f, 4.0f, 9.0f);
+        addBox(hr, "goggle_band", 8, 0, -4.6f, -5.8f, -4.6f, 9.2f, 0.8f, 9.2f);
+        var bm = new MeshDefinition();
+        var br = bm.getRoot();
+        addBox(br, "plate", 16, 0, -4.0f, 1.6f, -3.2f, 8.0f, 6.8f, 1.4f);
+        addBox(br, "pack", 16, 0, -3.4f, 1.5f, 2.1f, 6.8f, 7.2f, 2.5f);
+        return bake(hm, bm);
+    }
+
+    /** Glukhar scout: low-profile cap + recon pack with long whip antenna. */
+    private static GearRig buildGuardGluharScout() {
+        var hm = new MeshDefinition();
+        var hr = hm.getRoot();
+        addBox(hr, "cap", 24, 8, -4.4f, -8.4f, -4.4f, 8.8f, 2.8f, 8.8f);
+        addBox(hr, "brim", 24, 8, -4.1f, -6.1f, -7.0f, 8.2f, 0.8f, 3.0f);
+        var bm = new MeshDefinition();
+        var br = bm.getRoot();
+        addBox(br, "chest_rig", 24, 0, -3.6f, 2.4f, -2.9f, 7.2f, 4.4f, 1.0f);
+        addBox(br, "radio_pack", 40, 0, -3.2f, 1.8f, 2.1f, 6.4f, 6.6f, 2.4f);
+        addBox(br, "antenna", 40, 0, 2.6f, -6.8f, 3.4f, 0.6f, 9.0f, 0.6f);
+        return bake(hm, bm);
+    }
+
+    /** Glukhar security: heavy visored helmet + armored shoulders + trim plate. */
+    private static GearRig buildGuardGluharSecurity() {
+        var hm = new MeshDefinition();
+        var hr = hm.getRoot();
+        addBox(hr, "helmet", 0, 0, -4.6f, -8.8f, -4.6f, 9.2f, 4.6f, 9.2f);
+        addBox(hr, "visor", 8, 0, -4.2f, -5.0f, -5.2f, 8.4f, 2.6f, 1.0f);
+        addBox(hr, "slit", 40, 0, -3.2f, -4.2f, -5.4f, 6.4f, 0.8f, 0.4f);
+        var bm = new MeshDefinition();
+        var br = bm.getRoot();
+        addBox(br, "heavy_plate", 0, 0, -4.1f, 1.5f, -3.3f, 8.2f, 7.0f, 1.5f);
+        addBox(br, "gold_trim", 8, 8, -3.9f, 2.1f, -3.55f, 7.8f, 0.8f, 0.4f);
+        addBox(br, "pauldron_l", 0, 0, -6.0f, -0.2f, -2.4f, 2.2f, 3.2f, 4.8f);
+        addBox(br, "pauldron_r", 0, 0, 3.8f, -0.2f, -2.4f, 2.2f, 3.2f, 4.8f);
         return bake(hm, bm);
     }
 }

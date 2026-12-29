@@ -22,22 +22,47 @@ public final class TerminalBossRegression {
     }
 
     private static void roleInvariants() {
-        check(BotRole.BOSS_KILLA.terminalBoss() && BotRole.BOSS_TAGILLA.terminalBoss(), "terminal boss flags");
-        check(!BotRole.WEDGE.terminalBoss() && !BotRole.BLACK_DIV.terminalBoss()
-                && !BotRole.BLACK_DIV_ELITE.terminalBoss() && !BotRole.KNIGHT.terminalBoss()
-                && !BotRole.ROGUE.terminalBoss(), "existing roles unchanged");
-        check(!BotRole.BOSS_KILLA.blackFox() && !BotRole.BOSS_TAGILLA.blackFox(), "bosses are not blackFox");
-        check(BotRole.BOSS_KILLA.fastAim() && BotRole.BOSS_TAGILLA.fastAim(), "fast aim");
-        check(!BotRole.BOSS_KILLA.warnsBeforeFire() && BotRole.BOSS_TAGILLA.warnsBeforeFire(), "SHALL_WARN flags");
-        check(BotRole.BOSS_KILLA.painkiller() && BotRole.BOSS_TAGILLA.painkiller(), "painkiller flags");
-        check(BotRole.BOSS_TAGILLA.regenPer40Ticks() == 0.25f && BotRole.BOSS_KILLA.regenPer40Ticks() == 0f,
-                "Tagilla regen scaling (7.5 HP/min over 150 HP)");
-        check(BotRole.BOSS_KILLA.reloadThreshold() == 15 && BotRole.BOSS_TAGILLA.reloadThreshold() == -1,
-                "Killa reload threshold");
-        check(!RaidPairs.eligible(BotRole.BOSS_KILLA) && !RaidPairs.eligible(BotRole.BOSS_TAGILLA),
-                "bosses excluded from blackFox pairs");
-        check(!RaidCombat.immuneToGasEffects(BotRole.BOSS_KILLA) && !RaidCombat.immuneToGasEffects(BotRole.BOSS_TAGILLA),
-                "bosses not immune to teargas");
+        check(BotRole.BOSS_KILLA.terminalBoss() && BotRole.BOSS_TAGILLA.terminalBoss()
+                && BotRole.BOSS_RESHALA.terminalBoss() && BotRole.BOSS_SANITAR.terminalBoss()
+                && BotRole.BOSS_GLUHAR.terminalBoss(), "terminal boss flags");
+        check(BotRole.GUARD_RESHALA.terminalGuard() && BotRole.GUARD_SANITAR.terminalGuard()
+                && BotRole.GUARD_GLUHAR_ASSAULT.terminalGuard() && BotRole.GUARD_GLUHAR_SCOUT.terminalGuard()
+                && BotRole.GUARD_GLUHAR_SECURITY.terminalGuard(), "terminal guard flags");
+        check(!BotRole.WEDGE.terminalUnit() && !BotRole.BLACK_DIV.terminalUnit()
+                && !BotRole.BLACK_DIV_ELITE.terminalUnit() && !BotRole.KNIGHT.terminalUnit()
+                && !BotRole.ROGUE.terminalUnit(), "existing roles unchanged");
+        for (var role : BotRole.values()) {
+            if (role.terminalUnit()) {
+                check(!role.blackFox(), role + " is not blackFox");
+                check(!RaidPairs.eligible(role), role + " excluded from blackFox pairs");
+                check(!RaidCombat.immuneToGasEffects(role), role + " not immune to teargas");
+            }
+            check(role.terminalUnit() == (role.terminalBoss() || role.terminalGuard()), role + " terminalUnit");
+        }
+        check(BotRole.BOSS_KILLA.fastAim() && BotRole.BOSS_TAGILLA.fastAim()
+                && BotRole.BOSS_RESHALA.fastAim() && BotRole.BOSS_SANITAR.fastAim()
+                && BotRole.BOSS_GLUHAR.fastAim() && BotRole.GUARD_GLUHAR_ASSAULT.fastAim()
+                && BotRole.GUARD_GLUHAR_SECURITY.fastAim()
+                && !BotRole.GUARD_RESHALA.fastAim() && !BotRole.GUARD_SANITAR.fastAim()
+                && !BotRole.GUARD_GLUHAR_SCOUT.fastAim(), "fast aim");
+        check(!BotRole.BOSS_KILLA.warnsBeforeFire() && !BotRole.GUARD_SANITAR.warnsBeforeFire()
+                && BotRole.BOSS_TAGILLA.warnsBeforeFire() && BotRole.BOSS_RESHALA.warnsBeforeFire()
+                && BotRole.BOSS_SANITAR.warnsBeforeFire() && BotRole.BOSS_GLUHAR.warnsBeforeFire(), "SHALL_WARN flags");
+        check(BotRole.BOSS_KILLA.painkiller() && BotRole.BOSS_TAGILLA.painkiller()
+                && BotRole.BOSS_SANITAR.painkiller() && BotRole.GUARD_SANITAR.painkiller()
+                && BotRole.BOSS_GLUHAR.painkiller() && BotRole.GUARD_GLUHAR_ASSAULT.painkiller()
+                && BotRole.GUARD_GLUHAR_SCOUT.painkiller() && BotRole.GUARD_GLUHAR_SECURITY.painkiller()
+                && !BotRole.BOSS_RESHALA.painkiller() && !BotRole.GUARD_RESHALA.painkiller(), "painkiller flags");
+        check(BotRole.BOSS_SANITAR.regenPer40Ticks() == 0.30f
+                && BotRole.BOSS_TAGILLA.regenPer40Ticks() == 0.25f
+                && BotRole.GUARD_SANITAR.regenPer40Ticks() == 0.25f
+                && BotRole.BOSS_KILLA.regenPer40Ticks() == 0f
+                && BotRole.BOSS_RESHALA.regenPer40Ticks() == 0f
+                && BotRole.BOSS_GLUHAR.regenPer40Ticks() == 0f, "regen scaling");
+        check(BotRole.BOSS_KILLA.reloadThreshold() == 15 && BotRole.BOSS_GLUHAR.reloadThreshold() == 15
+                && BotRole.BOSS_TAGILLA.reloadThreshold() == -1
+                && BotRole.BOSS_RESHALA.reloadThreshold() == -1
+                && BotRole.BOSS_SANITAR.reloadThreshold() == -1, "reload thresholds");
     }
 
     private static void killaTactics() {
@@ -220,8 +245,10 @@ public final class TerminalBossRegression {
         var allGuns = Set.of(
                 RaidWeapons.M4A1, RaidWeapons.P90, RaidWeapons.RPK, RaidWeapons.M249, RaidWeapons.AK47,
                 RaidWeapons.M16A4, RaidWeapons.UMP45, RaidWeapons.SCAR_L, RaidWeapons.SCAR_H, RaidWeapons.HK416D,
-                RaidWeapons.AA12, RaidWeapons.M1014, RaidWeapons.M870);
-        var allAttachments = Set.of(RaidWeapons.SILENCER_URSUS, RaidWeapons.EXTENDED_MAG_3);
+                RaidWeapons.AA12, RaidWeapons.M1014, RaidWeapons.M870,
+                RaidWeapons.FN_FAL, RaidWeapons.HK_G3, RaidWeapons.VECTOR45, RaidWeapons.UZI,
+                RaidWeapons.HK_MP5A5, RaidWeapons.SKS_TACTICAL);
+        var allAttachments = Set.of(RaidWeapons.SILENCER_URSUS, RaidWeapons.EXTENDED_MAG_2, RaidWeapons.EXTENDED_MAG_3);
 
         // BOSS_TAGILLA: AA12 -> M1014 -> M870, no attachments
         check(RaidWeapons.resolve(BotRole.BOSS_TAGILLA, n -> 0, allGuns::contains, allAttachments::contains)
@@ -298,6 +325,192 @@ public final class TerminalBossRegression {
                 "Wedge does not fall back to P90");
         check(RaidWeapons.resolve(BotRole.WEDGE, n -> 0, Set.of(RaidWeapons.M4A1)::contains, id -> false)
                 .equals(new RaidWeapons.Spec(RaidWeapons.M4A1, Map.of())), "Wedge silencer missing");
+
+        // Reshala & guards
+        for (int i = 0; i < RaidWeapons.RESHALA_POOL.size(); i++) {
+            int roll = i;
+            check(RaidWeapons.resolve(BotRole.BOSS_RESHALA, n -> roll, allGuns::contains, allAttachments::contains)
+                    .equals(new RaidWeapons.Spec(RaidWeapons.RESHALA_POOL.get(i), Map.of())), "Reshala pool " + i);
+            check(RaidWeapons.resolve(BotRole.GUARD_RESHALA, n -> roll, allGuns::contains, allAttachments::contains)
+                    .equals(new RaidWeapons.Spec(RaidWeapons.RESHALA_GUARD_POOL.get(i), Map.of())), "Reshala guard pool " + i);
+        }
+        check(RaidWeapons.resolve(BotRole.BOSS_RESHALA, n -> 0, Set.of(RaidWeapons.M4A1)::contains, allAttachments::contains)
+                .equals(new RaidWeapons.Spec(RaidWeapons.M4A1, Map.of())), "Reshala fallback M4A1");
+
+        // Sanitar: silenced SKS (+ ext mag 2) or silenced MP5A5; fallback M870 -> AK47
+        var sanitarSks = Map.of(AttachmentType.MUZZLE, RaidWeapons.SILENCER_URSUS,
+                AttachmentType.EXTENDED_MAG, RaidWeapons.EXTENDED_MAG_2);
+        check(RaidWeapons.resolve(BotRole.BOSS_SANITAR, n -> 0, allGuns::contains, allAttachments::contains)
+                .equals(new RaidWeapons.Spec(RaidWeapons.SKS_TACTICAL, sanitarSks)), "Sanitar silenced SKS + ext mag 2");
+        check(RaidWeapons.resolve(BotRole.BOSS_SANITAR, n -> 1, allGuns::contains, allAttachments::contains)
+                .equals(new RaidWeapons.Spec(RaidWeapons.HK_MP5A5, silencer)), "Sanitar silenced MP5A5");
+        check(RaidWeapons.resolve(BotRole.BOSS_SANITAR, n -> 0, allGuns::contains, id -> false)
+                .equals(new RaidWeapons.Spec(RaidWeapons.SKS_TACTICAL, Map.of())), "Sanitar missing attachments");
+        check(RaidWeapons.resolve(BotRole.BOSS_SANITAR, n -> 0, Set.of(RaidWeapons.M870, RaidWeapons.AK47)::contains, allAttachments::contains)
+                .equals(new RaidWeapons.Spec(RaidWeapons.M870, silencer)), "Sanitar fallback M870");
+        for (int i = 0; i < RaidWeapons.SANITAR_GUARD_POOL.size(); i++) {
+            int roll = i;
+            check(RaidWeapons.resolve(BotRole.GUARD_SANITAR, n -> roll, allGuns::contains, allAttachments::contains)
+                    .equals(new RaidWeapons.Spec(RaidWeapons.SANITAR_GUARD_POOL.get(i), Map.of())), "Sanitar guard " + i);
+        }
+
+        // Glukhar & 3 guard specialties
+        check(RaidWeapons.resolve(BotRole.BOSS_GLUHAR, n -> 0, allGuns::contains, allAttachments::contains)
+                .equals(new RaidWeapons.Spec(RaidWeapons.FN_FAL, Map.of(AttachmentType.EXTENDED_MAG, RaidWeapons.EXTENDED_MAG_3))),
+                "Glukhar FN FAL + ext mag 3");
+        check(RaidWeapons.resolve(BotRole.BOSS_GLUHAR, n -> 0,
+                Set.of(RaidWeapons.SCAR_H, RaidWeapons.HK_G3, RaidWeapons.AK47)::contains, allAttachments::contains)
+                .equals(new RaidWeapons.Spec(RaidWeapons.SCAR_H, Map.of())), "Glukhar fallback SCAR-H no mag");
+        check(RaidWeapons.resolve(BotRole.BOSS_GLUHAR, n -> 0,
+                Set.of(RaidWeapons.HK_G3, RaidWeapons.AK47)::contains, allAttachments::contains)
+                .equals(new RaidWeapons.Spec(RaidWeapons.HK_G3, Map.of())), "Glukhar fallback HK G3");
+        check(RaidWeapons.resolve(BotRole.GUARD_GLUHAR_ASSAULT, n -> 1, allGuns::contains, allAttachments::contains)
+                .equals(new RaidWeapons.Spec(RaidWeapons.RPK, Map.of())), "Glukhar assault RPK");
+        check(RaidWeapons.resolve(BotRole.GUARD_GLUHAR_SCOUT, n -> 2, allGuns::contains, allAttachments::contains)
+                .equals(new RaidWeapons.Spec(RaidWeapons.UMP45, Map.of())), "Glukhar scout UMP45");
+        check(RaidWeapons.resolve(BotRole.GUARD_GLUHAR_SECURITY, n -> 0, allGuns::contains, allAttachments::contains)
+                .equals(new RaidWeapons.Spec(RaidWeapons.SCAR_H, Map.of())), "Glukhar security SCAR-H");
+    }
+
+    private static void reshalaSquadTactics() {
+        var bossId = new UUID(1, 1);
+        var e1 = new UUID(2, 1);
+        var squad = new TerminalBossSquad(TerminalBossSquad.Kind.RESHALA, bossId, Vec3.ZERO, 4);
+        var bossAi = new TerminalBossAi(BotRole.BOSS_RESHALA);
+        var guardAi = new TerminalBossAi(BotRole.GUARD_RESHALA);
+
+        // Reshala retreats behind cover while guards live and enemy > 14m
+        var d = bossAi.decide(10, Vec3.ZERO, 1.0, false, true, true, false, false,
+                List.of(enemy(e1, 22, 0, true, true, false, false)), null, squad.snapshot(10), 0.5);
+        check(d.mode() == TerminalBossAi.TacticMode.RETREAT_COVER && d.action() == TerminalBossAi.Action.RUN_TO_COVER,
+                "Reshala retreats with guards alive: " + d);
+
+        // Enemy inside 14m => ASSAULT
+        d = bossAi.decide(20, Vec3.ZERO, 1.0, true, true, false, false, false,
+                List.of(enemy(e1, 12, 0, true, true, false, false)), null, squad.snapshot(20), 0.5);
+        check(d.mode() == TerminalBossAi.TacticMode.ASSAULT, "Reshala assaults inside 14m: " + d);
+
+        // Guard grenade staggering
+        check(squad.tryClaimSquadGrenade(30, TerminalBossSquad.RESHALA_GRENADE_STAGGER_TICKS), "first guard grenade");
+        check(!squad.tryClaimSquadGrenade(99, TerminalBossSquad.RESHALA_GRENADE_STAGGER_TICKS), "stagger blocks 69 ticks");
+        check(squad.tryClaimSquadGrenade(100, TerminalBossSquad.RESHALA_GRENADE_STAGGER_TICKS), "stagger clears at 70 ticks");
+
+        // Guard pulls back when far from boss (> 16m)
+        d = guardAi.decide(40, new Vec3(22, 0, 0), 1.0, false, false, false, false, false,
+                List.of(enemy(e1, 18, 0, true, true, false, false)), null, squad.snapshot(40), 0.5);
+        check(d.mode() == TerminalBossAi.TacticMode.PROTECT_BOSS && d.action() == TerminalBossAi.Action.FLANK_COVER,
+                "Reshala guard returns to 16m ring: " + d);
+
+        // Boss dies => guards enter REVENGE, boss without guards assaults
+        squad.onBossDeath();
+        squad.setAliveGuards(0);
+        d = guardAi.decide(50, Vec3.ZERO, 1.0, false, false, false, false, false,
+                List.of(enemy(e1, 20, 0, true, true, false, false)), null, squad.snapshot(50), 0.5);
+        check(d.mode() == TerminalBossAi.TacticMode.REVENGE, "Reshala guard revenges on boss death: " + d);
+        d = bossAi.decide(50, Vec3.ZERO, 1.0, false, false, false, false, false,
+                List.of(enemy(e1, 22, 0, true, true, false, false)), null, squad.snapshot(50), 0.5);
+        check(d.mode() == TerminalBossAi.TacticMode.ASSAULT, "Reshala without guards fights directly: " + d);
+    }
+
+    private static void sanitarSquadTactics() {
+        var bossId = new UUID(3, 1);
+        var guardId = new UUID(3, 2);
+        var e1 = new UUID(4, 1);
+        var squad = new TerminalBossSquad(TerminalBossSquad.Kind.SANITAR, bossId, Vec3.ZERO, 2);
+        var bossAi = new TerminalBossAi(BotRole.BOSS_SANITAR);
+        var guardAi = new TerminalBossAi(BotRole.GUARD_SANITAR);
+
+        // Shared 10s (200 tick) stim cooldown
+        check(squad.tryClaimStim(100), "first stim succeeds");
+        check(!squad.canUseStim(299) && !squad.tryClaimStim(299), "stim cooldown active at 199 ticks");
+        check(squad.canUseStim(300), "stim ready at 200 ticks");
+
+        // Injured guard <= 52% seeks boss heal, boss responds with HEAL_ALLY
+        var gDec = guardAi.decide(310, new Vec3(6, 0, 0), 0.45, false, true, false, false, false,
+                List.of(enemy(e1, 18, 0, true, true, false, false)), null,
+                new TerminalBossAi.SquadSnapshot(true, Vec3.ZERO, 1.0, false, 2, 2, false, false, null, null, null, null), 0.5);
+        check(gDec.action() == TerminalBossAi.Action.SEEK_BOSS_HEAL, "injured Sanitar guard seeks boss: " + gDec);
+        squad.requestHeal(guardId, new Vec3(6, 0, 0), 310);
+        var bDec = bossAi.decide(312, Vec3.ZERO, 0.90, true, true, false, false, false,
+                List.of(enemy(e1, 20, 0, true, true, false, false)), null, squad.snapshot(312), 0.5);
+        check(bDec.action() == TerminalBossAi.Action.HEAL_ALLY && new Vec3(6, 0, 0).equals(bDec.moveGoal()),
+                "Sanitar moves to heal requesting guard: " + bDec);
+
+        // Hit while healing triggers 5s (100 tick) immediate counter-fire
+        bossAi.onHitWhileHealing(320);
+        check(bossAi.counterFiringUnderHeal(419) && !bossAi.counterFiringUnderHeal(420), "5s hit-under-heal window");
+        bDec = bossAi.decide(350, Vec3.ZERO, 0.40, true, true, false, false, false,
+                List.of(enemy(e1, 18, 0, true, true, false, false)), null, squad.snapshot(350), 0.5);
+        check(bDec.action() == TerminalBossAi.Action.SHOOT_FROM_PLACE, "Sanitar counter-fires while hit under heal: " + bDec);
+
+        // Boss death => guard switches to REVENGE
+        squad.onBossDeath();
+        gDec = guardAi.decide(430, Vec3.ZERO, 0.90, false, true, false, false, false,
+                List.of(enemy(e1, 20, 0, true, true, false, false)), null, squad.snapshot(430), 0.5);
+        check(gDec.mode() == TerminalBossAi.TacticMode.REVENGE, "Sanitar guard revenges on boss death: " + gDec);
+    }
+
+    private static void gluharSquadTactics() {
+        var bossId = new UUID(5, 1);
+        var e1 = new UUID(6, 1);
+        var e2 = new UUID(6, 2);
+        var squad = new TerminalBossSquad(TerminalBossSquad.Kind.GLUHAR, bossId, Vec3.ZERO, 6);
+        var bossAi = new TerminalBossAi(BotRole.BOSS_GLUHAR);
+        var assaultAi = new TerminalBossAi(BotRole.GUARD_GLUHAR_ASSAULT);
+        var scoutAi = new TerminalBossAi(BotRole.GUARD_GLUHAR_SCOUT);
+        var secAi = new TerminalBossAi(BotRole.GUARD_GLUHAR_SECURITY);
+
+        // Before scout contact, assault holds/protects; boss defends > 25m
+        check(!squad.assaultAuthorized(10), "assault not authorized before contact");
+        var aDec = assaultAi.decide(10, Vec3.ZERO, 1.0, true, true, false, false, false,
+                List.of(enemy(e1, 30, 0, true, true, false, false)), null, squad.snapshot(10), 0.5);
+        check(aDec.mode() == TerminalBossAi.TacticMode.PROTECT_BOSS, "assault protects prior to auth: " + aDec);
+        var bDec = bossAi.decide(10, Vec3.ZERO, 1.0, true, true, false, false, false,
+                List.of(enemy(e1, 32, 0, true, true, false, false)), null, squad.snapshot(10), 0.5);
+        check(bDec.mode() == TerminalBossAi.TacticMode.DEFENCE, "Glukhar defends at 32m with full squad: " + bDec);
+
+        // Scout contact authorizes assault within 45m for 200 ticks
+        check(squad.onScoutContact(20) && !squad.onScoutContact(25), "scout contact opens window once");
+        aDec = assaultAi.decide(30, Vec3.ZERO, 1.0, false, true, false, false, false,
+                List.of(enemy(e1, 35, 0, true, true, false, false)), null, squad.snapshot(30), 0.5);
+        check(aDec.mode() == TerminalBossAi.TacticMode.ASSAULT, "assault pushes after scout auth: " + aDec);
+
+        // Scout retreats inside 14m
+        var scDec = scoutAi.decide(35, Vec3.ZERO, 1.0, false, true, false, false, false,
+                List.of(enemy(e1, 10, 0, true, true, false, false)), null, squad.snapshot(35), 0.5);
+        check(scDec.mode() == TerminalBossAi.TacticMode.SCOUT_SKIRMISH && scDec.action() == TerminalBossAi.Action.RUN_TO_COVER,
+                "scout retreats inside 14m: " + scDec);
+
+        // Security stays inside 15m ring and prioritizes enemy closest to boss
+        var secDec = secAi.decide(40, new Vec3(20, 0, 0), 1.0, false, true, false, false, false,
+                List.of(enemy(e1, 25, 0, true, true, false, false), enemy(e2, 4, 0, true, true, false, false)),
+                null, squad.snapshot(40), 0.5);
+        check(secDec.mode() == TerminalBossAi.TacticMode.PROTECT_BOSS && secDec.action() == TerminalBossAi.Action.FLANK_COVER,
+                "security returns to 15m ring: " + secDec);
+
+        // Boss switches to ASSAULT when guards <= half OR enemy <= 25m
+        squad.setAliveGuards(3);
+        check(squad.bossShouldAssault(40.0), "boss assaults at <=50% guards");
+        bDec = bossAi.decide(50, Vec3.ZERO, 1.0, true, true, false, false, false,
+                List.of(enemy(e1, 32, 0, true, true, false, false)), null, squad.snapshot(50), 0.5);
+        check(bDec.mode() == TerminalBossAi.TacticMode.ASSAULT, "Glukhar assaults after losing half guards: " + bDec);
+
+        // Boss death => security enters REVENGE
+        squad.onBossDeath();
+        secDec = secAi.decide(60, new Vec3(20, 0, 0), 1.0, false, true, false, false, false,
+                List.of(enemy(e1, 20, 0, true, true, false, false)), null, squad.snapshot(60), 0.5);
+        check(secDec.mode() == TerminalBossAi.TacticMode.REVENGE, "Glukhar security revenges on boss death: " + secDec);
+
+        // Z08 5-boss pool covers all 5 encounters
+        var seen = new java.util.HashSet<TerminalBossSquad.Encounter>();
+        for (int i = 0; i < 5; i++) {
+            int roll = i;
+            seen.add(TerminalBossSquad.rollZ08(n -> roll));
+        }
+        check(seen.equals(Set.of(
+                TerminalBossSquad.Encounter.KILLA, TerminalBossSquad.Encounter.TAGILLA,
+                TerminalBossSquad.Encounter.RESHALA, TerminalBossSquad.Encounter.SANITAR,
+                TerminalBossSquad.Encounter.GLUHAR)), "Z08 pool covers all 5 bosses: " + seen);
     }
 
     public static void main(String[] args) {
@@ -305,6 +518,9 @@ public final class TerminalBossRegression {
         raidWeapons();
         killaTactics();
         tagillaMeleeAndSupport();
-        System.out.println("TerminalBossRegression passed (roles, weapons, Killa tactics, Tagilla melee/support, brother sync)");
+        reshalaSquadTactics();
+        sanitarSquadTactics();
+        gluharSquadTactics();
+        System.out.println("TerminalBossRegression passed (15 roles, weapons, 5 bosses, squads, Z08 pool)");
     }
 }

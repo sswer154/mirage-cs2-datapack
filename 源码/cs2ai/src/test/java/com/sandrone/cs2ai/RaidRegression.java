@@ -197,15 +197,19 @@ public final class RaidRegression {
                 && !RaidCombat.immuneToGasEffects(BotRole.BOSS_KILLA)
                 && !RaidCombat.immuneToGasEffects(BotRole.BOSS_TAGILLA)
                 && !RaidCombat.immuneToGasEffects(null), "blackfox teargas immunity");
-        check(!BotRole.BOSS_KILLA.warnsBeforeFire() && BotRole.BOSS_TAGILLA.warnsBeforeFire(), "boss warning flags");
+        for (var role : BotRole.values()) {
+            check(RaidCombat.immuneToGasEffects(role) == role.blackFox(), "gas immunity matches blackFox " + role);
+        }
+        check(!BotRole.BOSS_KILLA.warnsBeforeFire() && !BotRole.GUARD_SANITAR.warnsBeforeFire()
+                && BotRole.BOSS_TAGILLA.warnsBeforeFire(), "boss warning flags");
         var rifle = ResourceLocation.parse("tacz:m4a1");
         var awm = ResourceLocation.parse("tacz:ai_awp");
         for (int n = 1; n <= 4; n++)
             check(BotRole.KNIGHT.health(n) == List.of(28, 32, 36, 41).get(n - 1), "knight " + n);
-        int[] health = {20, 28, 24, 34, 140, 110, 150};
-        double[] scales = {.60, .80, .85, 1, 1.10, 1.05, 1.08};
-        int[] caps = {10, 12, 12, 15, 19, 18, 19};
-        float[] bonus = {0, 0, .1f, .2f, .2f, .2f, .40f};
+        int[] health = {20, 28, 24, 34, 140, 110, 150, 90, 52, 155, 85, 130, 65, 48, 72};
+        double[] scales = {.60, .80, .85, 1, 1.10, 1.05, 1.08, .95, .92, .98, .95, 1.06, .98, .90, 1.00};
+        int[] caps = {10, 12, 12, 15, 19, 18, 19, 15, 14, 16, 15, 19, 16, 14, 17};
+        float[] bonus = {0, 0, .1f, .2f, .2f, .2f, .40f, .10f, .10f, .15f, .15f, .20f, .15f, .10f, .15f};
         check(RaidDamage.botDamage(6, true) == 15 && RaidDamage.botDamage(6, false) == 6, "AI head/body");
         check(BotRole.BOSS_TAGILLA.fixedPenetration(), "Tagilla fixed penetration flag");
         for (var role : BotRole.values()) {

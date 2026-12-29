@@ -6,9 +6,8 @@ import java.util.UUID;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Pure tactical decision engine for Terminal bosses Killa and Tagilla,
- * modeled after SPT 5.0 BossKillaLayer / BossTagillaMainLayer / BossTagillaHelpsKillaLayer
- * and BotMeleeAssaultData. No live entity or world access so regressions run offline.
+ * Pure tactical decision engine for Terminal bosses (Killa, Tagilla, Reshala, Sanitar, Glukhar)
+ * and their guard squads. No live entity or world access so regressions run offline.
  */
 final class TerminalBossAi {
     static final double Y_DELTA_ENEMY = 5.0;
@@ -38,12 +37,29 @@ final class TerminalBossAi {
     static final int TAGILLA_CALL_HELP_COOLDOWN = 300;
     static final int TAGILLA_AMBUSH_GRENADE_COOLDOWN = 140;
 
-    enum TacticMode { ASSAULT, DEFENCE, MELEE, BROTHER_SUPPORT }
+    static final double RESHALA_CLOSE_DIST = 14.0;
+    static final double RESHALA_PROTECT_RADIUS = 16.0;
+
+    static final double SANITAR_HEAL_THRESHOLD = 0.52;
+    static final int SANITAR_HIT_UNDER_HEAL_TICKS = 100;
+    static final double SANITAR_ORBIT_RADIUS = 18.0;
+    static final double SANITAR_MIN_GRENADE_DIST = 15.0;
+
+    static final double GLUHAR_BOSS_WANT_KILL_DIST = 25.0;
+    static final double GLUHAR_ASSAULT_DIST = 45.0;
+    static final double GLUHAR_SECURITY_RADIUS = 15.0;
+    static final double GLUHAR_SCOUT_RETREAT_DIST = 14.0;
+
+    enum TacticMode {
+        ASSAULT, DEFENCE, MELEE, BROTHER_SUPPORT,
+        PROTECT_BOSS, RETREAT_COVER, STIM_SUPPORT, SCOUT_SKIRMISH, REVENGE
+    }
 
     enum Action {
         IDLE, HOLD_COVER, RUN_TO_COVER, ZIGZAG_ADVANCE, DOGFIGHT, ATTACK_MOVING,
         SHOOT_FROM_PLACE, SHOOT_TO_SMOKE, SUPPRESS_AFTER_GRENADE, AMBUSH_GRENADE,
-        MELEE_CHASE, MELEE_STRIKE, HEAL_IN_COVER, SEARCH, GUARD_BROTHER
+        MELEE_CHASE, MELEE_STRIKE, HEAL_IN_COVER, SEARCH, GUARD_BROTHER,
+        USE_STIM, HEAL_ALLY, SEEK_BOSS_HEAL, FLANK_COVER
     }
 
     record EnemySnapshot(UUID id, Vec3 pos, double dist, double dy,
@@ -51,6 +67,10 @@ final class TerminalBossAi {
 
     record BrotherState(boolean alive, Vec3 pos, boolean underFire,
                         double healthRatio, UUID threatId, Vec3 threatPos) {}
+
+    record SquadSnapshot(boolean bossAlive, Vec3 bossPos, double bossHealthRatio, boolean bossUnderFire,
+                         int aliveGuards, int initialGuards, boolean assaultAuthorized, boolean canUseStim,
+                         UUID healRequester, Vec3 healRequesterPos, UUID sharedThreatId, Vec3 sharedThreatPos) {}
 
     record Decision(TacticMode mode, Action action, UUID focusTarget, Vec3 moveGoal, boolean callForSavages) {}
 
@@ -60,6 +80,7 @@ final class TerminalBossAi {
     private UUID meleeTarget;
     private int meleeStartedAt;
     private int lastHitAt = Integer.MIN_VALUE / 2;
+    private int hitUnderHealUntil = Integer.MIN_VALUE / 2;
     private int suppressUntil = Integer.MIN_VALUE / 2;
     private int contusedUntil = Integer.MIN_VALUE / 2;
     private int nextCallHelp;
@@ -68,17 +89,22 @@ final class TerminalBossAi {
     private Vec3 lastKnownGoal;
 
     TerminalBossAi(BotRole role) {
-        if (!role.terminalBoss()) throw new IllegalArgumentException("Not a Terminal boss role: " + role);
+        if (!role.terminalUnit()) throw new IllegalArgumentException("Not a Terminal unit role: " + role);
         this.role = role;
     }
 
     TacticMode mode() { return currentMode; }
     boolean inMelee() { return meleeActive; }
     boolean isContused(int now) { return now < contusedUntil; }
+    boolean counterFiringUnderHeal(int now) { return now < hitUnderHealUntil; }
     int zigzagSide(int now) { return ((Math.floorDiv(now, 14) & 1) == 0) ? 1 : -1; }
 
     void onHit(int now) {
         lastHitAt = now;
+    }
+
+    void onHitWhileHealing(int now) {
+        hitUnderHealUntil = now + SANITAR_HIT_UNDER_HEAL_TICKS;
     }
 
     void onGrenadeThrown(int now) {
@@ -95,6 +121,7 @@ final class TerminalBossAi {
         meleeActive = false;
         meleeTarget = null;
         meleeStartedAt = 0;
+        hitUnderHealUntil = Integer.MIN_VALUE / 2;
         lastSeenTick = Integer.MIN_VALUE / 2;
         lastKnownGoal = null;
     }
@@ -102,10 +129,26 @@ final class TerminalBossAi {
     Decision decide(int now, Vec3 selfPos, double healthRatio, boolean inCover, boolean hasMedical,
                     boolean hasGrenade, boolean emptyMag, boolean lowAmmo,
                     List<EnemySnapshot> enemies, BrotherState brother, double roll) {
-        if (role == BotRole.BOSS_KILLA) {
-            return decideKilla(now, healthRatio, inCover, hasMedical, emptyMag, lowAmmo, enemies);
-        }
-        return decideTagilla(now, healthRatio, inCover, hasMedical, hasGrenade, emptyMag, lowAmmo, enemies, brother, roll);
+        return decide(now, selfPos, healthRatio, inCover, hasMedical, hasGrenade, emptyMag, lowAmmo,
+                enemies, brother, null, roll);
+    }
+
+    Decision decide(int now, Vec3 selfPos, double healthRatio, boolean inCover, boolean hasMedical,
+                    boolean hasGrenade, boolean emptyMag, boolean lowAmmo,
+                    List<EnemySnapshot> enemies, BrotherState brother, SquadSnapshot squad, double roll) {
+        return switch (role) {
+            case BOSS_KILLA -> decideKilla(now, healthRatio, inCover, hasMedical, emptyMag, lowAmmo, enemies);
+            case BOSS_TAGILLA -> decideTagilla(now, healthRatio, inCover, hasMedical, hasGrenade, emptyMag, lowAmmo, enemies, brother, roll);
+            case BOSS_RESHALA -> decideReshala(now, healthRatio, inCover, hasMedical, hasGrenade, emptyMag, enemies, squad);
+            case GUARD_RESHALA -> decideReshalaGuard(now, selfPos, healthRatio, inCover, hasMedical, hasGrenade, emptyMag, enemies, squad);
+            case BOSS_SANITAR -> decideSanitar(now, healthRatio, inCover, hasMedical, hasGrenade, emptyMag, lowAmmo, enemies, squad);
+            case GUARD_SANITAR -> decideSanitarGuard(now, selfPos, healthRatio, inCover, hasMedical, hasGrenade, emptyMag, enemies, squad);
+            case BOSS_GLUHAR -> decideGluhar(now, healthRatio, inCover, hasMedical, hasGrenade, emptyMag, lowAmmo, enemies, squad);
+            case GUARD_GLUHAR_ASSAULT -> decideGluharAssault(now, selfPos, healthRatio, inCover, hasMedical, hasGrenade, emptyMag, lowAmmo, enemies, squad);
+            case GUARD_GLUHAR_SCOUT -> decideGluharScout(now, healthRatio, inCover, hasMedical, emptyMag, enemies, squad);
+            case GUARD_GLUHAR_SECURITY -> decideGluharSecurity(now, selfPos, healthRatio, inCover, hasMedical, hasGrenade, emptyMag, enemies, squad);
+            default -> throw new IllegalStateException("Unexpected role: " + role);
+        };
     }
 
     private int countEnemies(List<EnemySnapshot> enemies) {
@@ -340,5 +383,365 @@ final class TerminalBossAi {
         return new Decision(TacticMode.ASSAULT,
                 (focus.visible && focus.shootable) ? Action.ATTACK_MOVING : Action.ZIGZAG_ADVANCE,
                 focus.id, focus.pos, callHelp);
+    }
+
+    private Decision idleOrSearch(int now, TacticMode mode, Vec3 selfPos, SquadSnapshot squad, double maxBossDist) {
+        currentMode = mode;
+        if (lastKnownGoal != null && now - lastSeenTick <= SEARCH_TICKS) {
+            return new Decision(mode, Action.SEARCH, null, lastKnownGoal, false);
+        }
+        if (squad != null && squad.bossAlive() && squad.bossPos() != null && maxBossDist > 0
+                && selfPos.distanceTo(squad.bossPos()) > maxBossDist) {
+            return new Decision(TacticMode.PROTECT_BOSS, Action.FLANK_COVER, null, squad.bossPos(), false);
+        }
+        return new Decision(mode, Action.IDLE, null, null, false);
+    }
+
+    private Decision decideReshala(int now, double healthRatio, boolean inCover, boolean hasMedical,
+                                   boolean hasGrenade, boolean emptyMag,
+                                   List<EnemySnapshot> enemies, SquadSnapshot squad) {
+        var focus = pickPrimary(enemies);
+        int guards = squad == null ? 0 : squad.aliveGuards();
+        if (focus == null) return idleOrSearch(now, guards > 0 ? TacticMode.RETREAT_COVER : TacticMode.ASSAULT, Vec3.ZERO, null, -1);
+        if (focus.visible) {
+            lastSeenTick = now;
+            lastKnownGoal = focus.pos;
+        }
+        if (guards > 0 && focus.dist > RESHALA_CLOSE_DIST) {
+            currentMode = TacticMode.RETREAT_COVER;
+            if (!focus.visible && healthRatio <= 0.65 && hasMedical) {
+                return new Decision(currentMode, inCover ? Action.HEAL_IN_COVER : Action.RUN_TO_COVER, focus.id, focus.pos, false);
+            }
+            boolean hitRecently = now - lastHitAt <= HOLD_DELAY_TICKS;
+            if (inCover && focus.visible && focus.shootable && !hitRecently) {
+                return new Decision(currentMode, Action.SHOOT_FROM_PLACE, focus.id, focus.pos, false);
+            }
+            if (!inCover || hitRecently) {
+                return new Decision(currentMode, Action.RUN_TO_COVER, focus.id, focus.pos, false);
+            }
+            return new Decision(currentMode, Action.HOLD_COVER, focus.id, focus.pos, false);
+        }
+        currentMode = TacticMode.ASSAULT;
+        if (focus.dist <= CLOSE_DIST) {
+            return new Decision(currentMode, Action.DOGFIGHT, focus.id, focus.pos, false);
+        }
+        if (hasGrenade && now >= nextGrenade && focus.dist >= 8.0 && focus.dist <= 26.0 && !emptyMag) {
+            return new Decision(currentMode, Action.AMBUSH_GRENADE, focus.id, focus.pos, false);
+        }
+        return new Decision(currentMode,
+                (focus.visible && focus.shootable) ? (inCover ? Action.SHOOT_FROM_PLACE : Action.ATTACK_MOVING) : Action.RUN_TO_COVER,
+                focus.id, focus.pos, false);
+    }
+
+    private Decision decideReshalaGuard(int now, Vec3 selfPos, double healthRatio, boolean inCover, boolean hasMedical,
+                                        boolean hasGrenade, boolean emptyMag,
+                                        List<EnemySnapshot> enemies, SquadSnapshot squad) {
+        boolean bossAlive = squad == null || squad.bossAlive();
+        var focus = pickPrimary(enemies);
+        if (focus == null) {
+            return idleOrSearch(now, bossAlive ? TacticMode.PROTECT_BOSS : TacticMode.REVENGE,
+                    selfPos, squad, RESHALA_PROTECT_RADIUS);
+        }
+        if (focus.visible) {
+            lastSeenTick = now;
+            lastKnownGoal = focus.pos;
+        }
+        if (!bossAlive) {
+            currentMode = TacticMode.REVENGE;
+            if (focus.dist <= CLOSE_DIST) {
+                return new Decision(currentMode, Action.DOGFIGHT, focus.id, focus.pos, false);
+            }
+            if (hasGrenade && now >= nextGrenade && focus.dist >= 8.0 && focus.dist <= 28.0 && !emptyMag) {
+                return new Decision(currentMode, Action.AMBUSH_GRENADE, focus.id, focus.pos, false);
+            }
+            return new Decision(currentMode, Action.ZIGZAG_ADVANCE, focus.id, focus.pos, false);
+        }
+        currentMode = TacticMode.PROTECT_BOSS;
+        if (!focus.visible && healthRatio <= 0.48 && hasMedical) {
+            return new Decision(currentMode, inCover ? Action.HEAL_IN_COVER : Action.RUN_TO_COVER, focus.id, focus.pos, false);
+        }
+        if (squad.bossPos() != null && selfPos.distanceTo(squad.bossPos()) > RESHALA_PROTECT_RADIUS && focus.dist > 10.0) {
+            return new Decision(currentMode, Action.FLANK_COVER, focus.id, squad.bossPos(), false);
+        }
+        if (hasGrenade && now >= nextGrenade && focus.dist >= 8.0 && focus.dist <= 28.0) {
+            return new Decision(currentMode, Action.AMBUSH_GRENADE, focus.id, focus.pos, false);
+        }
+        if (focus.dist <= CLOSE_DIST) {
+            return new Decision(currentMode, Action.DOGFIGHT, focus.id, focus.pos, false);
+        }
+        boolean threateningBoss = squad.bossPos() != null && focus.pos.distanceTo(squad.bossPos()) <= RESHALA_PROTECT_RADIUS;
+        if (threateningBoss) {
+            return new Decision(currentMode, Action.ATTACK_MOVING, focus.id, focus.pos, false);
+        }
+        return new Decision(currentMode,
+                (focus.visible && focus.shootable) ? (inCover ? Action.SHOOT_FROM_PLACE : Action.ATTACK_MOVING) : Action.RUN_TO_COVER,
+                focus.id, focus.pos, false);
+    }
+
+    private Decision decideSanitar(int now, double healthRatio, boolean inCover, boolean hasMedical,
+                                   boolean hasGrenade, boolean emptyMag, boolean lowAmmo,
+                                   List<EnemySnapshot> enemies, SquadSnapshot squad) {
+        var focus = pickPrimary(enemies);
+        if (focus == null) return idleOrSearch(now, TacticMode.DEFENCE, Vec3.ZERO, null, -1);
+        if (focus.visible) {
+            lastSeenTick = now;
+            lastKnownGoal = focus.pos;
+        }
+        if (counterFiringUnderHeal(now) && focus.visible && focus.shootable) {
+            currentMode = TacticMode.DEFENCE;
+            return new Decision(currentMode, Action.SHOOT_FROM_PLACE, focus.id, focus.pos, false);
+        }
+        if (squad != null && squad.canUseStim() && (healthRatio <= 0.85 || now - lastHitAt <= 60)) {
+            currentMode = TacticMode.STIM_SUPPORT;
+            return new Decision(currentMode, Action.USE_STIM, focus.id, focus.pos, false);
+        }
+        if (squad != null && squad.healRequester() != null && healthRatio > 0.40 && focus.dist > 7.0) {
+            currentMode = TacticMode.STIM_SUPPORT;
+            return new Decision(currentMode, Action.HEAL_ALLY, focus.id, squad.healRequesterPos(), false);
+        }
+        if (healthRatio <= SANITAR_HEAL_THRESHOLD && hasMedical && !counterFiringUnderHeal(now)) {
+            currentMode = TacticMode.DEFENCE;
+            return new Decision(currentMode, (inCover && !focus.visible) ? Action.HEAL_IN_COVER : Action.RUN_TO_COVER,
+                    focus.id, focus.pos, false);
+        }
+        if (focus.inSmoke) {
+            currentMode = TacticMode.ASSAULT;
+            return new Decision(currentMode, (!emptyMag && !lowAmmo) ? Action.SHOOT_TO_SMOKE : Action.RUN_TO_COVER,
+                    focus.id, focus.pos, false);
+        }
+        if (focus.dist <= CLOSE_DIST) {
+            currentMode = TacticMode.ASSAULT;
+            return new Decision(currentMode, Action.DOGFIGHT, focus.id, focus.pos, false);
+        }
+        if (hasGrenade && now >= nextGrenade && focus.dist >= SANITAR_MIN_GRENADE_DIST && focus.dist <= 30.0 && !focus.visible) {
+            currentMode = TacticMode.DEFENCE;
+            return new Decision(currentMode, Action.AMBUSH_GRENADE, focus.id, focus.pos, false);
+        }
+        currentMode = TacticMode.DEFENCE;
+        if (focus.visible && focus.shootable) {
+            return new Decision(currentMode, inCover ? Action.SHOOT_FROM_PLACE : Action.RUN_TO_COVER, focus.id, focus.pos, false);
+        }
+        return new Decision(currentMode, inCover ? Action.HOLD_COVER : Action.RUN_TO_COVER, focus.id, focus.pos, false);
+    }
+
+    private Decision decideSanitarGuard(int now, Vec3 selfPos, double healthRatio, boolean inCover, boolean hasMedical,
+                                        boolean hasGrenade, boolean emptyMag,
+                                        List<EnemySnapshot> enemies, SquadSnapshot squad) {
+        boolean bossAlive = squad == null || squad.bossAlive();
+        var focus = pickPrimary(enemies);
+        if (focus == null) {
+            return idleOrSearch(now, bossAlive ? TacticMode.PROTECT_BOSS : TacticMode.REVENGE,
+                    selfPos, squad, SANITAR_ORBIT_RADIUS);
+        }
+        if (focus.visible) {
+            lastSeenTick = now;
+            lastKnownGoal = focus.pos;
+        }
+        if (counterFiringUnderHeal(now) && focus.visible && focus.shootable) {
+            currentMode = TacticMode.DEFENCE;
+            return new Decision(currentMode, Action.SHOOT_FROM_PLACE, focus.id, focus.pos, false);
+        }
+        if (squad != null && squad.canUseStim() && (healthRatio <= 0.80 || now - lastHitAt <= 60)) {
+            currentMode = TacticMode.STIM_SUPPORT;
+            return new Decision(currentMode, Action.USE_STIM, focus.id, focus.pos, false);
+        }
+        if (healthRatio <= SANITAR_HEAL_THRESHOLD && !counterFiringUnderHeal(now)) {
+            if (bossAlive && squad != null && squad.bossPos() != null) {
+                currentMode = TacticMode.STIM_SUPPORT;
+                return new Decision(currentMode, Action.SEEK_BOSS_HEAL, focus.id, squad.bossPos(), false);
+            }
+            if (hasMedical) {
+                currentMode = TacticMode.DEFENCE;
+                return new Decision(currentMode, (inCover && !focus.visible) ? Action.HEAL_IN_COVER : Action.RUN_TO_COVER,
+                        focus.id, focus.pos, false);
+            }
+        }
+        if (!bossAlive) {
+            currentMode = TacticMode.REVENGE;
+            if (focus.dist <= CLOSE_DIST) {
+                return new Decision(currentMode, Action.DOGFIGHT, focus.id, focus.pos, false);
+            }
+            if (hasGrenade && now >= nextGrenade && focus.dist >= SANITAR_MIN_GRENADE_DIST && focus.dist <= 30.0 && !emptyMag) {
+                return new Decision(currentMode, Action.AMBUSH_GRENADE, focus.id, focus.pos, false);
+            }
+            return new Decision(currentMode, Action.ZIGZAG_ADVANCE, focus.id, focus.pos, false);
+        }
+        if (squad != null && squad.bossPos() != null && selfPos.distanceTo(squad.bossPos()) > SANITAR_ORBIT_RADIUS && focus.dist > 8.0) {
+            currentMode = TacticMode.PROTECT_BOSS;
+            return new Decision(currentMode, Action.FLANK_COVER, focus.id, squad.bossPos(), false);
+        }
+        currentMode = TacticMode.ASSAULT;
+        if (focus.dist <= CLOSE_DIST) {
+            return new Decision(currentMode, Action.DOGFIGHT, focus.id, focus.pos, false);
+        }
+        if (hasGrenade && now >= nextGrenade && focus.dist >= SANITAR_MIN_GRENADE_DIST && focus.dist <= 30.0) {
+            return new Decision(currentMode, Action.AMBUSH_GRENADE, focus.id, focus.pos, false);
+        }
+        return new Decision(currentMode,
+                (focus.visible && focus.shootable) ? (inCover ? Action.SHOOT_FROM_PLACE : Action.ATTACK_MOVING) : Action.RUN_TO_COVER,
+                focus.id, focus.pos, false);
+    }
+
+    private Decision decideGluhar(int now, double healthRatio, boolean inCover, boolean hasMedical,
+                                  boolean hasGrenade, boolean emptyMag, boolean lowAmmo,
+                                  List<EnemySnapshot> enemies, SquadSnapshot squad) {
+        var focus = pickPrimary(enemies);
+        if (focus == null) return idleOrSearch(now, TacticMode.DEFENCE, Vec3.ZERO, null, -1);
+        if (focus.visible) {
+            lastSeenTick = now;
+            lastKnownGoal = focus.pos;
+        }
+        boolean wantAssault = squad == null || !squad.bossAlive()
+                || focus.dist <= GLUHAR_BOSS_WANT_KILL_DIST
+                || (squad.initialGuards() > 0 && squad.aliveGuards() * 2 <= squad.initialGuards());
+        if (!focus.visible && healthRatio <= 0.55 && hasMedical) {
+            currentMode = TacticMode.DEFENCE;
+            return new Decision(currentMode, inCover ? Action.HEAL_IN_COVER : Action.RUN_TO_COVER, focus.id, focus.pos, false);
+        }
+        if (focus.inSmoke) {
+            currentMode = wantAssault ? TacticMode.ASSAULT : TacticMode.DEFENCE;
+            return new Decision(currentMode, (!emptyMag && !lowAmmo) ? Action.SHOOT_TO_SMOKE : Action.RUN_TO_COVER,
+                    focus.id, focus.pos, false);
+        }
+        if (now < suppressUntil && !emptyMag) {
+            currentMode = wantAssault ? TacticMode.ASSAULT : TacticMode.DEFENCE;
+            return new Decision(currentMode, Action.SUPPRESS_AFTER_GRENADE, focus.id, focus.pos, false);
+        }
+        if (!wantAssault) {
+            currentMode = TacticMode.DEFENCE;
+            if (hasGrenade && now >= nextGrenade && focus.dist >= 8.0 && focus.dist <= 30.0 && !focus.visible) {
+                return new Decision(currentMode, Action.AMBUSH_GRENADE, focus.id, focus.pos, false);
+            }
+            if (focus.visible && focus.shootable) {
+                return new Decision(currentMode, inCover ? Action.SHOOT_FROM_PLACE : Action.RUN_TO_COVER, focus.id, focus.pos, false);
+            }
+            boolean hitRecently = now - lastHitAt <= HOLD_DELAY_TICKS;
+            return new Decision(currentMode, (inCover && !hitRecently) ? Action.HOLD_COVER : Action.RUN_TO_COVER,
+                    focus.id, focus.pos, false);
+        }
+        currentMode = TacticMode.ASSAULT;
+        if (focus.dist <= CLOSE_DIST) {
+            return new Decision(currentMode, Action.DOGFIGHT, focus.id, focus.pos, false);
+        }
+        if (focus.dist <= 32.0) {
+            boolean hitRecently = now - lastHitAt <= HOLD_DELAY_TICKS;
+            return new Decision(currentMode,
+                    (focus.visible && focus.shootable && !hitRecently) ? Action.ATTACK_MOVING : Action.ZIGZAG_ADVANCE,
+                    focus.id, focus.pos, false);
+        }
+        return new Decision(currentMode,
+                (focus.visible && focus.shootable) ? Action.ATTACK_MOVING : Action.ZIGZAG_ADVANCE,
+                focus.id, focus.pos, false);
+    }
+
+    private Decision decideGluharAssault(int now, Vec3 selfPos, double healthRatio, boolean inCover, boolean hasMedical,
+                                         boolean hasGrenade, boolean emptyMag, boolean lowAmmo,
+                                         List<EnemySnapshot> enemies, SquadSnapshot squad) {
+        boolean bossAlive = squad == null || squad.bossAlive();
+        var focus = pickPrimary(enemies);
+        if (focus == null) {
+            return idleOrSearch(now, bossAlive ? TacticMode.PROTECT_BOSS : TacticMode.REVENGE,
+                    selfPos, squad, GLUHAR_SECURITY_RADIUS);
+        }
+        if (focus.visible) {
+            lastSeenTick = now;
+            lastKnownGoal = focus.pos;
+        }
+        if (!focus.visible && healthRatio <= 0.48 && hasMedical) {
+            currentMode = TacticMode.DEFENCE;
+            return new Decision(currentMode, inCover ? Action.HEAL_IN_COVER : Action.RUN_TO_COVER, focus.id, focus.pos, false);
+        }
+        if (focus.inSmoke) {
+            currentMode = TacticMode.ASSAULT;
+            return new Decision(currentMode, (!emptyMag && !lowAmmo) ? Action.SHOOT_TO_SMOKE : Action.RUN_TO_COVER,
+                    focus.id, focus.pos, false);
+        }
+        boolean authorized = squad == null || squad.assaultAuthorized();
+        if (authorized && focus.dist <= GLUHAR_ASSAULT_DIST) {
+            currentMode = bossAlive ? TacticMode.ASSAULT : TacticMode.REVENGE;
+            if (focus.dist <= CLOSE_DIST) {
+                return new Decision(currentMode, Action.DOGFIGHT, focus.id, focus.pos, false);
+            }
+            if (hasGrenade && now >= nextGrenade && focus.dist >= 8.0 && focus.dist <= 28.0 && !focus.visible) {
+                return new Decision(currentMode, Action.AMBUSH_GRENADE, focus.id, focus.pos, false);
+            }
+            boolean hitRecently = now - lastHitAt <= HOLD_DELAY_TICKS;
+            return new Decision(currentMode,
+                    (focus.visible && focus.shootable && !hitRecently) ? Action.ATTACK_MOVING : Action.ZIGZAG_ADVANCE,
+                    focus.id, focus.pos, false);
+        }
+        currentMode = TacticMode.PROTECT_BOSS;
+        return new Decision(currentMode,
+                (focus.visible && focus.shootable) ? Action.SHOOT_FROM_PLACE : Action.FLANK_COVER,
+                focus.id, squad != null && squad.bossPos() != null ? squad.bossPos() : focus.pos, false);
+    }
+
+    private Decision decideGluharScout(int now, double healthRatio, boolean inCover, boolean hasMedical,
+                                       boolean emptyMag, List<EnemySnapshot> enemies, SquadSnapshot squad) {
+        boolean bossAlive = squad == null || squad.bossAlive();
+        var focus = pickPrimary(enemies);
+        if (focus == null) return idleOrSearch(now, bossAlive ? TacticMode.SCOUT_SKIRMISH : TacticMode.REVENGE, Vec3.ZERO, null, -1);
+        if (focus.visible) {
+            lastSeenTick = now;
+            lastKnownGoal = focus.pos;
+        }
+        currentMode = bossAlive ? TacticMode.SCOUT_SKIRMISH : TacticMode.REVENGE;
+        if (!focus.visible && healthRatio <= 0.50 && hasMedical) {
+            return new Decision(currentMode, inCover ? Action.HEAL_IN_COVER : Action.RUN_TO_COVER, focus.id, focus.pos, false);
+        }
+        boolean hitRecently = now - lastHitAt <= HOLD_DELAY_TICKS;
+        if (focus.dist < GLUHAR_SCOUT_RETREAT_DIST || (hitRecently && !inCover) || emptyMag) {
+            return new Decision(currentMode, Action.RUN_TO_COVER, focus.id, focus.pos, false);
+        }
+        return new Decision(currentMode,
+                (focus.visible && focus.shootable) ? (inCover ? Action.SHOOT_FROM_PLACE : Action.ATTACK_MOVING) : Action.ATTACK_MOVING,
+                focus.id, focus.pos, false);
+    }
+
+    private Decision decideGluharSecurity(int now, Vec3 selfPos, double healthRatio, boolean inCover, boolean hasMedical,
+                                          boolean hasGrenade, boolean emptyMag,
+                                          List<EnemySnapshot> enemies, SquadSnapshot squad) {
+        boolean bossAlive = squad == null || squad.bossAlive();
+        var focus = pickPrimary(enemies);
+        if (focus == null) {
+            return idleOrSearch(now, bossAlive ? TacticMode.PROTECT_BOSS : TacticMode.REVENGE,
+                    selfPos, squad, GLUHAR_SECURITY_RADIUS);
+        }
+        if (focus.visible) {
+            lastSeenTick = now;
+            lastKnownGoal = focus.pos;
+        }
+        if (!bossAlive) {
+            currentMode = TacticMode.REVENGE;
+            if (focus.dist <= CLOSE_DIST) {
+                return new Decision(currentMode, Action.DOGFIGHT, focus.id, focus.pos, false);
+            }
+            return new Decision(currentMode,
+                    (focus.visible && focus.shootable) ? Action.ATTACK_MOVING : Action.ZIGZAG_ADVANCE,
+                    focus.id, focus.pos, false);
+        }
+        currentMode = TacticMode.PROTECT_BOSS;
+        if (squad != null && squad.bossPos() != null) {
+            // Prioritize enemy closest to the boss.
+            focus = enemies.stream()
+                    .min(Comparator.comparing((EnemySnapshot e) -> !e.visible)
+                            .thenComparingDouble(e -> e.pos.distanceToSqr(squad.bossPos())))
+                    .orElse(focus);
+            if (selfPos.distanceTo(squad.bossPos()) > GLUHAR_SECURITY_RADIUS) {
+                return new Decision(currentMode, Action.FLANK_COVER, focus.id, squad.bossPos(), false);
+            }
+        }
+        if (!focus.visible && healthRatio <= 0.48 && hasMedical) {
+            return new Decision(currentMode, inCover ? Action.HEAL_IN_COVER : Action.RUN_TO_COVER, focus.id, focus.pos, false);
+        }
+        if (focus.dist <= CLOSE_DIST) {
+            return new Decision(currentMode, Action.DOGFIGHT, focus.id, focus.pos, false);
+        }
+        if (hasGrenade && now >= nextGrenade && focus.dist >= 8.0 && focus.dist <= 28.0 && !focus.visible && !emptyMag) {
+            return new Decision(currentMode, Action.AMBUSH_GRENADE, focus.id, focus.pos, false);
+        }
+        return new Decision(currentMode,
+                (focus.visible && focus.shootable) ? (inCover ? Action.SHOOT_FROM_PLACE : Action.ATTACK_MOVING) : Action.HOLD_COVER,
+                focus.id, focus.pos, false);
     }
 }
