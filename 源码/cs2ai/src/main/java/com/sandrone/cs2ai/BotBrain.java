@@ -570,13 +570,13 @@ final class BotBrain {
         boolean blast = kind == Cs2Ai.NoiseKind.EXPLOSION || kind == Cs2Ai.NoiseKind.VANILLA_EXPLOSION;
         boolean blocked = !blast && (!knownChunks(eye, origin) || !blocksClear(eye, origin));
         double confidence = 1 - distance / range;
-        if (kind == Cs2Ai.NoiseKind.STEP)
+        if (kind.footstep())
             confidence *= facing;
         if (blocked) confidence *= quiet ? .45 : .65;
         if (!blast && Math.abs(origin.y - eye.y) > 3) confidence *= quiet ? .55 : .75;
         double error = .8 + distance * (blocked ? .16 : .09);
         double angle = random().nextDouble() * Math.TAU;
-        Vec3 estimate = origin.add(Math.cos(angle) * error, kind == Cs2Ai.NoiseKind.STEP ? -.12 : 0, Math.sin(angle) * error);
+        Vec3 estimate = origin.add(Math.cos(angle) * error, kind.footstep() ? -.12 : 0, Math.sin(angle) * error);
         if (gunshot && (lastGunshot == null || emitted >= lastHostileShot)) {
             lastHostileShot = emitted;
             soundAlert = alertAt(now);
@@ -597,7 +597,7 @@ final class BotBrain {
         double priority = quiet ? confidence * .65 : confidence + (gunshot ? .25 : 0);
         if (now < wakeAt) nextSense = now;
         activeUntil = Math.max(activeUntil, now + 30);
-        intel.note(source, BotIntel.Kind.SOUND, estimate, priority, emitted, gunshot ? 220 : kind == Cs2Ai.NoiseKind.STEP ? 120 : 45);
+        intel.note(source, BotIntel.Kind.SOUND, estimate, priority, emitted, gunshot ? 220 : kind.footstep() ? 120 : 45);
         if (soundPoint != null && emitted < soundAt) return;
         if (now < expiresSound && priority + .12 < soundConfidence * (expiresSound - now) / (expiresSound - soundAt)) return;
         if (soundSource != source || soundKind != kind || soundPoint == null || now >= expiresSound) {
@@ -609,7 +609,7 @@ final class BotBrain {
         soundSource = source;
         soundApproach = null;
         nextSoundApproach = now;
-        expiresSound = emitted + (gunshot ? 220 : kind == Cs2Ai.NoiseKind.STEP ? 120 : 45);
+        expiresSound = emitted + (gunshot ? 220 : kind.footstep() ? 120 : 45);
         soundConfidence = priority;
         soundKind = kind;
         if (debug.recording() && (kind != recordedSoundKind || now - lastRecordedSound >= 20)) {
@@ -1309,7 +1309,7 @@ final class BotBrain {
     private boolean followsSound(int now) {
         return switch (soundKind) {
             case DOOR, RELOAD -> quietAlert - (now - quietTick) * .01 >= .62;
-            case SHOT, STEP, EXPLOSION, VANILLA_EXPLOSION, GRENADE_IMPACT -> true;
+            case SHOT, STEP, STEP_ACTION, EXPLOSION, VANILLA_EXPLOSION, GRENADE_IMPACT -> true;
         };
     }
 

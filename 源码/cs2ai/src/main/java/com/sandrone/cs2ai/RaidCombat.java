@@ -124,12 +124,11 @@ final class RaidCombat {
     void attackedBy(ServerPlayer player, net.minecraft.world.damagesource.DamageSource damage, int now) {
         if (dormant()) return;
         wake();
-        if (!inside(player)) {
-            if (role.blackFox() && bot.raidMatch != null) {
-                bot.raidMatch.orders(zoneId).attacked(player.getUUID(), now);
-            } else {
-                retaliation.put(player.getUUID(), now + 360);
-            }
+        // Positive damage was validated at impact. Stepping out afterwards must not cancel the response.
+        if (role.blackFox() && bot.raidMatch != null) {
+            bot.raidMatch.orders(zoneId).attacked(player.getUUID(), now);
+        } else if (!inside(player)) {
+            retaliation.put(player.getUUID(), now + 360);
         }
         // A projectile can arrive long after the shooter has left. Do not ask the owner where they are now.
         var velocity = damage.getDirectEntity() instanceof Projectile shot ? shot.getDeltaMovement() : null;
@@ -186,9 +185,15 @@ final class RaidCombat {
                 && (bot.raidMatch == null ? ExpeditionRun.inPhase(level.getServer()) && ExpeditionRun.participating(player)
                         : bot.raidMatch.participating(player)) && !player.isCreative()
                 && (player.getTags().contains("cs2_icebreaker") || player.getTags().contains("cs2_exploration"))
-                && (inside(player) || bot.raidMatch != null && RaidHitEligibility.accepts(bot, player)
-                        && (role.blackFox() ? bot.raidMatch.orders(zoneId).retaliate(player.getUUID(), level.getServer().getTickCount())
-                                : canRetaliate(retaliation.get(player.getUUID()), level.getServer().getTickCount())));
+                && (inside(player) || acceptsOutside(player));
+    }
+
+    private boolean acceptsOutside(ServerPlayer player) {
+        if (bot.raidMatch == null || !RaidHitEligibility.accepts(bot, player)) return false;
+        var id = player.getUUID();
+        int now = level.getServer().getTickCount();
+        if (!role.blackFox()) return canRetaliate(retaliation.get(id), now);
+        return memory.recentZoneSight(id, now) || bot.raidMatch.orders(zoneId).retaliate(id, now);
     }
 
     static boolean canRetaliate(Integer until, int now) {
@@ -428,6 +433,8 @@ final class RaidCombat {
         ServerPlayer best = null;
         for (var player : level.players()) {
             if (!sensesThroughCover(role, bot.position(), player.position()) || !accepts(player)) continue;
+            // Permission to return fire outside the zone does not extend through-wall sensing.
+            if (bot.raidMatch != null && !inside(player)) continue;
             // A personal proximity hint must not supply live coordinates through smoke.
             if (smokeOccluded(bot.getEyePosition(), player.getBoundingBox().getCenter())) continue;
             // On the ship, close sensing is personal. Only a confirmed visual can be relayed.
@@ -520,7 +527,8 @@ final class RaidCombat {
                 if (gain < 1.0) continue;
                 parts = (bodyClear ? 1 : 0) | (eyeClear ? 2 : 0);
             }
-            memory.see(id, player.position(), now, bot.getUUID(), parts);
+            memory.see(id, player.position(), now, bot.getUUID(), parts,
+                    match != null && role.blackFox() && inside(player));
             visible.add(player);
             if (board != null) report(board, player, now);
         }
@@ -592,10 +600,15 @@ final class RaidCombat {
     }
 
     static int hearingRange(BotRole role, Cs2Ai.NoiseKind kind, boolean sneaking) {
+        return hearingRange(role, kind, sneaking, false);
+    }
+
+    static int hearingRange(BotRole role, Cs2Ai.NoiseKind kind, boolean sneaking, boolean silentWalk) {
         return switch (kind) {
             case SHOT -> role.gunshotHear;
             case EXPLOSION, VANILLA_EXPLOSION -> role.gunshotHear + 10;
-            case STEP -> sneaking ? 0 : role.stepHear;
+            case STEP -> sneaking || silentWalk ? 0 : role.stepHear;
+            case STEP_ACTION -> sneaking ? 0 : role.stepHear;
             case DOOR, RELOAD, GRENADE_IMPACT -> Math.min(18, role.stepHear + 4);
         };
     }
@@ -609,7 +622,7 @@ final class RaidCombat {
 
     boolean hearsFight(LivingEntity source, Vec3 point, Cs2Ai.NoiseKind kind) {
         if (!soundSource(source)) return false;
-        int range = hearingRange(role, kind, source.isShiftKeyDown());
+        int range = hearingRange(role, kind, source.isShiftKeyDown(), kind == Cs2Ai.NoiseKind.STEP && BotSteps.silent(source));
         return range > 0 && bot.distanceToSqr(point) <= range * range;
     }
 
@@ -625,7 +638,7 @@ final class RaidCombat {
         if (!investigate(RaidInvestigation.Event.FIGHT, pursuit(point), now, source.getUUID())) return;
         stopRoaming();
         // Radio a single location to idle foxes in this encounter. Never grant the shooter as a target.
-        if (role.blackFox() && bot.raidMatch != null && kind != Cs2Ai.NoiseKind.STEP
+        if (role.blackFox() && bot.raidMatch != null && !kind.footstep()
                 && kind != Cs2Ai.NoiseKind.DOOR && kind != Cs2Ai.NoiseKind.RELOAD) {
             for (var peer : bot.raidMatch.allies(bot)) {
                 if (!sameZone(peer) || !peer.raid.role.blackFox() || peer.raid.target != null || peer.raid.dormant()) continue;
@@ -721,7 +734,12 @@ final class RaidCombat {
             if (visible || blind || !fox) suppression.cancel();
             else if (suppression.tick(bot, peers, now)) return;
         }
-        if (searching) aim.tick(target, now, visible, role.fastAim(), delay, bot.raidMatch != null);
+        if (searching) {
+            var mode = bot.raidMatch == null ? AimEscalation.Mode.EXPEDITION
+                    : fox && target != null && !inside(target) ? AimEscalation.Mode.CROSS_ZONE
+                    : AimEscalation.Mode.ICEBREAKER;
+            aim.tick(target, now, visible, role.fastAim(), delay, mode);
+        }
         boolean patrolShot = fox && patrol.engage(now, bot.position(), bot.holdingAim(now) ? bot.getMainHandItem() : null,
                 visible ? target : null);
         if (patrolShot) aim.preAimed(now);

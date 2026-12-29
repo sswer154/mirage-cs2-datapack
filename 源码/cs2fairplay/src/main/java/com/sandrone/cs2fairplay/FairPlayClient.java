@@ -37,6 +37,7 @@ import org.lwjgl.glfw.GLFW;
 
 public final class FairPlayClient {
     private static boolean locked;
+    private static boolean policyLock;
     private static boolean matchActive;
     private static boolean watchingTeam;
     private static boolean watchingCast;
@@ -128,7 +129,6 @@ public final class FairPlayClient {
 
     static void applyPolicy(boolean lock, boolean watchTeam, boolean watchCast, boolean preparation, boolean publishView,
                             boolean watchBomb, boolean activeMatch, boolean isPve) {
-        var options = Minecraft.getInstance().options;
         boolean endingView = (followingPlayer() || watchingBomb) && !watchTeam && !watchCast && !watchBomb;
         boolean bombViewChanged = watchingBomb != watchBomb;
         watchingTeam = watchTeam;
@@ -162,6 +162,15 @@ public final class FairPlayClient {
             var mc = Minecraft.getInstance();
             if (mc.player != null && mc.getCameraEntity() != mc.player) mc.setCameraEntity(mc.player);
         }
+        policyLock = lock;
+        refreshCameraLock(bombViewChanged);
+    }
+
+    // A raid deployment can arrive on the optional walk channel even without competitive admission.
+    static void refreshCameraLock(boolean bombViewChanged) {
+        boolean lock = policyLock || SilentWalkClient.raidInput();
+        var mc = Minecraft.getInstance();
+        var options = mc.options;
         if (lock == locked) {
             if (locked && bombViewChanged) options.setCameraType(lockedCameraType());
             return;
@@ -169,7 +178,6 @@ public final class FairPlayClient {
         locked = lock;
         resetViewSender();
         KeyMapping.releaseAll();
-        var mc = Minecraft.getInstance();
         if (!lock && mc.screen == null && mc.isWindowActive()) KeyMapping.setAll();
         if (lock) {
             previous = options.getCameraType();
@@ -296,7 +304,7 @@ public final class FairPlayClient {
     }
 
     public static boolean locksMatchInput() {
-        return locked && !watchingCast;
+        return locked && (!watchingCast || SilentWalkClient.raidInput());
     }
 
     public static boolean inPreparation() {
@@ -332,6 +340,7 @@ public final class FairPlayClient {
             castHighlight = false;
         }
         refreshHighlights(mc);
+        refreshCameraLock(false);
         if (locked && mc.options.getCameraType() != lockedCameraType()) {
             mc.options.setCameraType(lockedCameraType());
         }
@@ -909,6 +918,7 @@ public final class FairPlayClient {
         lastMotion = SpectatorFov.Motion.IDLE;
         resetViewSender();
         VIEW_TIMELINE.clearAll();
+        SilentWalkClient.reset();
         applyPolicy(false, false, false, false, false, false, false, false);
         FootstepWire.resetLocal();
     }

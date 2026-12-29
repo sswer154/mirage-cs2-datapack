@@ -5,6 +5,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import static com.sandrone.cs2ai.AimEscalation.Mode.*;
 import static com.sandrone.cs2ai.AimEscalation.Stage.*;
 
 public final class RaidRegression {
@@ -93,6 +94,39 @@ public final class RaidRegression {
         check(aim.progress() == 0 && !aim.ready(424), "target loss " + role);
     }
 
+    private static void boundaryTiming(BotRole role) {
+        var aim = new AimEscalation();
+        var player = new Object();
+        boolean fast = role.fastAim();
+        int speed = fast ? 76 : 40;
+        // Six short peeks. Hidden ticks neither authorize a shot nor earn accuracy.
+        for (int t = 0; t < 120; t++) {
+            boolean seen = t % 20 < 4;
+            aim.tick(player, t, seen, fast, 8, seen ? ICEBREAKER : CROSS_ZONE);
+            int samples = t / 20 * 4 + Math.min(t % 20 + 1, 4);
+            check(aim.progress() == samples * speed, role + " boundary progress " + t);
+            check(aim.ready(t) == (seen && t >= 8), role + " boundary permission " + t);
+        }
+        aim.tick(player, 120, true, fast, 8, CROSS_ZONE);
+        int peak = 25 * speed;
+        check(aim.progress() == Math.min(1840, peak) && aim.ready(120), role + " visible outside");
+        for (int t = 121; t <= 252; t++) {
+            // Re-entry behind a wall must not resume quarter-speed growth or restart the hold.
+            var mode = t % 2 == 0 ? CROSS_ZONE : ICEBREAKER;
+            aim.tick(player, t, false, fast, 8, mode);
+            aim.tick(player, t, false, fast, 8, mode);
+            int expected = Math.max(0, Math.min(1840, peak) - Math.max(0, t - 160) * 20);
+            var stage = expected == 0 ? ACQUIRING : expected < 360 ? AIR
+                    : expected < 960 ? LIMB : expected < 1840 ? CHEST : HEAD;
+            check(!aim.ready(t) && aim.progress() == expected && aim.stage() == stage,
+                    role + " hidden decay " + t);
+        }
+        aim.tick(player, 253, true, fast, 8, ICEBREAKER);
+        check(!aim.ready(253) && aim.progress() == speed, role + " reacquire after decay");
+        aim.tick(new Object(), 254, false, fast, 8, CROSS_ZONE);
+        check(aim.progress() == 0 && !aim.ready(254), role + " no inherited aim on report");
+    }
+
     private static void smokeResponse() {
         var random = net.minecraft.util.RandomSource.create(1328);
         var shooter = new java.util.UUID(13, 28);
@@ -141,6 +175,7 @@ public final class RaidRegression {
 
     public static void main(String[] args) {
         smokeResponse();
+        for (var role : BotRole.values()) if (role.blackFox()) boundaryTiming(role);
         for (var role : BotRole.values()) for (int delay = 5; delay <= 8; delay++)
             for (boolean covered : new boolean[]{false, true}) icebreakerTiming(role, delay, covered);
         for (int i = 5; i <= 8; i++) for (boolean fast : new boolean[]{false, true})

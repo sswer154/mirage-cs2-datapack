@@ -1,5 +1,6 @@
 {
   "key.cs2fairplay.radar": "显示或隐藏小地图",
+  "key.cs2fairplay.silent_walk": "按住静步",
   "hud.cs2fairplay.dead_spectator": "阵亡观战",
   "hud.cs2fairplay.waiting": "等待下一回合",
   "hud.cs2fairplay.bomb_camera": "雷包视角 · 移动鼠标环绕",

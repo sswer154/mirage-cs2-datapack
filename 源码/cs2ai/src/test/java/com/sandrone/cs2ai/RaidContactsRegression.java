@@ -18,9 +18,12 @@ final class RaidContactsRegression {
         var local = new RaidContacts();
         var other = new RaidContacts();
         var board = new RaidOrders();
-        local.see(a, left, 2, scout, 1);
-        var a3 = local.see(a, left.add(.25, 0, 0), 3, scout, 8);
+        local.see(a, left, 2, scout, 1, true);
+        var a3 = local.see(a, left.add(.25, 0, 0), 3, scout, 8, true);
         check(other.receive(a3.relayed(), 4) && other.sight(a) == null, "reports cannot authorize sight");
+        check(local.recentZoneSight(a, 62) && !local.recentZoneSight(a, 63)
+                && !local.recentZoneSight(b, 4) && !other.recentZoneSight(a, 4),
+                "60 ticks only for the observing unit and the witnessed player");
         var heard = other.search(a, 4, 400, null);
         check(heard.player().equals(a) && heard.observer().equals(scout) && heard.tick() == 3
                 && heard.parts() == 8 && heard.point().equals(a3.point()) && heard.motion().x == .25,
@@ -28,7 +31,7 @@ final class RaidContactsRegression {
         check(!other.receive(a3.relayed(), 5) && !other.receive(a3, 5), "no duplicate or fake sight");
         check(!other.receive(RaidContacts.Fix.signal(b, right, 6, peer, RaidContacts.Source.HIT), 5),
                 "future alert");
-        local.see(b, right, 20, scout, 2);
+        local.see(b, right, 20, scout, 2, true);
         board.report(b, right, 213, peer, false, false, false);
         check(local.search(a, 214, 900, board) == a3, "B cannot redirect A, even beyond 160 ticks");
         board.report(a, left, 9, peer, false, false, false);
@@ -45,8 +48,8 @@ final class RaidContactsRegression {
                 "duplicate radio and out-of-order sound cannot relocate the sweep");
         check(local.sweep(latest, 405).equals(Vec3.ZERO) && other.search(a, 405, 400, null) == null,
                 "expired sound and report");
-        var jumped = local.see(a, right, 406, scout, 3);
-        check(jumped.motion().equals(Vec3.ZERO) && local.see(a, left, 407, scout, 3).motion().equals(Vec3.ZERO),
+        var jumped = local.see(a, right, 406, scout, 3, true);
+        check(jumped.motion().equals(Vec3.ZERO) && local.see(a, left, 407, scout, 3, false).motion().equals(Vec3.ZERO),
                 "no extrapolation after gap or teleport");
         check(RaidCombat.impact(left, new Vec3(2, -1, 0), null).equals(left.add(-6, 0, 0))
                 && RaidCombat.impact(left, null, right).equals(right)
@@ -55,10 +58,16 @@ final class RaidContactsRegression {
                 "simultaneous sound");
         check(local.receive(RaidContacts.Fix.signal(a, right, 408, peer, RaidContacts.Source.HIT), 408)
                 && local.search(a, 409, 1100, board).point().equals(left), "delayed hit is not a sighting");
+        check(local.recentZoneSight(a, 465) && !local.recentZoneSight(a, 466)
+                && !other.recentZoneSight(a, 408), "outside sight, sound and hit cannot renew personal contact");
+        other.see(b, right, 408, peer, 2, false);
+        check(!other.recentZoneSight(b, 408), "outside sight alone cannot start a window");
+        local.see(b, right, 408, scout, 2, true);
         local.forget(a);
         board.forget(a);
-        check(local.search(a, 408, 1100, board) == null && local.sight(b) != null, "player removal is scoped");
+        check(local.search(a, 408, 1100, board) == null && local.sight(b) != null
+                && !local.recentZoneSight(a, 409) && local.recentZoneSight(b, 409), "player removal is scoped");
         local.clear();
-        check(local.sight(b) == null, "reset for next round");
+        check(local.sight(b) == null && !local.recentZoneSight(b, 409), "reset for next round");
     }
 }

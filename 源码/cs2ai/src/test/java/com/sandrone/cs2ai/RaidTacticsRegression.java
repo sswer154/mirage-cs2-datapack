@@ -224,9 +224,26 @@ public final class RaidTacticsRegression {
         safer.attacked(a, 100);
         check(safer.retaliate(a, 459) && !safer.retaliate(a, 460)
                 && !safer.retaliate(b, 100) && !board.retaliate(a, 100), "bounded zone retaliation");
+        safer.attacked(a, 240);
+        safer.heardShot(a, Vec3.ZERO, 590);
+        check(safer.retaliate(a, 599) && !safer.retaliate(a, 600)
+                && !safer.retaliate(b, 599) && !board.retaliate(a, 599),
+                "only damage refreshes the victim zone's 360 ticks");
         for (var role : BotRole.values()) {
             check(RaidCombat.hearingRange(role, Cs2Ai.NoiseKind.STEP, true) == 0, role + " silent crouch");
             check(RaidCombat.hearingRange(role, Cs2Ai.NoiseKind.STEP, false) == role.stepHear, role + " footstep");
+            check(RaidCombat.hearingRange(role, Cs2Ai.NoiseKind.STEP, false, true) == 0,
+                    role + " silent walking does not alert a raid");
+            for (var action : BotSteps.Action.values()) {
+                boolean cue = switch (action) {
+                    case JUMP, LANDING, PRONE_DOWN, PRONE_UP -> true;
+                    default -> false;
+                };
+                check(action.kind().footstep() && RaidCombat.hearingRange(role, action.kind(), false, true)
+                        == (cue ? role.stepHear : 0), role + " distinct footstep action " + action);
+            }
+            check(RaidCombat.hearingRange(role, Cs2Ai.NoiseKind.SHOT, false, true) == role.gunshotHear,
+                    role + " no silent gunshots");
             check(RaidCombat.hearingRange(role, Cs2Ai.NoiseKind.SHOT, true) == role.gunshotHear, role + " shot");
             for (var blast : java.util.List.of(Cs2Ai.NoiseKind.EXPLOSION, Cs2Ai.NoiseKind.VANILLA_EXPLOSION))
                 check(RaidCombat.hearingRange(role, blast, false) == role.gunshotHear + 10, role + " blast");
@@ -247,7 +264,7 @@ public final class RaidTacticsRegression {
         check(RaidCombat.sightStep(BotRole.ROGUE, 400, true, true, false, 0)
                 < RaidCombat.sightStep(BotRole.ROGUE, 400, true, true, false, 15), "rogue slowed in darkness");
         safer.forget(a);
-        check(!safer.retaliate(a, 101), "down clears shared retaliation");
+        check(!safer.retaliate(a, 599), "down clears shared retaliation");
         check(!safer.loss(Vec3.ZERO, 1) && safer.loss(new Vec3(6, 0, 0), 200), "repeat casualty");
         check(safer.dangerous(Vec3.ZERO, 399) && !safer.dangerous(Vec3.ZERO, 400), "danger expires");
         check(!safer.loss(Vec3.ZERO, 400), "old loss does not retrigger");

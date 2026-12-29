@@ -60,6 +60,7 @@ public final class Cs2FairPlay {
         NeoForge.EVENT_BUS.register(MatchAudit.class);
         NeoForge.EVENT_BUS.register(InputAuditServer.class);
         NeoForge.EVENT_BUS.register(ServerFootsteps.class);
+        NeoForge.EVENT_BUS.register(SilentWalkServer.class);
         NeoForge.EVENT_BUS.register(FootstepDistanceConfig.class);
         NeoForge.EVENT_BUS.register(DirectMemoryMonitor.class);
         TaCZAuditEvents.register();
@@ -79,6 +80,7 @@ public final class Cs2FairPlay {
         if (FMLEnvironment.dist == Dist.CLIENT) {
             RadarToggle.register(modBus, container);
             FairPlayClient.register(modBus);
+            SilentWalkClient.register(modBus);
             SpectatorGunRenderer.register();
             NeoForge.EVENT_BUS.register(InputAuditClient.class);
             NeoForge.EVENT_BUS.register(ProneClient.class);
@@ -92,6 +94,7 @@ public final class Cs2FairPlay {
         markers.playToServer(current.type(), StreamCodec.unit(current), (payload, context) -> {});
         Taser.registerPayload(markers);
         ProneWire.register(markers);
+        SilentWalkWire.register(markers);
         ChallengeGuns.registerPayload(markers);
         ChallengeHud.register(markers);
         TaCZShotClock.register(markers);

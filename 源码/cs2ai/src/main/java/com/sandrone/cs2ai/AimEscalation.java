@@ -3,9 +3,13 @@ package com.sandrone.cs2ai;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-/** Server ticks only. Forty units per visible tick, one quarter credit behind cover. */
+/** Server ticks only. Forty units per normal visible tick. */
 final class AimEscalation {
     enum Stage { ACQUIRING, AIR, LIMB, CHEST, HEAD }
+    enum Mode { EXPEDITION, ICEBREAKER, CROSS_ZONE }
+
+    private static final int HOLD_TICKS = 40;
+    private static final int DECAY_PER_TICK = 20;
 
     private int readyAt;
     private int lastTick;
@@ -15,11 +19,15 @@ final class AimEscalation {
     private boolean awaitingSwitch;
     private boolean icebreaker;
     private boolean contact;
+    private boolean crossZone;
+    private int hiddenTicks;
 
     void reset() {
         tracking = null;
         awaitingSwitch = false;
         contact = false;
+        crossZone = false;
+        hiddenTicks = 0;
         progress = 0;
         stage = Stage.ACQUIRING;
     }
@@ -66,6 +74,11 @@ final class AimEscalation {
     }
 
     void tick(Object target, int now, boolean visible, boolean fast, int delay, boolean icebreaker) {
+        tick(target, now, visible, fast, delay, icebreaker ? Mode.ICEBREAKER : Mode.EXPEDITION);
+    }
+
+    void tick(Object target, int now, boolean visible, boolean fast, int delay, Mode mode) {
+        boolean icebreaker = mode != Mode.EXPEDITION;
         if (this.icebreaker != icebreaker) reset();
         this.icebreaker = icebreaker;
         if (awaitingSwitch) {
@@ -76,6 +89,8 @@ final class AimEscalation {
             lastTick = now;
             readyAt = now + 5;
             contact = true;
+            crossZone = mode == Mode.CROSS_ZONE;
+            hiddenTicks = 0;
             if (icebreaker) advance(fast, true);
             return;
         }
@@ -91,6 +106,7 @@ final class AimEscalation {
             lastTick = now;
             readyAt = now + Math.clamp(delay, 5, 8);
             contact = true;
+            crossZone = mode == Mode.CROSS_ZONE;
             // On the ship, the reaction timer gates only the first level. The first
             // confirmed sample already counts, independent of the delay roll.
             if (icebreaker) advance(fast, true);
@@ -99,6 +115,19 @@ final class AimEscalation {
         if (now <= lastTick) return;
         lastTick = now;
         contact = visible;
+        // A hidden return over the line is not a new sighting. Keep holding/decaying until seen.
+        if (visible) {
+            crossZone = mode == Mode.CROSS_ZONE;
+            hiddenTicks = 0;
+        } else if (crossZone || mode == Mode.CROSS_ZONE) {
+            crossZone = true;
+            if (++hiddenTicks > HOLD_TICKS) {
+                progress -= DECAY_PER_TICK;
+                if (progress <= 0) reset();
+                else updateStage();
+            }
+            return;
+        }
         if (!icebreaker) {
             if (now < readyAt) return;
             if (stage == Stage.ACQUIRING) {
@@ -112,6 +141,10 @@ final class AimEscalation {
     private void advance(boolean fast, boolean visible) {
         int step = fast ? 76 : 40;
         progress = Math.min(46 * 40, progress + (visible ? step : step / 4));
+        updateStage();
+    }
+
+    private void updateStage() {
         stage = progress < 9 * 40 ? Stage.AIR
                 : progress < 24 * 40 ? Stage.LIMB
                 : progress < 46 * 40 ? Stage.CHEST : Stage.HEAD;

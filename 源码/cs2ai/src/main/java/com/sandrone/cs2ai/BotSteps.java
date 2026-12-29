@@ -9,6 +9,16 @@ import net.minecraft.world.phys.Vec3;
 
 /** Mirrors ClientFootsteps movement gates without depending on a client installation. */
 final class BotSteps {
+    // The server attribute is the authoritative state, even when FairPlay is an optional dependency.
+    private static final net.minecraft.resources.ResourceLocation SILENT_WALK =
+            net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("cs2fairplay", "silent_walk");
+
+    static boolean silent(LivingEntity source) {
+        if (!(source instanceof net.minecraft.server.level.ServerPlayer player) || player.isShiftKeyDown()) return false;
+        var speed = player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED);
+        return speed != null && speed.hasModifier(SILENT_WALK);
+    }
+
     enum Action {
         SNEAK(4), WALK(20), RUN(20), SPRINT(26), JUMP(12), LANDING(22),
         PRONE(12), PRONE_DOWN(12), PRONE_UP(12);
@@ -25,6 +35,13 @@ final class BotSteps {
                 }
             }
             return fallback;
+        }
+
+        Cs2Ai.NoiseKind kind() {
+            return switch (this) {
+                case JUMP, LANDING, PRONE_DOWN, PRONE_UP -> Cs2Ai.NoiseKind.STEP_ACTION;
+                default -> Cs2Ai.NoiseKind.STEP;
+            };
         }
     }
 
@@ -124,7 +141,7 @@ final class BotSteps {
         double moved = pos.subtract(last).horizontalDistance();
         last = pos;
         grounded = ground;
-        if (!ground || moved <= .03 || moved >= 1.5) {
+        if (!ground || moved <= .03 || moved >= 1.5 || !crawling && silent(entity)) {
             steps = 0;
             moving = false;
             return;

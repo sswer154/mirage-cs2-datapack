@@ -1,10 +1,13 @@
 package com.sandrone.cs2fairplay.mixin;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import com.sandrone.cs2fairplay.AmmoBoxSwap;
 import com.sandrone.cs2fairplay.FairPlayClient;
+import com.sandrone.cs2fairplay.SilentWalkClient;
 import com.sandrone.cs2fairplay.TaCZKeyBindings;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.neoforged.neoforge.client.extensions.IKeyMappingExtension;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -14,7 +17,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(KeyMapping.class)
-abstract class KeyMappingMixin {
+abstract class KeyMappingMixin implements IKeyMappingExtension {
     @Shadow private int clickCount;
     @Shadow public abstract String getName();
 
@@ -42,6 +45,7 @@ abstract class KeyMappingMixin {
     @Unique
     private boolean cs2fairplay$shouldBlock() {
         if (!FairPlayClient.locksMatchInput()) return false;
+        if ("gui.xaero_open_map".equals(getName()) && SilentWalkClient.raidInput()) return true;
         var binding = (KeyMapping) (Object) this;
         if (TaCZKeyBindings.hasInteractPriority(binding)) return true;
         var options = Minecraft.getInstance().options;
@@ -69,17 +73,31 @@ abstract class KeyMappingMixin {
             callback.setReturnValue(false);
         }
     }
+
+    // NeoForge event handlers can query a binding directly without calling isDown or consumeClick.
+    @Override
+    public boolean isActiveAndMatches(InputConstants.Key key) {
+        return IKeyMappingExtension.super.isActiveAndMatches(key)
+                && (!SilentWalkClient.raidInput() || !cs2fairplay$shouldBlock());
+    }
+
     @Inject(method = "matches", at = @At("RETURN"), cancellable = true)
     private void cs2fairplay$reserveGunInteraction(int key, int scan, CallbackInfoReturnable<Boolean> callback) {
-        if (callback.getReturnValueZ() && TaCZKeyBindings.hasInteractPriority((KeyMapping) (Object) this)) {
+        if (callback.getReturnValueZ() && cs2fairplay$blocksRawKey()) {
             callback.setReturnValue(false);
         }
     }
 
     @Inject(method = "matchesMouse", at = @At("RETURN"), cancellable = true)
     private void cs2fairplay$reserveGunInteractionMouse(int button, CallbackInfoReturnable<Boolean> callback) {
-        if (callback.getReturnValueZ() && TaCZKeyBindings.hasInteractPriority((KeyMapping) (Object) this)) {
+        if (callback.getReturnValueZ() && cs2fairplay$blocksRawKey()) {
             callback.setReturnValue(false);
         }
+    }
+
+    @Unique
+    private boolean cs2fairplay$blocksRawKey() {
+        return SilentWalkClient.raidInput() ? cs2fairplay$shouldBlock()
+                : TaCZKeyBindings.hasInteractPriority((KeyMapping) (Object) this);
     }
 }

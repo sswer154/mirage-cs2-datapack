@@ -7,6 +7,8 @@ import net.minecraft.world.phys.Vec3;
 
 /** One memory per bot. Copies observations, never retains actors or consults a live position. */
 final class RaidContacts {
+    private static final int ZONE_SIGHT_TICKS = 60;
+
     enum Source { SIGHT, REPORT, PROXIMITY, HIT, SOUND }
 
     record Fix(UUID player, Vec3 point, int tick, UUID observer, Source source, int parts, Vec3 motion) {
@@ -23,12 +25,15 @@ final class RaidContacts {
 
     private static final class Track {
         Fix visual, report, sound;
+        int zoneSightUntil;
     }
 
     private final Map<UUID, Track> tracks = new HashMap<>();
 
-    Fix see(UUID player, Vec3 point, int now, UUID observer, int parts) {
+    Fix see(UUID player, Vec3 point, int now, UUID observer, int parts, boolean inZone) {
         var track = tracks.computeIfAbsent(player, ignored -> new Track());
+        // An observation beyond the boundary can update the fix, never extend its own permission.
+        if (inZone) track.zoneSightUntil = now + ZONE_SIGHT_TICKS;
         var old = track.visual;
         var motion = Vec3.ZERO;
         if (old != null && now == old.tick + 1) {
@@ -58,6 +63,11 @@ final class RaidContacts {
     Fix sight(UUID id) {
         var track = tracks.get(id);
         return track == null ? null : track.visual;
+    }
+
+    boolean recentZoneSight(UUID id, int now) {
+        var track = tracks.get(id);
+        return track != null && now < track.zoneSightUntil;
     }
 
     // Pick the newest confirmed location of this opponent. A sound is only a direction

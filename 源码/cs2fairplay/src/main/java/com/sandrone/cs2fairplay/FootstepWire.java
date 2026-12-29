@@ -56,6 +56,10 @@ public final class FootstepWire {
         Kind(int defaultDistance) {
             this.defaultDistance = defaultDistance;
         }
+
+        public boolean mutedBySilentWalk() {
+            return this == WALK || this == RUN || this == SPRINT;
+        }
     }
 
     record Ranges(Map<Kind, Integer> distances) implements CustomPacketPayload {

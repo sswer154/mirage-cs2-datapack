@@ -3,6 +3,7 @@ package com.sandrone.cs2footsteps;
 import com.sandrone.cs2fairplay.FootstepSound;
 import com.sandrone.cs2fairplay.FootstepWire;
 import com.sandrone.cs2fairplay.FootstepWire.Kind;
+import com.sandrone.cs2fairplay.SilentWalkClient;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
@@ -35,7 +36,7 @@ public final class ClientFootsteps {
     private ClientFootsteps() {
     }
 
-    private static final class State {
+    static final class State {
         Vec3 last = null;
         double speed;
         int poseChangedAt = -100;
@@ -45,6 +46,7 @@ public final class ClientFootsteps {
         double peakY;
         int lastPlayedTick = -100;
         int lastJumpTick = -100;
+        int lastGroundTick = -100;
         final Map<String, Integer> lastVariant = new HashMap<>();
         int jitterTicks;
         boolean wasProne;
@@ -52,6 +54,15 @@ public final class ClientFootsteps {
         boolean moving;
         int lastLandingTick = -100;
         int lastObservedTick = -100;
+
+        boolean takeoff(int now, double y, boolean remotePlayer) {
+            // A remote player's first 0.42-block rise may arrive as three 0.14-block frames.
+            int elapsed = now - lastGroundTick;
+            if (elapsed <= 0 || elapsed > (remotePlayer ? 3 : 1) || now - lastJumpTick <= 8
+                    || !(y - lastGroundY > .15)) return false;
+            lastJumpTick = now;
+            return true;
+        }
     }
 
     private static final Map<LivingEntity, State> STATES = new HashMap<>();
@@ -200,7 +211,11 @@ public final class ClientFootsteps {
     private static final ArrayList<Voice> playing = new ArrayList<>();
     private static final ArrayList<Voice> pending = new ArrayList<>();
 
-    private record Voice(FootstepSound sound, LivingEntity player, double priority, int start) {}
+    private record Voice(FootstepSound sound, LivingEntity player, double priority, int start, Kind kind) {
+        boolean muted() {
+            return kind.mutedBySilentWalk() && SilentWalkClient.silent(player);
+        }
+    }
 
     // sounds.json defines attenuation independently of the playback gain.
     private static final float GAIN_JUMP = 0.75f;
@@ -238,7 +253,7 @@ public final class ClientFootsteps {
         int now = localPlayer.tickCount;
         var manager = mc.getSoundManager();
         playing.removeIf(voice -> {
-            if (!replacesFootsteps(voice.player())) {
+            if (!replacesFootsteps(voice.player()) || voice.muted()) {
                 manager.stop(voice.sound());
                 return true;
             }
@@ -266,7 +281,7 @@ public final class ClientFootsteps {
         pending.sort(Comparator.comparingDouble(Voice::priority).reversed());
         for (var voice : pending) {
             // The optional audio pipeline can return a fallback after a policy has been revoked.
-            if (voice.player().level() != level || !replacesFootsteps(voice.player())) continue;
+            if (voice.player().level() != level || !replacesFootsteps(voice.player()) || voice.muted()) continue;
             if (voice.player() != localPlayer) {
                 long sourceVoices = playing.stream().filter(active -> active.player() == voice.player()).count();
                 long remoteVoices = playing.stream().filter(active -> active.player() != localPlayer).count();
@@ -302,13 +317,13 @@ public final class ClientFootsteps {
             st.poseChangedAt = now;
             st.airFall = 0;
             st.wasOnGround = onGround;
+            st.lastGroundTick = onGround ? now : now - 4;
             st.lastGroundY = pos.y;
             st.peakY = pos.y;
             return;
         }
 
-        if (st.wasOnGround && !onGround && pos.y - st.last.y > 0.15 && now - st.lastJumpTick > 8) {
-            st.lastJumpTick = now;
+        if (!onGround && st.takeoff(now, pos.y, p instanceof Player && !(p instanceof LocalPlayer))) {
             play(p, level, st, "jump", GAIN_JUMP, 0.02, false);
         }
         if (!onGround) {
@@ -324,6 +339,7 @@ public final class ClientFootsteps {
             st.airFall = 0.0;
         }
         if (onGround) {
+            st.lastGroundTick = now;
             st.lastGroundY = pos.y;
         }
 
@@ -356,7 +372,9 @@ public final class ClientFootsteps {
         }
         // 步频按 tick 计时，不受速度效果影响；水中放慢
         if (isWaterAt(level, p)) interval = Math.round(interval * 1.6f);
-        boolean moving = onGround && moved > 0.03 && moved < 1.5;
+        // Keep sampling the ground and pose transitions above, including the first tick of a jump.
+        boolean moving = onGround && moved > 0.03 && moved < 1.5
+                && (prone || p.isShiftKeyDown() || !SilentWalkClient.silent(p));
         if (!moving) {
             st.stepTicks = 0;
             st.moving = false;
@@ -384,6 +402,20 @@ public final class ClientFootsteps {
         st.wasOnGround = onGround;
     }
 
+    // sounds.json reuses walk clips for sneaking. Only the event, gain and distance differ.
+    private static String sampleState(String state) {
+        return state.equals("sneak") ? "walk" : state;
+    }
+
+    static int variantCount(String material, String state) {
+        return Math.max(1, VARIANTS.getOrDefault(material + "." + sampleState(state), 4));
+    }
+
+    static String clipPath(String material, String state, int variant) {
+        String stem = state.startsWith("prone_") ? "body_" + state : material + "_" + sampleState(state);
+        return "sounds/step/" + stem + "_" + variant + ".ogg";
+    }
+
     private static void play(LivingEntity p, ClientLevel level, State st, String state,
                              float gain, double pitchJitter, boolean firstStep) {
         Kind kind = switch (state) {
@@ -406,7 +438,7 @@ public final class ClientFootsteps {
             gain *= 0.9f;
         }
         String variantKey = mat.id + "." + state;
-        int variants = Math.max(1, VARIANTS.getOrDefault(variantKey, 4));
+        int variants = variantCount(mat.id, state);
         // Cadence identifies the step. Clip numbering carries no left/right information.
         int previous = st.lastVariant.getOrDefault(variantKey, 0);
         int variant = 1 + level.getRandom().nextInt(previous > 0 && variants > 1 ? variants - 1 : variants);
@@ -434,12 +466,11 @@ public final class ClientFootsteps {
             vanillaGain *= (float)com.sandrone.cs2footsteps.audio.OcclusionModel.heightVolume(p.getY() - camera.getPosition().y);
         }
         var original = new Voice(new FootstepSound(sound, Mth.clamp(vanillaGain, .06f, 1f), pitch,
-                p, level.getRandom().nextLong(), kind), p, priority, mc.player.tickCount);
+                p, level.getRandom().nextLong(), kind), p, priority, mc.player.tickCount, kind);
         var pipeline = com.sandrone.cs2footsteps.audio.Pipeline.get();
         if (camera.isInitialized() && pipeline.available() && com.sandrone.cs2footsteps.audio.Pipeline.enabled()) {
             var mix = com.sandrone.cs2footsteps.audio.Acoustics.mix(level, camera, origin);
-            String clip = "sounds/step/" + (state.startsWith("prone_") ? "body_" + state
-                    : mat.id + "_" + state) + "_" + variant + ".ogg";
+            String clip = clipPath(mat.id, state, variant);
             double distanceRatio = Math.clamp(distance / range, 0, 1);
             float heard = ownStep ? finalGain : (float)(finalGain * (1 - distanceRatio * distanceRatio)
                     * com.sandrone.cs2footsteps.audio.OcclusionModel.heightVolume(p.getY() - camera.getPosition().y));

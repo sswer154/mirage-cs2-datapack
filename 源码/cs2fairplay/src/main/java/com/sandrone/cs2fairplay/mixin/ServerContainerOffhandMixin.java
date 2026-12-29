@@ -20,11 +20,12 @@ abstract class ServerContainerOffhandMixin {
     @Inject(method = "handleContainerClick", at = @At(value = "INVOKE", target =
             "Lnet/minecraft/world/inventory/AbstractContainerMenu;suppressRemoteUpdates()V"), cancellable = true)
     private void cs2fairplay$rejectOffhandShortcut(ServerboundContainerClickPacket packet, CallbackInfo callback) {
-        if (packet.getClickType() == ClickType.SWAP && packet.getButtonNum() == Inventory.SLOT_OFFHAND
-                && MatchFairPlay.restrictsPlayerInput(player)) {
-            int slot = packet.getSlotNum();
-            if (MatchFairPlay.inPreparation(player) && slot >= 0 && slot < player.containerMenu.slots.size()
-                    && AmmoBoxSwap.allowed(player, player.containerMenu.getSlot(slot))) return;
+        int index = packet.getSlotNum();
+        var slot = index >= 0 && index < player.containerMenu.slots.size() ? player.containerMenu.getSlot(index) : null;
+        boolean shortcut = packet.getClickType() == ClickType.SWAP && packet.getButtonNum() == Inventory.SLOT_OFFHAND;
+        if ((shortcut && MatchFairPlay.restrictsPlayerInput(player))
+                || (MatchFairPlay.raidInput(player) && AmmoBoxSwap.targetsOffhand(player, slot, packet.getClickType()))) {
+            if (MatchFairPlay.inPreparation(player) && AmmoBoxSwap.allowed(player, slot)) return;
             // Vanilla predicts the container swap on the client before sending the packet.
             player.containerMenu.sendAllDataToRemote();
             callback.cancel();
