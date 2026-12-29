@@ -60,6 +60,13 @@ final class AimEscalation {
         stage = Stage.LIMB;
     }
 
+    // Killa fires without warning rounds (SHALL_WARN = false). Advance AIR straight to LIMB.
+    void skipWarning(int now) {
+        if (tracking == null || !contact || lastTick != now || stage != Stage.AIR) return;
+        progress = 9 * 40;
+        updateStage();
+    }
+
     /** Share the remaining turn over the switch buffer instead of snapping to the new heading. */
     float turnFraction(int now) {
         return tracking != null && stage != Stage.ACQUIRING && reactionPending(now)

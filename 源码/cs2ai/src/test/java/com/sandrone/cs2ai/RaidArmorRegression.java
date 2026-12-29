@@ -78,6 +78,17 @@ public final class RaidArmorRegression {
                 "chest cannot protect exposed head");
         second.restore();
         close(bullet.cs2ai$penetration(), .2, "restore after bare hit");
+        var zeroBullet = new RaidBulletAccess() {
+            private float ap = 0f;
+            public float cs2ai$penetration() { return ap; }
+            public void cs2ai$setPenetration(float value) { ap = value; }
+            public float cs2ai$pelletWeight() { return 1; }
+        };
+        var tagillaHit = new RaidDamage.Impact(hit, zeroBullet, BotRole.BOSS_TAGILLA, helmet);
+        close(tagillaHit.base, .4, "Tagilla fixed 40% AP");
+        close(zeroBullet.cs2ai$penetration(), .7, "Tagilla AP after half helmet");
+        tagillaHit.restore();
+        close(zeroBullet.cs2ai$penetration(), 0, "restore Tagilla raw AP");
     }
 
     public static void main(String[] args) {
@@ -118,6 +129,7 @@ public final class RaidArmorRegression {
         }
         close(RaidDamage.pelletWeight(.1f, null, 5), .1, "actual TaCZ spread");
         close(RaidDamage.pelletWeight(1, null, 3), 1, "single bullet");
+        close(RaidDamage.pelletWeight(0f, ResourceLocation.parse("tacz:aa12"), 3f), .1, "aa12 pellet fallback");
         gear.get(CHEST).setDamageValue(130);
         gear.get(LEGS).setDamageValue(195);
         gear.get(FEET).setDamageValue(259);

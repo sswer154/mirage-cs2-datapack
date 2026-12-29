@@ -129,7 +129,7 @@ final class RaidPerceptionRegression {
                 && RaidPerception.weather(false, false, true, false) == Weather.RAIN,
                 "client-local weather replaces overworld precipitation");
         for (var role : BotRole.values()) {
-            boolean elite = role == BotRole.BLACK_DIV_ELITE || role == BotRole.WEDGE;
+            boolean elite = role.fastAim();
             near(CLEAR.visibility(role, 0), 1);
             near(CLEAR.visibility(role, 3), 1.2);
             near(new Environment(15, Posture.CROUCHING, false, Weather.CLEAR, 0, false)

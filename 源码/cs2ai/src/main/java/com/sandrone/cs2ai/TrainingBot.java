@@ -92,6 +92,9 @@ final class TrainingBot extends Vindicator {
     private int lastProneShot = Integer.MIN_VALUE / 2;
     int lastServerShotTick = -1;
     private ItemStack spareGun = ItemStack.EMPTY;
+    private ItemStack meleeWeapon = ItemStack.EMPTY;
+    private ItemStack stashedGun = ItemStack.EMPTY;
+    private int nextMeleeSwing;
     private java.util.List<ItemStack> utilities = java.util.List.of();
     private boolean configuredUtilities;
     private MedicalUse treatment;
@@ -114,6 +117,49 @@ final class TrainingBot extends Vindicator {
     void secondary(ItemStack stack) {
         initializeLiuMode(stack);
         spareGun = stack;
+    }
+
+    void configureMeleeWeapon(ItemStack stack) {
+        meleeWeapon = stack == null ? ItemStack.EMPTY : stack.copy();
+    }
+
+    boolean meleeDrawn() {
+        return !stashedGun.isEmpty();
+    }
+
+    void drawMelee(int now) {
+        if (meleeWeapon.isEmpty() || meleeDrawn()) return;
+        aimWeapon(false, now);
+        reloadReady = 0;
+        stashedGun = getMainHandItem().copy();
+        setItemSlot(EquipmentSlot.MAINHAND, meleeWeapon.copy());
+        setDropChance(EquipmentSlot.MAINHAND, 0);
+    }
+
+    void drawPrimaryGun(int now) {
+        if (!meleeDrawn()) return;
+        setItemSlot(EquipmentSlot.MAINHAND, stashedGun);
+        setDropChance(EquipmentSlot.MAINHAND, 0);
+        stashedGun = ItemStack.EMPTY;
+        IGunOperator.fromLivingEntity(this).draw(this::getMainHandItem);
+    }
+
+    boolean performMeleeStrike(net.minecraft.world.entity.LivingEntity target, int now) {
+        if (target == null || !target.isAlive() || now < nextMeleeSwing) return false;
+        double dx = target.getX() - getX(), dy = target.getY() - getY(), dz = target.getZ() - getZ();
+        if (dx * dx + dz * dz > TerminalBossAi.TAGILLA_MELEE_REACH_SQR || Math.abs(dy) > 2.2) return false;
+        if (!brain.blocksClear(getEyePosition(), target.getBoundingBox().getCenter())) return false;
+        nextMeleeSwing = now + TerminalBossAi.TAGILLA_MELEE_SWING_COOLDOWN;
+        swing(net.minecraft.world.InteractionHand.MAIN_HAND, true);
+        serverLevel.playSound(null, blockPosition(), net.minecraft.sounds.SoundEvents.MACE_SMASH_GROUND,
+                getSoundSource(), 1.1f, 0.9f);
+        boolean hit = target.hurt(damageSources().mobAttack(this), TerminalBossAi.TAGILLA_MELEE_DAMAGE);
+        if (hit) {
+            double h = Math.max(1.0e-4, Math.hypot(dx, dz));
+            target.push(dx / h * 0.45, 0.22, dz / h * 0.45);
+            target.addEffect(new net.minecraft.world.effect.MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 30, 1));
+        }
+        return hit;
     }
 
     void utilities(java.util.List<ItemStack> items) {
@@ -225,6 +271,15 @@ final class TrainingBot extends Vindicator {
     }
 
     boolean treating() { return treatment != null; }
+
+    boolean hasMedical() {
+        if (treatment != null) return true;
+        for (var stack : utilities) {
+            var profile = com.sandrone.cs2grenade.SurgeryKit.profileOf(stack);
+            if (profile != null && com.sandrone.cs2grenade.SurgeryKit.remainingUses(stack) > 0) return true;
+        }
+        return false;
+    }
 
     boolean committedTreatment() {
         return treatment != null && treatment.finishAt() != 0;
@@ -598,7 +653,10 @@ final class TrainingBot extends Vindicator {
     boolean lowAmmo() {
         var stack = getMainHandItem();
         var gun = IGun.getIGunOrNull(stack);
-        return gun != null && magazineSize > 1 && roundsLeft(gun, stack) <= Math.max(1, magazineSize / 4);
+        if (gun == null) return false;
+        int threshold = raid != null && raid.role.reloadThreshold() > 0
+                ? raid.role.reloadThreshold() : Math.max(1, magazineSize / 4);
+        return magazineSize > 1 && roundsLeft(gun, stack) <= threshold;
     }
 
     boolean reloadIfNeeded(int now, boolean safe) {
@@ -708,6 +766,8 @@ final class TrainingBot extends Vindicator {
         supplyContainers = java.util.List::of;
         treatment = null;
         backpackAction = null;
+        stashedGun = ItemStack.EMPTY;
+        meleeWeapon = ItemStack.EMPTY;
     }
 
     @Override

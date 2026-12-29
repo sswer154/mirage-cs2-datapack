@@ -66,6 +66,16 @@ final class CorpseLoot {
                 case BLACK_DIV -> new Kit(1, 1, 0, 1, 8);
                 case BLACK_DIV_ELITE -> new Kit(1, 1, 1, 2, 12);
                 case WEDGE -> new Kit(1, 1, 2, 3, 16);
+                case BOSS_KILLA -> new Kit(2, 1, 0, 2, 24);
+                case BOSS_TAGILLA -> new Kit(2, 1, 0, 3, 20);
+                case BOSS_RESHALA -> new Kit(1, 1, 0, 2, 16);
+                case GUARD_RESHALA -> new Kit(3, 1, 0, 1, 16);
+                case BOSS_SANITAR -> new Kit(1, 1, 0, 5, 16);
+                case GUARD_SANITAR -> new Kit(1, 1, 0, 4, 16);
+                case BOSS_GLUHAR -> new Kit(2, 1, 0, 2, 24);
+                case GUARD_GLUHAR_ASSAULT -> new Kit(2, 1, 0, 2, 20);
+                case GUARD_GLUHAR_SCOUT -> new Kit(1, 1, 0, 1, 16);
+                case GUARD_GLUHAR_SECURITY -> new Kit(2, 1, 0, 2, 20);
                 case ROGUE, KNIGHT -> new Kit(0, 0, 0, 0, 0);
             };
         }
@@ -76,7 +86,7 @@ final class CorpseLoot {
     }
 
     static void equipDefaults(TrainingBot bot, BotRole role) {
-        if (!role.blackFox()) return;
+        if (!role.blackFox() && !role.terminalUnit()) return;
         var kit = Kit.forRole(role);
         var items = new ArrayList<ItemStack>();
         items.add(GrenadeManager.raidItem("he", kit.he()));
@@ -118,7 +128,10 @@ final class CorpseLoot {
                         ResourceLocation ammoId, int reserve, net.minecraft.world.entity.Entity attacker) {
         if (bot.raid == null || !(bot.level() instanceof ServerLevel level)) return;
         BotVoice.emit(bot, zoneId, BotVoice.deathCue(role));
-        if (!role.blackFox()) return;
+        if (bot.raid.bossSquad() != null && bot.getUUID().equals(bot.raid.bossSquad().bossId())) {
+            bot.raid.bossSquad().onBossDeath();
+        }
+        if (!role.blackFox() && !role.terminalUnit()) return;
         var stock = new ArrayDeque<ItemStack>();
         for (var slot : RaidArmor.SLOTS) {
             packArmor(bot.getItemBySlot(slot), stock);

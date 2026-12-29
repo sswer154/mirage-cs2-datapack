@@ -194,16 +194,34 @@ public final class RaidRegression {
                 && RaidCombat.immuneToGasEffects(BotRole.WEDGE)
                 && !RaidCombat.immuneToGasEffects(BotRole.ROGUE)
                 && !RaidCombat.immuneToGasEffects(BotRole.KNIGHT)
+                && !RaidCombat.immuneToGasEffects(BotRole.BOSS_KILLA)
+                && !RaidCombat.immuneToGasEffects(BotRole.BOSS_TAGILLA)
                 && !RaidCombat.immuneToGasEffects(null), "blackfox teargas immunity");
+        for (var role : BotRole.values()) {
+            check(RaidCombat.immuneToGasEffects(role) == role.blackFox(), "gas immunity matches blackFox " + role);
+        }
+        check(!BotRole.BOSS_KILLA.warnsBeforeFire() && !BotRole.GUARD_SANITAR.warnsBeforeFire()
+                && BotRole.BOSS_TAGILLA.warnsBeforeFire(), "boss warning flags");
         var rifle = ResourceLocation.parse("tacz:m4a1");
         var awm = ResourceLocation.parse("tacz:ai_awp");
         for (int n = 1; n <= 4; n++)
             check(BotRole.KNIGHT.health(n) == List.of(28, 32, 36, 41).get(n - 1), "knight " + n);
-        int[] health = {20, 28, 24, 34, 140};
-        double[] scales = {.60, .80, .85, 1, 1.10};
-        int[] caps = {10, 12, 12, 15, 19};
-        float[] bonus = {0, 0, .1f, .2f, .2f};
+        int[] health = {20, 28, 24, 34, 140, 110, 150, 90, 52, 155, 85, 130, 65, 48, 72};
+        double[] scales = {.60, .80, .85, 1, 1.10, 1.05, 1.08, .95, .92, .98, .95, 1.06, .98, .90, 1.00};
+        int[] caps = {10, 12, 12, 15, 19, 18, 19, 15, 14, 16, 15, 19, 16, 14, 17};
+        float[] bonus = {0, 0, .1f, .2f, .2f, .2f, .40f, .10f, .10f, .15f, .15f, .20f, .15f, .10f, .15f};
         check(RaidDamage.botDamage(6, true) == 15 && RaidDamage.botDamage(6, false) == 6, "AI head/body");
+        check(BotRole.BOSS_TAGILLA.fixedPenetration(), "Tagilla fixed penetration flag");
+        for (var role : BotRole.values()) {
+            check(role.fixedPenetration() == (role == BotRole.BOSS_TAGILLA), "fixedPenetration " + role);
+        }
+        check(RaidDamage.botBaseAp(0f, BotRole.BOSS_TAGILLA) == .40f
+                && RaidDamage.botBaseAp(.25f, BotRole.BOSS_TAGILLA) == .40f
+                && Math.abs(RaidDamage.botBaseAp(.70f, BotRole.BLACK_DIV) - .80f) < 1e-6
+                && Math.abs(RaidDamage.botBaseAp(.70f, BotRole.BLACK_DIV_ELITE) - .90f) < 1e-6,
+                "botBaseAp rules for Tagilla and black fox P90");
+        check(Math.abs(RaidDamage.pelletWeight(0f, ResourceLocation.parse("tacz:aa12"), 3f) - 0.1) < 1e-9,
+                "aa12 pellet fallback weight");
         for (var role : BotRole.values()) {
             var config = new CompoundTag();
             config.putDouble("shotCap", 100);
@@ -234,6 +252,6 @@ public final class RaidRegression {
             }
             check(rules.playerDamage(1, .5, true, rifle) < 10 && rules.playerDamage(6, .3, false, rifle) < 10, "pellet/body");
         }
-        System.out.println("Raid aim, zone and damage regression passed (five ship roles and legacy exploration)");
+        System.out.println("Raid aim, zone and damage regression passed (seven roles and legacy exploration)");
     }
 }

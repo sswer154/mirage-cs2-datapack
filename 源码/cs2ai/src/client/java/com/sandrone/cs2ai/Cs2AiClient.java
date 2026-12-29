@@ -258,12 +258,22 @@ public final class Cs2AiClient {
     private static final class BotRenderer extends HumanoidMobRenderer<Vindicator, PlayerModel<Vindicator>> {
         private static final ResourceLocation T_SKIN = ResourceLocation.withDefaultNamespace("textures/entity/player/wide/steve.png");
         private static final ResourceLocation CT_SKIN = ResourceLocation.withDefaultNamespace("textures/entity/player/wide/kai.png");
-        private static final Map<BotRole, ResourceLocation> RAID_SKINS = Map.of(
-                BotRole.ROGUE, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/rogue.png"),
-                BotRole.KNIGHT, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/knight.png"),
-                BotRole.BLACK_DIV, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/black_div.png"),
-                BotRole.BLACK_DIV_ELITE, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/black_div_elite.png"),
-                BotRole.WEDGE, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/wedge.png")
+        private static final Map<BotRole, ResourceLocation> RAID_SKINS = Map.ofEntries(
+                Map.entry(BotRole.ROGUE, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/rogue.png")),
+                Map.entry(BotRole.KNIGHT, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/knight.png")),
+                Map.entry(BotRole.BLACK_DIV, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/black_div.png")),
+                Map.entry(BotRole.BLACK_DIV_ELITE, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/black_div_elite.png")),
+                Map.entry(BotRole.WEDGE, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/wedge.png")),
+                Map.entry(BotRole.BOSS_KILLA, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/boss_killa.png")),
+                Map.entry(BotRole.BOSS_TAGILLA, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/boss_tagilla.png")),
+                Map.entry(BotRole.BOSS_RESHALA, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/boss_reshala.png")),
+                Map.entry(BotRole.GUARD_RESHALA, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/guard_reshala.png")),
+                Map.entry(BotRole.BOSS_SANITAR, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/boss_sanitar.png")),
+                Map.entry(BotRole.GUARD_SANITAR, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/guard_sanitar.png")),
+                Map.entry(BotRole.BOSS_GLUHAR, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/boss_gluhar.png")),
+                Map.entry(BotRole.GUARD_GLUHAR_ASSAULT, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/guard_gluhar_assault.png")),
+                Map.entry(BotRole.GUARD_GLUHAR_SCOUT, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/guard_gluhar_scout.png")),
+                Map.entry(BotRole.GUARD_GLUHAR_SECURITY, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/guard_gluhar_security.png"))
         );
 
         BotRenderer(EntityRendererProvider.Context context, boolean slim) {

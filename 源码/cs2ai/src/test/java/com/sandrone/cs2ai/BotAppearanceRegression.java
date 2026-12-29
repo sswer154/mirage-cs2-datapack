@@ -64,13 +64,18 @@ public final class BotAppearanceRegression {
 
         // 4. Verify all 5 built-in raid skins and 3D gear atlas exist and are valid 64x64 PNGs.
         Path texDir = Path.of("src/main/resources/assets/cs2ai/textures/entity/raid");
-        for (String name : List.of("rogue.png", "knight.png", "black_div.png", "black_div_elite.png", "wedge.png", "gear_atlas.png")) {
+        for (String name : List.of("rogue.png", "knight.png", "black_div.png", "black_div_elite.png", "wedge.png",
+                "boss_killa.png", "boss_tagilla.png",
+                "boss_reshala.png", "guard_reshala.png",
+                "boss_sanitar.png", "guard_sanitar.png",
+                "boss_gluhar.png", "guard_gluhar_assault.png", "guard_gluhar_scout.png", "guard_gluhar_security.png",
+                "gear_atlas.png")) {
             Path p = texDir.resolve(name);
             check(Files.isRegularFile(p), "missing texture " + p);
             byte[] bytes = Files.readAllBytes(p);
             check(BotSkins.valid(bytes), "valid 64x64 PNG: " + name);
         }
 
-        System.out.println("BotAppearanceRegression passed (5 skins, gear atlas, wire codec, Wedge YSM matcher and proxy)");
+        System.out.println("BotAppearanceRegression passed (15 skins, gear atlas, wire codec, Wedge YSM matcher and proxy)");
     }
 }
