@@ -1785,6 +1785,17 @@ public final class GrenadeManager {
         return -1;
     }
 
+    /** Fixed smoke geometry for teammates, including the channel just cut by the triggering bullet.
+     * Call only after smokePassage has separately verified an actual opaque hit. */
+    public static Vec3 smokeContact(ServerLevel level, int id, Vec3 start, Vec3 end) {
+        int now = level.getServer().getTickCount();
+        for (SmokeZone zone : SMOKE_ZONES) {
+            if (zone.volumeId == id && zone.level == level && zone.opaque(now))
+                return new SmokeRay(start, end).contact(zone.grid, zone.frontAt(now));
+        }
+        return null;
+    }
+
     public static boolean activeSmoke(ServerLevel level, int id) {
         int now = level.getServer().getTickCount();
         for (SmokeZone zone : SMOKE_ZONES) {

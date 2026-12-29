@@ -13,9 +13,22 @@ final class BotSteps {
     private static final net.minecraft.resources.ResourceLocation SILENT_WALK =
             net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("cs2fairplay", "silent_walk");
 
+    static final double FLANK_SPEED = .54;
+    private static final net.minecraft.world.entity.ai.attributes.AttributeModifier FLANK =
+            new net.minecraft.world.entity.ai.attributes.AttributeModifier(SILENT_WALK, FLANK_SPEED - 1,
+                    net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+
+    static void flank(TrainingBot bot, boolean quiet) {
+        var speed = bot.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED);
+        if (speed == null) return;
+        if (quiet && !speed.hasModifier(SILENT_WALK)) speed.addTransientModifier(FLANK);
+        if (!quiet && speed.hasModifier(SILENT_WALK)) speed.removeModifier(SILENT_WALK);
+    }
+
     static boolean silent(LivingEntity source) {
-        if (!(source instanceof net.minecraft.server.level.ServerPlayer player) || player.isShiftKeyDown()) return false;
-        var speed = player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED);
+        if (!(source instanceof TrainingBot) && (!(source instanceof net.minecraft.server.level.ServerPlayer player)
+                || player.isShiftKeyDown())) return false;
+        var speed = source.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED);
         return speed != null && speed.hasModifier(SILENT_WALK);
     }
 

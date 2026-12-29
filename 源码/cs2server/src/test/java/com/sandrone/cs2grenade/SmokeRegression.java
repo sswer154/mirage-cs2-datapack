@@ -74,6 +74,12 @@ public final class SmokeRegression {
     }
 
     private static void rays() {
+        var entry = new SmokeRay(LEFT, RIGHT).contact(ONE, 0);
+        var reverse = new SmokeRay(RIGHT, LEFT).contact(ONE, 0);
+        check(entry != null && ONE.contains(entry, 0) && reverse != null && ONE.contains(reverse, 0)
+                && entry.x < reverse.x, "actual smoke cells from each direction");
+        check(new SmokeRay(LEFT, LEFT).contact(ONE, 0) == null
+                && new SmokeRay(LEFT.add(0, 2, 0), RIGHT.add(0, 2, 0)).contact(ONE, 0) == null, "no false crossing");
         var he = new Hole(false, new Vec3(.5,.5,.5), new Vec3(.5,.5,.5), 1, 4, 20, 70);
         var shot = new Hole(true, LEFT, RIGHT, .52f, 4, 9, 11);
         check(new SmokeRay(LEFT, RIGHT).obscured(ONE, 0, List.of(), 1), "axis parallel");

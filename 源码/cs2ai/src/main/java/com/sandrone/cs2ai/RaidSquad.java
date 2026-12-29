@@ -49,6 +49,11 @@ final class RaidSquad {
         return true;
     }
 
+    void slowFlank(UUID id, int now) {
+        // A 9-block route at .22 * .54 takes 76 ticks. Do not let another lane acquire it midway.
+        if (ownsFlank(id, now)) flankDeadline = now + 84;
+    }
+
     boolean ownsFlank(UUID id, int now) { return id.equals(flanker) && now < flankDeadline; }
 
     void endFlank(UUID id) {
@@ -65,14 +70,21 @@ final class RaidSquad {
         priorityUntil = now + 2;
     }
 
-    boolean permit(UUID id, int now) {
+    boolean ready(UUID id, int now) {
         waiting.entrySet().removeIf(entry -> now - entry.getValue() > 1);
         waiting.put(id, now);
         if (now < fireAt) return false;
         if (priority != null && now < priorityUntil) return id.equals(priority);
-        if (!waiting.firstEntry().getKey().equals(id)) return false;
-        // Rotate even on a failed TaCZ attempt or during acquisition.
-        waiting.remove(id);
+        return waiting.firstEntry().getKey().equals(id);
+    }
+
+    // Advance only on an actual trigger opportunity. Waiting for the zone's slot
+    // must not keep handing the same two members every slot in consecutive pairs.
+    void rotate(UUID id) { waiting.remove(id); }
+
+    boolean permit(UUID id, int now) {
+        if (!ready(id, now)) return false;
+        rotate(id);
         return true;
     }
 

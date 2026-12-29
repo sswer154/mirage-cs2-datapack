@@ -203,7 +203,8 @@ record RaidDamage(double head, double penetration, double highPen, double outgoi
                 && hit.getHurtEntity() instanceof ServerPlayer player) {
             var raid = bot.raid;
             if (!raid.accepts(player) || hit.getBullet() == null
-                    || hit.getBullet().getPersistentData().getBoolean("cs2ai_air")) {
+                    || hit.getBullet().getPersistentData().getBoolean("cs2ai_air")
+                    || hit.getBullet().getPersistentData().getBoolean("cs2ai_duel")) {
                 hit.setCanceled(true);
                 return;
             }

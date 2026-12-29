@@ -39,6 +39,10 @@ final class RaidZones {
     private final java.util.Map<java.util.UUID, Integer> bendProgress = new java.util.HashMap<>();
     private boolean bendPassed;
     private final Set<Integer> spawned = new HashSet<>();
+    private final Set<String> hostileGarrisons = new HashSet<>();
+
+    void provoke(String zone) { hostileGarrisons.add(zone); }
+    boolean provoked(String zone) { return hostileGarrisons.contains(zone); }
     private final List<TrainingBot> units = new ArrayList<>();
     private final Set<ServerPlayer> players = new HashSet<>();
     final RaidPairs pairs = new RaidPairs();
@@ -48,8 +52,10 @@ final class RaidZones {
     private final java.util.Map<java.util.UUID, Integer> flashes = new java.util.HashMap<>();
     private final BlockPos origin;
 
-    RaidOrders sightings(String zone, BotRole role) {
-        return role.blackFox() ? orders(zone) : patrolOrders.computeIfAbsent(zone, ignored -> new RaidOrders());
+    RaidOrders sightings(String zone, BotRole role, RaidFaction faction) {
+        if (role.blackFox()) return orders(zone);
+        String key = faction == RaidFaction.LEGACY ? zone : zone + "/" + faction.name();
+        return patrolOrders.computeIfAbsent(key, ignored -> new RaidOrders());
     }
 
     boolean stormAt(BlockPos feet) {
@@ -91,7 +97,9 @@ final class RaidZones {
     }
     final java.util.Map<String, RaidSquad> squads = new java.util.HashMap<>();
 
-    record Placement(BotRole role, Vec3 pos, float yaw) {}
+    record Placement(BotRole role, Vec3 pos, float yaw, RaidFaction faction) {
+        Placement(BotRole role, Vec3 pos, float yaw) { this(role, pos, yaw, RaidFaction.LEGACY); }
+    }
     record Zone(String id, int stage, AABB bounds, List<Placement> placements, List<Vec3> patrolPoints) {}
 
     RaidZones(ServerLevel level, JsonObject map, int partySize, RaidThrowables throwables) {
@@ -170,7 +178,10 @@ final class RaidZones {
                 if (role == BotRole.WEDGE) bosses++;
                 var pos = xyz(entry.getAsJsonArray("pos"));
                 if (!bounds.contains(pos) || !points.add(pos)) throw new IllegalArgumentException("无效生成点 " + entry);
-                selected.add(new Placement(role, pos, entry.get("yaw").getAsFloat()));
+                var faction = RaidFaction.placement(entry, role);
+                if (!selected.isEmpty() && (selected.getFirst().faction == RaidFaction.LEGACY) != (faction == RaidFaction.LEGACY))
+                    throw new IllegalArgumentException("同一战区不能混用默认与多阵营布防 " + id);
+                selected.add(new Placement(role, pos, entry.get("yaw").getAsFloat(), faction));
             }
             var patrol = new ArrayList<Vec3>();
             if (zone.has("patrolPoints")) {
@@ -224,6 +235,7 @@ final class RaidZones {
                     var config = new CompoundTag();
                     config.putString("zoneId", zone.id);
                     config.putString("botRole", point.role.name());
+                    config.putString("raidFaction", point.faction.name());
                     bot.raidMatch = this;
                     bot.brain.setExpeditionBounds(zone.bounds);
                     bot.configureRaid(config, partySize);
@@ -445,6 +457,7 @@ final class RaidZones {
         units.forEach(bot -> { if (!bot.isRemoved()) bot.discard(); });
         units.clear();
         orders.clear();
+        hostileGarrisons.clear();
         patrolOrders.clear();
         flashes.clear();
         environments.clear();

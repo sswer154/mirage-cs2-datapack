@@ -157,7 +157,7 @@ final class RaidDeployment {
             if (!Vec3.atBottomCenterOf(old).equals(base.pos()) || old.getY() != feet.getY() || !seen.add(feet)
                     || ((base.role() == BotRole.WEDGE || base.role() == BotRole.KNIGHT) && !feet.equals(old)))
                 throw new IllegalArgumentException("custom spawn, deck change, duplicate or displaced boss");
-            units.add(new RaidZones.Placement(base.role(), Vec3.atBottomCenterOf(feet), row[3]));
+            units.add(new RaidZones.Placement(base.role(), Vec3.atBottomCenterOf(feet), row[3], base.faction()));
             if (row.length == 6) {
                 var goal = Vec3.atBottomCenterOf(at(row[4], row[1], row[5], zone.bounds()));
                 if (base.role() == BotRole.WEDGE && excluded.stream().anyMatch(box -> box.contains(goal)))

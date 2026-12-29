@@ -45,6 +45,48 @@ final class RaidTactics {
     private Vec3 advanceOrigin;
     private boolean defending, blocking, routedFlank;
     private int nextHandoff;
+    private int checkDoorAt, holdDoorUntil;
+    private FoxPosition.Door door;
+    private TrainingBot quietMover;
+
+    void endStealth() {
+        if (quietMover != null) BotSteps.flank(quietMover, false);
+        quietMover = null;
+    }
+
+    private boolean quietRoute(TrainingBot bot, Vec3 observation, int now) {
+        if (quietMover == null) return false;
+        var facing = orders.fox.facing(targetId, observation, now);
+        if (facing == null || !FoxPosition.rear(flank, observation, facing)
+                || FoxPosition.rear(bot.position(), observation, facing)
+                || bot.distanceToSqr(observation) < 9 || bot.getHealth() <= bot.getMaxHealth() * .48f) {
+            endStealth();
+            bot.brain.trace(now, "raid_flank", "assault", flank);
+            return false;
+        }
+        return true;
+    }
+
+    // Hold a real threshold briefly. A doorway is an observation point, not a permit to fire through it.
+    private boolean watchDoor(TrainingBot bot, Vec3 seen, int now) {
+        if (now >= checkDoorAt) {
+            checkDoorAt = now + 60;
+            door = FoxPosition.doorway(bot, seen, now);
+            if (door != null && !squad.occupied(member, door.post())) {
+                holdDoorUntil = now + 36;
+                squad.reserve(member, door.post());
+                bot.brain.trace(now, "raid_door", zone, door.opening());
+            } else door = null;
+        }
+        if (door == null || now >= holdDoorUntil || !RaidMovement.sameFloor(bot.position(), seen)
+                || !RaidMovement.sameFloor(bot.position(), door.post()) || bot.raid.dangerous(door.post(), now)
+                || RaidMovement.approach(bot, door.post(), .19, now) == RaidMovement.Move.BLOCKED) {
+            door = null;
+            return false;
+        }
+        if (bot.emptyMagazine()) reloadInCover(bot, bot.raid.role, now);
+        return true;
+    }
 
     void flashed(Vec3 point, int now) { dodge.flashed(point, now); }
 
@@ -65,6 +107,7 @@ final class RaidTactics {
     // A blocked exit is an aim point only. It cannot set RaidCombat's crossing
     // flag or bypass the visibility requirement for a normal shot.
     Vec3 guardWatch(int now) {
+        if (door != null && now < holdDoorUntil) return door.opening();
         if (state != Phase.PEEK || !blocking || guardExit == null || orders == null) return null;
         var sight = orders.recentIntel(targetId, now);
         return targetId.equals(orders.focus(now)) && RaidManeuver.guarding(guardOrigin, sight, now)
@@ -101,6 +144,10 @@ final class RaidTactics {
     }
 
     void release() {
+        endStealth();
+        if (orders != null) orders.fox.release(member);
+        door = null;
+        checkDoorAt = holdDoorUntil = 0;
         if (squad != null) {
             squad.leave(member);
             if (squad.empty()) dimension.remove(zone, squad);
@@ -293,13 +340,16 @@ final class RaidTactics {
             // A lone survivor keeps searching, except when covering Wedge's retreat.
             if (!boss && (partner != null || orders.covering(now)))
                 directive = orders.directive(lane, targetId, duty, now);
-            boolean cover = directive == RaidOrders.Directive.PIN;
+            boolean pursuing = duty == RaidPairs.Duty.SEARCH && orders.fox.assault(targetId, now)
+                    && !orders.covering(now) && canAdvance(bot);
+            boolean cover = directive == RaidOrders.Directive.PIN && !pursuing;
             boolean block = directive == RaidOrders.Directive.BLOCK;
             enemyReload = duty == RaidPairs.Duty.SEARCH && orders.reloading(targetId, now)
                     && orders.recentIntel(targetId, now).point().distanceToSqr(lastSeen) <= 4
                     && canAdvance(bot) && bot.distanceToSqr(lastSeen) > 9;
             if (cover != defending || block != blocking) {
                 if (state == Phase.FLANK) {
+                    endStealth();
                     squad.endFlank(member);
                     bot.brain.stop();
                 }
@@ -313,11 +363,14 @@ final class RaidTactics {
                 }
             }
             if (state == Phase.FLANK && duty == RaidPairs.Duty.SEARCH) {
-                if (!enemyReload && squad.ownsFlank(member, now) && !bot.emptyMagazine() && !bot.isReloading()
-                        && movingToFlank(bot, now)) {
+                boolean stealth = quietRoute(bot, lastSeen, now);
+                if (!enemyReload && !pursuing && squad.ownsFlank(member, now) && canAdvance(bot)
+                        && !bot.raid.dangerous(flank, now) && movingToFlank(bot, now)) {
+                    if (stealth) return false;
                     gap = 3 + bot.getRandom().nextInt(5);
                     return los && permit(now);
                 }
+                endStealth();
                 squad.endFlank(member);
                 if (routedFlank) bot.brain.stop();
                 state = Phase.PRESS;
@@ -334,6 +387,10 @@ final class RaidTactics {
             return permit(now);
         }
         if (los) seekUntil = 0;
+        if (orders != null && duty == RaidPairs.Duty.HOLD && !los && !crossing && state != Phase.HEAL
+                && !bot.committedTreatment() && bot.getHealth() > bot.getMaxHealth() * .48f) {
+            if (watchDoor(bot, lastSeen, now)) return false;
+        } else door = null;
         if (expectedExit != null && state != Phase.HEAL && now >= forcedHideUntil) {
             if (boss && post == null) plan(bot, lastSeen, now, false);
             if (seekUntil == 0) seekUntil = now + 25;
@@ -384,7 +441,8 @@ final class RaidTactics {
     }
 
     private boolean movingToFlank(TrainingBot bot, int now) {
-        if (!routedFlank) return RaidMovement.approach(bot, flank, .22, now) == RaidMovement.Move.MOVING;
+        if (!routedFlank) return RaidMovement.approach(bot, flank,
+                quietMover == null ? .22 : .22 * BotSteps.FLANK_SPEED, now) == RaidMovement.Move.MOVING;
         if (RaidInvestigation.arrived(bot.position(), flank) || bot.brain.wasRejected(flank, now)) return false;
         bot.brain.moveRaid(flank, now);
         return true;
@@ -431,29 +489,47 @@ final class RaidTactics {
         boolean entrenched = orders.fortified(targetId, observation, now) || orders.repeatedCover(targetId, observation, now);
         TrainingBot guard = teammate(bot);
         boolean armed = canAdvance(bot);
-        boolean push = RaidManeuver.canPush(armed, bot.distanceToSqr(observation), enemyReload,
+        boolean assault = armed && orders.fox.assault(targetId, now) && !orders.covering(now)
+                && bot.brain.inArea(observation);
+        boolean wasPressing = orders.fox.pressing(member, targetId, now);
+        boolean pressure = armed && !assault && guard != null && visible && !orders.covering(now)
+                && bot.distanceToSqr(observation) > 25 && bot.brain.inArea(observation)
+                && !bot.raid.dangerous(observation, now) && !bot.brain.wasRejected(observation, now)
+                && orders.fox.press(member, targetId, now, (stalled || entrenched || now - advanceStarted >= 24)
+                        && !guard.isReloading() && !guard.emptyMagazine() && !guard.treating());
+        if (pressure && !wasPressing) bot.brain.trace(now, "raid_press", zone, observation);
+        if (!pressure && wasPressing) orders.fox.release(member);
+        boolean push = assault || pressure || RaidManeuver.canPush(armed, bot.distanceToSqr(observation), enemyReload,
                 guard == null ? -1 : guard.raid.tactics.lastFired, now);
         // The searcher can tick before the guard acquires the shared contact.
         // Allow one tick for its firing position without delaying the first shot.
-        if (now >= nextFlankProbe && armed && !enemyReload
+        if (!pressure && !assault && now >= nextFlankProbe && armed && !enemyReload
                 && (guard != null || partner == null || now > advanceStarted)) {
             nextFlankProbe = now + 15;
             if (visible && entrenched && toss(bot, observation, false, now)) return false;
             if (squad.mayFlank(now) && (visible || stalled || directed || entrenched || push)) {
-                flank = flankPoint(bot, guard, observation, now);
+                var facing = orders.fox.facing(targetId, observation, now);
+                boolean behind = FoxPosition.rear(bot.position(), observation, facing);
+                flank = behind ? null : FoxPosition.sideRoute(bot, squad, observation, facing, now);
+                if (flank == null) flank = flankPoint(bot, guard, observation, now);
                 routedFlank = flank == null && (stalled || directed || entrenched);
                 if (routedFlank) flank = RaidMovement.detour(bot, squad, observation, now);
                 if (flank != null && !bot.raid.dangerous(flank, now) && squad.beginFlank(member, now)) {
                     state = Phase.FLANK;
+                    if (!behind && FoxPosition.rear(flank, observation, facing)) {
+                        quietMover = bot;
+                        BotSteps.flank(bot, true);
+                        squad.slowFlank(member, now);
+                    }
                     squad.reserve(member, flank);
                     bot.brain.stop();
                     BotVoice.emit(bot, zone, BotVoice.Cue.FLANK);
-                    bot.brain.trace(now, "raid_flank", directed ? "Wedge" : zone, flank);
+                    bot.brain.trace(now, "raid_flank", quietMover != null ? "quiet" : directed ? "Wedge" : zone, flank);
                     return false;
                 }
             }
         }
-        if (!enemyReload && now >= nextHandoff && (stalled || gained && visible && lastFired >= advanceStarted)) {
+        if (!pressure && !assault && !enemyReload && now >= nextHandoff && (stalled || gained && visible && lastFired >= advanceStarted)) {
             nextHandoff = now + 12;
             if (handoff(bot, now)) {
                 bot.brain.stop();

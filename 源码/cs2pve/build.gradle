@@ -38,7 +38,7 @@ def taczJar = providers.gradleProperty('taczJar').orElse(providers.environmentVa
         .getOrElse('../../模组/mods/服务端模组/tacz-neoforge-1.21.1-1.1.8-hotfix-r6.jar')
 dependencies {
     compileOnly files(taczJar)
-    compileOnly files('../../模组/mods/服务端模组/cs2fairplay-0.8.6.jar')
+    compileOnly files('../../模组/mods/服务端模组/cs2fairplay-0.8.7.jar')
     implementation 'net.neoforged:neoforge:21.1.250'
 }
 

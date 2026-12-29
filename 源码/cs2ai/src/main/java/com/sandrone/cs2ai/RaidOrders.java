@@ -9,6 +9,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** One board per Icebreaker zone and run. No live entity references or hidden positions. */
 final class RaidOrders {
+    final FoxOrders fox = new FoxOrders();
     enum Directive { NONE, PIN, FLANK, BLOCK }
 
     // Only confirmed visual observations enter this map. Sound, proximity and
@@ -161,13 +162,15 @@ final class RaidOrders {
     // Keep cooldowns independent of the bot's current target or cover reservation.
     boolean permit(UUID lane, UUID member, int now, boolean wedge) {
         while (!shots.isEmpty() && now - shots.getFirst() >= 20) shots.removeFirst();
-        if (!lanes.computeIfAbsent(lane, ignored -> new RaidSquad()).permit(member, now)) return false;
-        if (wedge) return true;
+        var group = lanes.computeIfAbsent(lane, ignored -> new RaidSquad());
+        if (wedge) return group.permit(member, now);
+        if (!group.ready(member, now)) return false;
         queue.entrySet().removeIf(e -> now - e.getValue() > 1);
         queue.put(lane, now);
         if (now < nextShot || shots.size() >= 8 || !queue.firstEntry().getKey().equals(lane)) return false;
         // Rotate on permission, but spend the zone slot only on an actual TaCZ shot.
         queue.remove(lane);
+        group.rotate(member);
         return true;
     }
 
@@ -286,6 +289,7 @@ final class RaidOrders {
     boolean covering(int now) { return leader != null && now < coverUntil; }
 
     void forget(UUID id) {
+        fox.forget(id);
         if (id.equals(leader)) {
             leader = front = null;
             orderUntil = coverUntil = nextOrder = 0;

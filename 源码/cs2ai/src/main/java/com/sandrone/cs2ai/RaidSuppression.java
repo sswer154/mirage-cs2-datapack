@@ -8,7 +8,7 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-/** One short, direction-only reaction per victim. No target entity or live position. */
+/** A separate, bounded response per defender. Only a fixed smoke bearing is shared. */
 final class RaidSuppression {
     record Profile(int delay, int minimum, int maximum, double yaw, double pitch, int cooldown) {}
     private static final Profile LINE = new Profile(8, 3, 5, 8, 3, 100);
@@ -27,6 +27,14 @@ final class RaidSuppression {
     static Vec3 direction(Vec3 travel) {
         if (!Double.isFinite(travel.lengthSqr()) || travel.horizontalDistanceSqr() < 1e-6) return null;
         return travel.normalize().scale(-1);
+    }
+
+    static Vec3 bearing(Vec3 eye, Vec3 contact, Vec3 reverse) {
+        var line = contact.subtract(eye);
+        if (!Double.isFinite(line.lengthSqr()) || line.lengthSqr() > 96 * 96) return null;
+        if (line.lengthSqr() < 1) return reverse;
+        // Do not turn a defender on the far side of the cloud back towards the victim.
+        return line.dot(reverse) > 0 && line.horizontalDistanceSqr() > 1e-6 ? line.normalize() : null;
     }
 
     static Vec3 scatter(Vec3 axis, Profile p, RandomSource random) {
@@ -144,10 +152,25 @@ final class RaidSuppression {
         RaidMovement.brake(bot);
         bot.aimWeapon(true, now);
         var eye = bot.getEyePosition();
-        if (shot == null) shot = scatter(axis, profile(bot.raid.role), bot.getRandom());
+        if (shot == null) {
+            // Spread can miss a distant or narrow bank. A different cloud along that ray is not enough.
+            for (int attempt = 0; attempt < 4; ++attempt) {
+                Vec3 candidate = scatter(axis, profile(bot.raid.role), bot.getRandom());
+                if (GrenadeManager.smokeContact(level, volume, eye, eye.add(candidate.scale(96))) != null) {
+                    shot = candidate;
+                    break;
+                }
+            }
+            if (shot == null) {
+                move(bot, peers, now);
+                return true;
+            }
+        }
         var end = eye.add(shot.scale(96));
         if (!bot.brain.turnToward(end) || now < readyAt || !bot.raid.weaponReady(now)) return true;
-        if (!bot.brain.blocksClear(eye, eye.add(shot.scale(1.5))) || !safe(bot, peers, eye, end)) {
+        var smoke = GrenadeManager.smokeContact(level, volume, eye, end);
+        if (smoke == null || !bot.brain.blocksClear(eye, smoke)
+                || !bot.brain.blocksClear(eye, eye.add(shot.scale(1.5))) || !safe(bot, peers, eye, end)) {
             // Never wait with a trigger held behind a crossing ally or a solid corner.
             move(bot, peers, now);
             return true;
@@ -169,7 +192,7 @@ final class RaidSuppression {
         return box.contains(from) || box.clip(from, to).isPresent();
     }
 
-    private static boolean safe(TrainingBot bot, List<TrainingBot> peers, Vec3 eye, Vec3 end) {
+    static boolean safe(TrainingBot bot, List<TrainingBot> peers, Vec3 eye, Vec3 end) {
         for (var peer : peers) {
             if (peer != bot && peer.raidMatch == bot.raidMatch && peer.isAlive()
                     && blocks(peer.getBoundingBox(), eye, end)) return false;

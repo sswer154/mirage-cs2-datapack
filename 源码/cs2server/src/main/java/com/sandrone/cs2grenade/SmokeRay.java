@@ -11,7 +11,7 @@ final class SmokeRay {
     private static final double EPS = 1e-8;
     private final Vec3 start, dir;
     private final double length;
-    private double entry, exit;
+    private double entry, exit, contact;
     private Spans smoke, cuts;
 
     SmokeRay(Vec3 from, Vec3 to) {
@@ -23,6 +23,11 @@ final class SmokeRay {
 
     Vec3 entryPoint() { return start.add(dir.scale(entry)); }
     Vec3 exitPoint() { return start.add(dir.scale(exit)); }
+
+    // Midpoint of the first filled half-block crossed, distinct from the bounding box entry.
+    Vec3 contact(SmokeVoxelVolume grid, int front) {
+        return intersects(grid, front) ? start.add(dir.scale(contact)) : null;
+    }
 
     private boolean slab(double p, double d, double low, double high) {
         if (Math.abs(d) < 1e-12) return p >= low && p < high;
@@ -69,7 +74,10 @@ final class SmokeRay {
         // A clipped ray crosses at most 26 + 18 + 26 half-block boundaries.
         for (int n = 0; n < 72 && t < exit; n++) {
             double until = Math.min(exit, Math.min(tx, Math.min(ty, tz)));
-            if (until > t && grid.filled(x, y, z, front) && (impact || addSmoke(t, until))) return true;
+            if (until > t && grid.filled(x, y, z, front) && (impact || addSmoke(t, until))) {
+                if (impact) contact = (t + until) * .5;
+                return true;
+            }
             if (tx <= until + EPS) { x += dir.x > 0 ? 1 : -1; tx += dx; }
             if (ty <= until + EPS) { y += dir.y > 0 ? 1 : -1; ty += dy; }
             if (tz <= until + EPS) { z += dir.z > 0 ? 1 : -1; tz += dz; }
