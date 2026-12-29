@@ -31,7 +31,12 @@ public final class SilentWalk {
     }
 
     public static boolean active(Player player) {
-        var speed = player.getAttribute(Attributes.MOVEMENT_SPEED);
+        return active((net.minecraft.world.entity.LivingEntity) player);
+    }
+
+    // Training bots are represented by Vindicators on the client. The server syncs the transient modifier.
+    public static boolean active(net.minecraft.world.entity.LivingEntity source) {
+        var speed = source.getAttribute(Attributes.MOVEMENT_SPEED);
         return speed != null && speed.hasModifier(ID);
     }
 

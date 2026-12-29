@@ -40,6 +40,7 @@ abstract class PlayerStepSoundMixin {
     private boolean cs2fairplay$useCustomSteps() {
         // No vanilla fallback when the optional custom audio module is absent.
         if ((Object) this instanceof Player player && SilentWalk.active(player)) return true;
+        if ((Object) this instanceof Vindicator bot && SilentWalk.active(bot)) return true;
         if ((Object) this instanceof ServerPlayer player) return ServerFootsteps.customSource(player);
         Entity entity = (Entity) (Object) this;
         if (entity instanceof Zombie) {

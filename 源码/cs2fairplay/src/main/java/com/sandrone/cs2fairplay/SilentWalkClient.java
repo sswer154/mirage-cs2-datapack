@@ -47,6 +47,7 @@ public final class SilentWalkClient {
 
     /** ClientFootsteps keeps jump, landing and stance transitions outside this filter. */
     public static boolean silent(LivingEntity source) {
+        if (source instanceof net.minecraft.world.entity.monster.Vindicator) return SilentWalk.active(source);
         var player = Minecraft.getInstance().player;
         return current(player) && source.level() == player.level()
                 && (source == player ? holding == player && SilentWalk.standing(player.getPose(), player.isShiftKeyDown())
