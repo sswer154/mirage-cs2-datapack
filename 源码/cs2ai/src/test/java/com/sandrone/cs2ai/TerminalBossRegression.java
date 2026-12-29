@@ -1,7 +1,11 @@
 package com.sandrone.cs2ai;
 
+import com.tacz.guns.api.item.attachment.AttachmentType;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
 
 /** Deterministic offline checks for Killa, Tagilla and BossTagillaHelpsKilla decisions. */
@@ -212,10 +216,95 @@ public final class TerminalBossRegression {
         check(tagilla.inMelee() && d.action() == TerminalBossAi.Action.MELEE_CHASE, "dry mag rushes within 12m");
     }
 
+    private static void raidWeapons() {
+        var allGuns = Set.of(
+                RaidWeapons.M4A1, RaidWeapons.P90, RaidWeapons.RPK, RaidWeapons.M249, RaidWeapons.AK47,
+                RaidWeapons.M16A4, RaidWeapons.UMP45, RaidWeapons.SCAR_L, RaidWeapons.SCAR_H, RaidWeapons.HK416D,
+                RaidWeapons.AA12, RaidWeapons.M1014, RaidWeapons.M870);
+        var allAttachments = Set.of(RaidWeapons.SILENCER_URSUS, RaidWeapons.EXTENDED_MAG_3);
+
+        // BOSS_TAGILLA: AA12 -> M1014 -> M870, no attachments
+        check(RaidWeapons.resolve(BotRole.BOSS_TAGILLA, n -> 0, allGuns::contains, allAttachments::contains)
+                .equals(new RaidWeapons.Spec(RaidWeapons.AA12, Map.of())), "Tagilla AA12");
+        check(RaidWeapons.resolve(BotRole.BOSS_TAGILLA, n -> 0,
+                Set.of(RaidWeapons.M1014, RaidWeapons.M870)::contains, allAttachments::contains)
+                .equals(new RaidWeapons.Spec(RaidWeapons.M1014, Map.of())), "Tagilla fallback M1014");
+        check(RaidWeapons.resolve(BotRole.BOSS_TAGILLA, n -> 0,
+                Set.of(RaidWeapons.M870)::contains, allAttachments::contains)
+                .equals(new RaidWeapons.Spec(RaidWeapons.M870, Map.of())), "Tagilla fallback M870");
+        check(RaidWeapons.resolve(BotRole.BOSS_TAGILLA, n -> 0, id -> false, allAttachments::contains) == null,
+                "Tagilla none");
+
+        // BOSS_KILLA: RPK + extended_mag_3 -> M249 (no mag) -> AK47 (no mag)
+        check(RaidWeapons.resolve(BotRole.BOSS_KILLA, n -> 0, allGuns::contains, allAttachments::contains)
+                .equals(new RaidWeapons.Spec(RaidWeapons.RPK,
+                        Map.of(AttachmentType.EXTENDED_MAG, RaidWeapons.EXTENDED_MAG_3))),
+                "Killa RPK with extended mag 3");
+        check(RaidWeapons.resolve(BotRole.BOSS_KILLA, n -> 0, allGuns::contains, id -> false)
+                .equals(new RaidWeapons.Spec(RaidWeapons.RPK, Map.of())),
+                "Killa RPK without missing mag");
+        check(RaidWeapons.resolve(BotRole.BOSS_KILLA, n -> 0,
+                Set.of(RaidWeapons.M249, RaidWeapons.AK47)::contains, allAttachments::contains)
+                .equals(new RaidWeapons.Spec(RaidWeapons.M249, Map.of())),
+                "Killa fallback M249 no mag");
+        check(RaidWeapons.resolve(BotRole.BOSS_KILLA, n -> 0,
+                Set.of(RaidWeapons.AK47)::contains, allAttachments::contains)
+                .equals(new RaidWeapons.Spec(RaidWeapons.AK47, Map.of())),
+                "Killa fallback AK47 no mag");
+
+        // ROGUE: full 4-gun pool, partial subset, and M4A1 fallback
+        for (int i = 0; i < RaidWeapons.ROGUE_POOL.size(); i++) {
+            int roll = i;
+            var spec = RaidWeapons.resolve(BotRole.ROGUE, n -> roll, allGuns::contains, allAttachments::contains);
+            check(spec.equals(new RaidWeapons.Spec(RaidWeapons.ROGUE_POOL.get(i), Map.of())),
+                    "Rogue pool index " + i);
+        }
+        check(RaidWeapons.resolve(BotRole.ROGUE, n -> 1,
+                Set.of(RaidWeapons.M16A4, RaidWeapons.SCAR_L)::contains, allAttachments::contains)
+                .equals(new RaidWeapons.Spec(RaidWeapons.SCAR_L, Map.of())), "Rogue partial pool");
+        check(RaidWeapons.resolve(BotRole.ROGUE, n -> 0,
+                Set.of(RaidWeapons.M4A1)::contains, allAttachments::contains)
+                .equals(new RaidWeapons.Spec(RaidWeapons.M4A1, Map.of())), "Rogue fallback M4A1");
+
+        // KNIGHT: SCAR-H -> HK416D -> M4A1
+        check(RaidWeapons.resolve(BotRole.KNIGHT, n -> 0, allGuns::contains, allAttachments::contains)
+                .equals(new RaidWeapons.Spec(RaidWeapons.SCAR_H, Map.of())), "Knight SCAR-H");
+        check(RaidWeapons.resolve(BotRole.KNIGHT, n -> 0,
+                Set.of(RaidWeapons.HK416D, RaidWeapons.M4A1)::contains, allAttachments::contains)
+                .equals(new RaidWeapons.Spec(RaidWeapons.HK416D, Map.of())), "Knight fallback HK416D");
+        check(RaidWeapons.resolve(BotRole.KNIGHT, n -> 0,
+                Set.of(RaidWeapons.M4A1)::contains, allAttachments::contains)
+                .equals(new RaidWeapons.Spec(RaidWeapons.M4A1, Map.of())), "Knight fallback M4A1");
+
+        // BLACK_DIV & BLACK_DIV_ELITE: 50/50 M4A1 or P90, both with silencer
+        var silencer = Map.of(AttachmentType.MUZZLE, RaidWeapons.SILENCER_URSUS);
+        for (var role : List.of(BotRole.BLACK_DIV, BotRole.BLACK_DIV_ELITE)) {
+            check(RaidWeapons.resolve(role, n -> 0, allGuns::contains, allAttachments::contains)
+                    .equals(new RaidWeapons.Spec(RaidWeapons.M4A1, silencer)), role + " M4A1 silenced");
+            check(RaidWeapons.resolve(role, n -> 1, allGuns::contains, allAttachments::contains)
+                    .equals(new RaidWeapons.Spec(RaidWeapons.P90, silencer)), role + " P90 silenced");
+            check(RaidWeapons.resolve(role, n -> 1, Set.of(RaidWeapons.M4A1)::contains, allAttachments::contains)
+                    .equals(new RaidWeapons.Spec(RaidWeapons.M4A1, silencer)), role + " P90 missing -> M4A1");
+            check(RaidWeapons.resolve(role, n -> 1, allGuns::contains, id -> false)
+                    .equals(new RaidWeapons.Spec(RaidWeapons.P90, Map.of())), role + " silencer missing");
+        }
+
+        // WEDGE: always M4A1 + silencer (never P90)
+        for (int roll : new int[]{0, 1}) {
+            check(RaidWeapons.resolve(BotRole.WEDGE, n -> roll, allGuns::contains, allAttachments::contains)
+                    .equals(new RaidWeapons.Spec(RaidWeapons.M4A1, silencer)), "Wedge fixed M4A1 silenced");
+        }
+        check(RaidWeapons.resolve(BotRole.WEDGE, n -> 0, Set.of(RaidWeapons.P90)::contains, allAttachments::contains) == null,
+                "Wedge does not fall back to P90");
+        check(RaidWeapons.resolve(BotRole.WEDGE, n -> 0, Set.of(RaidWeapons.M4A1)::contains, id -> false)
+                .equals(new RaidWeapons.Spec(RaidWeapons.M4A1, Map.of())), "Wedge silencer missing");
+    }
+
     public static void main(String[] args) {
         roleInvariants();
+        raidWeapons();
         killaTactics();
         tagillaMeleeAndSupport();
-        System.out.println("TerminalBossRegression passed (roles, Killa tactics, Tagilla melee/support, brother sync)");
+        System.out.println("TerminalBossRegression passed (roles, weapons, Killa tactics, Tagilla melee/support, brother sync)");
     }
 }

@@ -43,6 +43,7 @@ record RaidDamage(double head, double penetration, double highPen, double outgoi
 
     private static final ResourceLocation AWM = ResourceLocation.parse("tacz:ai_awp");
     private static final ResourceLocation M1014 = ResourceLocation.parse("tacz:m1014");
+    private static final ResourceLocation AA12 = ResourceLocation.parse("tacz:aa12");
 
     double playerDamage(double base, double ap, boolean headshot, ResourceLocation gunId) {
         double amount = base * (1 + penetration * ap);
@@ -64,10 +65,16 @@ record RaidDamage(double head, double penetration, double highPen, double outgoi
         return Math.clamp(raw + bonus, 0f, 1f);
     }
 
+    static float botBaseAp(float raw, BotRole role) {
+        if (role != null && role.fixedPenetration()) return Math.clamp(role.apBonus, 0f, 1f);
+        return baseAp(raw, role == null ? 0f : role.apBonus);
+    }
+
     static double pelletWeight(float spread, ResourceLocation gunId, float base) {
         if (spread > 0 && spread < 1) return spread;
         // Fallback for packs that spawn the raid shotgun's pellets without setting TaCZ spread.
         if (M1014.equals(gunId)) return Math.clamp(base / 6.0, 0, 1.0 / 8);
+        if (AA12.equals(gunId)) return Math.clamp(base / 6.0, 0, 1.0 / 10);
         return 1;
     }
 
@@ -87,6 +94,14 @@ record RaidDamage(double head, double penetration, double highPen, double outgoi
         boolean worn;
 
         Impact(EntityHurtByGunEvent.Pre hit, RaidBulletAccess bullet, float bonus, ItemStack covering) {
+            this(hit, bullet, covering, bullet.cs2ai$penetration(), baseAp(bullet.cs2ai$penetration(), bonus));
+        }
+
+        Impact(EntityHurtByGunEvent.Pre hit, RaidBulletAccess bullet, BotRole role, ItemStack covering) {
+            this(hit, bullet, covering, bullet.cs2ai$penetration(), botBaseAp(bullet.cs2ai$penetration(), role));
+        }
+
+        private Impact(EntityHurtByGunEvent.Pre hit, RaidBulletAccess bullet, ItemStack covering, float raw, float base) {
             victim = (LivingEntity) hit.getHurtEntity();
             shooter = hit.getAttacker();
             gun = hit.getGunId();
@@ -96,8 +111,8 @@ record RaidDamage(double head, double penetration, double highPen, double outgoi
             // must not start protecting the head better than a nearly broken helmet.
             if (covering.isEmpty()) hit.setDamageSource(GunDamageSourcePart.NON_ARMOR_PIERCING, piercing);
             normal = hit.getDamageSource(GunDamageSourcePart.NON_ARMOR_PIERCING);
-            raw = bullet.cs2ai$penetration();
-            base = baseAp(raw, bonus);
+            this.raw = raw;
+            this.base = base;
             head = hit.isHeadShot();
             weight = pelletWeight(bullet.cs2ai$pelletWeight(), hit.getGunId(), hit.getBaseAmount());
             bullet.cs2ai$setPenetration((float) RaidArmor.penetration(base, covering));
@@ -170,10 +185,10 @@ record RaidDamage(double head, double penetration, double highPen, double outgoi
         return name.copy().append(" [").append(tool).append(headshot ? "] [爆头]" : "]");
     }
 
-    private static void begin(EntityHurtByGunEvent.Pre hit, LivingEntity victim, float bonus) {
+    private static void begin(EntityHurtByGunEvent.Pre hit, LivingEntity victim, BotRole role) {
         if (!(hit.getBullet() instanceof RaidBulletAccess bullet)) return;
         var covering = RaidArmor.covering(hit.isHeadShot(), victim::getItemBySlot);
-        ACTIVE.put(hit.getBullet(), new Impact(hit, bullet, bonus, covering));
+        ACTIVE.put(hit.getBullet(), new Impact(hit, bullet, role, covering));
     }
 
     private static void finish(Entity bullet) {
@@ -199,7 +214,7 @@ record RaidDamage(double head, double penetration, double highPen, double outgoi
                 hit.setCanceled(true);
                 return;
             }
-            if (bot.raidMatch != null) begin(hit, player, raid.role.apBonus);
+            if (bot.raidMatch != null || raid.standaloneBoss) begin(hit, player, raid.role);
             hit.setBaseAmount((float) bounded);
             hit.setHeadshotMultiplier(1);
         } else if (hit.getAttacker() instanceof ServerPlayer player
@@ -213,7 +228,7 @@ record RaidDamage(double head, double penetration, double highPen, double outgoi
             boolean high = hit.isHeadShot() && ap >= rules.highPen && hit.getBaseAmount() >= 4;
             if (high) hit.setDamageSource(GunDamageSourcePart.NON_ARMOR_PIERCING,
                     hit.getDamageSource(GunDamageSourcePart.ARMOR_PIERCING));
-            if (bot.raidMatch != null) begin(hit, bot, 0);
+            if (bot.raidMatch != null || bot.raid.standaloneBoss) begin(hit, bot, null);
             hit.setBaseAmount((float) rules.playerDamage(hit.getBaseAmount(), ap, hit.isHeadShot(), hit.getGunId()));
             hit.setHeadshotMultiplier(1);
         }

@@ -10,9 +10,11 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import com.tacz.guns.api.TimelessAPI;
 import com.tacz.guns.api.event.common.GunFireEvent;
+import com.tacz.guns.api.item.attachment.AttachmentType;
 import com.tacz.guns.api.item.builder.GunItemBuilder;
 import com.tacz.guns.api.item.gun.FireMode;
 import com.tacz.guns.resource.pojo.data.gun.Bolt;
+import com.tacz.guns.util.AttachmentDataUtils;
 import net.neoforged.fml.LogicalSide;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -406,27 +408,17 @@ public final class Cs2Ai {
     }
 
     private TrainingBot spawnTerminalBoss(CommandSourceStack source, BotRole role, Vec3 pos, String zone) {
-        String[] candidates = role == BotRole.BOSS_KILLA
-                ? new String[]{"tacz:rpk", "tacz:m249", "tacz:ak47"}
-                : new String[]{"tacz:m1014", "tacz:m870"};
-        ResourceLocation chosen = null;
-        for (String id : candidates) {
-            var rl = ResourceLocation.parse(id);
-            if (TimelessAPI.getCommonGunIndex(rl).isPresent()) {
-                chosen = rl;
-                break;
-            }
-        }
-        if (chosen == null) {
-            fail(source, "未找到可用武器：" + String.join(", ", candidates));
+        var spec = RaidWeapons.resolve(role, source.getLevel().random);
+        if (spec == null) {
+            fail(source, "未找到可用 Boss 武器：" + role.name());
             return null;
         }
-        var setup = new BotAuthoring.Setup(role.name(), BotProfile.BOSS, role.health, 0, chosen);
+        var setup = new BotAuthoring.Setup(role.name(), BotProfile.BOSS, role.health, 0, spec.gun());
         var bounds = new net.minecraft.world.phys.AABB(
                 pos.x - 48, pos.y - 16, pos.z - 48,
                 pos.x + 48, pos.y + 16, pos.z + 48);
         var dummyZone = new RaidZones.Zone(zone, 1, bounds, List.of(), List.of());
-        int id = spawn(source, pos, BotProfile.BOSS, -2, setup, dummyZone);
+        int id = spawn(source, pos, BotProfile.BOSS, -2, setup, dummyZone, spec.attachments());
         if (id <= 0) return null;
         TrainingBot bot = null;
         for (var candidate : bots) if (candidate.getId() == id) { bot = candidate; break; }
@@ -449,11 +441,7 @@ public final class Cs2Ai {
             var piece = RaidZones.spawnArmor(role, slot, source.getLevel().registryAccess());
             if (!piece.isEmpty()) armor(bot, slot, piece);
         }
-        if (role == BotRole.BOSS_TAGILLA) {
-            var mace = new ItemStack(Items.MACE);
-            mace.set(net.minecraft.core.component.DataComponents.ITEM_NAME, Component.literal("Dead Blow 大锤"));
-            bot.configureMeleeWeapon(mace);
-        }
+        RaidWeapons.equipMeleeIfNeeded(bot, role);
         broadcastAppearance(bot);
         return bot;
     }
@@ -493,18 +481,29 @@ public final class Cs2Ai {
     }
 
     static TrainingBot spawnRaid(CommandSourceStack source, Vec3 pos, BotAuthoring.Setup setup, RaidZones.Zone zone) {
-        int id = instance.spawn(source, pos, setup.profile(), -2, setup, zone);
+        return spawnRaid(source, pos, setup, zone, Map.of());
+    }
+
+    static TrainingBot spawnRaid(CommandSourceStack source, Vec3 pos, BotAuthoring.Setup setup, RaidZones.Zone zone,
+                                 Map<AttachmentType, ResourceLocation> attachments) {
+        int id = instance.spawn(source, pos, setup.profile(), -2, setup, zone, attachments);
         // A freshly loaded chunk may not yet be tracked by ServerLevel.getEntity.
         if (id > 0) for (var bot : instance.bots) if (bot.getId() == id) return bot;
         throw new IllegalStateException("破冰船生成失败 " + zone.id() + " " + setup.name() + " " + pos);
     }
 
     private int spawn(CommandSourceStack source, Vec3 pos, BotProfile profile, int matchSlot, BotAuthoring.Setup preview) {
-        return spawn(source, pos, profile, matchSlot, preview, null);
+        return spawn(source, pos, profile, matchSlot, preview, null, Map.of());
     }
 
     private int spawn(CommandSourceStack source, Vec3 pos, BotProfile profile, int matchSlot,
                       BotAuthoring.Setup preview, RaidZones.Zone raidZone) {
+        return spawn(source, pos, profile, matchSlot, preview, raidZone, Map.of());
+    }
+
+    private int spawn(CommandSourceStack source, Vec3 pos, BotProfile profile, int matchSlot,
+                      BotAuthoring.Setup preview, RaidZones.Zone raidZone,
+                      Map<AttachmentType, ResourceLocation> defaultAttachments) {
         if (profile == null) return fail(source, "难度可选 easy、normal、hard。");
         if (preview == null && (matchSlot < 0 ? !trainingActive(source.getServer()) : !deathmatchActive(source.getServer()))) {
             return fail(source, "当前比赛无法召唤 Bot。");
@@ -568,12 +567,32 @@ public final class Cs2Ai {
         var cooldown = data.getReloadData() == null ? null : data.getReloadData().getCooldown();
         int emptyReloadTicks = cooldown == null ? 44 : Math.clamp(Math.round(cooldown.getEmptyTime() * 20), 15, 160);
         int tacticalReloadTicks = cooldown == null ? 36 : Math.clamp(Math.round(cooldown.getTacticalTime() * 20), 15, 160);
-        var stack = GunItemBuilder.create().setId(weapon).setFireMode(fireMode)
-                .setAmmoCount(Math.max(0, magazine - (chambered ? 1 : 0))).setAmmoInBarrel(chambered).build(level.registryAccess());
+        var builder = GunItemBuilder.create().setId(weapon).setFireMode(fireMode)
+                .setAmmoCount(Math.max(0, magazine - (chambered ? 1 : 0))).setAmmoInBarrel(chambered);
+        if (storedGun.isEmpty() && defaultAttachments != null && !defaultAttachments.isEmpty()) {
+            for (var entry : defaultAttachments.entrySet()) {
+                var attachmentId = entry.getValue();
+                if (TimelessAPI.getCommonAttachmentIndex(attachmentId).isPresent()) {
+                    builder.putAttachment(entry.getKey(), attachmentId);
+                }
+            }
+        }
+        var stack = builder.build(level.registryAccess());
         if (!storedGun.isEmpty()) {
             stack = storedGun.copyWithCount(1);
+        }
+        if (!stack.isEmpty()) {
+            int extended = AttachmentDataUtils.getAmmoCountWithAttachment(stack, data);
+            if (extended > 0 && extended != magazine) magazine = extended;
             var gun = com.tacz.guns.api.item.IGun.getIGunOrNull(stack);
-            gun.setCurrentAmmoCount(stack, Math.clamp(gun.getCurrentAmmoCount(stack), 0, magazine));
+            if (gun != null) {
+                if (!storedGun.isEmpty()) {
+                    gun.setCurrentAmmoCount(stack, Math.clamp(gun.getCurrentAmmoCount(stack), 0, magazine));
+                } else if (magazine != data.getAmmoAmount()) {
+                    gun.setCurrentAmmoCount(stack, Math.max(0, magazine - (chambered ? 1 : 0)));
+                    gun.setBulletInBarrel(stack, chambered);
+                }
+            }
         }
         if (stack.isEmpty()) return fail(source, "无法创建训练枪械。");
         double weaponSight = category == 3 ? 1.2 : category == 6 || weapon.equals(TEST_GUN) ? .9 : 1;

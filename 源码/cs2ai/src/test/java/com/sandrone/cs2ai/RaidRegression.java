@@ -205,8 +205,19 @@ public final class RaidRegression {
         int[] health = {20, 28, 24, 34, 140, 110, 150};
         double[] scales = {.60, .80, .85, 1, 1.10, 1.05, 1.08};
         int[] caps = {10, 12, 12, 15, 19, 18, 19};
-        float[] bonus = {0, 0, .1f, .2f, .2f, .2f, .15f};
+        float[] bonus = {0, 0, .1f, .2f, .2f, .2f, .40f};
         check(RaidDamage.botDamage(6, true) == 15 && RaidDamage.botDamage(6, false) == 6, "AI head/body");
+        check(BotRole.BOSS_TAGILLA.fixedPenetration(), "Tagilla fixed penetration flag");
+        for (var role : BotRole.values()) {
+            check(role.fixedPenetration() == (role == BotRole.BOSS_TAGILLA), "fixedPenetration " + role);
+        }
+        check(RaidDamage.botBaseAp(0f, BotRole.BOSS_TAGILLA) == .40f
+                && RaidDamage.botBaseAp(.25f, BotRole.BOSS_TAGILLA) == .40f
+                && Math.abs(RaidDamage.botBaseAp(.70f, BotRole.BLACK_DIV) - .80f) < 1e-6
+                && Math.abs(RaidDamage.botBaseAp(.70f, BotRole.BLACK_DIV_ELITE) - .90f) < 1e-6,
+                "botBaseAp rules for Tagilla and black fox P90");
+        check(Math.abs(RaidDamage.pelletWeight(0f, ResourceLocation.parse("tacz:aa12"), 3f) - 0.1) < 1e-9,
+                "aa12 pellet fallback weight");
         for (var role : BotRole.values()) {
             var config = new CompoundTag();
             config.putDouble("shotCap", 100);

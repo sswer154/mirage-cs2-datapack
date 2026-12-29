@@ -13,6 +13,7 @@ import net.minecraft.world.phys.Vec3;
 /** Runs only for explicitly configured raid actors, on the server thread.
  * Detection, aim escalation and TaCZ firing remain with RaidCombat. */
 final class RaidTactics {
+    static final float WEDGE_PEEK_VOICE_CHANCE = 0.25f;
     private enum Phase { IDLE, PRESS, SEEK, PLAN, TAKE_COVER, HIDE, HEAL, SLIDE, PEEK, RETURN, FLANK, EVADE }
     private static final Map<ServerLevel, Map<String, RaidSquad>> ZONES = new WeakHashMap<>();
     private final GrenadeEvade dodge = new GrenadeEvade();
@@ -604,7 +605,9 @@ final class RaidTactics {
             int budget = boss ? PeekCycle.wedgeBurst(bot.getRandom().nextInt()) : Integer.MAX_VALUE;
             beginPeek(now, duration, budget);
             bot.brain.trace(now, "raid_peek", "window=" + duration + " budget=" + budget, post.peek());
-            if (boss) BotVoice.emit(bot, zone, BotVoice.Cue.PEEK);
+            if (boss && bot.getRandom().nextFloat() < WEDGE_PEEK_VOICE_CHANCE) {
+                BotVoice.emit(bot, zone, BotVoice.Cue.PEEK);
+            }
         }
         if (state == Phase.PEEK) {
             if (cycle.visibleWindow(now)) {

@@ -69,6 +69,10 @@ final class BotVoice {
                     || this == KILLA_DEATH || this == TAGILLA_DEATH;
         }
 
+        boolean wedge() {
+            return path.startsWith("voice.wedge.");
+        }
+
         int priority() {
             if (death()) return 100;
             if (urgent) return 80;
@@ -248,6 +252,17 @@ final class BotVoice {
         private final Map<Key, Long> deadlines = new HashMap<>();
         private long sweepAt;
 
+        static int personalCooldown(Cue cue) {
+            if (cue == null || !cue.wedge() || cue.death()) return 36;
+            if (cue == Cue.PEEK) return 400;
+            if (cue == Cue.WEDGE_GRENADE_EVADE) return 160;
+            return 300;
+        }
+
+        static int anyPersonalCooldown(Cue cue) {
+            return cue != null && cue.wedge() ? 240 : 8;
+        }
+
         boolean claim(String dimension, String zone, UUID speaker, Cue cue, long now) {
             if (zone == null || zone.isBlank() || speaker == null || cue == null) return false;
             if (now >= sweepAt) {
@@ -261,9 +276,10 @@ final class BotVoice {
             boolean urgent = cue.urgent;
             if (active(personal, now) || (!cue.death() && active(squad, now))
                     || !urgent && (active(anyPersonal, now) || active(anySquad, now))) return false;
-            deadlines.put(personal, now + 36);
+            deadlines.put(personal, now + personalCooldown(cue));
             deadlines.put(squad, now + 12);
-            deadlines.put(anyPersonal, now + 8);
+            deadlines.put(anyPersonal, Math.max(deadlines.getOrDefault(anyPersonal, Long.MIN_VALUE),
+                    now + anyPersonalCooldown(cue)));
             deadlines.put(anySquad, now + 4);
             return true;
         }

@@ -10,7 +10,7 @@ enum BotRole {
     BLACK_DIV_ELITE(34, 1.00, 15, .20f, 5, 66, Math.cos(Math.toRadians(82)), 54, 16, 220, 1000, true),
     WEDGE(140, 1.10, 19, .20f, 6, 72, Math.cos(Math.toRadians(85)), 58, 18, 240, 1100, true),
     BOSS_KILLA(110, 1.05, 18, .20f, 5, 64, Math.cos(Math.toRadians(82)), 56, 16, 240, 1000, false),
-    BOSS_TAGILLA(150, 1.08, 19, .15f, 6, 54, Math.cos(Math.toRadians(80)), 52, 16, 240, 1000, false);
+    BOSS_TAGILLA(150, 1.08, 19, .40f, 6, 54, Math.cos(Math.toRadians(80)), 52, 16, 240, 1000, false);
 
     final int health;
     final double damage;
@@ -48,6 +48,7 @@ enum BotRole {
 
     boolean blackFox() { return this == BLACK_DIV || this == BLACK_DIV_ELITE || this == WEDGE; }
     boolean terminalBoss() { return this == BOSS_KILLA || this == BOSS_TAGILLA; }
+    boolean fixedPenetration() { return this == BOSS_TAGILLA; }
     boolean fastAim() { return this == WEDGE || this == BLACK_DIV_ELITE || terminalBoss(); }
     boolean warnsBeforeFire() { return this != BOSS_KILLA; }
     boolean painkiller() { return terminalBoss(); }

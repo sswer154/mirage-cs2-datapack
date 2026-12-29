@@ -148,13 +148,14 @@ public final class LootVoiceRegression {
                 check(!gate.claim("sea", "engine", second, cue, 11), cue + " squad cooldown");
                 check(gate.claim("sea", "engine", second, cue, 12), cue + " squad boundary");
             }
-            check(!gate.claim("sea", "engine", first, cue, 35), cue + " personal cooldown");
-            check(gate.claim("sea", "engine", first, cue, 36), cue + " personal boundary");
+            int cd = BotVoice.Cooldowns.personalCooldown(cue);
+            check(!gate.claim("sea", "engine", first, cue, cd - 1), cue + " personal cooldown");
+            check(gate.claim("sea", "engine", first, cue, cd), cue + " personal boundary");
             gate.clear("sea", "pad");
-            check(!gate.claim("sea", "engine", first, cue, 36), "unrelated cleanup");
+            check(!gate.claim("sea", "engine", first, cue, cd), "unrelated cleanup");
             gate.clear("sea", "engine");
-            check(gate.claim("sea", "engine", first, cue, 36), "zone cleanup");
-            check(gate.claim("sea", "engine", first, cue, 200), "expired cooldown");
+            check(gate.claim("sea", "engine", first, cue, cd), "zone cleanup");
+            check(gate.claim("sea", "engine", first, cue, cd + 500), "expired cooldown");
         }
         gate.clear();
         check(!BotConfig.vanillaVoices(), "default mute without loaded config");
@@ -187,6 +188,32 @@ public final class LootVoiceRegression {
         check(gate.claim("sea", "engine", first, BotVoice.Cue.WEDGE_DEATH, 61), "wedge death interrupt");
         check(gate.claim("sea", "engine", first, BotVoice.Cue.KNIGHT_GRENADE_EVADE, 61), "knight evade interrupt");
         check(gate.claim("sea", "engine", first, BotVoice.Cue.KNIGHT_DEATH, 61), "knight death interrupt");
+
+        // Wedge voice throttling invariants
+        check(BotVoice.Cooldowns.personalCooldown(BotVoice.Cue.PEEK) == 400
+                && BotVoice.Cooldowns.personalCooldown(BotVoice.Cue.WEDGE_SPOT) == 300
+                && BotVoice.Cooldowns.personalCooldown(BotVoice.Cue.GAS) == 300
+                && BotVoice.Cooldowns.personalCooldown(BotVoice.Cue.WEDGE_GRENADE_THROW) == 300
+                && BotVoice.Cooldowns.personalCooldown(BotVoice.Cue.WEDGE_RELOAD) == 300
+                && BotVoice.Cooldowns.personalCooldown(BotVoice.Cue.WEDGE_HEAL) == 300
+                && BotVoice.Cooldowns.personalCooldown(BotVoice.Cue.WEDGE_GRENADE_EVADE) == 160
+                && BotVoice.Cooldowns.personalCooldown(BotVoice.Cue.WEDGE_DEATH) == 36
+                && BotVoice.Cooldowns.anyPersonalCooldown(BotVoice.Cue.WEDGE_SPOT) == 240
+                && BotVoice.Cooldowns.anyPersonalCooldown(BotVoice.Cue.PEEK) == 240
+                && BotVoice.Cooldowns.personalCooldown(BotVoice.Cue.SPOT) == 36
+                && BotVoice.Cooldowns.anyPersonalCooldown(BotVoice.Cue.SPOT) == 8
+                && RaidTactics.WEDGE_PEEK_VOICE_CHANCE == 0.25f, "wedge cooldown constants");
+        gate.clear();
+        check(gate.claim("sea", "wedge", first, BotVoice.Cue.WEDGE_SPOT, 100), "wedge spot");
+        check(!gate.claim("sea", "wedge", first, BotVoice.Cue.WEDGE_RELOAD, 339), "wedge quiet window blocks ordinary");
+        check(gate.claim("sea", "wedge", first, BotVoice.Cue.WEDGE_RELOAD, 340), "wedge quiet window boundary");
+        gate.clear();
+        check(gate.claim("sea", "wedge", first, BotVoice.Cue.WEDGE_SPOT, 100), "wedge spot before evade");
+        check(gate.claim("sea", "wedge", first, BotVoice.Cue.WEDGE_GRENADE_EVADE, 150), "wedge evade interrupts quiet window");
+        check(!gate.claim("sea", "wedge", first, BotVoice.Cue.WEDGE_GRENADE_EVADE, 309), "wedge evade 8s cooldown");
+        check(gate.claim("sea", "wedge", first, BotVoice.Cue.WEDGE_GRENADE_EVADE, 310), "wedge evade 8s boundary");
+        check(!gate.claim("sea", "wedge", first, BotVoice.Cue.WEDGE_RELOAD, 339), "wedge quiet window stays active after evade");
+        check(gate.claim("sea", "wedge", first, BotVoice.Cue.WEDGE_DEATH, 339), "wedge death interrupts");
 
         for (var role : BotRole.values()) {
             var kit = CorpseLoot.Kit.forRole(role);
