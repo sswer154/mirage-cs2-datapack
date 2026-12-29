@@ -155,6 +155,8 @@ final class RaidZones {
                     case "rogue" -> BotRole.ROGUE;
                     case "knight" -> BotRole.KNIGHT;
                     case "wedge" -> BotRole.WEDGE;
+                    case "boss_killa" -> BotRole.BOSS_KILLA;
+                    case "boss_tagilla" -> BotRole.BOSS_TAGILLA;
                     default -> throw new IllegalArgumentException("未知破冰船兵种 " + entry);
                 };
                 if (role == BotRole.WEDGE) bosses++;

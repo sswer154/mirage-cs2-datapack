@@ -41,6 +41,8 @@ final class RaidGearLayer extends RenderLayer<Vindicator, PlayerModel<Vindicator
         rigs.put(BotRole.BLACK_DIV, buildBlackDiv());
         rigs.put(BotRole.BLACK_DIV_ELITE, buildElite());
         rigs.put(BotRole.WEDGE, buildWedgeFallback());
+        rigs.put(BotRole.BOSS_KILLA, buildBossKilla());
+        rigs.put(BotRole.BOSS_TAGILLA, buildBossTagilla());
     }
 
     @Override
@@ -199,6 +201,63 @@ final class RaidGearLayer extends RenderLayer<Vindicator, PlayerModel<Vindicator
         addBox(br, "cmd_pack", 0, 0, -3.8f, 1.2f, 2.2f, 7.6f, 8.0f, 3.0f);
         addBox(br, "antenna_l", 40, 0, -3.2f, -7.2f, 3.6f, 0.6f, 9.0f, 0.6f);
         addBox(br, "antenna_r", 40, 0, 2.6f, -5.4f, 3.6f, 0.6f, 7.2f, 0.6f);
+        return bake(hm, bm);
+    }
+
+    /** Killa: Maska-1SCh heavy helmet + lowered striped visor with eye slit + 6B13 heavy rig. */
+    private static GearRig buildBossKilla() {
+        var hm = new MeshDefinition();
+        var hr = hm.getRoot();
+        addBox(hr, "maska_dome", 0, 0, -4.7f, -8.9f, -4.7f, 9.4f, 5.2f, 9.4f);
+        addBox(hr, "maska_rim", 8, 0, -4.85f, -5.0f, -4.85f, 9.7f, 1.3f, 9.7f);
+        addBox(hr, "visor_plate", 8, 0, -4.3f, -5.8f, -5.35f, 8.6f, 5.6f, 1.0f);
+        addBox(hr, "visor_slit", 0, 0, -3.4f, -4.1f, -5.55f, 6.8f, 0.9f, 0.4f);
+        addBox(hr, "stripe_l", 32, 0, -2.9f, -8.95f, -5.5f, 0.8f, 8.7f, 0.4f);
+        addBox(hr, "stripe_m", 32, 0, -0.4f, -8.95f, -5.5f, 0.8f, 8.7f, 0.4f);
+        addBox(hr, "stripe_r", 32, 0, 2.1f, -8.95f, -5.5f, 0.8f, 8.7f, 0.4f);
+        addBox(hr, "top_stripe_l", 32, 0, -2.9f, -9.05f, -4.6f, 0.8f, 0.35f, 9.2f);
+        addBox(hr, "top_stripe_m", 32, 0, -0.4f, -9.05f, -4.6f, 0.8f, 0.35f, 9.2f);
+        addBox(hr, "top_stripe_r", 32, 0, 2.1f, -9.05f, -4.6f, 0.8f, 0.35f, 9.2f);
+
+        var bm = new MeshDefinition();
+        var br = bm.getRoot();
+        addBox(br, "collar_6b13", 8, 0, -4.5f, -0.6f, -2.8f, 9.0f, 1.9f, 5.6f);
+        addBox(br, "plate_f", 0, 0, -4.2f, 1.3f, -3.4f, 8.4f, 7.6f, 1.5f);
+        addBox(br, "plate_b", 0, 0, -4.2f, 1.3f, 2.1f, 8.4f, 7.4f, 1.4f);
+        addBox(br, "mag_1", 8, 0, -3.6f, 5.4f, -4.0f, 1.9f, 3.2f, 0.9f);
+        addBox(br, "mag_2", 8, 0, -0.95f, 5.4f, -4.0f, 1.9f, 3.2f, 0.9f);
+        addBox(br, "mag_3", 8, 0, 1.7f, 5.4f, -4.0f, 1.9f, 3.2f, 0.9f);
+        addBox(br, "pauldron_l", 0, 0, -5.8f, -0.1f, -2.4f, 2.0f, 2.8f, 4.8f);
+        addBox(br, "pauldron_r", 0, 0, 3.8f, -0.1f, -2.4f, 2.0f, 2.8f, 4.8f);
+        return bake(hm, bm);
+    }
+
+    /** Tagilla: reversed baseball cap + protruding Gorilla welding mask + tan AVS TE plate carrier. */
+    private static GearRig buildBossTagilla() {
+        var hm = new MeshDefinition();
+        var hr = hm.getRoot();
+        addBox(hr, "cap_crown", 16, 8, -4.4f, -8.6f, -4.4f, 8.8f, 3.2f, 8.8f);
+        // Backwards brim
+        addBox(hr, "cap_brim_back", 16, 8, -4.1f, -6.2f, 4.0f, 8.2f, 0.9f, 3.1f);
+        // Large welding mask ("Gorilla" painted visor)
+        addBox(hr, "weld_shell", 40, 0, -4.6f, -6.6f, -5.5f, 9.2f, 7.6f, 1.4f);
+        addBox(hr, "weld_side_l", 40, 0, -4.9f, -6.2f, -4.7f, 0.9f, 6.4f, 3.8f);
+        addBox(hr, "weld_side_r", 40, 0, 4.0f, -6.2f, -4.7f, 0.9f, 6.4f, 3.8f);
+        addBox(hr, "weld_lens", 0, 0, -3.2f, -4.6f, -5.75f, 6.4f, 1.7f, 0.4f);
+        addBox(hr, "gorilla_tooth_l", 32, 0, -2.6f, -1.6f, -5.75f, 1.6f, 1.2f, 0.35f);
+        addBox(hr, "gorilla_tooth_r", 32, 0, 1.0f, -1.6f, -5.75f, 1.6f, 1.2f, 0.35f);
+        addBox(hr, "gorilla_stripe", 48, 0, -0.7f, -6.7f, -5.75f, 1.4f, 1.7f, 0.35f);
+
+        var bm = new MeshDefinition();
+        var br = bm.getRoot();
+        addBox(br, "avs_front", 24, 0, -4.0f, 2.0f, -3.3f, 8.0f, 6.8f, 1.4f);
+        addBox(br, "avs_back", 24, 0, -4.0f, 2.0f, 2.0f, 8.0f, 6.6f, 1.3f);
+        addBox(br, "avs_strap_l", 16, 0, -3.4f, -0.3f, -2.5f, 1.6f, 2.5f, 5.0f);
+        addBox(br, "avs_strap_r", 16, 0, 1.8f, -0.3f, -2.5f, 1.6f, 2.5f, 5.0f);
+        addBox(br, "avs_mag_l", 16, 0, -3.4f, 5.4f, -3.9f, 1.8f, 3.0f, 0.9f);
+        addBox(br, "avs_mag_m", 16, 0, -0.9f, 5.4f, -3.9f, 1.8f, 3.0f, 0.9f);
+        addBox(br, "avs_mag_r", 16, 0, 1.6f, 5.4f, -3.9f, 1.8f, 3.0f, 0.9f);
+        addBox(br, "avs_patch", 48, 0, -1.6f, 2.6f, -3.55f, 3.2f, 1.2f, 0.35f);
         return bake(hm, bm);
     }
 }

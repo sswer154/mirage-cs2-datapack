@@ -108,9 +108,9 @@ public final class RaidZonesRegression {
     private static void spawnEquipment() {
         RaidDoorRegression.bootstrap();
         var registries = VanillaRegistries.createLookup();
-        int[] tiers = {0, 4, 4, 5, 6};
-        int[] helmets = {0, 24, 24, 32, 39};
-        int[] body = {0, 39, 39, 51, 63};
+        int[] tiers = {0, 4, 4, 5, 6, 5, 6};
+        int[] helmets = {0, 24, 24, 32, 39, 32, 39};
+        int[] body = {0, 39, 39, 51, 63, 51, 63};
         var slots = EnumSet.noneOf(EquipmentSlot.class);
         for (var slot : RaidArmor.SLOTS) check(slots.add(slot), "duplicate armor slot " + slot);
         check(slots.equals(EnumSet.of(EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET)),
@@ -323,5 +323,13 @@ public final class RaidZonesRegression {
         bad.getAsJsonArray("botZones").get(5).getAsJsonObject().getAsJsonArray("spawns")
                 .get(0).getAsJsonObject().addProperty("role", "elite");
         reject(bad, 4);
+        var withBosses = data.deepCopy();
+        withBosses.getAsJsonArray("botZones").get(0).getAsJsonObject().getAsJsonArray("spawns")
+                .get(1).getAsJsonObject().addProperty("role", "boss_killa");
+        withBosses.getAsJsonArray("botZones").get(0).getAsJsonObject().getAsJsonArray("spawns")
+                .get(2).getAsJsonObject().addProperty("role", "boss_tagilla");
+        var bossPlan = RaidZones.read(withBosses, 4);
+        check(bossPlan.getFirst().placements().get(1).role() == BotRole.BOSS_KILLA
+                && bossPlan.getFirst().placements().get(2).role() == BotRole.BOSS_TAGILLA, "parse terminal boss roles");
     }
 }

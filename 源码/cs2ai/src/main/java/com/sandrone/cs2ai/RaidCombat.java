@@ -25,6 +25,14 @@ final class RaidCombat {
     final RaidThrow throwing = new RaidThrow();
     final RaidTactics tactics = new RaidTactics();
     final RaidSuppression suppression = new RaidSuppression();
+    final TerminalBossAi bossAi;
+    final boolean standaloneBoss;
+    private UUID brotherId;
+    private int bossLastHitTick = Integer.MIN_VALUE / 2;
+    private int bossNextGrenade;
+    private boolean bossWasBlind;
+    private boolean bossWasMelee;
+    private TerminalBossAi.Action bossLastAction = TerminalBossAi.Action.IDLE;
     private boolean suppressing;
     private final TrainingBot bot;
     private final ServerLevel level;
@@ -89,8 +97,19 @@ final class RaidCombat {
         zoneId = config.getString("zoneId");
         if (role == null || !validZone(zoneId)) throw new IllegalArgumentException("Invalid raid placement");
         damage = RaidDamage.read(config, role);
+        bossAi = role.terminalBoss() ? new TerminalBossAi(role) : null;
+        standaloneBoss = config.getBoolean("standaloneBoss");
+        if (config.hasUUID("brotherId")) brotherId = config.getUUID("brotherId");
         int range = config.contains("aggroRange", 99) ? Math.clamp(config.getInt("aggroRange"), 6, 96) : role.visionRange;
         rangeSquared = range * range;
+    }
+
+    void linkBrother(UUID id) {
+        brotherId = id;
+    }
+
+    boolean isStandaloneBoss() {
+        return standaloneBoss;
     }
 
     void opening(List<Vec3> path) {
@@ -125,9 +144,11 @@ final class RaidCombat {
         if (dormant()) return;
         wake();
         // Positive damage was validated at impact. Stepping out afterwards must not cancel the response.
+        bossLastHitTick = now;
+        if (bossAi != null) bossAi.onHit(now);
         if (role.blackFox() && bot.raidMatch != null) {
             bot.raidMatch.orders(zoneId).attacked(player.getUUID(), now);
-        } else if (!inside(player)) {
+        } else if (standaloneBoss || !inside(player)) {
             retaliation.put(player.getUUID(), now + 360);
         }
         // A projectile can arrive long after the shooter has left. Do not ask the owner where they are now.
@@ -180,10 +201,15 @@ final class RaidCombat {
     }
 
     boolean accepts(LivingEntity actor) {
-        return !dormant() && actor instanceof ServerPlayer player && actor.level() == level && !actor.isRemoved()
-                && !player.getTags().contains("cs2_raid_down")
-                && (bot.raidMatch == null ? ExpeditionRun.inPhase(level.getServer()) && ExpeditionRun.participating(player)
-                        : bot.raidMatch.participating(player)) && !player.isCreative()
+        if (dormant() || !(actor instanceof ServerPlayer player) || actor.level() != level || actor.isRemoved()
+                || player.isCreative() || player.isSpectator() || player.getTags().contains("cs2_raid_down")) return false;
+        if (standaloneBoss) {
+            return !player.getTags().contains("cs2_icebreaker")
+                    && (bot.brain.withinExpeditionBounds(player.position())
+                    || canRetaliate(retaliation.get(player.getUUID()), level.getServer().getTickCount()));
+        }
+        return (bot.raidMatch == null ? ExpeditionRun.inPhase(level.getServer()) && ExpeditionRun.participating(player)
+                        : bot.raidMatch.participating(player))
                 && (player.getTags().contains("cs2_icebreaker") || player.getTags().contains("cs2_exploration"))
                 && (inside(player) || acceptsOutside(player));
     }
@@ -259,6 +285,8 @@ final class RaidCombat {
 
     void alert(LivingEntity actor, Vec3 origin) {
         int now = level.getServer().getTickCount();
+        bossLastHitTick = now;
+        if (bossAi != null) bossAi.onHit(now);
         if (actor instanceof ServerPlayer player)
             alert(player, RaidContacts.Fix.signal(actor.getUUID(), origin, now, bot.getUUID(), RaidContacts.Source.HIT), false);
     }
@@ -616,6 +644,7 @@ final class RaidCombat {
     private boolean soundSource(LivingEntity source) {
         if (dormant() || !(source instanceof ServerPlayer player) || player.isCreative()
                 || player.level() != level || !player.isAlive() || player.isSpectator()) return false;
+        if (standaloneBoss) return !player.getTags().contains("cs2_icebreaker");
         return bot.raidMatch != null ? !RaidLoop.paused() && bot.raidMatch.participating(player)
                 : accepts(player);
     }
@@ -654,9 +683,20 @@ final class RaidCombat {
     void tick(int now, List<TrainingBot> peers) {
         authorizedAt = -1;
         if (dormant()) return;
+        if (role.painkiller()) {
+            bot.removeEffect(MobEffects.MOVEMENT_SLOWDOWN);
+            bot.removeEffect(MobEffects.DIG_SLOWDOWN);
+        }
+        if (role.regenPer40Ticks() > 0 && now % 40 == 0 && bot.isAlive() && bot.getHealth() < bot.getMaxHealth()) {
+            bot.heal(role.regenPer40Ticks());
+        }
         if ((now & 63) == 0) spent.keySet().removeIf(key -> now - key.tick > 200);
         boolean blind = blinded();
         if ((now & 63) == 0) retaliation.values().removeIf(until -> now >= until);
+        if (bossAi != null) {
+            tickTerminalBoss(now, peers, blind);
+            return;
+        }
         if (bot.raidMatch != null && role.blackFox()) bot.raidMatch.repairPairs(zoneId);
         var duty = duty();
         boolean fox = bot.raidMatch != null && role.blackFox();
@@ -956,7 +996,316 @@ final class RaidCombat {
         return bounded;
     }
 
+    private boolean isPlayerVulnerable(ServerPlayer player) {
+        if (player.isUsingItem() || player.containerMenu != player.inventoryMenu) return true;
+        var held = player.getMainHandItem();
+        if (com.tacz.guns.api.item.IGun.getIGunOrNull(held) != null) {
+            return com.tacz.guns.api.entity.IGunOperator.fromLivingEntity(player)
+                    .getSynReloadState().getStateType().isReloading();
+        }
+        return false;
+    }
+
+    private boolean safeFromAllies(Vec3 eye, Vec3 end, List<TrainingBot> peers) {
+        for (var peer : peers) {
+            if (peer != bot && peer.isAlive() && sameZone(peer)
+                    && RaidSuppression.blocks(peer.getBoundingBox(), eye, end)) return false;
+        }
+        return true;
+    }
+
+    private void tickTerminalBoss(int now, List<TrainingBot> peers, boolean blind) {
+        bot.updateMagazine(now);
+        bot.updatePosture(now);
+        if (blind && !bossWasBlind) bossAi.onContused(now);
+        bossWasBlind = blind;
+        if (target != null && (!accepts(target) || now - lastContactAt >= role.warmMemory)) {
+            forget(target);
+        }
+        if (tactics.emergency(bot, role, zoneId, lastSeen, now)) {
+            bossWasMelee = false;
+            bot.drawPrimaryGun(now);
+            interrupt();
+            bot.aimWeapon(false, now);
+            return;
+        }
+        var snapshots = new java.util.ArrayList<TerminalBossAi.EnemySnapshot>(4);
+        var visiblePlayers = new java.util.HashMap<UUID, ServerPlayer>();
+        var smokePlayers = new java.util.HashMap<UUID, ServerPlayer>();
+        for (var player : level.players()) {
+            if (!inRange(player)) continue;
+            var eye = bot.getEyePosition();
+            var pEye = player.getEyePosition();
+            var pMid = player.getBoundingBox().getCenter();
+            boolean wallClear = bot.brain.blocksClear(eye, pEye) || bot.brain.blocksClear(eye, pMid);
+            if (!wallClear) continue;
+            boolean inCone = bot.distanceToSqr(player) <= 64 || inVisionCone(player, now);
+            boolean smokeBlocked = smokeOccluded(eye, pEye) && smokeOccluded(eye, pMid);
+            if (smokeBlocked) {
+                // Smoke blocks sight: only include previously spotted targets using remembered lastSeen.
+                var prior = memory.sight(player.getUUID());
+                if (prior != null && now - prior.tick() <= 200) {
+                    Vec3 pos = prior.point();
+                    snapshots.add(new TerminalBossAi.EnemySnapshot(player.getUUID(), pos,
+                            bot.position().distanceTo(pos), pos.y - bot.getY(),
+                            false, false, true, false));
+                    smokePlayers.put(player.getUUID(), player);
+                }
+                continue;
+            }
+            if (!inCone && player != target) continue;
+            memory.see(player.getUUID(), player.position(), now, bot.getUUID(), 3, true);
+            visiblePlayers.put(player.getUUID(), player);
+            snapshots.add(new TerminalBossAi.EnemySnapshot(player.getUUID(), player.position(),
+                    bot.distanceTo(player), player.getY() - bot.getY(),
+                    true, true, false, isPlayerVulnerable(player)));
+        }
+        if (target != null && !visiblePlayers.containsKey(target.getUUID()) && !smokePlayers.containsKey(target.getUUID()) && lastSeen != null) {
+            snapshots.add(new TerminalBossAi.EnemySnapshot(target.getUUID(), lastSeen,
+                    bot.position().distanceTo(lastSeen), lastSeen.y - bot.getY(),
+                    false, false, false, false));
+        }
+
+        TerminalBossAi.BrotherState brother = null;
+        if (brotherId != null) {
+            for (var peer : peers) {
+                if (peer != bot && peer.getUUID().equals(brotherId) && peer.level() == level && sameZone(peer)) {
+                    boolean alive = peer.isAlive();
+                    var bTarget = alive ? peer.raid.target : null;
+                    var bThreatPos = alive && bTarget != null ? peer.raid.lastSeen : null;
+                    brother = new TerminalBossAi.BrotherState(alive, peer.position(),
+                            alive && now - peer.raid.bossLastHitTick <= 60,
+                            alive ? peer.getHealth() / Math.max(1f, peer.getMaxHealth()) : 0,
+                            bTarget == null ? null : bTarget.getUUID(), bThreatPos);
+                    break;
+                }
+            }
+        }
+
+        boolean inCover = lastSeen != null && RaidMovement.concealed(bot, bot.position(), lastSeen);
+        boolean hasMed = bot.hasMedical() && bot.getHealth() < bot.getMaxHealth() * .72f;
+        boolean hasGren = now >= bossNextGrenade && (!bot.grenade("he").isEmpty() || !bot.grenade("flash").isEmpty());
+        var decision = bossAi.decide(now, bot.position(), bot.getHealth() / Math.max(1f, bot.getMaxHealth()),
+                inCover, hasMed, hasGren, bot.emptyMagazine(), bot.lowAmmo(), snapshots, brother,
+                bot.getRandom().nextDouble());
+        bossLastAction = decision.action();
+
+        if (decision.callForSavages()) {
+            BotVoice.emit(bot, zoneId, BotVoice.Cue.TAGILLA_RALLY);
+            Vec3 rally = decision.moveGoal() != null ? decision.moveGoal() : bot.position();
+            int called = 0;
+            for (var peer : peers) {
+                if (peer == bot || !peer.isAlive() || peer.raid == null || peer.level() != level
+                        || !sameZone(peer) || peer.raid.role != BotRole.ROGUE || peer.raid.target != null
+                        || peer.distanceToSqr(bot) > 36 * 36) continue;
+                if (peer.raid.investigate(RaidInvestigation.Event.RALLY, rally, now, decision.focusTarget())
+                        && ++called >= 3) break;
+            }
+        }
+
+        ServerPlayer focusPlayer = decision.focusTarget() == null ? null : visiblePlayers.get(decision.focusTarget());
+        if (focusPlayer != null) {
+            if (focusPlayer != target || !sighted) acquire(focusPlayer);
+            lastSeen = focusPlayer.position();
+            lastContactAt = now;
+            lastVisualAt = now;
+        } else if (decision.focusTarget() != null && smokePlayers.containsKey(decision.focusTarget())) {
+            target = smokePlayers.get(decision.focusTarget());
+            sighted = false;
+        } else if (decision.focusTarget() == null) {
+            sighted = false;
+        }
+
+        var action = decision.action();
+        boolean meleeAction = action == TerminalBossAi.Action.MELEE_CHASE || action == TerminalBossAi.Action.MELEE_STRIKE;
+        if (meleeAction) {
+            if (!bossWasMelee) {
+                bossWasMelee = true;
+                BotVoice.emit(bot, zoneId, BotVoice.Cue.TAGILLA_MELEE);
+            }
+            bot.drawMelee(now);
+            bot.aimWeapon(false, now);
+            Vec3 goal = decision.moveGoal();
+            if (goal != null) {
+                bot.brain.turnToward(goal.add(0, 1.2, 0));
+                bot.brain.moveRaid(goal, now);
+                bot.getNavigation().setSpeedModifier(1.32 * bot.postureMovement(now));
+            }
+            if (action == TerminalBossAi.Action.MELEE_STRIKE && focusPlayer != null) {
+                bot.performMeleeStrike(focusPlayer, now);
+            }
+            return;
+        }
+        bossWasMelee = false;
+        bot.drawPrimaryGun(now);
+
+        boolean focusVisible = focusPlayer != null;
+        aim.tick(focusVisible ? focusPlayer : target, now, focusVisible, true, delay, AimEscalation.Mode.ICEBREAKER);
+        if (focusVisible && !role.warnsBeforeFire()) aim.skipWarning(now);
+
+        switch (action) {
+            case IDLE -> {
+                bot.reloadIfNeeded(now, true);
+                bot.aimWeapon(!bot.isReloading() && !bot.emptyMagazine(), now);
+            }
+            case HEAL_IN_COVER -> {
+                RaidMovement.brake(bot);
+                boolean safe = !focusVisible && lastSeen != null && RaidMovement.concealed(bot, bot.position(), lastSeen);
+                if (bot.tryMedical(now, safe)) BotVoice.emit(bot, zoneId, BotVoice.healCue(role));
+                bot.aimWeapon(false, now);
+            }
+            case RUN_TO_COVER, HOLD_COVER -> {
+                if (lastSeen != null) {
+                    var post = RaidMovement.post(bot, new RaidSquad(), lastSeen, action == TerminalBossAi.Action.RUN_TO_COVER);
+                    if (action == TerminalBossAi.Action.HOLD_COVER && inCover) {
+                        RaidMovement.brake(bot);
+                        bot.brain.turnToward(lastSeen.add(0, 1.2, 0));
+                    } else {
+                        RaidMovement.approach(bot, post.hide(), .30, now);
+                    }
+                }
+                bot.reloadIfNeeded(now, !focusVisible || bot.emptyMagazine());
+                bot.aimWeapon(!bot.isReloading() && !bot.emptyMagazine(), now);
+            }
+            case SEARCH -> {
+                Vec3 goal = decision.moveGoal();
+                if (goal != null && bot.brain.inArea(goal)) {
+                    bot.brain.moveRaid(goal, now);
+                    bot.getNavigation().setSpeedModifier(1.15 * bot.postureMovement(now));
+                }
+                bot.reloadIfNeeded(now, true);
+                bot.aimWeapon(!bot.isReloading() && !bot.emptyMagazine(), now);
+            }
+            case AMBUSH_GRENADE -> {
+                Vec3 goal = decision.moveGoal();
+                var item = bot.grenade("he");
+                if (item.isEmpty()) item = bot.grenade("flash");
+                if (goal != null && !item.isEmpty()) {
+                    var id = GrenadeManager.utilityGrenadeId(item);
+                    if (id != null && RaidSquad.permittedUtility(id.getNamespace(), id.getPath())) {
+                        var grenade = new BotGrenades.Throw(id.getPath(), false, item);
+                        var aimRot = BotGrenades.aim(bot, goal, grenade, 0);
+                        if (aimRot != null) {
+                            aimRot.apply(bot);
+                            if (BotGrenades.release(bot, grenade, 0)) {
+                                bossAi.onGrenadeThrown(now);
+                                bossNextGrenade = now + TerminalBossAi.TAGILLA_AMBUSH_GRENADE_COOLDOWN;
+                                bot.swing(net.minecraft.world.InteractionHand.MAIN_HAND, true);
+                                BotVoice.emit(bot, zoneId, BotVoice.grenadeThrowCue(role, false));
+                            }
+                        }
+                    }
+                }
+            }
+            case SHOOT_TO_SMOKE, SUPPRESS_AFTER_GRENADE -> {
+                Vec3 base = decision.moveGoal() != null ? decision.moveGoal() : lastSeen;
+                if (base != null && !bot.isReloading() && !bot.emptyMagazine()) {
+                    var eye = bot.getEyePosition();
+                    Vec3 dir = base.add(0, 1.2, 0).subtract(eye);
+                    if (dir.lengthSqr() > 1.0e-4) {
+                        double yawRad = Math.atan2(-dir.x, dir.z) + Math.toRadians((2 * bot.getRandom().nextDouble() - 1) * 6.0);
+                        double pitchRad = Math.atan2(dir.y, dir.horizontalDistance()) + Math.toRadians((2 * bot.getRandom().nextDouble() - 1) * 3.0);
+                        double h = Math.cos(pitchRad);
+                        Vec3 end = eye.add(new Vec3(-Math.sin(yawRad) * h, Math.sin(pitchRad), Math.cos(yawRad) * h).scale(48));
+                        float yaw = (float) Math.toDegrees(yawRad);
+                        float pitch = (float) -Math.toDegrees(pitchRad);
+                        bot.setYRot(yaw);
+                        bot.setYHeadRot(yaw);
+                        bot.setXRot(pitch);
+                        bot.aimWeapon(true, now);
+                        if (now >= nextShot && safeFromAllies(eye, end, peers)) {
+                            bossSuppressShot(end, pitch, yaw, now);
+                        }
+                    }
+                } else {
+                    bot.reloadIfNeeded(now, true);
+                }
+            }
+            case ZIGZAG_ADVANCE, DOGFIGHT, ATTACK_MOVING, SHOOT_FROM_PLACE, GUARD_BROTHER -> {
+                Vec3 move = decision.moveGoal();
+                if (action == TerminalBossAi.Action.ZIGZAG_ADVANCE && move != null) {
+                    Vec3 fwd = RaidMovement.horizontal(move.subtract(bot.position()));
+                    Vec3 sideVec = RaidMovement.side(fwd).scale(bossAi.zigzagSide(now) * 2.5);
+                    Vec3 zigGoal = bot.position().add(fwd.scale(4)).add(sideVec);
+                    Vec3 chosen = bot.brain.inArea(zigGoal) && RaidMovement.clear(bot, zigGoal) ? zigGoal : move;
+                    bot.brain.moveRaid(chosen, now);
+                    bot.getNavigation().setSpeedModifier(1.18 * bot.postureMovement(now));
+                } else if (action == TerminalBossAi.Action.DOGFIGHT && focusPlayer != null) {
+                    Vec3 fwd = RaidMovement.horizontal(focusPlayer.position().subtract(bot.position()));
+                    Vec3 strafe = focusPlayer.position().add(RaidMovement.side(fwd).scale(bossAi.zigzagSide(now) * 2.8));
+                    if (bot.brain.inArea(strafe)) RaidMovement.approach(bot, strafe, .26, now);
+                } else if (action == TerminalBossAi.Action.GUARD_BROTHER && move != null) {
+                    bot.brain.moveRaid(move, now);
+                    bot.getNavigation().setSpeedModifier(1.22 * bot.postureMovement(now));
+                } else if (action == TerminalBossAi.Action.SHOOT_FROM_PLACE) {
+                    RaidMovement.brake(bot);
+                } else if (move != null && bot.distanceToSqr(move) > 16) {
+                    bot.brain.moveRaid(move, now);
+                    bot.getNavigation().setSpeedModifier(1.08 * bot.postureMovement(now));
+                }
+                boolean loading = bot.isReloading();
+                bot.reloadIfNeeded(now, !focusVisible || bot.emptyMagazine());
+                if (!loading && bot.isReloading()) BotVoice.emit(bot, zoneId, BotVoice.reloadCue(role));
+                if (focusVisible && !bot.isReloading()) {
+                    double offset = .55 + .40 * bot.getRandom().nextDouble();
+                    Vec3 point = aim.point(bot.getEyePosition(), focusPlayer.getBoundingBox(), focusPlayer.getEyeY(), side, offset);
+                    Vec3 toward = point.subtract(bot.getEyePosition());
+                    float yaw = (float) Math.toDegrees(Math.atan2(-toward.x, toward.z));
+                    float pitch = (float) -Math.toDegrees(Math.atan2(toward.y, toward.horizontalDistance()));
+                    float turn = bossAi.isContused(now) ? 0.55f : aim.turnFraction(now);
+                    if (turn < 1) {
+                        yaw = bot.getYRot() + turn * Mth.wrapDegrees(yaw - bot.getYRot());
+                        pitch = bot.getXRot() + turn * (pitch - bot.getXRot());
+                    }
+                    bot.setYRot(yaw);
+                    bot.setYHeadRot(yaw);
+                    bot.setXRot(pitch);
+                    bot.aimWeapon(!bot.isSprinting(), now);
+                    if (now >= nextShot && aim.ready(now) && clear(point) && safeFromAllies(bot.getEyePosition(), point, peers)) {
+                        aimPoint = point;
+                        authorizedAt = now;
+                        try {
+                            if (bot.shootAt(pitch, yaw, now) && bot.lastServerShotTick == now) {
+                                side = -side;
+                                nextShot = now + 2;
+                                bot.brain.trace(now, "raid_shot", aim.stage().name(), point);
+                            }
+                        } finally {
+                            authorizedAt = -1;
+                        }
+                    }
+                } else if (move != null) {
+                    bot.brain.turnToward(move.add(0, 1.2, 0));
+                    bot.aimWeapon(!bot.isReloading() && !bot.emptyMagazine(), now);
+                }
+            }
+        }
+    }
+
+    private void bossSuppressShot(Vec3 point, float pitch, float yaw, int now) {
+        aimPoint = point;
+        suppressing = true;
+        authorizedAt = now;
+        try {
+            if (bot.shootAt(pitch, yaw, now) && bot.lastServerShotTick == now) {
+                nextShot = now + 2;
+                bot.brain.trace(now, "boss_suppress", role.name(), point);
+            }
+        } finally {
+            authorizedAt = -1;
+            suppressing = false;
+        }
+    }
+
+    private void tickTerminalBoss(int now, List<TrainingBot> peers) {
+        tickTerminalBoss(now, peers, blinded());
+    }
+
     String status() {
+        if (bossAi != null) {
+            return role + " · " + zoneId + " · " + bossAi.mode() + "/" + bossLastAction
+                    + " · " + aim.stage() + " · " + (target == null ? "idle" : target.getScoreboardName());
+        }
         String phase = investigation.moving() ? investigation.label() : tactics.phase();
         if (roam.goal() != null) phase = bot.isAggressive() ? "持瞄巡游" : "巡游";
         else if (awake && phase.equals("IDLE")) phase = "警戒";

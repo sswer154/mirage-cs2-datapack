@@ -43,21 +43,42 @@ final class BotVoice {
         KNIGHT_GRENADE_EVADE("knight.grenade_evade", true),
         KNIGHT_RELOAD("knight.reload"),
         KNIGHT_HEAL("knight.heal"),
-        KNIGHT_DEATH("knight.death", true);
+        KNIGHT_DEATH("knight.death", true),
+        KILLA_SPOT("killa.spot"),
+        KILLA_AGGRO("killa.aggro"),
+        KILLA_GRENADE_THROW("killa.grenade_throw"),
+        KILLA_GRENADE_EVADE("killa.grenade_evade", true),
+        KILLA_RELOAD("killa.reload"),
+        KILLA_HEAL("killa.heal"),
+        KILLA_DEATH("killa.death", true),
+        TAGILLA_SPOT("tagilla.spot"),
+        TAGILLA_AGGRO("tagilla.aggro"),
+        TAGILLA_MELEE("tagilla.melee"),
+        TAGILLA_RALLY("tagilla.rally"),
+        TAGILLA_GRENADE_THROW("tagilla.grenade_throw"),
+        TAGILLA_GRENADE_EVADE("tagilla.grenade_evade", true),
+        TAGILLA_RELOAD("tagilla.reload"),
+        TAGILLA_HEAL("tagilla.heal"),
+        TAGILLA_DEATH("tagilla.death", true);
 
         final String path;
         final boolean urgent;
 
-        boolean death() { return this == DEATH || this == ROGUE_DEATH || this == KNIGHT_DEATH || this == WEDGE_DEATH; }
+        boolean death() {
+            return this == DEATH || this == ROGUE_DEATH || this == KNIGHT_DEATH || this == WEDGE_DEATH
+                    || this == KILLA_DEATH || this == TAGILLA_DEATH;
+        }
 
         int priority() {
             if (death()) return 100;
             if (urgent) return 80;
             return switch (this) {
-                case GRENADE_THROW, ROGUE_GRENADE_THROW, WEDGE_GRENADE_THROW, GAS -> 60;
-                case SPOT, ROGUE_SPOT, WEDGE_SPOT, AGGRO -> 50;
+                case GRENADE_THROW, ROGUE_GRENADE_THROW, WEDGE_GRENADE_THROW, GAS,
+                     KILLA_GRENADE_THROW, TAGILLA_GRENADE_THROW, TAGILLA_MELEE -> 60;
+                case SPOT, ROGUE_SPOT, WEDGE_SPOT, AGGRO,
+                     KILLA_SPOT, KILLA_AGGRO, TAGILLA_SPOT, TAGILLA_AGGRO, TAGILLA_RALLY -> 50;
                 case FLANK, PEEK -> 40;
-                case HEAL, ROGUE_HEAL, WEDGE_HEAL, KNIGHT_HEAL -> 30;
+                case HEAL, ROGUE_HEAL, WEDGE_HEAL, KNIGHT_HEAL, KILLA_HEAL, TAGILLA_HEAL -> 30;
                 default -> 20;
             };
         }
@@ -113,6 +134,8 @@ final class BotVoice {
             case KNIGHT -> Cue.AGGRO;
             case BLACK_DIV, BLACK_DIV_ELITE -> Cue.SPOT;
             case ROGUE -> Cue.ROGUE_SPOT;
+            case BOSS_KILLA -> Cue.KILLA_SPOT;
+            case BOSS_TAGILLA -> Cue.TAGILLA_SPOT;
         };
     }
 
@@ -122,6 +145,8 @@ final class BotVoice {
             case BLACK_DIV, BLACK_DIV_ELITE -> Cue.GRENADE_THROW;
             case KNIGHT -> null;
             case ROGUE -> Cue.ROGUE_GRENADE_THROW;
+            case BOSS_KILLA -> Cue.KILLA_GRENADE_THROW;
+            case BOSS_TAGILLA -> Cue.TAGILLA_GRENADE_THROW;
         };
     }
 
@@ -131,6 +156,8 @@ final class BotVoice {
             case KNIGHT -> Cue.KNIGHT_GRENADE_EVADE;
             case BLACK_DIV, BLACK_DIV_ELITE -> Cue.GRENADE_EVADE;
             case ROGUE -> Cue.ROGUE_GRENADE_EVADE;
+            case BOSS_KILLA -> Cue.KILLA_GRENADE_EVADE;
+            case BOSS_TAGILLA -> Cue.TAGILLA_GRENADE_EVADE;
         };
     }
 
@@ -140,6 +167,8 @@ final class BotVoice {
             case KNIGHT -> Cue.KNIGHT_RELOAD;
             case BLACK_DIV, BLACK_DIV_ELITE -> Cue.RELOAD;
             case ROGUE -> Cue.ROGUE_RELOAD;
+            case BOSS_KILLA -> Cue.KILLA_RELOAD;
+            case BOSS_TAGILLA -> Cue.TAGILLA_RELOAD;
         };
     }
 
@@ -149,6 +178,8 @@ final class BotVoice {
             case KNIGHT -> Cue.KNIGHT_HEAL;
             case BLACK_DIV, BLACK_DIV_ELITE -> Cue.HEAL;
             case ROGUE -> Cue.ROGUE_HEAL;
+            case BOSS_KILLA -> Cue.KILLA_HEAL;
+            case BOSS_TAGILLA -> Cue.TAGILLA_HEAL;
         };
     }
 
@@ -158,6 +189,8 @@ final class BotVoice {
             case KNIGHT -> Cue.KNIGHT_DEATH;
             case BLACK_DIV, BLACK_DIV_ELITE -> Cue.DEATH;
             case ROGUE -> Cue.ROGUE_DEATH;
+            case BOSS_KILLA -> Cue.KILLA_DEATH;
+            case BOSS_TAGILLA -> Cue.TAGILLA_DEATH;
         };
     }
 
@@ -169,7 +202,7 @@ final class BotVoice {
         if (end < 0) return true;
         String folder = path.substring(6, end);
         return switch (folder) {
-            case "blackdiv", "rogue", "knight", "wedge" -> cue.path.startsWith("voice." + folder + ".");
+            case "blackdiv", "rogue", "knight", "wedge", "killa", "tagilla" -> cue.path.startsWith("voice." + folder + ".");
             default -> true;
         };
     }
@@ -182,6 +215,8 @@ final class BotVoice {
             case KNIGHT -> "voice.knight.";
             case WEDGE -> "voice.wedge.";
             case ROGUE -> "voice.rogue.";
+            case BOSS_KILLA -> "voice.killa.";
+            case BOSS_TAGILLA -> "voice.tagilla.";
         });
     }
 

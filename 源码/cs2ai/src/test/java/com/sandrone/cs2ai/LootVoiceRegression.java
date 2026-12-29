@@ -61,7 +61,13 @@ public final class LootVoiceRegression {
                 "voice.wedge.spot", "voice.wedge.grenade_throw", "voice.wedge.grenade_evade",
                 "voice.wedge.reload", "voice.wedge.heal", "voice.wedge.death",
                 "voice.knight.grenade_evade", "voice.knight.reload", "voice.knight.heal",
-                "voice.knight.death");
+                "voice.knight.death",
+                "voice.killa.spot", "voice.killa.aggro", "voice.killa.grenade_throw",
+                "voice.killa.grenade_evade", "voice.killa.reload", "voice.killa.heal",
+                "voice.killa.death",
+                "voice.tagilla.spot", "voice.tagilla.aggro", "voice.tagilla.melee",
+                "voice.tagilla.rally", "voice.tagilla.grenade_throw", "voice.tagilla.grenade_evade",
+                "voice.tagilla.reload", "voice.tagilla.heal", "voice.tagilla.death");
         var cues = BotVoice.Cue.values();
         check(cues.length == expected.size()
                 && Arrays.stream(cues).map(c -> c.path).collect(Collectors.toSet()).equals(expected), "sound keys");
@@ -69,26 +75,38 @@ public final class LootVoiceRegression {
                 && BotVoice.spotCue(BotRole.BLACK_DIV_ELITE) == BotVoice.Cue.SPOT
                 && BotVoice.spotCue(BotRole.WEDGE) == BotVoice.Cue.WEDGE_SPOT
                 && BotVoice.spotCue(BotRole.KNIGHT) == BotVoice.Cue.AGGRO
-                && BotVoice.spotCue(BotRole.ROGUE) == BotVoice.Cue.ROGUE_SPOT, "spot role routing");
+                && BotVoice.spotCue(BotRole.ROGUE) == BotVoice.Cue.ROGUE_SPOT
+                && BotVoice.spotCue(BotRole.BOSS_KILLA) == BotVoice.Cue.KILLA_SPOT
+                && BotVoice.spotCue(BotRole.BOSS_TAGILLA) == BotVoice.Cue.TAGILLA_SPOT, "spot role routing");
         check(BotVoice.grenadeThrowCue(BotRole.WEDGE, true) == BotVoice.Cue.GAS
                 && BotVoice.grenadeThrowCue(BotRole.WEDGE, false) == BotVoice.Cue.WEDGE_GRENADE_THROW
                 && BotVoice.grenadeThrowCue(BotRole.BLACK_DIV, false) == BotVoice.Cue.GRENADE_THROW
+                && BotVoice.grenadeThrowCue(BotRole.BOSS_KILLA, false) == BotVoice.Cue.KILLA_GRENADE_THROW
+                && BotVoice.grenadeThrowCue(BotRole.BOSS_TAGILLA, false) == BotVoice.Cue.TAGILLA_GRENADE_THROW
                 && BotVoice.grenadeThrowCue(BotRole.KNIGHT, false) == null, "grenade throw role routing");
         check(BotVoice.grenadeEvadeCue(BotRole.WEDGE) == BotVoice.Cue.WEDGE_GRENADE_EVADE
                 && BotVoice.grenadeEvadeCue(BotRole.KNIGHT) == BotVoice.Cue.KNIGHT_GRENADE_EVADE
                 && BotVoice.grenadeEvadeCue(BotRole.BLACK_DIV_ELITE) == BotVoice.Cue.GRENADE_EVADE
+                && BotVoice.grenadeEvadeCue(BotRole.BOSS_KILLA) == BotVoice.Cue.KILLA_GRENADE_EVADE
+                && BotVoice.grenadeEvadeCue(BotRole.BOSS_TAGILLA) == BotVoice.Cue.TAGILLA_GRENADE_EVADE
                 && BotVoice.grenadeEvadeCue(BotRole.ROGUE) == BotVoice.Cue.ROGUE_GRENADE_EVADE, "grenade evade role routing");
         check(BotVoice.reloadCue(BotRole.WEDGE) == BotVoice.Cue.WEDGE_RELOAD
                 && BotVoice.reloadCue(BotRole.KNIGHT) == BotVoice.Cue.KNIGHT_RELOAD
                 && BotVoice.reloadCue(BotRole.BLACK_DIV) == BotVoice.Cue.RELOAD
+                && BotVoice.reloadCue(BotRole.BOSS_KILLA) == BotVoice.Cue.KILLA_RELOAD
+                && BotVoice.reloadCue(BotRole.BOSS_TAGILLA) == BotVoice.Cue.TAGILLA_RELOAD
                 && BotVoice.reloadCue(BotRole.ROGUE) == BotVoice.Cue.ROGUE_RELOAD, "reload role routing");
         check(BotVoice.healCue(BotRole.WEDGE) == BotVoice.Cue.WEDGE_HEAL
                 && BotVoice.healCue(BotRole.KNIGHT) == BotVoice.Cue.KNIGHT_HEAL
                 && BotVoice.healCue(BotRole.BLACK_DIV) == BotVoice.Cue.HEAL
+                && BotVoice.healCue(BotRole.BOSS_KILLA) == BotVoice.Cue.KILLA_HEAL
+                && BotVoice.healCue(BotRole.BOSS_TAGILLA) == BotVoice.Cue.TAGILLA_HEAL
                 && BotVoice.healCue(BotRole.ROGUE) == BotVoice.Cue.ROGUE_HEAL, "heal role routing");
         check(BotVoice.deathCue(BotRole.WEDGE) == BotVoice.Cue.WEDGE_DEATH
                 && BotVoice.deathCue(BotRole.KNIGHT) == BotVoice.Cue.KNIGHT_DEATH
                 && BotVoice.deathCue(BotRole.BLACK_DIV_ELITE) == BotVoice.Cue.DEATH
+                && BotVoice.deathCue(BotRole.BOSS_KILLA) == BotVoice.Cue.KILLA_DEATH
+                && BotVoice.deathCue(BotRole.BOSS_TAGILLA) == BotVoice.Cue.TAGILLA_DEATH
                 && BotVoice.deathCue(BotRole.ROGUE) == BotVoice.Cue.ROGUE_DEATH, "death role routing");
         check(BotVoice.grenadeThrowCue(BotRole.ROGUE, false) == BotVoice.Cue.ROGUE_GRENADE_THROW,
                 "rogue grenade is not a black fox cue");
@@ -99,6 +117,8 @@ public final class LootVoiceRegression {
                     case KNIGHT -> "knight";
                     case WEDGE -> "wedge";
                     case ROGUE -> "rogue";
+                    case BOSS_KILLA -> "killa";
+                    case BOSS_TAGILLA -> "tagilla";
                 };
                 check(BotVoice.accepts(role, cue) == cue.path.startsWith("voice." + family + "."),
                         role + " must never play a foreign cue " + cue);
@@ -107,6 +127,8 @@ public final class LootVoiceRegression {
         check(BotVoice.matchesFile(BotVoice.Cue.SPOT, "voice/blackdiv/spot_1")
                 && !BotVoice.matchesFile(BotVoice.Cue.SPOT, "voice/rogue/spot")
                 && !BotVoice.matchesFile(BotVoice.Cue.ROGUE_DEATH, "voice/blackdiv/death")
+                && !BotVoice.matchesFile(BotVoice.Cue.KILLA_DEATH, "voice/tagilla/death")
+                && BotVoice.matchesFile(BotVoice.Cue.TAGILLA_MELEE, "voice/tagilla/melee_1")
                 && BotVoice.matchesFile(BotVoice.Cue.ROGUE_DEATH, "custom/voices/line_18"),
                 "reject cross-role sound files without breaking custom pack layouts");
         var gate = new BotVoice.Cooldowns();
@@ -168,6 +190,14 @@ public final class LootVoiceRegression {
 
         for (var role : BotRole.values()) {
             var kit = CorpseLoot.Kit.forRole(role);
+            if (role == BotRole.BOSS_KILLA) {
+                check(kit.equals(new CorpseLoot.Kit(2, 1, 0, 2, 24)), "killa kit");
+                continue;
+            }
+            if (role == BotRole.BOSS_TAGILLA) {
+                check(kit.equals(new CorpseLoot.Kit(2, 1, 0, 3, 20)), "tagilla kit");
+                continue;
+            }
             if (!role.blackFox()) {
                 check(kit.equals(new CorpseLoot.Kit(0, 0, 0, 0, 0)), role + " no drop");
                 continue;

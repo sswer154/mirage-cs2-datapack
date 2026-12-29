@@ -263,7 +263,9 @@ public final class Cs2AiClient {
                 BotRole.KNIGHT, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/knight.png"),
                 BotRole.BLACK_DIV, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/black_div.png"),
                 BotRole.BLACK_DIV_ELITE, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/black_div_elite.png"),
-                BotRole.WEDGE, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/wedge.png")
+                BotRole.WEDGE, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/wedge.png"),
+                BotRole.BOSS_KILLA, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/boss_killa.png"),
+                BotRole.BOSS_TAGILLA, ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/raid/boss_tagilla.png")
         );
 
         BotRenderer(EntityRendererProvider.Context context, boolean slim) {

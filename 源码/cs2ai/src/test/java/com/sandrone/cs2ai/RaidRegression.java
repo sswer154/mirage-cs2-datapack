@@ -194,15 +194,18 @@ public final class RaidRegression {
                 && RaidCombat.immuneToGasEffects(BotRole.WEDGE)
                 && !RaidCombat.immuneToGasEffects(BotRole.ROGUE)
                 && !RaidCombat.immuneToGasEffects(BotRole.KNIGHT)
+                && !RaidCombat.immuneToGasEffects(BotRole.BOSS_KILLA)
+                && !RaidCombat.immuneToGasEffects(BotRole.BOSS_TAGILLA)
                 && !RaidCombat.immuneToGasEffects(null), "blackfox teargas immunity");
+        check(!BotRole.BOSS_KILLA.warnsBeforeFire() && BotRole.BOSS_TAGILLA.warnsBeforeFire(), "boss warning flags");
         var rifle = ResourceLocation.parse("tacz:m4a1");
         var awm = ResourceLocation.parse("tacz:ai_awp");
         for (int n = 1; n <= 4; n++)
             check(BotRole.KNIGHT.health(n) == List.of(28, 32, 36, 41).get(n - 1), "knight " + n);
-        int[] health = {20, 28, 24, 34, 140};
-        double[] scales = {.60, .80, .85, 1, 1.10};
-        int[] caps = {10, 12, 12, 15, 19};
-        float[] bonus = {0, 0, .1f, .2f, .2f};
+        int[] health = {20, 28, 24, 34, 140, 110, 150};
+        double[] scales = {.60, .80, .85, 1, 1.10, 1.05, 1.08};
+        int[] caps = {10, 12, 12, 15, 19, 18, 19};
+        float[] bonus = {0, 0, .1f, .2f, .2f, .2f, .15f};
         check(RaidDamage.botDamage(6, true) == 15 && RaidDamage.botDamage(6, false) == 6, "AI head/body");
         for (var role : BotRole.values()) {
             var config = new CompoundTag();
@@ -234,6 +237,6 @@ public final class RaidRegression {
             }
             check(rules.playerDamage(1, .5, true, rifle) < 10 && rules.playerDamage(6, .3, false, rifle) < 10, "pellet/body");
         }
-        System.out.println("Raid aim, zone and damage regression passed (five ship roles and legacy exploration)");
+        System.out.println("Raid aim, zone and damage regression passed (seven roles and legacy exploration)");
     }
 }

@@ -66,6 +66,8 @@ final class CorpseLoot {
                 case BLACK_DIV -> new Kit(1, 1, 0, 1, 8);
                 case BLACK_DIV_ELITE -> new Kit(1, 1, 1, 2, 12);
                 case WEDGE -> new Kit(1, 1, 2, 3, 16);
+                case BOSS_KILLA -> new Kit(2, 1, 0, 2, 24);
+                case BOSS_TAGILLA -> new Kit(2, 1, 0, 3, 20);
                 case ROGUE, KNIGHT -> new Kit(0, 0, 0, 0, 0);
             };
         }
@@ -76,7 +78,7 @@ final class CorpseLoot {
     }
 
     static void equipDefaults(TrainingBot bot, BotRole role) {
-        if (!role.blackFox()) return;
+        if (!role.blackFox() && !role.terminalBoss()) return;
         var kit = Kit.forRole(role);
         var items = new ArrayList<ItemStack>();
         items.add(GrenadeManager.raidItem("he", kit.he()));
@@ -118,7 +120,7 @@ final class CorpseLoot {
                         ResourceLocation ammoId, int reserve, net.minecraft.world.entity.Entity attacker) {
         if (bot.raid == null || !(bot.level() instanceof ServerLevel level)) return;
         BotVoice.emit(bot, zoneId, BotVoice.deathCue(role));
-        if (!role.blackFox()) return;
+        if (!role.blackFox() && !role.terminalBoss()) return;
         var stock = new ArrayDeque<ItemStack>();
         for (var slot : RaidArmor.SLOTS) {
             packArmor(bot.getItemBySlot(slot), stock);

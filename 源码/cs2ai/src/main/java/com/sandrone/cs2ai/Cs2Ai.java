@@ -318,6 +318,30 @@ public final class Cs2Ai {
                             work.stop();
                             return perf(ctx.getSource());
                         })))
+                .then(Commands.literal("boss")
+                        .then(Commands.literal("spawn")
+                                .then(Commands.argument("kind", StringArgumentType.word())
+                                        .suggests((ctx, builder) -> {
+                                            builder.suggest("killa");
+                                            builder.suggest("tagilla");
+                                            builder.suggest("duo");
+                                            return builder.buildFuture();
+                                        })
+                                        .then(Commands.argument("pos", Vec3Argument.vec3())
+                                                .executes(ctx -> spawnBossCmd(ctx.getSource(),
+                                                        StringArgumentType.getString(ctx, "kind"),
+                                                        Vec3Argument.getVec3(ctx, "pos"),
+                                                        "terminal_boss_trial"))
+                                                .then(Commands.argument("zone", StringArgumentType.word())
+                                                        .executes(ctx -> spawnBossCmd(ctx.getSource(),
+                                                                StringArgumentType.getString(ctx, "kind"),
+                                                                Vec3Argument.getVec3(ctx, "pos"),
+                                                                StringArgumentType.getString(ctx, "zone")))))))
+                        .then(Commands.literal("clear")
+                                .executes(ctx -> clearBossTrial(ctx.getSource(), null))
+                                .then(Commands.argument("zone", StringArgumentType.word())
+                                        .executes(ctx -> clearBossTrial(ctx.getSource(),
+                                                StringArgumentType.getString(ctx, "zone"))))))
                 .then(Commands.literal("clear").executes(ctx -> {
                     if (bots.stream().anyMatch(bot -> bot.raidMatch != null && bot.isAlive())) {
                         return fail(ctx.getSource(), "破冰船对局进行中，请先使用 /cs2raid stop。");
@@ -343,6 +367,111 @@ public final class Cs2Ai {
         }
         int affected = count;
         source.sendSuccess(() -> Component.literal("已向遭遇组下达指令 " + order + " · " + affected + " 名 Bot"), false);
+        return count;
+    }
+
+    private int spawnBossCmd(CommandSourceStack source, String kind, Vec3 pos, String zone) {
+        if (!RaidCombat.validZone(zone)) return fail(source, "战区名称无效。");
+        if (source.getServer().getWorldData().getDifficulty() == net.minecraft.world.Difficulty.PEACEFUL) {
+            return fail(source, "和平难度无法生成 Boss。");
+        }
+        return switch (kind.toLowerCase(java.util.Locale.ROOT)) {
+            case "killa" -> {
+                var killa = spawnTerminalBoss(source, BotRole.BOSS_KILLA, pos, zone);
+                if (killa == null) yield 0;
+                source.sendSuccess(() -> Component.literal("已生成 Killa #" + killa.getId() + " · 战区 " + zone), false);
+                yield 1;
+            }
+            case "tagilla" -> {
+                var tagilla = spawnTerminalBoss(source, BotRole.BOSS_TAGILLA, pos, zone);
+                if (tagilla == null) yield 0;
+                source.sendSuccess(() -> Component.literal("已生成 Tagilla #" + tagilla.getId() + " · 战区 " + zone), false);
+                yield 1;
+            }
+            case "duo" -> {
+                var killa = spawnTerminalBoss(source, BotRole.BOSS_KILLA, pos, zone);
+                if (killa == null) yield 0;
+                var tagilla = spawnTerminalBoss(source, BotRole.BOSS_TAGILLA, pos.add(2, 0, 0), zone);
+                if (tagilla == null) {
+                    killa.discard();
+                    yield 0;
+                }
+                killa.raid.linkBrother(tagilla.getUUID());
+                tagilla.raid.linkBrother(killa.getUUID());
+                source.sendSuccess(() -> Component.literal("已生成 Killa #" + killa.getId() + " 与 Tagilla #" + tagilla.getId() + " · 战区 " + zone), false);
+                yield 2;
+            }
+            default -> fail(source, "类型可选 killa、tagilla 或 duo。");
+        };
+    }
+
+    private TrainingBot spawnTerminalBoss(CommandSourceStack source, BotRole role, Vec3 pos, String zone) {
+        String[] candidates = role == BotRole.BOSS_KILLA
+                ? new String[]{"tacz:rpk", "tacz:m249", "tacz:ak47"}
+                : new String[]{"tacz:m1014", "tacz:m870"};
+        ResourceLocation chosen = null;
+        for (String id : candidates) {
+            var rl = ResourceLocation.parse(id);
+            if (TimelessAPI.getCommonGunIndex(rl).isPresent()) {
+                chosen = rl;
+                break;
+            }
+        }
+        if (chosen == null) {
+            fail(source, "未找到可用武器：" + String.join(", ", candidates));
+            return null;
+        }
+        var setup = new BotAuthoring.Setup(role.name(), BotProfile.BOSS, role.health, 0, chosen);
+        var bounds = new net.minecraft.world.phys.AABB(
+                pos.x - 48, pos.y - 16, pos.z - 48,
+                pos.x + 48, pos.y + 16, pos.z + 48);
+        var dummyZone = new RaidZones.Zone(zone, 1, bounds, List.of(), List.of());
+        int id = spawn(source, pos, BotProfile.BOSS, -2, setup, dummyZone);
+        if (id <= 0) return null;
+        TrainingBot bot = null;
+        for (var candidate : bots) if (candidate.getId() == id) { bot = candidate; break; }
+        if (bot == null) return null;
+        var cfg = new net.minecraft.nbt.CompoundTag();
+        cfg.putString("zoneId", zone);
+        cfg.putString("botRole", role.name());
+        cfg.putBoolean("standaloneBoss", true);
+        bot.brain.setExpeditionBounds(bounds);
+        bot.raid = new RaidCombat(bot, cfg);
+        bot.removeTag(ExpeditionRun.BOT);
+        bot.hideRaidName();
+        bot.addTag("cs2_boss_trial");
+        bot.addTag(RaidCombat.PREFIX + zone);
+        bot.addTag("cs2_role." + role.name());
+        bot.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(role.health);
+        bot.setHealth(bot.getMaxHealth());
+        CorpseLoot.equipDefaults(bot, role);
+        for (var slot : RaidArmor.SLOTS) {
+            var piece = RaidZones.spawnArmor(role, slot, source.getLevel().registryAccess());
+            if (!piece.isEmpty()) armor(bot, slot, piece);
+        }
+        if (role == BotRole.BOSS_TAGILLA) {
+            var mace = new ItemStack(Items.MACE);
+            mace.set(net.minecraft.core.component.DataComponents.ITEM_NAME, Component.literal("Dead Blow 大锤"));
+            bot.configureMeleeWeapon(mace);
+        }
+        broadcastAppearance(bot);
+        return bot;
+    }
+
+    private int clearBossTrial(CommandSourceStack source, String zone) {
+        int removed = 0;
+        var iter = bots.iterator();
+        while (iter.hasNext()) {
+            var bot = iter.next();
+            if (!bot.getTags().contains("cs2_boss_trial")) continue;
+            if (zone != null && (bot.raid == null || !zone.equals(bot.raid.zoneId))) continue;
+            bot.discard();
+            botViewers.remove(bot.getUUID());
+            iter.remove();
+            removed++;
+        }
+        int count = removed;
+        source.sendSuccess(() -> Component.literal("已清除 " + count + " 名试打 Boss。"), false);
         return count;
     }
 
@@ -643,7 +772,7 @@ public final class Cs2Ai {
             if (switch (bot.mode) {
                 case TRAINING -> trainingActive(server);
                 case DEATHMATCH -> deathmatchActive(server);
-                case EXPEDITION -> bot.raidMatch != null || ExpeditionRun.inPhase(server);
+                case EXPEDITION -> bot.raidMatch != null || bot.raid != null && bot.raid.standaloneBoss || ExpeditionRun.inPhase(server);
             }) return false;
             bot.discard();
             botViewers.remove(bot.getUUID());
@@ -709,7 +838,17 @@ public final class Cs2Ai {
 
     static boolean audiblePlayer(ServerPlayer player, ServerLevel level) {
         return validTarget(player, level) || ExpeditionRun.inPhase(level.getServer()) && ExpeditionRun.participating(player)
-                || player.level() == level && RaidZones.standing(player);
+                || player.level() == level && RaidZones.standing(player)
+                || hasStandaloneBoss(level) && player.level() == level && player.isAlive()
+                && !player.isCreative() && !player.isSpectator() && !player.getTags().contains("cs2_icebreaker");
+    }
+
+    private static boolean hasStandaloneBoss(ServerLevel level) {
+        if (instance == null) return false;
+        for (var bot : instance.bots) {
+            if (bot.level() == level && bot.isAlive() && bot.raid != null && bot.raid.standaloneBoss) return true;
+        }
+        return false;
     }
 
     private void sampleSteps(MinecraftServer server, int now) {
@@ -904,6 +1043,12 @@ public final class Cs2Ai {
                 if (!RaidHitEligibility.icebreakerDamage(bot, source)) event.setCanceled(true);
                 return;
             }
+            if (bot.raid != null && bot.raid.standaloneBoss) {
+                if (source.getEntity() instanceof ServerPlayer player && !validTarget(bot, player, level)) {
+                    event.setCanceled(true);
+                }
+                return;
+            }
             if (bot.getTags().contains(ExpeditionRun.BOT) && ExpeditionRun.paused(level.getServer())) {
                 event.setCanceled(true);
                 return;
@@ -941,6 +1086,11 @@ public final class Cs2Ai {
         if (attacker instanceof Projectile projectile) attacker = projectile.getOwner();
         if (bot.raidMatch != null && attacker instanceof ServerPlayer player) {
             if (RaidHitEligibility.accepts(bot, player))
+                bot.raid.attackedBy(player, source, level.getServer().getTickCount());
+            return;
+        }
+        if (bot.raid != null && bot.raid.standaloneBoss && attacker instanceof ServerPlayer player) {
+            if (validTarget(bot, player, level))
                 bot.raid.attackedBy(player, source, level.getServer().getTickCount());
             return;
         }
