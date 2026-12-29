@@ -103,8 +103,17 @@ final class BotBrain {
     private int flankUntil;
     private Vec3 flankOrigin;
     private boolean pendingFlank;
-    private enum SpawnGoal { OWN_DEATH, NEARBY_DEATH, LAST_KILLER, LEAVE_SPAWN, MAP_SPAWN }
+    private enum SpawnGoal { HOTSPOT, LEAVE_SPAWN, NEARBY_DEATH, OWN_DEATH, LAST_KILLER, MAP_SPAWN }
     private static final double SPAWN_RADIUS_SQUARED = 48 * 48;
+    private DeathmatchTactics.WeaponStyle weaponStyle = DeathmatchTactics.WeaponStyle.RIFLE;
+    private DeathmatchTactics.Tier dmTier = DeathmatchTactics.tier(BotProfile.NORMAL);
+    private final java.util.ArrayDeque<Vec3> dmRecentOwnDeaths = new java.util.ArrayDeque<>(4);
+    private final java.util.Random dmRng = new java.util.Random();
+    private int dmGrenadesUsed;
+    private int dmNextGrenadeAt;
+    private int dmStopUntil;
+    private int dmNextStopCheck;
+    private Vec3 dmCornerAim;
     private Vec3 lastDeathPoint;
     private Vec3 nearbyDeathPoint;
     private int deathExpires;
@@ -288,6 +297,8 @@ final class BotBrain {
         this.work = work;
         supplies = new BotSupply(this, bot, level);
         this.debug = debug;
+        dmTier = DeathmatchTactics.tier(profile);
+        dmRng.setSeed(bot.getId() * 31L ^ level.random.nextLong());
     }
 
     void reanchor(Vec3 spawn, int now) {
@@ -351,6 +362,18 @@ final class BotBrain {
 
     boolean withinExpeditionBounds(Vec3 point) {
         return expeditionBounds == null || expeditionBounds.contains(point);
+    }
+
+    void setWeaponStyle(DeathmatchTactics.WeaponStyle style) {
+        if (style != null) this.weaponStyle = style;
+    }
+
+    private boolean isProtectedTarget(LivingEntity entity) {
+        return entity != null && entity.getTags().contains(DeathmatchTactics.PROTECTED_TAG);
+    }
+
+    boolean allowsSidearmSwap() {
+        return !pvpActive() || dmTier.sidearmSwapEnabled();
     }
 
     void setRaidApproachLimit(net.minecraft.world.phys.AABB area) {
@@ -431,6 +454,8 @@ final class BotBrain {
                     || !level.getWorldBorder().isWithinBounds(BlockPos.containing(point))) return false;
             if (kind.equals("last_death")) {
                 lastDeathPoint = point;
+                if (dmRecentOwnDeaths.size() >= 4) dmRecentOwnDeaths.removeFirst();
+                dmRecentOwnDeaths.addLast(point);
                 return true;
             }
             if (kind.equals("last_killer")) {
@@ -717,11 +742,8 @@ final class BotBrain {
             if (teamDeathmatch() && now >= roleUntil && squadOrder == SquadOrder.RESUME) {
                 duty = due.duty();
                 roleUntil = now + 36;
-                supportUntil = switch (duty) {
-                    case ANCHOR -> now + 28;
-                    case SUPPORT -> now + 10;
-                    default -> now;
-                };
+                // Keep TDM teammates mobile to form dynamic crossfire angles instead of freezing in place.
+                supportUntil = now;
             }
             acceptReport(contact, now, teamDeathmatch() ? duty == BotCoordination.Duty.ENTRY : due.advance(),
                     teamDeathmatch() ? duty == BotCoordination.Duty.FLANK : due.flank(), due.frontOrigin());
@@ -750,7 +772,7 @@ final class BotBrain {
             clearFlank();
         }
         if (advanceOnReport && squadRole == SquadRole.ASSAULT) allyContactUntil = now + 45;
-        else if (candidate == null && (squadRole == SquadRole.SUPPORT || squadRole == SquadRole.SNIPER))
+        else if (candidate == null && !teamDeathmatch() && (squadRole == SquadRole.SUPPORT || squadRole == SquadRole.SNIPER))
             supportUntil = now + 24;
         trace(now, "contact", "teammate", approximate);
     }
@@ -965,6 +987,11 @@ final class BotBrain {
         supplies.cancel();
         grenadeWindup = null;
         grenadeThreat = null;
+        dmCornerAim = null;
+        dmStopUntil = 0;
+        dmGrenadesUsed = 0;
+        dmRecentOwnDeaths.clear();
+        bot.setDmCrouchUntil(0);
         patrol.clear();
         cover.clear();
     }
@@ -1032,7 +1059,23 @@ final class BotBrain {
         boolean moving = !bot.getNavigation().isDone();
         boolean combat = candidate != null && lastVisualTick == now && (state == State.AIM || state == State.ENGAGE);
         boolean evade = state == State.FIRE_ESCAPE || state == State.EVADE;
-        bot.sprint(moving && (evade || candidate == null
+        dmCornerAim = null;
+        if (pvpActive() && candidate == null && moving && dmTier.preAimEnabled()) {
+            var activePath = bot.getNavigation().getPath();
+            if (activePath != null && !activePath.isDone()) {
+                int start = activePath.getNextNodeIndex();
+                int end = Math.min(activePath.getNodeCount(), start + 6);
+                if (end - start >= 3) {
+                    var nodes = new ArrayList<Vec3>(end - start);
+                    for (int idx = start; idx < end; idx++) {
+                        nodes.add(Vec3.atBottomCenterOf(activePath.getNodePos(idx)));
+                    }
+                    dmCornerAim = DeathmatchTactics.detectCornerPreAim(nodes, bot.position(), bot.getEyeHeight());
+                    if (dmCornerAim != null) turnToward(dmCornerAim);
+                }
+            }
+        }
+        bot.sprint(moving && dmCornerAim == null && (evade || candidate == null
                 && (state == State.SPAWN_SEARCH || state == State.ROUTE || state == State.PATROL
                 || state == State.IDLE)), now);
         bot.aimWeapon(combat && !bot.isReloading(), now);
@@ -1210,6 +1253,10 @@ final class BotBrain {
 
     private void idleOrSearch(int now) {
         boolean safeToUseItem = now >= pressureUntil && now >= hitPenaltyUntil;
+        if (pvpActive() && candidate == null && DeathmatchTactics.shouldSwitchBackToPrimary(
+                bot.usingSidearm(), safeToUseItem, bot.emptyMagazine(), bot.ticksOnSidearm(now))) {
+            bot.switchBackToPrimary(now);
+        }
         bot.reloadIfNeeded(now, now - lastVisualTick >= 10 && now >= pressureUntil);
         if (squadOrder == SquadOrder.HOLD) {
             actions.change(BotActions.Layer.ORDER, "驻守", now);
@@ -1488,21 +1535,27 @@ final class BotBrain {
         }
         if (spawnGoalKind == SpawnGoal.NEARBY_DEATH
                 && (!deathAssigned || !spawnGoal.equals(nearbyDeathPoint))) clearSpawnGoal();
-        SpawnGoal priority = lastDeathPoint != null ? SpawnGoal.OWN_DEATH
-                : deathAssigned ? SpawnGoal.NEARBY_DEATH
-                : lastKillerPoint != null ? SpawnGoal.LAST_KILLER : null;
-        if (priority != null && spawnGoalKind != null && priority.ordinal() < spawnGoalKind.ordinal()) {
+        boolean selfProtected = isProtectedTarget(bot);
+        SpawnGoal priority;
+        if (selfProtected && !leftSpawn) {
+            priority = SpawnGoal.LEAVE_SPAWN;
+        } else if (deathAssigned) {
+            priority = SpawnGoal.NEARBY_DEATH;
+        } else {
+            priority = null;
+        }
+        if (priority != null && spawnGoalKind != null && priority.ordinal() < spawnGoalKind.ordinal()
+                && spawnGoalKind != SpawnGoal.HOTSPOT) {
             clearSpawnGoal();
         }
         if (spawnGoal == null) {
-            if (priority != null) {
-                var point = switch (priority) {
-                    case OWN_DEATH -> lastDeathPoint;
-                    case NEARBY_DEATH -> nearbyDeathPoint;
-                    case LAST_KILLER -> lastKillerPoint;
-                    default -> throw new IllegalStateException("Not a death location");
-                };
-                selectSpawnGoal(priority, point, now);
+            Vec3 hotspot = !(selfProtected && !leftSpawn)
+                    ? DeathmatchHotspots.pickTarget(level, bot.position(), dmRecentOwnDeaths, now, dmRng)
+                    : null;
+            if (hotspot != null) {
+                selectSpawnGoal(SpawnGoal.HOTSPOT, hotspot, now);
+            } else if (priority == SpawnGoal.NEARBY_DEATH && nearbyDeathPoint != null) {
+                selectSpawnGoal(SpawnGoal.NEARBY_DEATH, nearbyDeathPoint, now);
             } else {
                 if (!leftSpawn && now >= nextSpawnExit) {
                     // A freshly spawned mob cannot build a ground path until its first landing.
@@ -1514,8 +1567,15 @@ final class BotBrain {
                 if (spawnGoal == null) {
                     var mapGoal = nextSpawnGoal(now, enemySpawns);
                     if (mapGoal == null) mapGoal = nextSpawnGoal(now, matchSpawns);
-                    if (mapGoal == null) return false;
-                    selectSpawnGoal(SpawnGoal.MAP_SPAWN, mapGoal, now);
+                    if (mapGoal == null && lastDeathPoint != null) {
+                        selectSpawnGoal(SpawnGoal.OWN_DEATH, lastDeathPoint, now);
+                    } else if (mapGoal == null && lastKillerPoint != null) {
+                        selectSpawnGoal(SpawnGoal.LAST_KILLER, lastKillerPoint, now);
+                    } else if (mapGoal != null) {
+                        selectSpawnGoal(SpawnGoal.MAP_SPAWN, mapGoal, now);
+                    } else {
+                        return false;
+                    }
                 }
             }
         }
@@ -2288,8 +2348,11 @@ final class BotBrain {
         boolean armed = com.tacz.guns.api.item.IGun.getIGunOrNull(target.getMainHandItem()) != null;
         Vec3 towardBot = bot.getEyePosition().subtract(target.getEyePosition()).normalize();
         double aimThreat = armed ? Math.max(0, (target.getLookAngle().dot(towardBot) - .8) * 25) : 0;
-        double pressure = target == recentAttacker && now < attackerUntil ? (now < pressureUntil ? 12 : 7) : 0;
-        return bot.distanceTo(target) - intel.score(target, now, bot.getEyePosition()) - injury * 4 - aimThreat - pressure - (armed ? 2 : 0);
+        double pressure = target == recentAttacker && now < attackerUntil
+                ? (now < pressureUntil ? 12 : 7) + (pvpActive() ? dmTier.retargetBonus() : 0) : 0;
+        double protectionPenalty = pvpActive()
+                ? DeathmatchTactics.targetProtectionPriorityPenalty(isProtectedTarget(target)) : 0;
+        return bot.distanceTo(target) - intel.score(target, now, bot.getEyePosition()) - injury * 4 - aimThreat - pressure - (armed ? 2 : 0) + protectionPenalty;
     }
 
     private boolean evadeGrenade(int now) {
@@ -2346,6 +2409,26 @@ final class BotBrain {
 
     private void engage(Vec3 point, int now) {
         double distance = bot.distanceTo(candidate);
+        if (pvpActive() && DeathmatchTactics.shouldHoldFireOnProtected(isProtectedTarget(candidate))) {
+            // Keep tracking and spacing on spawn-protected enemies without wasting ammo.
+            state = State.AIM;
+            maintainCombatMovement(point, now);
+            turnAimToward(point);
+            holdFire(now, "target_spawn_protected", point);
+            return;
+        }
+        if (pvpActive() && bot.usingSidearm() && bot.emptyMagazine()) {
+            bot.switchBackToPrimary(now);
+        } else if (pvpActive() && DeathmatchTactics.shouldSwapToSidearmForSniper(
+                dmTier, weaponStyle, bot.isManualActionSniper(), bot.usingSidearm(), bot.hasLoadedSpare(), distance)
+                && (bot.coolingDown() || distance <= dmTier.closeSniperSwapDist() * 0.7)) {
+            if (bot.switchToSidearm(now)) {
+                state = State.ENGAGE;
+                turnAimToward(point);
+                nextShot = now + 2;
+                return;
+            }
+        }
         if (actions.spacing(candidate, distance, now, squadOrder == SquadOrder.HOLD)
                 && now >= nextCombatStep && bot.getNavigation().isDone()) {
             nextCombatStep = now + 16;
@@ -2439,7 +2522,18 @@ final class BotBrain {
             turnAimToward(point);
             return;
         }
-        maintainCombatMovement(point, now);
+        if (pvpActive() && now >= dmNextStopCheck && distance >= 4.0 && distance <= weaponStyle.maxRange + 4.0) {
+            dmNextStopCheck = now + dmTier.stopWindowTicks() + 10 + random().nextInt(10);
+            if (random().nextDouble() < dmTier.counterStrafeChance()) {
+                dmStopUntil = now + dmTier.stopWindowTicks();
+                stop();
+            }
+        }
+        if (pvpActive() && now < dmStopUntil) {
+            stop();
+        } else {
+            maintainCombatMovement(point, now);
+        }
         if (now < hitPenaltyUntil || now < nextShot) {
             turnAimToward(point);
             return;
@@ -2468,6 +2562,13 @@ final class BotBrain {
         error = aimState.feedback(aimError(error, distance, now));
         boolean bossPressure = profile == BotProfile.BOSS && distance < 18;
         boolean automaticBurst = bot.automaticWeapon() && distance <= bot.shortBurstRange();
+        if (pvpActive() && automaticBurst && shotsInBurst == 0 && distance >= 6.0 && distance <= 28.0
+                && !moving && random().nextDouble() < dmTier.crouchSprayChance()) {
+            bot.setDmCrouchUntil(now + dmTier.crouchSprayTicks());
+        }
+        if (pvpActive()) {
+            error *= DeathmatchTactics.scatterScale(weaponStyle, moving, bot.isDmCrouching(now), shotsInBurst, dmTier);
+        }
         int interval = Math.max(3, (int) setting(BotDifficulty.INTERVAL, tuning.shotInterval().get())
                 / (distance < 24 ? 2 : 1));
         Vec3 aimOffset = aim.subtract(bot.getEyePosition());
@@ -2499,7 +2600,8 @@ final class BotBrain {
                     + confidenceBonus + random().nextInt(2);
             if (bossPressure) base += 5;
             double control = Mth.clamp(1.3 - error * .055, .55, 1);
-            int length = (int) Math.round(base * control * setting(BotDifficulty.BURST, tuning.burstScale().get()));
+            double dmBurst = pvpActive() ? weaponStyle.burstScale : 1.0;
+            int length = (int) Math.round(base * control * dmBurst * setting(BotDifficulty.BURST, tuning.burstScale().get()));
             burstSize = distance >= 18 ? Math.clamp(length, 3, 5) : Math.max(2, length);
         }
         // TaCZ owns the weapon's minimum interval. Poll each server tick during a burst.
@@ -2645,6 +2747,7 @@ final class BotBrain {
     }
 
     private boolean tryGrenade(Vec3 contact, boolean behindCover, int now) {
+        if (pvpActive() && !DeathmatchTactics.allowGrenade(dmTier, dmGrenadesUsed, now, dmNextGrenadeAt)) return false;
         if (grenadeUsed && !bot.configuredUtilities() || setting(BotDifficulty.GRENADE, tuning.grenades().get()) <= 0 || now < nextGrenadeAttempt || now < hitPenaltyUntil) return false;
         if (setting(BotDifficulty.GRENADE, tuning.grenades().get()) < random().nextDouble()) {
             nextGrenadeAttempt = now + 20;
@@ -2691,6 +2794,10 @@ final class BotBrain {
         }
         grenadeWindup = null;
         grenadeUsed = true;
+        if (pvpActive()) {
+            dmGrenadesUsed++;
+            dmNextGrenadeAt = now + dmTier.grenadeCooldownTicks();
+        }
         nextGrenadeAttempt = now + 35 + random().nextInt(20);
         nextShot = now + tuning.recovery().get();
         bot.swing(net.minecraft.world.InteractionHand.MAIN_HAND, true);
@@ -2725,6 +2832,17 @@ final class BotBrain {
     }
 
     private Vec3 combatStep(Vec3 enemy, double distance) {
+        if (pvpActive() && weaponStyle == DeathmatchTactics.WeaponStyle.SNIPER) {
+            int spacing = DeathmatchTactics.desiredSpacing(weaponStyle, distance);
+            if (spacing == 0) return null;
+            if (spacing < 0) {
+                var cover = selectCover(enemy);
+                if (cover != null) return cover;
+                Vec3 away = bot.position().subtract(enemy).multiply(1, 0, 1).normalize().scale(4);
+                Vec3 fallback = bot.position().add(away);
+                return walkable(fallback) ? fallback : null;
+            }
+        }
         if (squadRole == SquadRole.SNIPER) {
             if (distance >= 18) return null;
             var cover = selectCover(enemy);
@@ -2736,7 +2854,16 @@ final class BotBrain {
         Vec3 toward = enemy.subtract(bot.position()).multiply(1, 0, 1).normalize();
         Vec3 side = new Vec3(-toward.z, 0, toward.x).scale(strafeLeft ? 2.4 : -2.4);
         boolean zigzag = distance >= 12 && !bot.isProne() && !bot.horizontalCollision;
-        Vec3 advance = distance > 18 ? toward.scale(3.1) : zigzag ? toward.scale(1.2) : Vec3.ZERO;
+        Vec3 advance;
+        if (pvpActive()) {
+            int spacing = DeathmatchTactics.desiredSpacing(weaponStyle, distance);
+            double weight = dmTier.rangeControlWeight();
+            advance = spacing > 0 ? toward.scale(3.1 * weight)
+                    : spacing < 0 ? toward.scale(-2.6 * weight)
+                    : zigzag ? toward.scale(0.8) : Vec3.ZERO;
+        } else {
+            advance = distance > 18 ? toward.scale(3.1) : zigzag ? toward.scale(1.2) : Vec3.ZERO;
+        }
         for (Vec3 offset : List.of(advance.add(side), advance.subtract(side))) {
             Vec3 point = bot.position().add(offset);
             if (zones.cost(bot.position(), point, level.getServer().getTickCount()) < 1 && walkable(point)) {
@@ -3310,14 +3437,21 @@ final class BotBrain {
         float yawChange = Mth.wrapDegrees(yawTo(offset) - aimYaw);
         float pitchChange = pitchTo(offset) - aimPitch;
         float speed = tuning.turn().get().floatValue();
-        if (candidate != null && closeContact(candidate)) speed *= 1.25f;
+        boolean close = candidate != null && closeContact(candidate);
+        if (close) speed *= 1.25f;
         if (bot.isProne()) speed = Math.min(speed, 6);
-        aimYaw += Mth.clamp(yawChange, -speed, speed);
-        aimPitch += Mth.clamp(pitchChange, -speed, speed);
+        float dYaw = pvpActive() && !bot.isProne()
+                ? DeathmatchTactics.smoothTurnDelta(yawChange, dmTier, close)
+                : Mth.clamp(yawChange, -speed, speed);
+        float dPitch = pvpActive() && !bot.isProne()
+                ? DeathmatchTactics.smoothTurnDelta(pitchChange, dmTier, close)
+                : Mth.clamp(pitchChange, -speed, speed);
+        aimYaw += dYaw;
+        aimPitch += dPitch;
         bot.setYRot(aimYaw);
         bot.setYHeadRot(aimYaw);
         bot.setXRot(aimPitch);
-        return Math.abs(yawChange) <= speed && Math.abs(pitchChange) <= speed;
+        return Math.abs(yawChange - dYaw) <= 2.5f && Math.abs(pitchChange - dPitch) <= 2.5f;
     }
 
     boolean turnToward(Vec3 target) {
@@ -3327,12 +3461,19 @@ final class BotBrain {
         float yawChange = Mth.wrapDegrees(yaw - bot.getYRot());
         float pitchChange = pitch - bot.getXRot();
         float speed = tuning.turn().get().floatValue();
-        if (candidate != null && closeContact(candidate)) speed *= 1.25f;
+        boolean close = candidate != null && closeContact(candidate);
+        if (close) speed *= 1.25f;
         if (bot.isProne()) speed = Math.min(speed, 6);
-        bot.setYRot(bot.getYRot() + Mth.clamp(yawChange, -speed, speed));
+        float dYaw = pvpActive() && candidate != null && !bot.isProne()
+                ? DeathmatchTactics.smoothTurnDelta(yawChange, dmTier, close)
+                : Mth.clamp(yawChange, -speed, speed);
+        float dPitch = pvpActive() && candidate != null && !bot.isProne()
+                ? DeathmatchTactics.smoothTurnDelta(pitchChange, dmTier, close)
+                : Mth.clamp(pitchChange, -speed, speed);
+        bot.setYRot(bot.getYRot() + dYaw);
         bot.setYHeadRot(bot.getYRot());
-        bot.setXRot(bot.getXRot() + Mth.clamp(pitchChange, -speed, speed));
-        return Math.abs(yawChange) <= speed && Math.abs(pitchChange) <= speed;
+        bot.setXRot(bot.getXRot() + dPitch);
+        return Math.abs(yawChange - dYaw) <= 2.5f && Math.abs(pitchChange - dPitch) <= 2.5f;
     }
 
     String status() {

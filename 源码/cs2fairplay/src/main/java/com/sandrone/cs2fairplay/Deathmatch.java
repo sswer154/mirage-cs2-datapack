@@ -65,6 +65,7 @@ import net.neoforged.neoforge.registries.NeoForgeRegistries;
 public final class Deathmatch {
     private Deathmatch() {}
     private static final int PHASE = 8;
+    public static final String PROTECTED_TAG = "cs2dm_protected";
     private static final ResourceLocation SPEED_BONUS = ResourceLocation.fromNamespaceAndPath("cs2fairplay", "deathmatch_speed");
     private static final ResourceLocation EFFECT_SPEED = ResourceLocation.withDefaultNamespace("effect.speed");
     private static final double SPEED_II = 0.2F * 2;
@@ -663,6 +664,7 @@ public final class Deathmatch {
             if (bot.entry.side != null) botName.withStyle(bot.entry.side.color(spawn.level.getScoreboard()));
             entity.setCustomName(botName);
             bot.entry.protectedUntil = server.getTickCount() + protectionTicks;
+            syncProtectionTag(entity, bot.entry.protectedAt(server.getTickCount()));
             liveBots.put(entity.getUUID(), bot);
             if (teams == null) hideSoloName(server.getScoreboard(), entity.getScoreboardName(), null);
             else server.getScoreboard().addPlayerToTeam(entity.getScoreboardName(), teams.team(bot.entry.side));
@@ -800,6 +802,7 @@ public final class Deathmatch {
         var server = ((ServerLevel) victim.level()).getServer();
         int now = server.getTickCount();
         bot.entity = null;
+        syncProtectionTag(victim, false);
         bot.entry.respawnAt = now + Math.max(1, respawnTicks);
         if (finished(now)) {
             removeBotTeam(victim);
@@ -824,6 +827,7 @@ public final class Deathmatch {
         if (bot == null) return 0;
         int now = source.getServer().getTickCount();
         bot.entry.breakProtection(now);
+        syncProtectionTag(bot.entity, false);
         match.botEvent(now, action, bot.entry.name, "", grenade);
         return 1;
     }
@@ -976,6 +980,7 @@ public final class Deathmatch {
         entry.lastSpawn = point;
         int now = player.getServer().getTickCount();
         entry.protectedUntil = now + protectionTicks;
+        syncProtectionTag(player, entry.protectedAt(now));
         entry.respawnAt = now;
         entry.aliveSince = now;
         boolean initialSpawn = entry.respawns++ == 0 || entering;
@@ -1233,7 +1238,11 @@ public final class Deathmatch {
     }
 
     private static boolean restore(ServerPlayer player) {
-        if (!player.hasData(RETURN_STATE)) return true;
+        if (!player.hasData(RETURN_STATE)) {
+            syncProtectionTag(player, false);
+            return true;
+        }
+        syncProtectionTag(player, false);
         var server = player.getServer();
         var speed = player.getAttribute(Attributes.MOVEMENT_SPEED);
         if (speed != null) speed.removeModifier(SPEED_BONUS);
@@ -1287,6 +1296,7 @@ public final class Deathmatch {
     }
 
     private void cleanupDetachedPlayer(ServerPlayer player) {
+        syncProtectionTag(player, false);
         // A waiting seat is not valid after logout, even if a new deathmatch has started.
         // Only an actual participant of the same running match keeps the temporary team.
         var team = player.getTeam();
@@ -1508,9 +1518,24 @@ public final class Deathmatch {
         return b != null && a != b && (a.side == null || a.side != b.side);
     }
 
+    static boolean protectionActive(int protectedUntil, int now) {
+        return protectedUntil - now > 0;
+    }
+
+    static void syncProtectionTag(LivingEntity entity, boolean active) {
+        if (entity == null) return;
+        if (active) entity.addTag(PROTECTED_TAG);
+        else entity.removeTag(PROTECTED_TAG);
+    }
+
+    public static boolean isProtected(LivingEntity entity) {
+        return entity != null && entity.getTags().contains(PROTECTED_TAG);
+    }
+
     static void releaseProtection(ServerPlayer player) {
         var entry = game(player.getServer()).participant(player);
         if (entry != null) entry.breakProtection(player.getServer().getTickCount());
+        syncProtectionTag(player, false);
     }
 
     private static void protect(LivingIncomingDamageEvent event) {
@@ -1603,6 +1628,7 @@ public final class Deathmatch {
         entry.respawnSlot = victim.getInventory().selected;
         victim.setData(RETURN_STATE, saved);
         entry.breakProtection(now);
+        syncProtectionTag(victim, false);
         entry.respawnAt = now + deathmatch.respawnTicks;
         entry.endLife(now);
         if (!deathmatch.finished(now)) {
@@ -1887,6 +1913,9 @@ public final class Deathmatch {
             if (player.isAlive() && !player.isSpectator() && !entry.eliminated) {
                 refillFood(player);
                 applyMovementSpeed(player);
+                syncProtectionTag(player, entry.protectedAt(now));
+            } else {
+                syncProtectionTag(player, false);
             }
             if (paused(server) && entry.shopOrigin != null && entry.shopUntil > 0) entry.shopUntil++;
             if (entry.shopOrigin != null && !shopOpen(player)) closeShop(player, entry);
@@ -1896,7 +1925,10 @@ public final class Deathmatch {
                     && entry.respawnAt - now <= 0) spawn(player);
         }
         if (!finished(now)) for (var bot : bots) {
-            if (bot.entity != null) applyMovementSpeed(bot.entity);
+            if (bot.entity != null) {
+                applyMovementSpeed(bot.entity);
+                syncProtectionTag(bot.entity, bot.entity.isAlive() && bot.entry.protectedAt(now));
+            }
             if (bot.entity == null && !bot.entry.eliminated && bot.entry.respawnAt - now <= 0) {
                 var result = spawnBot(server, bot);
                 if (result == BotSpawn.FAILED && !bot.spawned && initialSpawnDeadline != 0) {
@@ -2006,6 +2038,7 @@ public final class Deathmatch {
         running = false;
         for (var bot : bots) {
             if (bot.entity != null) {
+                syncProtectionTag(bot.entity, false);
                 removeBotTeam(bot.entity);
                 bot.entity.discard();
             }
@@ -2023,6 +2056,7 @@ public final class Deathmatch {
         botEvents.clear();
         resetPauseScores(server);
         for (var player : server.getPlayerList().getPlayers()) {
+            syncProtectionTag(player, false);
             if (MatchFairPlay.competitiveCaster(player)) {
                 player.sendSystemMessage(result);
             } else if (participants.containsKey(player.getUUID())) {
@@ -2554,7 +2588,7 @@ public final class Deathmatch {
         }
 
         boolean protectedAt(int now) {
-            return protectedUntil - now > 0;
+            return protectionActive(protectedUntil, now);
         }
     }
 

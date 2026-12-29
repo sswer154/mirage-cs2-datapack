@@ -565,7 +565,12 @@ public final class Cs2Ai {
         var tuning = BotConfig.tuning(profile);
         var weapon = preview != null && preview.weapon() != null ? preview.weapon() : ResourceLocation.tryParse(tuning.weapon().get());
         int category = matchSlot < 0 ? 0 : score(level.getServer(), ScoreHolder.forNameOnly("#state"), "cs2_dm_weapon");
-        if (category > 0) weapon = ResourceLocation.parse(switch (category) {
+        DeathmatchLoadouts.Selection dmSelection = null;
+        if (matchSlot >= 0) {
+            dmSelection = DeathmatchLoadouts.select(level.getServer(), level.registryAccess(), category,
+                    new java.util.Random(level.random.nextLong()));
+        }
+        if (dmSelection == null && category > 0) weapon = ResourceLocation.parse(switch (category) {
             case 1 -> "tacz:m4a1";
             case 2 -> "tacz:ump45";
             case 3 -> "tacz:awm";
@@ -590,55 +595,74 @@ public final class Cs2Ai {
                 }
             }
         }
-        var gunData = TimelessAPI.getCommonGunIndex(weapon).orElse(null);
-        if (gunData == null && category == 0) {
-            weapon = TEST_GUN;
-            gunData = TimelessAPI.getCommonGunIndex(weapon).orElse(null);
-        }
-        if (gunData == null || gunData.getGunData().getFireModeSet().isEmpty()) {
-            return fail(source, "Bot 武器未加载或没有可用射击模式。");
-        }
-        var modes = gunData.getGunData().getFireModeSet();
-        var fireMode = modes.contains(FireMode.AUTO) ? FireMode.AUTO
-                : modes.contains(FireMode.SEMI) ? FireMode.SEMI : modes.iterator().next();
-        var data = gunData.getGunData();
-        int magazine = data.getAmmoAmount();
-        var bolt = data.getBolt();
-        boolean chambered = bolt != Bolt.OPEN_BOLT;
-        var cooldown = data.getReloadData() == null ? null : data.getReloadData().getCooldown();
-        int emptyReloadTicks = cooldown == null ? 44 : Math.clamp(Math.round(cooldown.getEmptyTime() * 20), 15, 160);
-        int tacticalReloadTicks = cooldown == null ? 36 : Math.clamp(Math.round(cooldown.getTacticalTime() * 20), 15, 160);
-        var builder = GunItemBuilder.create().setId(weapon).setFireMode(fireMode)
-                .setAmmoCount(Math.max(0, magazine - (chambered ? 1 : 0))).setAmmoInBarrel(chambered);
-        if (storedGun.isEmpty() && defaultAttachments != null && !defaultAttachments.isEmpty()) {
-            for (var entry : defaultAttachments.entrySet()) {
-                var attachmentId = entry.getValue();
-                if (TimelessAPI.getCommonAttachmentIndex(attachmentId).isPresent()) {
-                    builder.putAttachment(entry.getKey(), attachmentId);
+        ItemStack stack;
+        int magazine;
+        Bolt bolt;
+        int emptyReloadTicks;
+        int tacticalReloadTicks;
+        double weaponSight;
+        if (dmSelection != null) {
+            stack = dmSelection.primaryStack();
+            magazine = dmSelection.magazineSize();
+            bolt = dmSelection.bolt();
+            emptyReloadTicks = dmSelection.emptyReloadTicks();
+            tacticalReloadTicks = dmSelection.tacticalReloadTicks();
+            weaponSight = dmSelection.weaponSight();
+        } else {
+            var gunData = TimelessAPI.getCommonGunIndex(weapon).orElse(null);
+            if (gunData == null && category == 0) {
+                weapon = TEST_GUN;
+                gunData = TimelessAPI.getCommonGunIndex(weapon).orElse(null);
+            }
+            if (gunData == null || gunData.getGunData().getFireModeSet().isEmpty()) {
+                return fail(source, "Bot 武器未加载或没有可用射击模式。");
+            }
+            var modes = gunData.getGunData().getFireModeSet();
+            var fireMode = modes.contains(FireMode.AUTO) ? FireMode.AUTO
+                    : modes.contains(FireMode.SEMI) ? FireMode.SEMI : modes.iterator().next();
+            var data = gunData.getGunData();
+            magazine = data.getAmmoAmount();
+            bolt = data.getBolt();
+            boolean chambered = bolt != Bolt.OPEN_BOLT;
+            var cooldown = data.getReloadData() == null ? null : data.getReloadData().getCooldown();
+            emptyReloadTicks = cooldown == null ? 44 : Math.clamp(Math.round(cooldown.getEmptyTime() * 20), 15, 160);
+            tacticalReloadTicks = cooldown == null ? 36 : Math.clamp(Math.round(cooldown.getTacticalTime() * 20), 15, 160);
+            var builder = GunItemBuilder.create().setId(weapon).setFireMode(fireMode)
+                    .setAmmoCount(Math.max(0, magazine - (chambered ? 1 : 0))).setAmmoInBarrel(chambered);
+            if (storedGun.isEmpty() && defaultAttachments != null && !defaultAttachments.isEmpty()) {
+                for (var entry : defaultAttachments.entrySet()) {
+                    var attachmentId = entry.getValue();
+                    if (TimelessAPI.getCommonAttachmentIndex(attachmentId).isPresent()) {
+                        builder.putAttachment(entry.getKey(), attachmentId);
+                    }
                 }
             }
-        }
-        var stack = builder.build(level.registryAccess());
-        if (!storedGun.isEmpty()) {
-            stack = storedGun.copyWithCount(1);
-        }
-        if (!stack.isEmpty()) {
-            int extended = AttachmentDataUtils.getAmmoCountWithAttachment(stack, data);
-            if (extended > 0 && extended != magazine) magazine = extended;
-            var gun = com.tacz.guns.api.item.IGun.getIGunOrNull(stack);
-            if (gun != null) {
-                if (!storedGun.isEmpty()) {
-                    gun.setCurrentAmmoCount(stack, Math.clamp(gun.getCurrentAmmoCount(stack), 0, magazine));
-                } else if (magazine != data.getAmmoAmount()) {
-                    gun.setCurrentAmmoCount(stack, Math.max(0, magazine - (chambered ? 1 : 0)));
-                    gun.setBulletInBarrel(stack, chambered);
+            stack = builder.build(level.registryAccess());
+            if (!storedGun.isEmpty()) {
+                stack = storedGun.copyWithCount(1);
+            }
+            if (!stack.isEmpty()) {
+                int extended = AttachmentDataUtils.getAmmoCountWithAttachment(stack, data);
+                if (extended > 0 && extended != magazine) magazine = extended;
+                var gun = com.tacz.guns.api.item.IGun.getIGunOrNull(stack);
+                if (gun != null) {
+                    if (!storedGun.isEmpty()) {
+                        gun.setCurrentAmmoCount(stack, Math.clamp(gun.getCurrentAmmoCount(stack), 0, magazine));
+                    } else if (magazine != data.getAmmoAmount()) {
+                        gun.setCurrentAmmoCount(stack, Math.max(0, magazine - (chambered ? 1 : 0)));
+                        gun.setBulletInBarrel(stack, chambered);
+                    }
                 }
             }
+            weaponSight = category == 3 ? 1.2 : category == 6 || weapon.equals(TEST_GUN) ? .9 : 1;
         }
         if (stack.isEmpty()) return fail(source, "无法创建训练枪械。");
-        double weaponSight = category == 3 ? 1.2 : category == 6 || weapon.equals(TEST_GUN) ? .9 : 1;
         var bot = new TrainingBot(level, profile, stack, magazine, bolt, emptyReloadTicks, tacticalReloadTicks, pos,
                 source.getRotation().y, weaponSight, this::shareContact, matchSlot == -3 ? previewWork : work, debug);
+        if (dmSelection != null) {
+            bot.brain.setWeaponStyle(dmSelection.style());
+            if (!dmSelection.secondaryStack().isEmpty()) bot.secondary(dmSelection.secondaryStack());
+        }
         if (preview == null || matchSlot == -2 || matchSlot == -3) {
             var spawn = raidZone != null && raidZone.id().equals("BotZoneKorr_t2")
                     ? BotNavigation.bendSpawn(bot, pos, raidZone.bounds())
@@ -791,7 +815,14 @@ public final class Cs2Ai {
                 ally.brain.danger.lost(victim.position(), victim.getServer().getTickCount(), ttl);
         }
         if (!(target instanceof TrainingBot dead) || dead.mode != TrainingBot.Mode.DEATHMATCH
-                || !(dead.level() instanceof ServerLevel level) || !deathmatchActive(level.getServer())) return;
+                || !(dead.level() instanceof ServerLevel level) || !deathmatchActive(level.getServer())) {
+            if (target.level() instanceof ServerLevel dLevel && deathmatchActive(dLevel.getServer())
+                    && target instanceof ServerPlayer dp && score(dLevel.getServer(), dp, "cs2_dm") == 1) {
+                DeathmatchHotspots.recordKill(dLevel, dp.position(), dLevel.getServer().getTickCount());
+            }
+            return;
+        }
+        DeathmatchHotspots.recordKill(level, dead.position(), level.getServer().getTickCount());
         for (TrainingBot bot : bots) {
             if (bot != dead && bot.mode == TrainingBot.Mode.DEATHMATCH && bot.level() == level
                     && bot.isAlive() && bot.distanceToSqr(dead) <= 32 * 32) {
@@ -800,8 +831,13 @@ public final class Cs2Ai {
         }
     }
 
+    private boolean deathmatchWasActive;
+
     private void tick(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();
+        boolean dmNow = deathmatchActive(server);
+        if (deathmatchWasActive && !dmNow) DeathmatchHotspots.clearAll();
+        deathmatchWasActive = dmNow;
         debug.tick(server, bots);
         int now = server.getTickCount();
         if (!endedLives.isEmpty()) {
@@ -942,6 +978,10 @@ public final class Cs2Ai {
         var shooter = event.getShooter();
         if (!(shooter.level() instanceof ServerLevel level)) return;
         if (shooter instanceof ServerPlayer player) RaidLoop.fired(player, level.getServer().getTickCount());
+        if (deathmatchActive(level.getServer()) && (shooter instanceof TrainingBot dmBot && dmBot.mode == TrainingBot.Mode.DEATHMATCH
+                || shooter instanceof ServerPlayer dmPlayer && score(level.getServer(), dmPlayer, "cs2_dm") == 1)) {
+            DeathmatchHotspots.recordShot(level, shooter.position(), level.getServer().getTickCount());
+        }
         if (shooter instanceof TrainingBot unit && unit.raid != null && !unit.raid.canFire(level.getServer().getTickCount())) {
             event.setCanceled(true);
             return;
@@ -1137,6 +1177,12 @@ public final class Cs2Ai {
                 work.hit(event.getNewDamage());
                 shooter.brain.aimState.confirmed(event.getEntity());
             }
+        }
+        if (event.getNewDamage() > 0 && event.getEntity().level() instanceof ServerLevel hitLevel
+                && deathmatchActive(hitLevel.getServer())
+                && (event.getEntity() instanceof TrainingBot dmHit && dmHit.mode == TrainingBot.Mode.DEATHMATCH
+                || event.getEntity() instanceof ServerPlayer dmPlayer && score(hitLevel.getServer(), dmPlayer, "cs2_dm") == 1)) {
+            DeathmatchHotspots.recordHit(hitLevel, event.getEntity().position(), hitLevel.getServer().getTickCount());
         }
         if (event.getNewDamage() <= 0 || !(event.getEntity() instanceof TrainingBot bot)
                 || !(bot.level() instanceof ServerLevel level)) return;
