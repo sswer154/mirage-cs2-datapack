@@ -32,10 +32,10 @@ repositories {
 // The third-party jar never goes in the repository or the published mod.
 def taczJar = providers.gradleProperty('taczJar').orElse(providers.environmentVariable('TACZ_JAR'))
         .getOrElse('../../模组/mods/服务端模组/tacz-neoforge-1.21.1-1.1.8-hotfix-r6.jar')
+apply from: '../cs2-grenade-api.gradle'
 dependencies {
     compileOnly files(taczJar)
     testImplementation files(taczJar)
-    compileOnly files("../../模组/mods/服务端模组/cs2server-1.0.4.jar")
     implementation "net.neoforged:neoforge:21.1.250"
 }
 

@@ -16,11 +16,11 @@
       "sha256": "61e01dbe88bdcbc1f01ff00c115c6d052aa6dfed44928e4119ae3613dd1a7718"
     },
     {
-      "path": "模组/mods/客户端模组/cs2footsteps-0.3.9.jar",
-      "size": 6327212,
-      "version": "0.3.9",
-      "sha": "a1f2b7188f84ceae429d403ae9fe1f426c493a73",
-      "sha256": "9c99114f51e3c7f2634aaac94560a6b0f84dc1737bdcee99378d595e7c9c1b36"
+      "path": "模组/mods/客户端模组/cs2footsteps-0.3.10.jar",
+      "size": 6345119,
+      "version": "0.3.10",
+      "sha": "c394ce88d48c84c6d28278760c5712721a0506c4",
+      "sha256": "5f51f6813865fdd14ad1e6f9940a06235199f29d80ad84996b3c6e51e61c5e37"
     },
     {
       "path": "模组/mods/客户端模组/cs2pve-1.1.6.jar",

@@ -122,6 +122,9 @@ import net.minecraft.world.scores.Objective;
 import net.minecraft.world.scores.ScoreHolder;
 
 public final class GrenadeManager {
+    // ChallengePerks adds/removes this transient modifier with its revive state.
+    // Unlike the other PvE modes, the challenge does not tag the player as downed.
+    private static final ResourceLocation CHALLENGE_DOWNED = ResourceLocation.fromNamespaceAndPath("cs2", "challenge_downed");
     private static final ResourceLocation MEDIA_MASK_CHANNEL =
             ResourceLocation.fromNamespaceAndPath("phantom_projection", "media_control");
     private static final ResourceLocation FAIRPLAY_FLASH_CHANNEL =
@@ -137,7 +140,10 @@ public final class GrenadeManager {
     private static boolean purgedAfterStart;
     private static final Map<UUID, Integer> DRAW_READY;
     private static final Map<UUID, PendingThrow> PENDING_THROW;
-    private static final Map<UUID, String> LAST_HELD;
+    private static final Map<UUID, GrenadeThrowAuthority.PinState> PIN_STATE = new HashMap<>();
+    private static final Map<UUID, Integer> LAST_PIN_SEQUENCE = new HashMap<>();
+    private static final Map<UUID, Integer> LAST_WORLD_INTERACT_TICK = new HashMap<>();
+    private static final Map<UUID, HeldGrenade> LAST_HELD = new HashMap<>();
     private static final Set<UUID> PERSIST_DISPLAYS;
     private static final List<SmokeZone> SMOKE_ZONES;
     private static final int SMOKE_HISS_SLOTS = 32;
@@ -263,6 +269,12 @@ public final class GrenadeManager {
     }
 
     public static boolean throwGrenade(Player player, ItemStack stack, int heldTicks) {
+        return throwGrenade(player, stack, heldTicks,
+                player.isShiftKeyDown() ? GrenadeThrowPayload.ThrowStrength.LOW : GrenadeThrowPayload.ThrowStrength.HIGH);
+    }
+
+    public static boolean throwGrenade(Player player, ItemStack stack, int heldTicks,
+                                       GrenadeThrowPayload.ThrowStrength strength) {
         Level level = player.level();
         if (!(level instanceof ServerLevel)) {
             return false;
@@ -290,7 +302,7 @@ public final class GrenadeManager {
             type = GrenadeType.fallback(typeId);
         }
         Vec3 look = player.getLookAngle();
-        double speed = throwSpeed(type, player.isShiftKeyDown());
+        double speed = throwSpeed(type, strength);
         // Include the first 0.4 blocks in collision detection for a point-blank impact.
         Vec3 pos = raid && "impact".equals(type.effect()) ? player.getEyePosition()
                 : player.getEyePosition().add(look.scale(0.4));
@@ -308,7 +320,13 @@ public final class GrenadeManager {
     }
 
     public static double throwSpeed(GrenadeType type, boolean lowThrow) {
-        return type.speed() * (lowThrow ? 0.45 : 1.0);
+        return throwSpeed(type, lowThrow
+                ? GrenadeThrowPayload.ThrowStrength.LOW
+                : GrenadeThrowPayload.ThrowStrength.HIGH);
+    }
+
+    public static double throwSpeed(GrenadeType type, GrenadeThrowPayload.ThrowStrength strength) {
+        return type.speed() * GrenadeThrowAuthority.speedMultiplier(type, strength);
     }
 
     public static int throwFuse(GrenadeType type, int heldTicks) {
@@ -641,6 +659,20 @@ public final class GrenadeManager {
             return true;
         });
         PENDING_THROW.entrySet().removeIf(entry -> entry.getValue().raidLevel() == level);
+        var pinIt = PIN_STATE.entrySet().iterator();
+        while (pinIt.hasNext()) {
+            var entry = pinIt.next();
+            var pin = entry.getValue();
+            if (pin.raidScope == level) {
+                ServerPlayer owner = level.getServer() == null ? null
+                        : level.getServer().getPlayerList().getPlayer(entry.getKey());
+                if (owner != null) {
+                    GrenadeThrowPayload.sendCancel(owner, pin.seq, pin.slot);
+                    resyncThrowInventory(owner);
+                }
+                pinIt.remove();
+            }
+        }
     }
 
     public static BotThreat nearbyBotThreat(ServerLevel level, Vec3 observer) {
@@ -707,22 +739,226 @@ public final class GrenadeManager {
         return item == null ? null : ResourceLocation.tryParse(item.contains(":") ? item : "cs2:" + item);
     }
 
-    public static void playerTick(ServerPlayer player, int now) {
-        String held = GrenadeManager.utilOf(player.getMainHandItem());
-        String last = LAST_HELD.get(player.getUUID());
+    static void markWorldInteract(ServerPlayer player) {
+        int now = serverRef != null ? serverRef.getTickCount()
+                : (player.getServer() == null ? 0 : player.getServer().getTickCount());
+        LAST_WORLD_INTERACT_TICK.put(player.getUUID(), now);
+    }
+
+    private static boolean canPinOrThrow(ServerPlayer player, int slot) {
+        if (!player.isAlive() || player.isDeadOrDying() || player.isSpectator()
+                || player.containerMenu != player.inventoryMenu) {
+            return false;
+        }
+        var movement = player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED);
+        if (GrenadeThrowAuthority.isDowned(player.getTags())
+                || movement != null && movement.hasModifier(CHALLENGE_DOWNED)) {
+            return false;
+        }
+        if (C4Plant.isChanneling(player) || C4Defuse.isChanneling(player)
+                || SurgeryKit.isChanneling(player.getUUID())) {
+            return false;
+        }
+        if (slot < 0 || slot > 8 || player.getInventory().selected != slot) {
+            return false;
+        }
+        ItemStack stack = player.getMainHandItem();
+        if (!stack.is(Items.SNOWBALL) || SurgeryKit.isMedical(stack) || SurgeryKit.profileOf(stack) != null) {
+            return false;
+        }
+        CustomData data = stack.get(DataComponents.CUSTOM_DATA);
+        if (data == null || data.contains("cs2_bomb") || !data.contains("cs2_util")) {
+            return false;
+        }
+        var tags = data.copyTag();
+        String kind = tags.getString("cs2_util");
+        if (kind.isEmpty()) {
+            return false;
+        }
+        boolean raid = RaidGrenades.participant(player);
+        if (tags.getBoolean("cs2_raid") && !raid) {
+            return false;
+        }
+        ResourceLocation typeId = kind.contains(":")
+                ? ResourceLocation.tryParse(kind)
+                : ResourceLocation.tryParse("cs2:" + kind);
+        if (typeId == null) {
+            return false;
+        }
+        if (raid && "cs2:he_impact".equals(typeId.toString())) {
+            typeId = ResourceLocation.fromNamespaceAndPath("cs2", "impact");
+        }
+        boolean exclusive = RaidGrenadeRules.exclusive(typeId.toString());
+        if (exclusive && !raid) {
+            return false;
+        }
+        GrenadeLoader.ensureLoaded(player.getServer());
+        GrenadeType type = GrenadeLoader.get(typeId);
+        if (type == null) {
+            return false;
+        }
+        return !exclusive || type.id().getPath().equals(type.effect());
+    }
+
+    private static boolean validPin(ServerPlayer player, GrenadeThrowAuthority.PinState pin) {
+        return canPinOrThrow(player, pin.slot)
+                && java.util.Objects.equals(pin.itemData, player.getMainHandItem().get(DataComponents.CUSTOM_DATA));
+    }
+
+    static void onThrowPayload(ServerPlayer player, GrenadeThrowPayload payload) {
+        int now = serverRef != null ? serverRef.getTickCount()
+                : (player.getServer() == null ? 0 : player.getServer().getTickCount());
+        ServerLevel raidScope = RaidGrenades.participant(player) ? player.serverLevel() : null;
+        String held = utilOf(player.getMainHandItem());
+        switch (payload.action()) {
+            case PIN_START -> {
+                if (!GrenadeThrowAuthority.fresh(payload.seq(), LAST_PIN_SEQUENCE.get(player.getUUID()))) return;
+                if (!canPinOrThrow(player, payload.slot())) {
+                    GrenadeThrowPayload.sendCancel(player, payload.seq(), payload.slot());
+                    return;
+                }
+                observeDraw(player, held, now);
+                if (payload.strength() == GrenadeThrowPayload.ThrowStrength.LOW) {
+                    if (GrenadeThrowAuthority.worldInteractRecent(LAST_WORLD_INTERACT_TICK.get(player.getUUID()), now)) {
+                        GrenadeThrowPayload.sendCancel(player, payload.seq(), payload.slot());
+                        return;
+                    }
+                    if (player.isShiftKeyDown() && C4Defuse.tryStartByAim(player)) {
+                        GrenadeThrowPayload.sendCancel(player, payload.seq(), payload.slot());
+                        return;
+                    }
+                }
+                var start = GrenadeThrowAuthority.tryStart(
+                        PIN_STATE.get(player.getUUID()),
+                        PENDING_THROW.containsKey(player.getUUID()),
+                        true,
+                        now,
+                        DRAW_READY.get(player.getUUID()),
+                        payload.seq(),
+                        payload.slot(),
+                        held,
+                        raidScope);
+                if (!start.accepted()) {
+                    GrenadeThrowPayload.sendCancel(player, payload.seq(), payload.slot());
+                    return;
+                }
+                start.pin().itemData = player.getMainHandItem().get(DataComponents.CUSTOM_DATA);
+                LAST_PIN_SEQUENCE.put(player.getUUID(), payload.seq());
+                PIN_STATE.put(player.getUUID(), start.pin());
+                GrenadeAudio.burst(player.serverLevel(), player.position(),
+                        GrenadeAudioConfig.get("pin", grenadeAudioType(held)), .7f, 1f, "grenade.pin");
+            }
+            case RELEASE -> {
+                var pin = PIN_STATE.get(player.getUUID());
+                boolean eligible = pin != null && validPin(player, pin) && pin.slot == payload.slot();
+                var res = GrenadeThrowAuthority.handleRelease(
+                        pin, eligible, now, payload.seq(), payload.slot(), held, raidScope, payload.strength());
+                switch (res.kind()) {
+                    case IGNORE, QUEUED -> {
+                    }
+                    case INVALID_CANCEL -> {
+                        PIN_STATE.remove(player.getUUID());
+                        GrenadeThrowPayload.sendCancel(player, pin.seq, pin.slot);
+                        resyncThrowInventory(player);
+                    }
+                    case THROW_NOW -> {
+                        PIN_STATE.remove(player.getUUID());
+                        executePinThrow(player, res.strength(), grenadeAudioType(held));
+                    }
+                }
+            }
+            case CANCEL -> {
+                var pin = PIN_STATE.get(player.getUUID());
+                if (GrenadeThrowAuthority.matchesCancel(pin, payload.seq())) {
+                    PIN_STATE.remove(player.getUUID());
+                    resyncThrowInventory(player);
+                }
+            }
+        }
+    }
+
+    private static void executePinThrow(ServerPlayer player, GrenadeThrowPayload.ThrowStrength strength,
+                                        ResourceLocation type) {
+        if (GrenadeManager.throwGrenade((Player)player, player.getMainHandItem(), 0, strength)) {
+            int pick = 1 + ThreadLocalRandom.current().nextInt(3);
+            GrenadeAudio.burst(player.serverLevel(), player.position(),
+                    GrenadeAudioConfig.get("fuse", type), .55f, 1f, "grenade.fuze_" + pick);
+        }
+        resyncThrowInventory(player);
+    }
+
+    static void cancelPin(ServerPlayer player) {
+        PENDING_THROW.remove(player.getUUID());
+        var pin = PIN_STATE.remove(player.getUUID());
+        if (pin != null) {
+            GrenadeThrowPayload.sendCancel(player, pin.seq, pin.slot);
+            resyncThrowInventory(player);
+        }
+    }
+
+    static void onLogout(ServerPlayer player) {
+        UUID id = player.getUUID();
+        PIN_STATE.remove(id);
+        PENDING_THROW.remove(id);
+        DRAW_READY.remove(id);
+        LAST_HELD.remove(id);
+        LAST_PIN_SEQUENCE.remove(id);
+        LAST_WORLD_INTERACT_TICK.remove(id);
+    }
+
+    private record HeldGrenade(String util, int slot) {}
+
+    // A selected-slot packet and the pin request may arrive before ServerTick.Post.
+    // The tick and both input paths must observe the same draw, exactly once.
+    private static ResourceLocation observeDraw(ServerPlayer player, String held, int now) {
+        UUID id = player.getUUID();
+        HeldGrenade last = LAST_HELD.get(id);
         ResourceLocation type = grenadeAudioType(held);
-        boolean isGrenade = type != null && GrenadeLoader.get(type) != null;
-        if (isGrenade && !held.equals(last)) {
-            DRAW_READY.put(player.getUUID(), now + 10);
+        if (type == null || GrenadeLoader.get(type) == null) {
+            if (last != null) {
+                LAST_HELD.remove(id);
+                DRAW_READY.remove(id);
+            }
+            return null;
+        }
+        int slot = player.getInventory().selected;
+        if (last == null || slot != last.slot() || !held.equals(last.util())) {
+            LAST_HELD.put(id, new HeldGrenade(held, slot));
+            DRAW_READY.put(id, now + 10);
             player.getCooldowns().addCooldown(player.getMainHandItem().getItem(), 10);
             GrenadeAudio.burst(player.serverLevel(), player.position(), GrenadeAudioConfig.get("draw", type), .6f, 1f, "grenade.draw");
         }
-        LAST_HELD.put(player.getUUID(), held == null ? "" : held);
+        return type;
+    }
+
+    public static void playerTick(ServerPlayer player, int now) {
+        String held = GrenadeManager.utilOf(player.getMainHandItem());
+        ResourceLocation type = observeDraw(player, held, now);
+        var pin = PIN_STATE.get(player.getUUID());
+        if (pin != null) {
+            boolean eligible = validPin(player, pin);
+            ServerLevel raidScope = RaidGrenades.participant(player) ? player.serverLevel() : null;
+            var tr = GrenadeThrowAuthority.tickPin(pin, eligible, now, player.getInventory().selected, held, raidScope);
+            switch (tr.kind()) {
+                case NONE, KEEP -> {
+                }
+                case CANCEL -> {
+                    PIN_STATE.remove(player.getUUID());
+                    GrenadeThrowPayload.sendCancel(player, pin.seq, pin.slot);
+                    resyncThrowInventory(player);
+                }
+                case THROW -> {
+                    PIN_STATE.remove(player.getUUID());
+                    executePinThrow(player, tr.strength(), type);
+                }
+            }
+        }
         PendingThrow pt = PENDING_THROW.get(player.getUUID());
         if (pt == null) {
             return;
         }
-        if (!isGrenade || player.getInventory().selected != pt.slot() || !pt.util().equals(held)
+        if (type == null || !canPinOrThrow(player, pt.slot()) || !pt.util().equals(held)
+                || !java.util.Objects.equals(pt.data(), player.getMainHandItem().get(DataComponents.CUSTOM_DATA))
                 || pt.raidLevel() != (RaidGrenades.participant(player) ? player.serverLevel() : null)) {
             PENDING_THROW.remove(player.getUUID());
             resyncThrowInventory(player);
@@ -749,19 +985,14 @@ public final class GrenadeManager {
 
     public static boolean requestThrow(ServerPlayer player) {
         int now = serverRef == null ? 0 : serverRef.getTickCount();
-        Integer ready = DRAW_READY.get(player.getUUID());
-        if (ready != null && now < ready) {
-            return true;
-        }
-        if (PENDING_THROW.containsKey(player.getUUID())) {
-            return true;
-        }
-        String util = GrenadeManager.utilOf(player.getMainHandItem());
-        if (util == null) {
-            return false;
-        }
-        PENDING_THROW.put(player.getUUID(), new PendingThrow(now + 6, player.getInventory().selected, util,
-                RaidGrenades.participant(player) ? player.serverLevel() : null));
+        UUID id = player.getUUID();
+        int slot = player.getInventory().selected;
+        if (!canPinOrThrow(player, slot) || PIN_STATE.containsKey(id) || PENDING_THROW.containsKey(id)) return true;
+        String util = utilOf(player.getMainHandItem());
+        if (observeDraw(player, util, now) == null || now < DRAW_READY.getOrDefault(id, now)) return true;
+        PENDING_THROW.put(id, new PendingThrow(now + GrenadeThrowAuthority.PIN_MIN_TICKS, slot, util,
+                RaidGrenades.participant(player) ? player.serverLevel() : null,
+                player.getMainHandItem().get(DataComponents.CUSTOM_DATA)));
         GrenadeAudio.burst(player.serverLevel(), player.position(), GrenadeAudioConfig.get("pin", grenadeAudioType(util)), .7f, 1f, "grenade.pin");
         return true;
     }
@@ -776,6 +1007,19 @@ public final class GrenadeManager {
         }
         ACTIVE.removeIf(grenade -> !grenade.raid);
         PENDING_THROW.entrySet().removeIf(entry -> entry.getValue().raidLevel() == null);
+        var pinIt = PIN_STATE.entrySet().iterator();
+        while (pinIt.hasNext()) {
+            var entry = pinIt.next();
+            var pin = entry.getValue();
+            if (pin.raidScope == null) {
+                ServerPlayer owner = server == null ? null : server.getPlayerList().getPlayer(entry.getKey());
+                if (owner != null) {
+                    GrenadeThrowPayload.sendCancel(owner, pin.seq, pin.slot);
+                    resyncThrowInventory(owner);
+                }
+                pinIt.remove();
+            }
+        }
         FIRE_ZONES.forEach(GrenadeManager::extinguish);
         FIRE_ZONES.clear();
         FIRE_VICTIMS.clear();
@@ -2095,7 +2339,6 @@ public final class GrenadeManager {
         purgedAfterStart = false;
         DRAW_READY = new HashMap<UUID, Integer>();
         PENDING_THROW = new HashMap<UUID, PendingThrow>();
-        LAST_HELD = new HashMap<UUID, String>();
         PERSIST_DISPLAYS = new HashSet<UUID>();
         SMOKE_ZONES = new ArrayList<SmokeZone>();
         smokeVolumeId = 0;
@@ -2147,7 +2390,7 @@ public final class GrenadeManager {
         }
     }
 
-    private record PendingThrow(int endTick, int slot, String util, ServerLevel raidLevel) {
+    private record PendingThrow(int endTick, int slot, String util, ServerLevel raidLevel, CustomData data) {
     }
 
     private record FireNode(Vec3 pos, float radius) {
