@@ -1,15 +1,25 @@
 package com.sandrone.cs2pve.hunt;
 
 import com.sandrone.cs2coopmodels.Cs2CoopModels;
+import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.concurrent.CompletableFuture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -18,29 +28,43 @@ import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.dimension.DimensionType;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
+import net.neoforged.neoforge.common.IOUtilities;
 
 /** Temporary physical shutters. No fill commands, persistent chunk forcing or writes outside the declared air. */
-final class HuntGates {
+public final class HuntGates {
+    // Only dimensions with outstanding gate removals participate in save callbacks.
+    private static final Map<ServerLevel, Journal> retiring = new WeakHashMap<>();
     private record Gate(String stage, boolean entry, BlockPos min, BlockPos max) {}
-    private record Change(BlockState original, BlockState placed, BlockState previousGate) {
+    record Change(BlockState original, BlockState placed, BlockState previousGate) {
         Change(BlockState original, BlockState placed) { this(original, placed, null); }
     }
 
     // A separate SavedData file in each dimension. Only persist the two air variants
     // and the exact shutter and barricade states we own, never arbitrary block NBT.
-    private static final class Journal extends SavedData {
+    static final class Journal extends SavedData {
         static final String KEY = "cs2hunt_gates";
         static final Factory<Journal> FACTORY = new Factory<>(Journal::new, Journal::load);
         final Map<BlockPos, Change> pending = new LinkedHashMap<>();
 
+        final Map<ChunkPos, Map<BlockPos, Change>> restored = new LinkedHashMap<>();
+        boolean compact;
+
         static Journal load(CompoundTag root, HolderLookup.Provider registries) {
             var journal = new Journal();
+            if (!(root.get("cells") instanceof ListTag rows)
+                    || !rows.isEmpty() && rows.getElementType() != Tag.TAG_COMPOUND)
+                throw new IllegalStateException("Unreadable hunt gate journal");
             for (Tag row : root.getList("cells", Tag.TAG_COMPOUND)) {
                 var cell = (CompoundTag) row;
                 Block block = material(cell.getString("placed"));
                 Block previous = block == Blocks.NETHERRACK ? material(cell.getString("previousGate")) : null;
-                if (block == null || !cell.contains("pos", Tag.TAG_LONG) || !cell.contains("cave", Tag.TAG_BYTE)) continue;
+                if (block == null || !cell.contains("pos", Tag.TAG_LONG) || !cell.contains("cave", Tag.TAG_BYTE)
+                        || journal.pending.containsKey(BlockPos.of(cell.getLong("pos")))
+                        || cell.contains("previousGate") && (previous == null || previous == Blocks.NETHERRACK))
+                    throw new IllegalStateException("Invalid hunt gate recovery cell");
                 var air = cell.getBoolean("cave") ? Blocks.CAVE_AIR : Blocks.AIR;
                 journal.pending.put(BlockPos.of(cell.getLong("pos")),
                         new Change(air.defaultBlockState(), block.defaultBlockState(),
@@ -82,12 +106,124 @@ final class HuntGates {
             return root;
         }
 
-        void forget(BlockPos pos) {
-            if (pending.remove(pos) != null) setDirty();
+        @Override public void save(File file, HolderLookup.Provider registries) {
+            if (!isDirty()) return;
+            var root = new CompoundTag();
+            root.put("data", save(new CompoundTag(), registries));
+            NbtUtils.addCurrentDataVersion(root);
+            try {
+                IOUtilities.writeNbtCompressed(root, file.toPath());
+                if (!root.equals(NbtIo.readCompressed(file.toPath(), NbtAccounter.unlimitedHeap())))
+                    throw new IOException("Journal read-back mismatch");
+                setDirty(false);
+                compact = false;
+            } catch (IOException failure) {
+                throw new UncheckedIOException("Hunt gate journal was not committed", failure);
+            }
+        }
+
+        void checkpoint(ServerLevel level) {
+            setDirty();
+            try {
+                save(path(level).toFile(), level.registryAccess());
+            } finally {
+                // Explicit retries only. A read-only disk must not break vanilla autosaves.
+                setDirty(false);
+            }
+        }
+
+        void prepare(Map<BlockPos, Change> writes, Runnable commit) {
+            var old = new LinkedHashMap<>(pending);
+            pending.putAll(writes);
+            try {
+                commit.run();
+            } catch (RuntimeException failure) {
+                pending.clear();
+                pending.putAll(old);
+                throw failure;
+            }
+            for (var pos : writes.keySet()) {
+                var chunk = new ChunkPos(pos);
+                var stale = restored.get(chunk);
+                if (stale != null && stale.remove(pos) != null && stale.isEmpty()) restored.remove(chunk);
+            }
+        }
+
+        void restored(BlockPos pos) {
+            var change = pending.get(pos);
+            if (change != null) restored.computeIfAbsent(new ChunkPos(pos), k -> new LinkedHashMap<>()).put(pos, change);
+        }
+
+        void saving(ChunkPos chunk, CompletableFuture<Void> written, java.util.concurrent.Executor main) {
+            var cells = restored.get(chunk);
+            if (cells == null || cells.isEmpty()) return;
+            var snapshot = Map.copyOf(cells);
+            // A failed or still queued write never reaches this callback. Always
+            // process on the server thread, including late saves of an older run.
+            written.thenRunAsync(() -> {
+                var live = restored.get(chunk);
+                if (live == null) return;
+                snapshot.forEach((pos, change) -> {
+                    if (live.get(pos) == change && pending.get(pos) == change) {
+                        live.remove(pos);
+                        pending.remove(pos);
+                        compact = true;
+                    }
+                });
+                if (live.isEmpty()) restored.remove(chunk);
+            }, main);
         }
     }
 
+    private static Path path(ServerLevel level) {
+        return DimensionType.getStorageFolder(level.dimension(), level.getServer().getWorldPath(LevelResource.ROOT))
+                .resolve("data").resolve(Journal.KEY + ".dat");
+    }
+
+    private static Journal journal(ServerLevel level) {
+        var storage = level.getDataStorage();
+        var journal = storage.get(Journal.FACTORY, Journal.KEY);
+        if (journal != null) return journal;
+        if (!Files.notExists(path(level), java.nio.file.LinkOption.NOFOLLOW_LINKS)) throw new IllegalStateException("Cannot read existing hunt gate journal");
+        journal = new Journal();
+        storage.set(Journal.KEY, journal);
+        return journal;
+    }
+
+    public static void saving(ServerLevel level, ChunkPos chunk, CompletableFuture<Void> written) {
+        if (!level.getServer().isSameThread()) return;
+        var journal = retiring.get(level);
+        if (journal != null) journal.saving(chunk, written, level.getServer());
+    }
+
+    static void compact(MinecraftServer server) {
+        if (retiring.isEmpty() || server.getTickCount() % 40 != 0) return;
+        retiring.entrySet().removeIf(entry -> {
+            var level = entry.getKey();
+            var journal = entry.getValue();
+            if (level.getServer() != server) return true;
+            if (journal.compact) {
+                try {
+                    journal.checkpoint(level);
+                } catch (RuntimeException error) {
+                    if (server.getTickCount() % 1200 == 0)
+                        Cs2CoopModels.LOGGER.error("[cs2hunt] Gate journal compaction pending", error);
+                    return false;
+                }
+            }
+            return journal.restored.isEmpty();
+        });
+    }
+
+    private static void retire(ServerLevel level, Journal journal, BlockPos pos) {
+        retiring.put(level, journal);
+        journal.restored(pos);
+        // Includes an interrupted install whose cell was already air on startup.
+        level.getChunk(pos).setUnsaved(true);
+    }
+
     static void recover(MinecraftServer server) {
+        retiring.clear();
         for (ServerLevel level : server.getAllLevels()) {
             var journal = level.getDataStorage().get(Journal.FACTORY, Journal.KEY);
             if (journal == null || journal.pending.isEmpty()) continue;
@@ -115,13 +251,14 @@ final class HuntGates {
                     var chunk = new ChunkPos(pos);
                     if (unreadable.contains(chunk)) continue;
                     restoreCell(level, pos, change, Boolean.TRUE.equals(priorChunks.get(chunk)));
-                    journal.forget(pos);
+                    retire(level, journal, pos);
                 } catch (RuntimeException e) {
                     Cs2CoopModels.LOGGER.error("[cs2hunt] Gate recovery pending at {} {}", level.dimension(), pos, e);
                 }
             }
-            Cs2CoopModels.LOGGER.info("[cs2hunt] Gate recovery in {}: {} checked, {} pending",
-                    level.dimension(), total, journal.pending.size());
+            int awaiting = journal.restored.values().stream().mapToInt(Map::size).sum();
+            Cs2CoopModels.LOGGER.info("[cs2hunt] Gate recovery in {}: {} checked, {} waiting for chunk writes, {} unresolved",
+                    level.dimension(), total, awaiting, journal.pending.size() - awaiting);
         }
     }
 
@@ -218,8 +355,8 @@ final class HuntGates {
                 writes.put(pos, new Change(state, wall));
             }
         }
-        writes.forEach((pos, change) -> snapshot.put(pos, change.original()));
         apply(writes);
+        writes.forEach((pos, change) -> snapshot.put(pos, change.original()));
     }
 
     void restoreBarricade(Map<BlockPos, BlockState> snapshot) {
@@ -232,12 +369,10 @@ final class HuntGates {
 
     private void apply(Map<BlockPos, Change> writes) {
         if (writes.isEmpty()) return;
-        var journal = level.getDataStorage().computeIfAbsent(Journal.FACTORY, Journal.KEY);
+        var journal = journal(level);
         // Persist the complete plan once, before a single chunk can save a newly closed gate.
         // A crash during installation leaves air in the untouched cells, which recovery ignores.
-        journal.pending.putAll(writes);
-        journal.setDirty();
-        level.getDataStorage().save();
+        journal.prepare(writes, () -> journal.checkpoint(level));
         for (var entry : writes.entrySet()) {
             var pos = entry.getKey();
             var placed = entry.getValue().placed();
@@ -273,7 +408,7 @@ final class HuntGates {
             return;
         }
         restoreCell(level, pos, change, false);
-        level.getDataStorage().computeIfAbsent(Journal.FACTORY, Journal.KEY).forget(pos);
+        retire(level, journal(level), pos);
         changes.remove(pos);
     }
 

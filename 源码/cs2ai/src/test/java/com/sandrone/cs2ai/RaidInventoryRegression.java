@@ -25,6 +25,54 @@ final class RaidInventoryRegression {
         } catch (IllegalStateException expected) {}
     }
 
+    private static void verifyReturns(ListTag items) {
+        try {
+            var file = java.nio.file.Files.createTempFile("raid-return-", ".dat");
+            try {
+                var owner = UUID.randomUUID();
+                var receipt = UUID.randomUUID();
+                var root = new CompoundTag();
+                root.putUUID("UUID", owner);
+                root.put("Inventory", items.copy());
+                root.putInt("SelectedItemSlot", 7);
+                var persisted = new CompoundTag();
+                persisted.putUUID(RaidReturn.RECEIPT, receipt);
+                var data = new CompoundTag();
+                data.put(net.minecraft.world.entity.player.Player.PERSISTED_NBT_TAG, persisted);
+                root.put("NeoForgeData", data);
+                net.minecraft.nbt.NbtIo.writeCompressed(root, file);
+                check(new RaidReturn.Proof(owner, receipt, items, 7, null, new CompoundTag()).verified(file), "receipt, slots and inventory");
+                check(!new RaidReturn.Proof(owner, UUID.randomUUID(), items, 7, null, new CompoundTag()).verified(file), "stale receipt");
+                check(!new RaidReturn.Proof(UUID.randomUUID(), receipt, items, 7, null, new CompoundTag()).verified(file), "different player");
+                check(!new RaidReturn.Proof(owner, receipt, items, 3, null, new CompoundTag()).verified(file), "wrong selected slot");
+                var changed = items.copy();
+                changed.getCompound(0).put("components", new CompoundTag());
+                check(!new RaidReturn.Proof(owner, receipt, changed, 7, null, new CompoundTag()).verified(file), "lost component");
+                check(!new RaidReturn.Proof(owner, receipt, items, 7, new CompoundTag(), new CompoundTag()).verified(file), "lost menu");
+                var slots = new CompoundTag();
+                slots.putInt("Unlocked", 12);
+                slots.put("Locked", items.copy());
+                var proof = new RaidReturn.Proof(owner, receipt, items, 7, null, slots);
+                check(!proof.matches(root), "missing lock attachment");
+                var attachments = new CompoundTag();
+                root.put("neoforge:attachments", attachments);
+                attachments.putInt("inventory_free:unlocked_slots", 12);
+                attachments.put("inventory_free:locked_inventory", items.copy());
+                check(proof.matches(root), "verified locked inventory");
+                attachments.put("inventory_free:locked_inventory", changed);
+                check(!proof.matches(root), "lost locked component");
+                attachments.put("inventory_free:locked_inventory", items.copy());
+                attachments.putInt("inventory_free:unlocked_slots", 11);
+                check(!proof.matches(root), "lost unlocked count");
+                check(RaidReturn.received(data, receipt), "matching receipt protects later progress");
+            } finally {
+                java.nio.file.Files.deleteIfExists(file);
+            }
+        } catch (java.io.IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
     static void verify() {
         var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
         var bag = new CompoundTag();
@@ -96,16 +144,25 @@ final class RaidInventoryRegression {
             fails(() -> raid.restoreRecord(player.toString(), record -> {
                 record.remove("Items");
                 if (failure == 0) fail.run();
-            }, failure == 1 ? fail : skip, failure == 2 ? fail : skip));
+            }, () -> { if (failure == 1) fail.run(); return true; }, failure == 2 ? fail : skip));
             var journal = raid.save(new CompoundTag(), null).getCompound("players");
             check(raid.pending(player) && bag.equals(journal.getCompound(player.toString())), "keep original after " + step);
         }
-        var reloaded = new RaidWorld(raid.save(new CompoundTag(), null));
+        fails(() -> raid.restoreRecord(player.toString(), record -> {}, () -> false, skip));
+        check(raid.pending(player), "silent save failure retains journal");
+        var committed = raid.save(new CompoundTag(), null);
+        var reloaded = RaidWorld.loadJournal(committed);
+        committed.remove("players");
+        fails(() -> RaidWorld.loadJournal(committed));
         for (int i = 0; i < 2; ++i) reloaded.restoreRecord(player.toString(), record -> {
             check(record.equals(bag) && count.getAndIncrement() == 0, "one complete player restore");
-        }, () -> check(count.getAndIncrement() == 1 && reloaded.pending(player), "persist before removal"),
+        }, () -> {
+            check(count.getAndIncrement() == 1 && reloaded.pending(player), "persist before removal");
+            return true;
+        },
                 () -> check(count.getAndIncrement() == 2 && !reloaded.pending(player), "checkpoint after removal"));
         check(count.get() == 3 && !reloaded.pending(player), "repeat login does not restore twice");
+        verifyReturns(items);
         System.out.println("RaidInventoryRegression passed (legacy, cursor, crafting, hidden, failures, retry)");
     }
 }

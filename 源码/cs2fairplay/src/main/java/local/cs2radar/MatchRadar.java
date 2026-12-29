@@ -16,7 +16,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Marker;
 import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.entity.monster.Vindicator;
+import com.sandrone.cs2fairplay.Deathmatch;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.scores.ScoreHolder;
@@ -184,9 +184,7 @@ final class MatchRadar {
     }
 
     private record BombCache(int state, boolean carried, long tick, Entity entity) {}
-    private record Bots(long tick, List<LivingEntity> entities) {}
     private static final Map<ServerLevel, BombCache> bombs = new HashMap<>();
-    private static final Map<ServerLevel, Bots> botCache = new HashMap<>();
 
     private static boolean matchesBomb(Entity e, int state) {
         if (!e.isAlive()) return false;
@@ -210,12 +208,6 @@ final class MatchRadar {
         if (entity == null) return new WorldBomb(TeamRadar.Bomb.NONE, null);
         return new WorldBomb(new TeamRadar.Bomb(state == 3 ? 2 : 1,
                 q(entity.getX()), q(entity.getY()), q(entity.getZ())), entity instanceof ItemEntity item ? item : null);
-    }
-
-    private static boolean activeBot(LivingEntity bot, ServerLevel level) {
-        if (!bot.isAlive() || bot.level() != level || bot.getTags().contains("cs2_icebreaker")) return false;
-        var t = bot.getTeam();
-        return t != null && (t.getName().startsWith("cs2dm_t_") || t.getName().startsWith("cs2dm_ct_"));
     }
 
     private static SpotGroup spotGroupKey(Member m) {
@@ -245,25 +237,12 @@ final class MatchRadar {
         if (now - lastSpotTick < SPOT_STEP_TICKS) return;
         lastSpotTick = now;
 
-        // Gather deathmatch AI bots (Vindicator entities on dm teams) if phase == 8.
+        // The match already indexes its bots. Includes private cs2dm_s_ teams
+        // without a dimension-wide scan or sharing a sighting across FFA players.
         Map<ServerLevel, List<LivingEntity>> dmBots = new HashMap<>();
         if (phase == 8) {
-            for (var m : members) {
-                var lvl = m.player.serverLevel();
-                if (dmBots.containsKey(lvl)) continue;
-                Bots cached = botCache.get(lvl);
-                if (cached == null || now - cached.tick >= 10) {
-                    var found = new ArrayList<LivingEntity>();
-                    for (Entity e : lvl.getAllEntities()) {
-                        if (e instanceof Vindicator bot && activeBot(bot, lvl)) found.add(bot);
-                    }
-                    cached = new Bots(now, found);
-                    botCache.put(lvl, cached);
-                }
-                var bots = cached.entities;
-                bots.removeIf(bot -> !activeBot(bot, lvl));
-                dmBots.put(lvl, bots);
-            }
+            for (var m : members)
+                dmBots.computeIfAbsent(m.player.serverLevel(), Deathmatch::radarBots);
         }
 
         // Collect all currently alive target IDs so dead enemies vanish from radar immediately.
@@ -390,7 +369,6 @@ final class MatchRadar {
 
     private static void resetRoundMemory() {
         bombs.clear();
-        botCache.clear();
         spotted.clear();
         lastSpotTick = -100;
         deaths.clear();

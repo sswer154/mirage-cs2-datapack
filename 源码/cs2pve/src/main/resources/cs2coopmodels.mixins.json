@@ -6,7 +6,8 @@
   "mixins": [
     "LivingEntityDimensionsMixin",
     "ZombieSunBurnMixin",
-    "TaCZHitboxMixin"
+    "TaCZHitboxMixin",
+    "HuntGateSaveMixin"
   ],
   "client": [],
   "injectors": {

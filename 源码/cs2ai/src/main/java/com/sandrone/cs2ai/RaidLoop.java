@@ -247,7 +247,13 @@ public final class RaidLoop {
         RaidRecap.register(bus);
         bus.addListener((ServerStartedEvent e) -> {
             level = e.getServer().overworld();
-            world = RaidWorld.get(level);
+            try {
+                world = RaidWorld.get(level);
+            } catch (RuntimeException failure) {
+                world = null;
+                LogUtils.getLogger().error("[cs2raid] Cannot load original journal. Raids disabled until restart", failure);
+                return;
+            }
             if (world.active()) {
                 try {
                     RaidZones.recover(level);
@@ -266,7 +272,7 @@ public final class RaidLoop {
             world = null;
         });
         bus.addListener((PlayerEvent.PlayerLoggedInEvent e) -> {
-            if (e.getEntity() instanceof ServerPlayer p && world != null) login(p);
+            if (e.getEntity() instanceof ServerPlayer p && level != null) login(p);
         });
         bus.addListener(EventPriority.HIGHEST, (PlayerEvent.PlayerLoggedOutEvent e) -> {
             if (e.getEntity() instanceof ServerPlayer p) disconnect(p);
@@ -1567,6 +1573,14 @@ public final class RaidLoop {
     }
 
     private static void login(ServerPlayer p) {
+        try {
+            RaidReturn.login(p);
+        } catch (RuntimeException error) {
+            LogUtils.getLogger().error("[cs2raid] Failed to recover menu for {}", p.getUUID(), error);
+            p.sendSystemMessage(Component.literal("背包恢复未完成，请联系管理员。"));
+            return;
+        }
+        if (world == null) return;
         int tick = p.server.getTickCount();
         if (run != null) expire(tick);
         var m = squad.get(p.getUUID());
@@ -1632,17 +1646,23 @@ public final class RaidLoop {
     }
 
     private static void restore(ServerPlayer p) {
-        try {
-            if (world.pending(p.getUUID())) world.restore(p);
+        restoreParty(List.of(p));
+    }
+
+    private static void restoreParty(List<ServerPlayer> players) {
+        var failed = world.restoreParty(players);
+        for (var p : players) {
+            var error = failed.get(p);
+            if (error != null) {
+                LogUtils.getLogger().error("[cs2raid] pending login recovery for {}", p.getUUID(), error);
+                p.sendSystemMessage(Component.literal("恢复未完成，原包记录已保留，请重新登录重试或联系管理员。"));
+            }
             if (!world.pending(p.getUUID())) RaidOwnership.release(p);
             if (!p.hasDisconnected()) {
                 RaidDoorWire.sync(p, false);
                 atmosphereViewers.remove(p.getUUID());
                 syncRaidAtmosphere(p, false, false);
             }
-        } catch (RuntimeException ex) {
-            LogUtils.getLogger().error("[cs2raid] pending login recovery for {}", p.getUUID(), ex);
-            p.sendSystemMessage(Component.literal("恢复未完成，原包记录已保留，请重新登录重试或联系管理员。"));
         }
     }
 
@@ -1660,6 +1680,7 @@ public final class RaidLoop {
                 announce(result);
                 cleanBlood();
                 RaidRecap.finish(run, level, squad.values(), result, success);
+                var returning = new ArrayList<ServerPlayer>();
                 for (var m : squad.values()) {
                     if (m.player == null) continue;
                     m.cancel();
@@ -1667,8 +1688,9 @@ public final class RaidLoop {
                         InventorySnapshot.detachMenu(m.player);
                         continue;
                     }
-                    restore(m.player);
+                    returning.add(m.player);
                 }
+                restoreParty(returning);
                 for (var id : new ArrayList<>(atmosphereViewers)) {
                     var viewer = level.getServer().getPlayerList().getPlayer(id);
                     if (viewer != null) {

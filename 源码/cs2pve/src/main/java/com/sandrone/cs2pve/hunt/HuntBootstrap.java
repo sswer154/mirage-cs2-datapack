@@ -16,6 +16,7 @@ import net.neoforged.neoforge.event.AddReloadListenerEvent;
 import net.neoforged.neoforge.event.entity.item.ItemTossEvent;
 import net.neoforged.neoforge.event.entity.living.LivingChangeTargetEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.ItemEntityPickupEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerContainerEvent;
@@ -36,14 +37,28 @@ public final class HuntBootstrap {
         var bus = NeoForge.EVENT_BUS;
         bus.addListener((AddReloadListenerEvent e) -> e.addListener(new HuntLoader()));
         bus.addListener(HuntCommands::register);
-        bus.addListener((ServerStartedEvent e) -> HuntGates.recover(e.getServer()));
+        bus.addListener((ServerStartedEvent e) -> {
+            HuntGates.recover(e.getServer());
+            HuntRecords.recover();
+        });
         if (HuntTaCZBridge.available()) HuntGunHits.TaCZ.register(bus);
         bus.addListener(EventPriority.HIGHEST, HuntBootstrap::onDamage);
+        bus.addListener(EventPriority.LOWEST, (LivingDamageEvent.Pre e) -> {
+            var s = HuntCommands.active();
+            if (s != null) s.trackHordeHit(e.getEntity(), e.getSource());
+        });
+        bus.addListener(EventPriority.HIGHEST, (LivingDamageEvent.Post e) -> {
+            var s = HuntCommands.active();
+            if (s != null) s.confirmHordeHit(e.getEntity(), e.getSource(), e.getNewDamage());
+        });
         bus.addListener(EventPriority.HIGHEST, HuntBootstrap::onDeath);
         bus.addListener(HuntBootstrap::onTarget);
         bus.addListener((ServerTickEvent.Post e) -> {
+            HuntRecords.retry(e.getServer().getTickCount());
+            HuntGates.compact(e.getServer());
             HuntSession s = HuntCommands.active();
             if (s != null) {
+                s.clearUnconfirmedHits();
                 s.gunHits.clear();
                 s.tick();
             }
