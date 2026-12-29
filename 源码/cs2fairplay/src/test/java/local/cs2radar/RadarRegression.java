@@ -49,6 +49,10 @@ public final class RadarRegression {
         }
         var a = new UUID(0, 1);
         var b = new UUID(0, 2);
+        String solo = MatchRadar.resolveSide(8, 0, 1, "cs2dm_s_a", false);
+        check("".equals(solo) && MatchRadar.isOppositeTeam(solo, "cs2dm_s_bot"), "FFA roster bot");
+        check(!MatchRadar.SpotGroup.of("world", solo, a).equals(MatchRadar.SpotGroup.of("world", solo, b)),
+                "FFA bot sightings stay personal");
         var ct = MatchRadar.SpotGroup.of("world", "cs2_ct", a);
         check(ct.equals(MatchRadar.SpotGroup.of("world", "cs2_ct", b)), "share with same-side observer");
         check(!ct.equals(MatchRadar.SpotGroup.of("world", "cs2_t", b)), "opponents never share");

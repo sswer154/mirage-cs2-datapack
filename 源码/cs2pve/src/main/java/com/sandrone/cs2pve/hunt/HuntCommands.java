@@ -173,7 +173,12 @@ public final class HuntCommands {
         }));
 
         root.then(Commands.literal("records").executes(ctx -> {
-            var all = HuntRecords.all();
+            java.util.Map<String, HuntRecords.RecordEntry> all;
+            try {
+                all = HuntRecords.readForDisplay();
+            } catch (IllegalStateException unavailable) {
+                return fail(ctx.getSource(), "通关纪录暂时无法读取，请稍后再试。");
+            }
             if (all.isEmpty()) return ok(ctx.getSource(), "§7[猎场] 暂无通关纪录。");
             for (var r : all.values()) {
                 ctx.getSource().sendSuccess(() -> Component.literal(

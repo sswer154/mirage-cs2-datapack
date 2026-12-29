@@ -70,6 +70,12 @@ public final class HuntFoundationRegression {
     }
 
     public static void main(String[] args) throws Exception {
+        check(HuntSession.effectiveDamage(10, 10, 5) == 0, "fully absorbed hit");
+        check(HuntSession.effectiveDamage(10, 6, 9) == 4, "post mitigation");
+        check(HuntSession.effectiveDamage(3, 0, 80) == 3, "no overkill charge");
+        check(HuntSession.effectiveDamage(3, 1, 1) == 1, "nested hit cap");
+        check(HuntSession.effectiveDamage(3, 1, Float.NaN) == 0, "invalid damage");
+        HuntPersistenceRegression.verify();
         verifyLobby();
         verifyStageTickets();
         // Ordinary players must not claim the shared lobby through a test map.

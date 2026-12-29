@@ -62,7 +62,8 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
 
-final class Deathmatch {
+public final class Deathmatch {
+    private Deathmatch() {}
     private static final int PHASE = 8;
     private static final ResourceLocation SPEED_BONUS = ResourceLocation.fromNamespaceAndPath("cs2fairplay", "deathmatch_speed");
     private static final ResourceLocation EFFECT_SPEED = ResourceLocation.withDefaultNamespace("effect.speed");
@@ -1823,6 +1824,19 @@ final class Deathmatch {
         }
         ids.sort(Integer::compare);
         return List.copyOf(ids);
+    }
+
+    /** Candidate list only. The radar still checks team, tracking, smoke and line of sight per observer. */
+    public static List<LivingEntity> radarBots(ServerLevel level) {
+        var match = GAMES.get(level.getServer());
+        if (match == null || !match.running || match.liveBots.isEmpty()) return List.of();
+        var candidates = new ArrayList<LivingEntity>(match.liveBots.size());
+        for (var slot : match.liveBots.values()) {
+            var bot = slot.entity;
+            if (bot != null && bot.level() == level && bot.isAlive() && !bot.isRemoved()
+                    && !bot.getTags().contains("cs2_icebreaker")) candidates.add(bot);
+        }
+        return candidates;
     }
 
     static boolean isMatchBot(LivingEntity target) {

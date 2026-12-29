@@ -39,6 +39,7 @@ public final class HuntSession {
     public final HuntCheckpoint checkpoint = new HuntCheckpoint();
     public final HuntStats stats = new HuntStats();
 
+    private final UUID clearId = UUID.randomUUID();
     private final HuntRoute route = new HuntRoute();
     private final HuntStageArea area;
     final HuntGunHits gunHits = new HuntGunHits();
@@ -585,7 +586,7 @@ public final class HuntSession {
                 checkpoint.retriesUsed(), stats.totalDowns());
         List<HuntStats.Entry> ranked = stats.ranked();
         String mvpName = ranked.isEmpty() ? "" : ranked.get(0).name;
-        if (!debugMode) HuntRecords.recordClear(map.id(), difficulty, grade, mvpName);
+        if (!debugMode) HuntRecords.recordClear(clearId, map.id(), difficulty, grade, mvpName);
         broadcast("§6§l[通关] §f" + map.name() + "（" + difficulty.label + "） 评级：§e§l" + grade.rank().label
                 + " §f| 分数 " + grade.score() + " | 耗时 " + grade.elapsedSeconds() + "s");
         for (int i = 0; i < Math.min(4, ranked.size()); i++) {
@@ -632,11 +633,39 @@ public final class HuntSession {
             if (!isCombatant(p) || source.getEntity() instanceof ServerPlayer) return true;
         } else if (horde.owns(victim) && source.getEntity() instanceof ServerPlayer p) {
             if (!isCombatant(p)) return true;
-            float applied = Math.min(amount, victim.getHealth());
-            stats.recordDamage(p.getUUID(), p.getScoreboardName(), applied, false, false);
-            frenzy.addDamageCharge(players.get(p.getUUID()), applied, victim.getMaxHealth());
         }
         return false;
+    }
+
+    private record HordeHit(DamageSource source, float before) {}
+    private final Map<LivingEntity, HordeHit> hits = new java.util.IdentityHashMap<>();
+
+    void trackHordeHit(LivingEntity victim, DamageSource source) {
+        if (!ended && victim.level() == level && source.getEntity() instanceof ServerPlayer player
+                && isCombatant(player) && horde.owns(victim) && bossByEntity(victim) == null
+                && destructibles.byEntity(victim) == null) {
+            hits.put(victim, new HordeHit(source, victim.getHealth()));
+        }
+    }
+
+    static float effectiveDamage(float before, float after, float applied) {
+        if (!Float.isFinite(before) || !Float.isFinite(after) || !Float.isFinite(applied)) return 0;
+        return Math.max(0, Math.min(applied, before - Math.max(0, after)));
+    }
+
+    void confirmHordeHit(LivingEntity victim, DamageSource source, float amount) {
+        var hit = hits.get(victim);
+        if (hit == null || hit.source() != source) return;
+        hits.remove(victim);
+        if (ended || !(source.getEntity() instanceof ServerPlayer player) || !isCombatant(player)) return;
+        float applied = effectiveDamage(hit.before(), victim.getHealth(), amount);
+        if (applied <= 0) return;
+        stats.recordDamage(player.getUUID(), player.getScoreboardName(), applied, false, false);
+        frenzy.addDamageCharge(players.get(player.getUUID()), applied, victim.getMaxHealth());
+    }
+
+    void clearUnconfirmedHits() {
+        if (!hits.isEmpty()) hits.clear();
     }
 
     private static boolean hasHud(ServerPlayer player) {

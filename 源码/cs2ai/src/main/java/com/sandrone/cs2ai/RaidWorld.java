@@ -6,6 +6,8 @@ import com.tacz.guns.api.item.builder.AmmoItemBuilder;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -16,6 +18,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongConsumer;
@@ -123,9 +126,27 @@ final class RaidWorld extends SavedData {
     }
 
     static RaidWorld get(ServerLevel level) {
-        return level.getServer().overworld().getDataStorage().computeIfAbsent(
-                new SavedData.Factory<>(() -> new RaidWorld(new CompoundTag()), (root, provider) -> new RaidWorld(root)),
-                NAME);
+        var storage = level.getServer().overworld().getDataStorage();
+        var current = storage.get(new SavedData.Factory<>(() -> new RaidWorld(new CompoundTag()),
+                (root, provider) -> loadJournal(root)), NAME);
+        if (current != null) return current;
+        // DimensionDataStorage also returns null for unreadable files. Only
+        // start an empty journal when it is positively absent.
+        var path = level.getServer().getWorldPath(LevelResource.ROOT).resolve("data").resolve(NAME + ".dat");
+        if (!Files.notExists(path, LinkOption.NOFOLLOW_LINKS))
+            throw new IllegalStateException("无法读取破冰船恢复记录");
+        var empty = new RaidWorld(new CompoundTag());
+        storage.set(NAME, empty);
+        return empty;
+    }
+
+    static RaidWorld loadJournal(CompoundTag root) {
+        if (!root.contains("players", Tag.TAG_COMPOUND) || !(root.get("blocks") instanceof ListTag cells)
+                || !cells.isEmpty() && cells.getElementType() != Tag.TAG_COMPOUND
+                || root.contains("doors") && (!(root.get("doors") instanceof ListTag doors)
+                || !doors.isEmpty() && doors.getElementType() != Tag.TAG_COMPOUND))
+            throw new IllegalStateException("Incomplete raid recovery journal");
+        return new RaidWorld(root);
     }
 
     @Override public CompoundTag save(CompoundTag root, HolderLookup.Provider registries) {
@@ -372,7 +393,9 @@ final class RaidWorld extends SavedData {
             if (pending(player.getUUID()) || roster.containsKey(player.getStringUUID())) {
                 throw new IllegalStateException("Pending player recovery " + player.getStringUUID());
             }
-            roster.put(player.getStringUUID(), RaidWorldPlayer.capture(player));
+            var snapshot = RaidWorldPlayer.capture(player);
+            snapshot.putUUID(RaidReturn.TICKET, UUID.randomUUID());
+            roster.put(player.getStringUUID(), snapshot);
         }
         blocks = snapshots;
         chunkTickets = plan.chunkTickets();
@@ -492,7 +515,35 @@ final class RaidWorld extends SavedData {
         }
     }
 
-    void restore(ServerPlayer player) {
+    // Each player's receipt is verified independently. Retire all confirmed
+    // snapshots in one commit, not a full world journal write for each teammate.
+    Map<ServerPlayer, RuntimeException> restoreParty(List<ServerPlayer> party) {
+        var failed = new LinkedHashMap<ServerPlayer, RuntimeException>();
+        var retired = new LinkedHashMap<ServerPlayer, Tag>();
+        for (var player : party) {
+            var original = players.get(player.getStringUUID());
+            if (original == null) continue;
+            try {
+                applyReturn(player, () -> retired.put(player, original));
+            } catch (RuntimeException error) {
+                failed.put(player, error);
+            }
+        }
+        if (!retired.isEmpty()) {
+            try {
+                checkpoint(party.getFirst().server.overworld());
+            } catch (RuntimeException error) {
+                retired.forEach((player, original) -> {
+                    players.put(player.getStringUUID(), original);
+                    failed.put(player, error);
+                });
+                setDirty();
+            }
+        }
+        return failed;
+    }
+
+    private void applyReturn(ServerPlayer player, Runnable retire) {
         String id = player.getStringUUID();
         if (!players.contains(id)) return;
         var server = player.serverLevel().getServer();
@@ -500,15 +551,28 @@ final class RaidWorld extends SavedData {
         // must receive the complete snapshot on login, after the inventory menu has been created.
         if (!server.isRunning() || player.hasDisconnected() || server.getPlayerList().getPlayer(player.getUUID()) != player)
             return;
-        restoreRecord(id, data -> RaidWorldPlayer.restore(player, data),
-                server.getPlayerList()::saveAll, () -> checkpoint(server.overworld()));
+        var entry = players.getCompound(id);
+        // Upgrade old journals before touching a live player. A return ID must
+        // survive a restart even if the final journal removal never commits.
+        if (!entry.hasUUID(RaidReturn.TICKET)) {
+            if (entry.contains(RaidReturn.TICKET)) throw new IllegalStateException("Damaged raid return ID");
+            entry.putUUID(RaidReturn.TICKET, UUID.randomUUID());
+            try {
+                checkpoint(server.overworld());
+            } catch (RuntimeException failure) {
+                entry.remove(RaidReturn.TICKET);
+                throw failure;
+            }
+        }
+        var transaction = new RaidReturn(player, entry.getUUID(RaidReturn.TICKET));
+        restoreRecord(id, transaction::apply, transaction::persist, retire);
     }
 
-    void restoreRecord(String id, Consumer<CompoundTag> restore, Runnable persistPlayer, Runnable checkpoint) {
+    void restoreRecord(String id, Consumer<CompoundTag> restore, BooleanSupplier persistPlayer, Runnable checkpoint) {
         if (!players.contains(id)) return;
         var original = players.getCompound(id);
         restore.accept(original.copy());
-        persistPlayer.run();
+        if (!persistPlayer.getAsBoolean()) throw new IllegalStateException("Unconfirmed player save for " + id);
         players.remove(id);
         try {
             checkpoint.run();
