@@ -300,6 +300,7 @@ final class RaidWorld extends SavedData {
 
     private void stock(ServerLevel level, RaidWorldPlan plan, RaidThrowables supply, boolean placed) {
         var random = new Random(level.getRandom().nextLong());
+        var ticketRandom = new Random(lootRun.getMostSignificantBits() ^ 0x5445524DL);
         var collectibles = new RaidCollectibles.Stock(lootRun);
         for (var entry : plan.stock(random, supply).entrySet()) {
             var cache = entry.getKey();
@@ -314,6 +315,10 @@ final class RaidWorld extends SavedData {
                 var item = supply(id, collectibles);
                 if (item.isEmpty()) throw new IllegalStateException("Missing raid supply " + id);
                 barrel.setItem(slot.getKey(), item);
+            }
+            if (TerminalItems.isCaptainCache(plan, cache)) {
+                int ticketSlot = TerminalItems.captainTicketSlot(entry.getValue(), ticketRandom);
+                barrel.setItem(ticketSlot, TerminalItems.createRaidTicket(lootRun));
             }
             barrel.setChanged();
         }

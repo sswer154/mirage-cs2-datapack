@@ -864,8 +864,10 @@ final class LobbyMenu {
         var reason = raidUnavailable(viewer.server.getCommands().getDispatcher());
         if (reason != null) return reason;
         try {
-            return (String) Class.forName("com.sandrone.cs2ai.RaidStatus")
+            String status = (String) Class.forName("com.sandrone.cs2ai.RaidStatus")
                     .getMethod("status", ServerPlayer.class).invoke(null, viewer);
+            String ticket = TerminalBridge.compactLobbyLine(TerminalBridge.summary(viewer.server, viewer.getUUID()));
+            return ticket.isEmpty() ? status : status + " · " + ticket;
         } catch (ReflectiveOperationException | LinkageError unavailable) {
             return "小队状态未知 · 请检查 cs2ai 版本";
         }

@@ -173,8 +173,8 @@ final class CorpseLoot {
             this.position = position;
             // Put mission items on the first page regardless of their original inventory slot.
             var stock = new ArrayDeque<ItemStack>();
-            for (var item : gear) if (!RaidLoop.token(item).isEmpty()) stock.add(item);
-            for (var item : gear) if (!item.isEmpty() && RaidLoop.token(item).isEmpty()) stock.add(item);
+            for (var item : gear) if (!RaidLoop.token(item).isEmpty() || TerminalItems.isTerminalMissionItem(item)) stock.add(item);
+            for (var item : gear) if (!item.isEmpty() && RaidLoop.token(item).isEmpty() && !TerminalItems.isTerminalMissionItem(item)) stock.add(item);
             bag = new Bag(raid, stock);
         }
 

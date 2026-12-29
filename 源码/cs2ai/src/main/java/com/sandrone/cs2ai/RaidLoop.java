@@ -289,6 +289,8 @@ public final class RaidLoop {
                     "rescue", "cancel", "extract", "forfeit")) {
                 root.then(Commands.literal(action).executes(c -> command(c.getSource().getPlayerOrException(), action)));
             }
+            root.then(Commands.literal("ticket").executes(c -> TerminalCommands.showStatus(c.getSource().getPlayerOrException())));
+            root.then(Commands.literal("exchange").executes(c -> TerminalCommands.exchange(c.getSource().getPlayerOrException())));
             root.then(Commands.literal("preflight").requires(c -> c.hasPermission(2))
                     .executes(c -> preflight(c.getSource(), 1))
                     .then(Commands.argument("page", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1))
@@ -1100,11 +1102,13 @@ public final class RaidLoop {
         if (p != null) spectate(m);
         if (gear.isEmpty() || fallen.containsKey(m.id)) return;
         String c4 = gear.stream().anyMatch(item -> token(item).equals("c4")) ? " §6· 含 C4" : "";
+        String ticket = gear.stream().anyMatch(TerminalItems::isRaidTicket) ? " §6· 含港口通行证" : "";
+        String alpha1 = gear.stream().anyMatch(TerminalItems::isAlpha1Case) ? " §d· 含 Alpha-1 罪证箱" : "";
         var box = new CorpseLoot.PlayerBox(run, m.name, position, gear);
         fallen.put(m.id, box);
         box.show(level);
         announce("§e" + m.name + " 的遗物箱 · " + BlockPos.containing(position).toShortString()
-                + c4 + " §f· 右键搜刮");
+                + c4 + ticket + alpha1 + " §f· 右键搜刮");
     }
 
     private static void spectate(Member m) {
@@ -1142,7 +1146,9 @@ public final class RaidLoop {
 
     // Leaving alive retains the previous mission-only handoff. A death box is never handed off again.
     private static void transfer(Member m, ItemStack item) {
-        if (m.dead || token(item).isEmpty()) return;
+        String id = token(item);
+        boolean terminal = TerminalItems.isTerminalMissionItem(item);
+        if (m.dead || (id.isEmpty() && !terminal)) return;
         for (var other : squad.values()) {
             if (other != m && other.player != null && other.up() && RaidKit.give(other.player, item.copy())) {
                 other.tell("收到队友移交的 " + item.getHoverName().getString());
@@ -1150,7 +1156,18 @@ public final class RaidLoop {
                 return;
             }
         }
-        if (!token(item).equals("c4")) {
+        if (terminal) {
+            if (m.player != null) {
+                var box = new CorpseLoot.PlayerBox(run, m.name, m.player.position(), List.of(item.copy()));
+                fallen.put(UUID.randomUUID(), box);
+                box.show(level);
+                announce("§e" + m.name + " 离队遗留任务物 · " + m.player.blockPosition().toShortString()
+                        + " §6· 含 " + item.getHoverName().getString() + " §f· 右键拾取");
+                item.setCount(0);
+            }
+            return;
+        }
+        if (!id.equals("c4")) {
             run.taken.remove(stockId(item));
             item.setCount(0);
         }

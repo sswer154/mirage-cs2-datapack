@@ -235,6 +235,11 @@ final class Campaign extends CampaignTeam {
                     +" · 救援 "+s.rescues+" · 倒地 "+s.downs));
             returnToPort(p);restoreMode(p);
         }
+        if(com.sandrone.cs2pve.TerminalClearBridge.qualifiesRainportHardPlus(outcome,difficulty)){
+            var cleared=seats.entrySet().stream().filter(e->!e.getValue().quit).map(Map.Entry::getKey).toList();
+            if(cleared.isEmpty())cleared=team.stream().map(ServerPlayer::getUUID).toList();
+            com.sandrone.cs2pve.TerminalClearBridge.recordClear(level.getServer(),cleared,"rainport");
+        }
         try{stats.finish(outcome,flags,team);}
         catch(RuntimeException error){
             com.mojang.logging.LogUtils.getLogger().warn("Rainport debrief failed after exit",error);

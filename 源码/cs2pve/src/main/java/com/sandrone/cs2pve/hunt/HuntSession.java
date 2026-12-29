@@ -587,6 +587,9 @@ public final class HuntSession {
         List<HuntStats.Entry> ranked = stats.ranked();
         String mvpName = ranked.isEmpty() ? "" : ranked.get(0).name;
         if (!debugMode) HuntRecords.recordClear(clearId, map.id(), difficulty, grade, mvpName);
+        if (com.sandrone.cs2pve.TerminalClearBridge.qualifiesHuntHardPlus(debugMode, difficulty)) {
+            com.sandrone.cs2pve.TerminalClearBridge.recordClear(level.getServer(), players.keySet(), "hunt");
+        }
         broadcast("§6§l[通关] §f" + map.name() + "（" + difficulty.label + "） 评级：§e§l" + grade.rank().label
                 + " §f| 分数 " + grade.score() + " | 耗时 " + grade.elapsedSeconds() + "s");
         for (int i = 0; i < Math.min(4, ranked.size()); i++) {

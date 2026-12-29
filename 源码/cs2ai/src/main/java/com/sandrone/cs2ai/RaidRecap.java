@@ -45,7 +45,8 @@ final class RaidRecap {
         });
         bus.addListener((ItemEntityPickupEvent.Pre event) -> {
             var run = current;
-            if (!RaidCollectibles.marked(event.getItemEntity().getItem())) return;
+            var stack = event.getItemEntity().getItem();
+            if (!RaidCollectibles.marked(stack) && !TerminalItems.isTerminalMissionItem(stack)) return;
             var member = run == null ? null : run.players.get(event.getPlayer().getUUID());
             if (member == null || event.getPlayer() != member.player || !member.up())
                 event.setCanPickup(TriState.FALSE);
@@ -68,7 +69,7 @@ final class RaidRecap {
         var run = current;
         if (run == null || rules != run.rules || run.players.remove(member.id) == null) return;
         run.retiredRescues += member.rescues;
-        run.record(member, "退出或重连超时", false, false, false, run.retiredRescues
+        run.record(member, "退出或重连超时", false, false, false, false, run.retiredRescues
                 + run.players.values().stream().mapToInt(m -> m.rescues).sum());
     }
 
@@ -85,25 +86,53 @@ final class RaidRecap {
         current = null;
         // Calculate everyone at the same physical instant. The extraction trigger is only one teammate.
         boolean everyone = success && members.size() == run.party && members.stream().allMatch(run::atPad);
+        boolean squadHasTicket = success && members.stream().anyMatch(m -> run.atPad(m)
+                && TerminalItems.hasValidRaidTicket(m.player.getInventory(), RaidKit.available(m.player), run.match));
         int rescues = run.retiredRescues + members.stream().mapToInt(m -> m.rescues).sum();
         for (var m : members) {
-            if (run.players.remove(m.id) != null) run.record(m, result, success, success && run.atPad(m), everyone, rescues);
+            if (run.players.remove(m.id) != null)
+                run.record(m, result, success, success && run.atPad(m), everyone, squadHasTicket, rescues);
         }
     }
 
-    private void record(RaidLoop.Member m, String reason, boolean success, boolean arrived, boolean everyone, int rescues) {
+    private void record(RaidLoop.Member m, String reason, boolean success, boolean arrived, boolean everyone,
+                        boolean squadHasTicket, int rescues) {
         try {
+            var server = level.getServer();
             int ticks = Math.clamp(RaidRules.LIMIT - rules.left, 0, RaidRules.LIMIT);
             var cargo = arrived ? RaidCollectibles.carried(m.player.getInventory(), RaidKit.available(m.player),
                     match, credited) : RaidCollectibles.Tally.EMPTY;
+            TerminalAccess.ensureLegacySynced(server, m.id);
             var result = new RaidRecords.Result(match, rules.mapVersion, party, rules.stage, ticks,
                     reason, success, arrived, everyone, rescues, m.rescues, m.downs, searched.size(), rules.caches.size(), cargo);
-            var row = RaidRecords.get(level.getServer()).record(m.id, result);
-            if (row == null || m.player == null || m.player.hasDisconnected()) return;
+            var row = RaidRecords.get(server).record(m.id, result);
+            if (row == null) return;
+            var progression = TerminalProgression.get(server);
+            boolean dirty = false;
+            if (arrived && cargo.points() > 0) {
+                dirty |= progression.addExchangePoints(m.id, match, cargo.points());
+            }
+            TerminalProgression.TicketGrant ticketGrant = null;
+            if (success && arrived && squadHasTicket) {
+                ticketGrant = progression.grantIcebreakerTicket(m.id, match);
+                dirty = true;
+            }
+            if (dirty) TerminalAccess.flush(server);
+            if (m.player == null || m.player.hasDisconnected()) return;
             m.tell("§b破冰船 · 用时 §f" + RaidRecords.duration(ticks) + "  阶段 " + rules.stage + "/7");
             m.tell("§7小队救援 " + rescues + " 次（你 " + m.rescues + " 次） · 个人倒地 " + m.downs
                     + " 次 · 已搜物资点 " + searched.size() + "/" + rules.caches.size());
-            if (arrived) m.tell("§e带出收藏品 " + cargo.count() + " 件 · 个人撤离得分 +" + cargo.points());
+            if (arrived) {
+                m.tell("§e带出收藏品 " + cargo.count() + " 件 · 个人撤离得分 +" + cargo.points()
+                        + "（当前可兑换积分 " + progression.exchangePoints(m.id) + "）");
+            }
+            if (ticketGrant == TerminalProgression.TicketGrant.GRANTED) {
+                m.tell("§6[终点站] 小队成功带出港口通行证，已发放门票 +1（当前 "
+                        + progression.tickets(m.id) + "/" + TerminalProgression.MAX_TICKETS + "）");
+            } else if (ticketGrant == TerminalProgression.TicketGrant.ALREADY_AT_CAP) {
+                m.tell("§e[终点站] 小队带出港口通行证，你的门票已达上限（"
+                        + TerminalProgression.MAX_TICKETS + "/" + TerminalProgression.MAX_TICKETS + "）");
+            }
             if (success) m.tell(arrived ? "§6" + result.awards() + " · " + row.getString("Comparison")
                     : "§7小队撤离成功 · 你未在 H 区站立撤离，不计个人最佳");
         } catch (RuntimeException failure) {

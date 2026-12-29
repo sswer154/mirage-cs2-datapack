@@ -2705,6 +2705,10 @@ final class ChallengeMode {
                 ? difficulty.badge() + " " : "";
         announce(server, diffBadge + reason);
         if (result != Result.ABORTED) recordResults(server);
+        if (TerminalClearBridge.qualifiesTidalHardPlus(mapName(server),
+                ChallengeBoard.displayMap(server, mapName(server)), expedition, difficulty, result == Result.VICTORY)) {
+            TerminalClearBridge.recordTidalClear(server, players.keySet());
+        }
         if (result.qualifies(ranked, mode == Mode.ENDLESS, completed))
             board.record(server, completed, ticks(server), enemyCount);
         for (var player : online(server)) {

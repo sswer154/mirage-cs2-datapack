@@ -23,7 +23,7 @@ final class RaidKitMenu extends ChestMenu {
     // Only the public roster preview has no cart. A cart always belongs to an enrolled seat.
     private final RaidKit.Cart cart;
     private final int budget;
-    static final int EXIT = 46, TEAM = 48, BACK = 49, JOIN = 42, LOBBY = 38;
+    static final int EXIT = 46, TEAM = 48, BACK = 49, JOIN = 42, LOBBY = 38, TICKET = 40;
     private String previewStatus;
 
     static void preview(ServerPlayer p) {
@@ -93,6 +93,23 @@ final class RaidKitMenu extends ChestMenu {
             put(4, new ItemStack(Items.NETHER_STAR), "§b" + teamTitle(seats), "§f" + previewStatus,
                     "§7高难 · 1–4 人 · 限时 50 分钟", "§7仅查看不占位，加入后开始配装");
             put(LOBBY, new ItemStack(Items.ARROW), "§b返回大厅", "§7不加入小队");
+            if (owner.server != null) {
+                var info = TerminalAccess.summary(owner.server, owner.getUUID());
+                int tickets = info.getInt("Tickets"), max = info.getInt("MaxTickets");
+                long pts = info.getLong("ExchangePoints");
+                int cost = info.getInt("ExchangeCost");
+                String t = info.getBoolean("TidalCleared") ? "§a✓" : "§7○";
+                String r = info.getBoolean("RainportCleared") ? "§a✓" : "§7○";
+                String h = info.getBoolean("HuntCleared") ? "§a✓" : "§7○";
+                var pass = new ItemStack(tickets > 0 ? Items.NAME_TAG : Items.PAPER);
+                if (info.getBoolean("Alpha1Unlocked")) pass.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+                put(TICKET, pass, "§6终点站 · 港口通行证 §e" + tickets + "/" + max,
+                        "§7可兑换藏品积分 §f" + pts + " §7/ 单价 §e" + cost,
+                        "§7Alpha-1 罪证箱 " + info.getInt("ClearedCount") + "/3 · "
+                                + t + " §f潮汐  " + r + " §f雨港  " + h + " §f猎场",
+                        tickets >= max ? "§e已达门票持有上限"
+                                : pts >= cost ? "§a左键立即兑换 1 张门票" : "§7撤离带出收藏品攒够积分后可兑换");
+            }
             boolean full = seats.size() >= 4;
             put(JOIN, new ItemStack(full ? Items.BARRIER : Items.LIME_CONCRETE),
                     full ? "§c小队已满" : "§a加入小队", "§7" + previewStatus,
@@ -292,7 +309,10 @@ final class RaidKitMenu extends ChestMenu {
         if (player != owner || owner.containerMenu != this) return;
         if (cart == null) {
             if (joinClick(slot, button, type)) RaidLoop.joinFromPreview(owner);
-            else if (type == ClickType.PICKUP && button == 0 && slot == LOBBY) {
+            else if (type == ClickType.PICKUP && button == 0 && slot == TICKET) {
+                TerminalCommands.exchange(owner);
+                draw();
+            } else if (type == ClickType.PICKUP && button == 0 && slot == LOBBY) {
                 owner.closeContainer();
                 var commands = owner.server.getCommands();
                 if (commands.getDispatcher().getRoot().getChild("cs2lobby") != null)
