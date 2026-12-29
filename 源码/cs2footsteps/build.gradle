@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.gradle.userdev' version '7.1.39'
 }
 
-version = '0.3.10'
+version = '0.3.11'
 group = 'com.sandrone.cs2footsteps'
 
 base {
@@ -38,8 +38,10 @@ repositories {
 
 dependencies {
     def fairplayJar = providers.gradleProperty('fairplayJar')
-    compileOnly(fairplayJar.isPresent() ? files(fairplayJar.get())
-            : fileTree(dir: "../../模组/mods/客户端模组", include: "cs2fairplay-*.jar"))
+    def fairplayApi = fairplayJar.isPresent() ? files(fairplayJar.get())
+            : fileTree(dir: "../../模组/mods/客户端模组", include: "cs2fairplay-*.jar")
+    compileOnly fairplayApi
+    testImplementation fairplayApi
     implementation "net.neoforged:neoforge:21.1.250"
 }
 
@@ -61,6 +63,11 @@ tasks.register('grenadeThrowClientRegression', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'com.sandrone.cs2footsteps.GrenadeThrowClientRegression'
 }
+tasks.register('footstepRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2footsteps.FootstepRegression'
+}
 tasks.named('check') {
-    dependsOn 'smokeRegression', 'grenadeThrowClientRegression'
+    dependsOn 'smokeRegression', 'grenadeThrowClientRegression', 'footstepRegression'
 }

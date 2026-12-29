@@ -2,25 +2,25 @@
   "schema": 1,
   "files": [
     {
-      "path": "模组/mods/客户端模组/cs2ai-0.5.31.jar",
-      "size": 1039025,
-      "version": "0.5.31",
-      "sha": "2841b251d75bbab9bde321bd36c07b664030c68e",
-      "sha256": "8e099252f7e0e167addcb83b60e501c618dcfdfac98049d972ee905f894e7211"
+      "path": "模组/mods/客户端模组/cs2ai-0.5.33.jar",
+      "size": 1041773,
+      "version": "0.5.33",
+      "sha": "8b1e82191629586e8796bc3149d1d1f188b664ff",
+      "sha256": "368d887d80710424e184b8b182609798e4932cd6d92c6da13f16d9a9ec2a0357"
     },
     {
-      "path": "模组/mods/客户端模组/cs2fairplay-0.8.5.jar",
-      "size": 1171220,
-      "version": "0.8.5",
-      "sha": "a519adb7d2d34e33893ca149783c5013bb8aa235",
-      "sha256": "c81171138520a09d606df015c72f9a26a82c8534259509daf504a6f99d1b9eb9"
+      "path": "模组/mods/客户端模组/cs2fairplay-0.8.6.jar",
+      "size": 1187950,
+      "version": "0.8.6",
+      "sha": "122ddf5fcd06e3d91d7f7ae8d2079ea4aa6d3f61",
+      "sha256": "8b2494f66f605bd9be47a2ef04f2f47c85201dd41c85efc67f3e5de4d21412f5"
     },
     {
-      "path": "模组/mods/客户端模组/cs2footsteps-0.3.10.jar",
-      "size": 6345119,
-      "version": "0.3.10",
-      "sha": "c394ce88d48c84c6d28278760c5712721a0506c4",
-      "sha256": "5f51f6813865fdd14ad1e6f9940a06235199f29d80ad84996b3c6e51e61c5e37"
+      "path": "模组/mods/客户端模组/cs2footsteps-0.3.11.jar",
+      "size": 6345876,
+      "version": "0.3.11",
+      "sha": "a0910be39eeb37ff4d83b8b6505b39e225271687",
+      "sha256": "b295fcd7d010b6207daa45229dc854814047747ba529975aec8917d76d56d33f"
     },
     {
       "path": "模组/mods/客户端模组/cs2pve-1.1.7.jar",

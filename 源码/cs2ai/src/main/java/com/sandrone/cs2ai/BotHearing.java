@@ -55,7 +55,7 @@ final class BotHearing {
             double distance = listener.distanceTo(origin);
             if (distance >= range) continue;
             pending.add(new Ear(bot, eye, distance, now + bot.brain.hearingDelay(priority(kind)),
-                    kind == NoiseKind.STEP ? facing(bot.getLookAngle(), origin.subtract(eye)) : 1));
+                    kind.footstep() ? facing(bot.getLookAngle(), origin.subtract(eye)) : 1));
         }
         if (pending.isEmpty()) return;
         var noise = new Noise(level, origin, source, kind, range, now, pending);

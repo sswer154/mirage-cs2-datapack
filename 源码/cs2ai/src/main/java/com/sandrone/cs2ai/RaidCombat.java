@@ -600,10 +600,15 @@ final class RaidCombat {
     }
 
     static int hearingRange(BotRole role, Cs2Ai.NoiseKind kind, boolean sneaking) {
+        return hearingRange(role, kind, sneaking, false);
+    }
+
+    static int hearingRange(BotRole role, Cs2Ai.NoiseKind kind, boolean sneaking, boolean silentWalk) {
         return switch (kind) {
             case SHOT -> role.gunshotHear;
             case EXPLOSION, VANILLA_EXPLOSION -> role.gunshotHear + 10;
-            case STEP -> sneaking ? 0 : role.stepHear;
+            case STEP -> sneaking || silentWalk ? 0 : role.stepHear;
+            case STEP_ACTION -> sneaking ? 0 : role.stepHear;
             case DOOR, RELOAD, GRENADE_IMPACT -> Math.min(18, role.stepHear + 4);
         };
     }
@@ -617,7 +622,7 @@ final class RaidCombat {
 
     boolean hearsFight(LivingEntity source, Vec3 point, Cs2Ai.NoiseKind kind) {
         if (!soundSource(source)) return false;
-        int range = hearingRange(role, kind, source.isShiftKeyDown());
+        int range = hearingRange(role, kind, source.isShiftKeyDown(), kind == Cs2Ai.NoiseKind.STEP && BotSteps.silent(source));
         return range > 0 && bot.distanceToSqr(point) <= range * range;
     }
 
@@ -633,7 +638,7 @@ final class RaidCombat {
         if (!investigate(RaidInvestigation.Event.FIGHT, pursuit(point), now, source.getUUID())) return;
         stopRoaming();
         // Radio a single location to idle foxes in this encounter. Never grant the shooter as a target.
-        if (role.blackFox() && bot.raidMatch != null && kind != Cs2Ai.NoiseKind.STEP
+        if (role.blackFox() && bot.raidMatch != null && !kind.footstep()
                 && kind != Cs2Ai.NoiseKind.DOOR && kind != Cs2Ai.NoiseKind.RELOAD) {
             for (var peer : bot.raidMatch.allies(bot)) {
                 if (!sameZone(peer) || !peer.raid.role.blackFox() || peer.raid.target != null || peer.raid.dormant()) continue;

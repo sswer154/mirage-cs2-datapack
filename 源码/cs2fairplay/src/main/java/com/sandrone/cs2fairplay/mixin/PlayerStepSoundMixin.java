@@ -2,6 +2,7 @@ package com.sandrone.cs2fairplay.mixin;
 
 import com.sandrone.cs2fairplay.FootstepWire;
 import com.sandrone.cs2fairplay.ServerFootsteps;
+import com.sandrone.cs2fairplay.SilentWalk;
 import net.minecraft.core.BlockPos;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.server.level.ServerPlayer;
@@ -37,6 +38,8 @@ abstract class PlayerStepSoundMixin {
 
     @Unique
     private boolean cs2fairplay$useCustomSteps() {
+        // No vanilla fallback when the optional custom audio module is absent.
+        if ((Object) this instanceof Player player && SilentWalk.active(player)) return true;
         if ((Object) this instanceof ServerPlayer player) return ServerFootsteps.customSource(player);
         Entity entity = (Entity) (Object) this;
         if (entity instanceof Zombie) {

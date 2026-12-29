@@ -1,5 +1,6 @@
 {
   "key.cs2fairplay.radar": "Toggle minimap",
+  "key.cs2fairplay.silent_walk": "Silent walk (hold)",
   "hud.cs2fairplay.dead_spectator": "Spectating after death",
   "hud.cs2fairplay.waiting": "Waiting for next round",
   "hud.cs2fairplay.bomb_camera": "Planted C4 camera · Move mouse to orbit",

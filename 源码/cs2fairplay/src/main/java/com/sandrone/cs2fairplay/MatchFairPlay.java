@@ -763,10 +763,10 @@ public final class MatchFairPlay {
                 boolean watchingBomb = BombSpectator.watching(player, player.getCamera());
                 boolean watchingTeam = (watching || (queued && session != null && session.isActiveInEye()))
                         && player.isSpectator();
-                var policy = new Cs2FairPlay.Policy((restricted && !waitingInLobby)
+                var policy = new Cs2FairPlay.Policy((restricted && (!waitingInLobby || raidInput(player)))
                         || casting || watchingTeam || watchingBomb,
                         watchingTeam || watchingBomb, casting, inPreparation(player),
-                        sampleView, watchingBomb, bombActive || dmActive,
+                        sampleView, watchingBomb, (bombActive || dmActive) && !raidInput(player),
                         pveViewer || pveCast);
                 if (!policy.equals(SENT.put(player, policy))) {
                     PacketDistributor.sendToPlayer(player, policy);
@@ -840,11 +840,16 @@ public final class MatchFairPlay {
     }
 
     public static boolean restrictsPlayerInput(ServerPlayer player) {
+        if (ModeOwnership.raid(player)) return raidInput(player);
         return Deathmatch.hasParticipant(player) || formal(player.getServer()) && participant(player);
     }
 
+    public static boolean raidInput(ServerPlayer player) {
+        return player.isAlive() && !player.isSpectator() && player.getTags().contains("cs2_icebreaker");
+    }
+
     public static boolean inPreparation(ServerPlayer player) {
-        return player.isAlive() && !player.isSpectator()
+        return player.isAlive() && !player.isSpectator() && !ModeOwnership.raid(player)
                 && state(player.getServer(), "#state", "cs2_state") == 2;
     }
 

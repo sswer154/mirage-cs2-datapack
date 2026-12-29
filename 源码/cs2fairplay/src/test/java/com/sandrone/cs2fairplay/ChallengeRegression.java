@@ -262,6 +262,7 @@ public final class ChallengeRegression {
         scores = ChallengeBoard.ranked(scores, new Score("p12", "name", 12, 120));
         check(scores.size() == 10 && scores.getFirst().ticks() == 90 && scores.getLast().cleared() == 3, "best ten");
         ChallengeInventoryRegression.verify();
+        SilentWalkRegression.verify();
         ActivityTeamRegression.run();
         DeathmatchTeamRegression.run();
         var downed = ProneTransition.DOWNED;

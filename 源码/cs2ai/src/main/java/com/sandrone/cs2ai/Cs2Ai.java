@@ -735,7 +735,7 @@ public final class Cs2Ai {
             step = new BotSteps(source);
             previousSteps.put(source.getUUID(), step);
         }
-        step.sample(now, action -> queueNoise(level, source.position().add(0, .12, 0), action.range(), source, NoiseKind.STEP));
+        step.sample(now, action -> queueNoise(level, source.position().add(0, .12, 0), action.range(), source, action.kind()));
     }
 
     private void gunshot(GunFireEvent event) {
@@ -1058,6 +1058,9 @@ public final class Cs2Ai {
         return score == null ? 0 : score.value();
     }
 
-    enum NoiseKind { SHOT, STEP, EXPLOSION, VANILLA_EXPLOSION, DOOR, RELOAD, GRENADE_IMPACT }
+    enum NoiseKind {
+        SHOT, STEP, STEP_ACTION, EXPLOSION, VANILLA_EXPLOSION, DOOR, RELOAD, GRENADE_IMPACT;
+        boolean footstep() { return this == STEP || this == STEP_ACTION; }
+    }
 
 }
