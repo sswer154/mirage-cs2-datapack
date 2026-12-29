@@ -291,6 +291,13 @@ public final class CoopModelsRegression {
             texture(id + "_parts");
             texture(id + "_parts_glow");
         }
+        var huntSkins = new HashSet<Integer>();
+        for (String id : CoopVariant.HUNT_VARIANTS) {
+            check(huntSkins.add(texture(id)), "unique " + id + " hunt skin");
+            texture(id + "_glow");
+            texture(id + "_parts");
+            texture(id + "_parts_glow");
+        }
         var phases = new HashSet<Integer>();
         phases.add(texture("boss_glow"));
         for (int i = 1; i <= 3; i++) check(phases.add(texture("boss_phase" + i + "_glow")), "unique phase " + i);

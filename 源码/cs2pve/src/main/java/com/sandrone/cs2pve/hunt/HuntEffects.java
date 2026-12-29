@@ -15,7 +15,7 @@ final class HuntEffects {
         double radius = sound.getRange(volume);
         var packet = new ClientboundSoundPacket(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(sound),
                 source, center.x, center.y, center.z, volume, pitch, session.level.getRandom().nextLong());
-        for (var player : session.onlineMembers()) {
+        for (var player : session.observers()) {
             if (HuntBossWire.connected(player) && player.level() == session.level
                     && player.position().distanceToSqr(center) < radius * radius) {
                 player.connection.send(packet);
@@ -25,7 +25,7 @@ final class HuntEffects {
 
     static <T extends ParticleOptions> void particles(HuntSession session, T options, double x, double y, double z,
                                                      int count, double dx, double dy, double dz, double speed) {
-        for (var player : session.onlineMembers()) {
+        for (var player : session.observers()) {
             if (HuntBossWire.connected(player)) {
                 session.level.sendParticles(player, options, false, x, y, z, count, dx, dy, dz, speed);
             }

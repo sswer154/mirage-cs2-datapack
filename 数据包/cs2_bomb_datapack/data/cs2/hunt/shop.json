@@ -269,7 +269,7 @@
     },
     {
       "id": "ammo_refill",
-      "name": "主弹药盒满补",
+      "name": "主/副弹药盒满补",
       "kind": "ammo",
       "itemId": "",
       "cost": 90,
@@ -291,7 +291,7 @@
     },
     {
       "id": "vest",
-      "name": "防弹衣（铁胸甲）",
+      "name": "全套铁甲",
       "kind": "armor",
       "itemId": "minecraft:iron_chestplate",
       "cost": 450,

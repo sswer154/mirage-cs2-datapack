@@ -294,7 +294,45 @@ public final class HuntFoundationRegression {
             var vr = HuntStageGraph.validate(map);
             check(vr.valid(), "Real whitebox_test.json invalid: " + vr.errors());
             check(map.stages().size() == 5 && map.bosses().size() == 2, "whitebox_test has 5 acts & 2 bosses");
+            var metro = HuntMapDef.fromJson(Files.readString(huntDir.resolve("maps/metro_zero.json"), StandardCharsets.UTF_8));
+            for (var st : metro.stages()) {
+                check(!st.name().contains(" · "), "metro_zero stage name has no task suffix: " + st.name());
+            }
+            for (var def : enemies.values()) {
+                check(com.sandrone.cs2coopmodels.CoopVariant.HUNT_VARIANTS.contains(def.coopVariant()),
+                        "dedicated hunt skin variant for " + def.id() + ": " + def.coopVariant());
+            }
         }
+
+        // 11. Issue #1345 & #1346 regressions: caster visibility, bounded sidearm ammo, 3s revive + lock, medkit, HUD title
+        check(HuntSession.canObserve(true, true, false), "member sees Hunt");
+        check(HuntSession.canObserve(true, false, true), "same-level caster sees Hunt");
+        check(!HuntSession.canObserve(false, false, true), "other-level caster blocked");
+        check(!HuntSession.canObserve(true, false, false), "bystander blocked");
+
+        check(HuntTaCZBridge.boundedAdd(0, 17, 150) == 17, "empty box accepts 17");
+        check(HuntTaCZBridge.boundedAdd(140, 60, 150) == 10, "partial box clamped to cap");
+        check(HuntTaCZBridge.boundedAdd(150, 60, 150) == 0, "full box adds zero");
+
+        HuntPlayerState downState = new HuntPlayerState(p1, "Down", 0, HuntFrenzySpec.FIREPOWER);
+        downState.downed = true;
+        downState.downRemainingTicks = HuntSession.DOWN_BLEED_TICKS;
+        for (int t = 1; t < HuntSession.REVIVE_TICKS; t++) {
+            check(!HuntSession.stepRevive(downState, p2), "revive not instant at tick " + t);
+            check(downState.downRemainingTicks == HuntSession.DOWN_BLEED_TICKS, "bleed locked during revive");
+        }
+        check(HuntSession.stepRevive(downState, p2), "revive completes at 3s (60 ticks)");
+        downState.reviveProgressTicks = 30;
+        check(!HuntSession.stepRevive(downState, null), "abort returns false");
+        check(downState.reviveProgressTicks == 0 && downState.downRemainingTicks == HuntSession.DOWN_BLEED_TICKS - 1,
+                "leaving resets progress and resumes bleed");
+
+        check(Math.abs(HuntShop.medkitHealAmount(20f) - 12f) < 1e-4f, "medkit heals 60% of 20 = 12");
+        check(Math.abs(HuntShop.medkitHealAmount(44f) - 26.4f) < 1e-4f, "medkit heals 60% of 44 = 26.4");
+        check(Math.abs(HuntShop.MEDKIT_ABSORPTION - 4.0f) < 1e-4f, "medkit grants 4 absorption");
+        check("第3幕 · 货运中转库".equals(HuntSession.formatHudStageTitle(3, "货运中转库 · 双点拆巢")),
+                "HUD title strips task suffix");
+        check("第5幕 · 孵化中枢".equals(HuntSession.formatHudStageTitle(5, "孵化中枢")), "HUD title preserves clean name");
 
         HuntRouteRegression.main(args);
         HuntBossRegression.main(new String[0]);

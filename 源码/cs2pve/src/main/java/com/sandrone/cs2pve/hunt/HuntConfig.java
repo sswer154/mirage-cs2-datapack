@@ -85,9 +85,9 @@ public final class HuntConfig {
                             new ShopItemDef("m107", "M107 反器材（弱点1.25×）", "gun", "tacz:m107", 3800, 1, 40, "minecraft:bow", true),
                             new ShopItemDef("deagle", "Deagle 沙鹰（副武器）", "gun", "tacz:deagle", 650, 1, 96, "minecraft:iron_sword", true),
                             new ShopItemDef("b93r", "B93R 连发手枪（副武器）", "gun", "tacz:b93r", 700, 1, 120, "minecraft:iron_sword", true),
-                            new ShopItemDef("ammo_refill", "主弹药盒满补", "ammo", "", 90, 1, 90, "minecraft:arrow", false),
+                            new ShopItemDef("ammo_refill", "主/副弹药盒满补", "ammo", "", 90, 1, 90, "minecraft:arrow", false),
                             new ShopItemDef("medkit", "急救针", "heal", "minecraft:golden_apple", 200, 1, 0, "minecraft:golden_apple", false),
-                            new ShopItemDef("vest", "防弹衣（铁胸甲）", "armor", "minecraft:iron_chestplate", 450, 1, 0, "minecraft:iron_chestplate", false)
+                            new ShopItemDef("vest", "全套铁甲", "armor", "minecraft:iron_chestplate", 450, 1, 0, "minecraft:iron_chestplate", false)
                     ));
         }
 
@@ -130,12 +130,12 @@ public final class HuntConfig {
                            boolean ranged, boolean explosive, boolean shield) {
         public static Map<String, EnemyDef> defaults() {
             Map<String, EnemyDef> map = new LinkedHashMap<>();
-            add(map, new EnemyDef("walker", "感染体", "normal", "minecraft:zombie", 24f, 0.25f, 4f, 25, false, false, false));
-            add(map, new EnemyDef("runner", "疾行感染体", "quick", "minecraft:zombie", 18f, 0.36f, 4f, 30, false, false, false));
-            add(map, new EnemyDef("brute", "重装感染体", "heavy", "minecraft:husk", 65f, 0.22f, 7f, 60, false, false, true));
-            add(map, new EnemyDef("spitter", "毒液吐息者", "spore", "minecraft:zombie", 32f, 0.24f, 5f, 50, true, false, false));
-            add(map, new EnemyDef("boomer", "自爆感染者", "splitter", "minecraft:zombie", 28f, 0.31f, 12f, 55, false, true, false));
-            add(map, new EnemyDef("elite", "精英重甲体", "elite", "minecraft:husk", 120f, 0.26f, 9f, 100, false, false, true));
+            add(map, new EnemyDef("walker", "感染体", "hunt_walker", "minecraft:zombie", 24f, 0.25f, 4f, 25, false, false, false));
+            add(map, new EnemyDef("runner", "疾行感染体", "hunt_runner", "minecraft:zombie", 18f, 0.36f, 4f, 30, false, false, false));
+            add(map, new EnemyDef("brute", "重装感染体", "hunt_brute", "minecraft:husk", 65f, 0.22f, 7f, 60, false, false, true));
+            add(map, new EnemyDef("spitter", "毒液吐息者", "hunt_spitter", "minecraft:zombie", 32f, 0.24f, 5f, 50, true, false, false));
+            add(map, new EnemyDef("boomer", "自爆感染者", "hunt_boomer", "minecraft:zombie", 28f, 0.31f, 12f, 55, false, true, false));
+            add(map, new EnemyDef("elite", "精英重甲体", "hunt_elite", "minecraft:husk", 120f, 0.26f, 9f, 100, false, false, true));
             return map;
         }
 

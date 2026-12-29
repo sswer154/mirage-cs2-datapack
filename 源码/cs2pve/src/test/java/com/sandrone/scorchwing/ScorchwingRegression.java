@@ -210,6 +210,15 @@ public final class ScorchwingRegression {
             throw new AssertionError("barrage damage falloff");
         if(BossRules.barrageBreakThreshold(3000)<120f||BossRules.rallyInterruptThreshold(3000)<90f)
             throw new AssertionError("interrupt thresholds");
+        var rescueSeat=new CampaignTeam.Seat();
+        rescueSeat.down=true;rescueSeat.bleed=500;
+        if(!CampaignTeam.lockBleedIfRescued(rescueSeat,true)||rescueSeat.bleed!=501)
+            throw new AssertionError("rainport rescue bleed lock");
+        if(CampaignTeam.lockBleedIfRescued(rescueSeat,false)||rescueSeat.bleed!=501)
+            throw new AssertionError("rainport unrescued bleed must proceed normally");
+        rescueSeat.down=false;
+        if(CampaignTeam.lockBleedIfRescued(rescueSeat,true)||rescueSeat.bleed!=501)
+            throw new AssertionError("standing seat bleed unchanged");
         System.out.println("Scorchwing regression OK, "+checks+" checks plus 500 falloff intervals");
         PortRegression.run();
         WaveRegression.run();
