@@ -69,6 +69,7 @@ public class Cs2Grenade {
         modBus.addListener(GrenadeThrowPayload::register);
         NeoForge.EVENT_BUS.addListener(SmokeProjectiles::start);
         NeoForge.EVENT_BUS.addListener(SmokeProjectiles::impact);
+        NeoForge.EVENT_BUS.addListener(TeargasCloud::added);
         NeoForge.EVENT_BUS.addListener(SmokeProjectiles::end);
         NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedInEvent e) -> {
             if (e.getEntity() instanceof ServerPlayer player && !GrenadeSoundPayload.supports(player, SmokeVolumePayload.TYPE.id()))
@@ -179,6 +180,7 @@ public class Cs2Grenade {
 
     private void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            TeargasCloud.forget(player);
             PracticeGrenadeReplay.forget(player);
             c4Objective.onLogout(player);
             C4Plant.cancel(player, false);

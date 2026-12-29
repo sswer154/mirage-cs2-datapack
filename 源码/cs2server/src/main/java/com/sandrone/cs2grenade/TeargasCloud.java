@@ -3,6 +3,7 @@ package com.sandrone.cs2grenade;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import net.minecraft.core.Holder;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -11,12 +12,29 @@ import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
+import net.neoforged.neoforge.event.entity.living.MobEffectEvent;
 
 /** Chemical effects only. SmokeZone is the single source of occupancy, cuts and lifetime. */
 final class TeargasCloud {
     private TeargasCloud() {}
 
     private static final Map<ServerPlayer, Exposure> EXPOSED = new HashMap<>();
+
+    // Vanilla merges equal effects into the same instance. A flash that lands inside gas
+    // must retain its own expiry even if the gas pulse would hide it.
+    static void added(MobEffectEvent.Added event) {
+        if (EXPOSED.isEmpty() || !(event.getEntity() instanceof ServerPlayer player)) return;
+        Exposure exposure = EXPOSED.get(player);
+        if (exposure == null || event.getOldEffectInstance() == null) return;
+        var previous = event.getOldEffectInstance();
+        if (previous == exposure.blindness.owned) exposure.blindness.external(event.getEffectInstance(), player.tickCount);
+        if (previous == exposure.slow.owned) exposure.slow.external(event.getEffectInstance(), player.tickCount);
+    }
+
+    static void forget(ServerPlayer player) {
+        var previous = EXPOSED.remove(player);
+        if (previous != null) previous.removeEffects(player);
+    }
 
     static void clear(ServerLevel level) {
         EXPOSED.entrySet().removeIf(entry -> {
@@ -76,9 +94,8 @@ final class TeargasCloud {
         final ServerLevel level;
         int lastTick = -1;
         int nextHit;
-        int nextRefresh;
-        MobEffectInstance blindness;
-        MobEffectInstance slow;
+        final Dose blindness = new Dose(MobEffects.BLINDNESS);
+        final Dose slow = new Dose(MobEffects.MOVEMENT_SLOWDOWN);
 
         Exposure(ServerLevel level) { this.level = level; }
 
@@ -86,11 +103,8 @@ final class TeargasCloud {
             int tick = level.getServer().getTickCount();
             if (lastTick == tick) return;
             lastTick = tick;
-            if (tick >= nextRefresh) {
-                blindness = refresh(player, MobEffects.BLINDNESS, blindness);
-                slow = refresh(player, MobEffects.MOVEMENT_SLOWDOWN, slow);
-                nextRefresh = tick + 10;
-            }
+            blindness.apply(player);
+            slow.apply(player);
             if (tick >= nextHit) {
                 nextHit = tick + 20;
                 // Do not grant a window of invulnerability to subsequent regular attacks.
@@ -105,26 +119,94 @@ final class TeargasCloud {
             }
         }
 
-        private MobEffectInstance refresh(ServerPlayer player, Holder<MobEffect> type, MobEffectInstance owned) {
-            var current = player.getEffect(type);
-            if (current != null && (current != owned || current.getAmplifier() != 0 || !current.endsWithin(40))) {
-                return null;
-            }
-            var effect = new MobEffectInstance(type, 40, 0, false, false, true);
-            player.addEffect(effect);
-            return current == null ? effect : current;
-        }
-
         void removeEffects(ServerPlayer player) {
-            remove(player, blindness);
-            remove(player, slow);
-            blindness = slow = null;
-            nextRefresh = 0;
+            blindness.clear(player);
+            slow.clear(player);
+        }
+    }
+
+    private static final class Dose {
+        private static final int DURATION = 40;
+        private final Holder<MobEffect> type;
+        private MobEffectInstance owned, applying;
+        // Allocated only for an actual overlap. Keep the longest independent expiry
+        // per amplifier, in ascending order for vanilla's stronger/shorter stack.
+        private TreeMap<Integer, Pending> deferred;
+        private record Pending(MobEffectInstance effect, int start) {
+            int left(int now) {
+                return effect.isInfiniteDuration() ? MobEffectInstance.INFINITE_DURATION
+                        : effect.getDuration() - (now - start);
+            }
         }
 
-        private void remove(ServerPlayer player, MobEffectInstance effect) {
-            if (effect != null && player.getEffect(effect.getEffect()) == effect
-                    && effect.getAmplifier() == 0 && effect.endsWithin(40)) player.removeEffect(effect.getEffect());
+        Dose(Holder<MobEffect> type) { this.type = type; }
+
+        void apply(ServerPlayer player) {
+            var current = player.getEffect(type);
+            if (current != owned) {
+                owned = null;
+                deferred = null;
+                if (current != null) return;
+            } else if (current != null && current.getAmplifier() != 0) {
+                // Hand the stack back to vanilla before its stronger effect can
+                // resurrect a hidden gas pulse after the player put on a mask.
+                clear(player);
+                return;
+            }
+            // Check both effects independently. If a shorter external effect just ended,
+            // gas takes over on this tick, without waiting for the next ten-tick refresh.
+            if (current != null && !current.endsWithin(DURATION - 10)) return;
+            applying = new MobEffectInstance(type, DURATION, 0, false, false, true);
+            try {
+                if (player.addEffect(applying) && current == null) owned = applying;
+            } finally {
+                applying = null;
+            }
+        }
+
+        void external(MobEffectInstance other, int now) {
+            if (other == applying || other == null) return;
+            if (owned.getAmplifier() == 0 && (other.isInfiniteDuration() || other.getDuration() >= owned.getDuration())) {
+                owned = null;
+                deferred = null;
+                return;
+            }
+            if (deferred == null) deferred = new TreeMap<>();
+            var prior = deferred.get(other.getAmplifier());
+            if (prior == null || other.isInfiniteDuration()
+                    || (!prior.effect.isInfiniteDuration() && other.getDuration() > prior.left(now))) {
+                deferred.put(other.getAmplifier(), new Pending(new MobEffectInstance(other), now));
+            }
+        }
+
+        private MobEffectInstance remaining(int now) {
+            MobEffectInstance stack = null;
+            if (deferred == null) return null;
+            for (var entry : deferred.values()) {
+                var effect = entry.effect;
+                int left = entry.left(now);
+                if (!effect.isInfiniteDuration() && left <= 0) continue;
+                if (effect.isInfiniteDuration() || stack != null && stack.endsWithin(left)) stack = null;
+                stack = new MobEffectInstance(type, left, effect.getAmplifier(), effect.isAmbient(),
+                        effect.isVisible(), effect.showIcon(), stack);
+                stack.getCures().clear();
+                stack.getCures().addAll(effect.getCures());
+            }
+            return stack;
+        }
+
+        void clear(ServerPlayer player) {
+            var effect = owned;
+            owned = null;
+            var restore = remaining(player.tickCount);
+            deferred = null;
+            if (effect == null || player.getEffect(type) != effect) return;
+            if (restore != null && player.isAlive()) {
+                // A normal addEffect would merge the unwanted hidden pulse back in.
+                player.forceAddEffect(restore, null);
+            } else if (effect.getAmplifier() == 0 && effect.endsWithin(DURATION)) {
+                player.removeEffect(type);
+            }
         }
     }
 }

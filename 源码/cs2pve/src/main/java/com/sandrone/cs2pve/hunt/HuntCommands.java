@@ -274,7 +274,7 @@ public final class HuntCommands {
         HuntMapDef def = HuntLoader.map(mapId);
         if (def == null) return fail(src, "未找到地图：" + mapId);
         if (!HuntMapDef.canSelect(def.id(), src.hasPermission(2))) {
-            return fail(src, "测试地图仅限管理员选择。请使用 /cs2hunt join metro_zero normal。");
+            return fail(src, "该地图仅限管理员选择。可用 /cs2hunt join metro_zero normal 加入《0号封锁线》。");
         }
         ServerPlayer p = src.getPlayerOrException();
         if (!DIFFS.contains(diffStr)) return fail(src, "请指定 normal、hard 或 hell。");

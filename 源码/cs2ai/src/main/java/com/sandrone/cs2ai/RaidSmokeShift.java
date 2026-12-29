@@ -32,7 +32,7 @@ final class RaidSmokeShift {
             Vec3 end = start.add(side.scale(offset));
             if (bot.brain.wasRejected(end, now) || bot.raid.dangerous(end, now)
                     || board != null && board.occupied(bot.getUUID(), end)
-                    || inCloud(level, end) || occupied(bot, peers, end)
+                    || inCloud(level, end) || occupied(bot, peers, start, end)
                     || !RaidMovement.lane(bot, start, end) || !smokeLane(level, start, end, inside)) continue;
             if (!flank && RaidMovement.concealed(bot, end, threat)) return end;
             if (flank) {
@@ -46,9 +46,24 @@ final class RaidSmokeShift {
         return fallback;
     }
 
-    private static boolean occupied(TrainingBot bot, List<TrainingBot> peers, Vec3 end) {
+    // Check the swept lane, not just the landing point. A bot already touching a
+    // teammate may still sidestep out of the overlap.
+    static boolean crosses(Vec3 from, Vec3 end, Vec3 ally) {
+        if (ally.distanceToSqr(end) < 1) return true;
+        double dx = end.x - from.x, dz = end.z - from.z;
+        double length2 = dx * dx + dz * dz;
+        double dot = (ally.x - from.x) * dx + (ally.z - from.z) * dz;
+        if (dot <= 0 || dot >= length2) return false;
+        double t = dot / length2;
+        return ally.distanceToSqr(from.x + dx * t, from.y, from.z + dz * t) < .7 * .7;
+    }
+
+    private static boolean occupied(TrainingBot bot, List<TrainingBot> peers, Vec3 from, Vec3 end) {
         for (var peer : peers) {
-            if (peer != bot && peer.raidMatch == bot.raidMatch && peer.isAlive() && peer.distanceToSqr(end) < 1) return true;
+            if (peer == bot || peer.raidMatch != bot.raidMatch || !peer.isAlive()) continue;
+            if (crosses(from, end, peer.position())) return true;
+            var planned = peer.raid == null ? null : peer.raid.suppression.reservedStep();
+            if (planned != null && crosses(from, end, planned)) return true;
         }
         return false;
     }
@@ -64,13 +79,15 @@ final class RaidSmokeShift {
         return true;
     }
 
-    static boolean step(TrainingBot bot, Vec3 end, Vec3 axis, int now) {
+    static boolean step(TrainingBot bot, List<TrainingBot> peers, Vec3 end, Vec3 axis, int now) {
         Vec3 feet = bot.position();
         Vec3 delta = end.subtract(feet).multiply(1, 0, 1);
         var level = (ServerLevel) bot.level();
         RaidMovement.brake(bot);
         if (!RaidMovement.sameFloor(feet, end) || delta.lengthSqr() <= .01 || delta.lengthSqr() > 25
                 || bot.raid.dangerous(end, now) || inCloud(level, end)) return false;
+        var squad = bot.raidMatch.squads.get(bot.raid.zoneId);
+        if ((squad != null && squad.occupied(bot.getUUID(), end)) || occupied(bot, peers, feet, end)) return false;
         Vec3 step = delta.normalize().scale(Math.min(delta.length(), .26 * bot.postureMovement(now)));
         Vec3 next = feet.add(step);
         if (!RaidMovement.clear(bot, next) || bot.raid.dangerous(next, now)
