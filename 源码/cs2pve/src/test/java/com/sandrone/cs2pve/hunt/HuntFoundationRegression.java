@@ -334,6 +334,55 @@ public final class HuntFoundationRegression {
                 "HUD title strips task suffix");
         check("第5幕 · 孵化中枢".equals(HuntSession.formatHudStageTitle(5, "孵化中枢")), "HUD title preserves clean name");
 
+        // 12. Issue #1349 regressions: full-mod attachments, fire modes, defaults parity, price monotonicity & mag scaling
+        if (args.length >= 1) {
+            Path huntDir = Path.of(args[0]);
+            var shop = HuntConfig.ShopConfig.fromJson(Files.readString(huntDir.resolve("shop.json"), StandardCharsets.UTF_8));
+            var defaults = HuntConfig.ShopConfig.defaults();
+            check(shop.starters().equals(defaults.starters()), "shop.json starters match defaults");
+            check(shop.items().equals(defaults.items()), "shop.json items match defaults");
+            java.util.Map<String, HuntConfig.ShopItemDef> byId = new java.util.LinkedHashMap<>();
+            for (var s : shop.starters()) byId.put(s.id(), s);
+            for (var it : shop.items()) byId.put(it.id(), it);
+            for (var it : byId.values()) {
+                if (!it.isGun()) continue;
+                check(!it.fireMode().isEmpty(), "fireMode set for " + it.id());
+                if ("tacz:minigun".equals(it.itemId())) {
+                    check(it.attachments().isEmpty(), "minigun has no attachment slots");
+                } else {
+                    check(!it.attachments().isEmpty(), "full-mod attachments present for " + it.id());
+                }
+            }
+            check("huanmeng:m856a1_556_mag".equals(byId.get("m4a1").attachments().get("EXTENDED_MAG"))
+                    && byId.get("m4a1").attachments().size() == 5, "m4a1 aligned to m4a1_full");
+            check("huanmeng:ps_762x39_mag".equals(byId.get("ak47").attachments().get("EXTENDED_MAG"))
+                    && byId.get("ak47").attachments().size() == 4, "ak47 aligned to ak_full");
+            check("huanmeng:m856a1_556_mag".equals(byId.get("hk416d").attachments().get("EXTENDED_MAG"))
+                    && byId.get("hk416d").attachments().size() == 5, "hk416d aligned to dm hk416");
+            check("huanmeng:dbp191_58_mag".equals(byId.get("qbz191").attachments().get("EXTENDED_MAG"))
+                    && byId.get("qbz191").attachments().size() == 5, "qbz191 aligned to dm qbz191");
+            check("tacz:ammo_mod_fmj".equals(byId.get("m1014").attachments().get("EXTENDED_MAG"))
+                    && byId.get("m1014").attachments().size() == 3, "m1014 aligned to xm1014_full");
+            check("tacz:extended_mag_1".equals(byId.get("aa12").attachments().get("EXTENDED_MAG"))
+                    && byId.get("aa12").attachments().size() == 4, "aa12 aligned to dm aa12");
+            check("huanmeng:hp_556_mag".equals(byId.get("aug").attachments().get("EXTENDED_MAG")), "aug aligned to hp_556_mag");
+            check("huanmeng:n7n31_9x19_mag".equals(byId.get("mp5").attachments().get("EXTENDED_MAG")), "mp5 aligned to n7n31");
+            check("huanmeng:hydrashok_45_mag".equals(byId.get("ump45").attachments().get("EXTENDED_MAG")), "ump45 aligned to hydrashok");
+            java.util.Map<HuntConfig.WeaponCategory, Integer> prevCost = new java.util.EnumMap<>(HuntConfig.WeaponCategory.class);
+            for (var it : shop.items()) {
+                if (!it.isGun()) continue;
+                var cat = HuntConfig.WeaponCategory.classifyGunId(it.itemId());
+                Integer prev = prevCost.put(cat, it.cost());
+                check(prev == null || it.cost() > prev, "strict ascending cost in " + cat + " at " + it.id());
+            }
+        }
+        check(HuntTaCZBridge.scaleMag(60, 50, "tacz:hk_mp5a5") == 90, "MP5 ext 60 +50% = 90");
+        check(HuntTaCZBridge.scaleMag(60, 100, "tacz:hk_mp5a5") == 120, "MP5 ext 60 +100% = 120");
+        check(HuntTaCZBridge.scaleMag(12, 50, "tacz:m1014") == 18, "M1014 ext 12 +50% = 18");
+        check(HuntTaCZBridge.scaleMag(12, 100, "tacz:m1014") == 24, "M1014 ext 12 +100% = 24");
+        check(HuntTaCZBridge.scaleMag(16, 50, "tacz:aa12") == 24, "AA12 ext 16 +50% = 24");
+        check(HuntTaCZBridge.scaleMag(16, 100, "tacz:aa12") == 32, "AA12 ext 16 +100% = 32");
+
         HuntRouteRegression.main(args);
         HuntBossRegression.main(new String[0]);
         System.out.println("HuntFoundationRegression PASSED");

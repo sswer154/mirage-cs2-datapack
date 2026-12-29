@@ -6,6 +6,7 @@ import com.tacz.guns.api.TimelessAPI;
 import com.tacz.guns.api.item.IAmmo;
 import com.tacz.guns.api.item.IAmmoBox;
 import com.tacz.guns.api.item.IGun;
+import com.tacz.guns.api.item.attachment.AttachmentType;
 import com.tacz.guns.api.item.builder.AmmoItemBuilder;
 import com.tacz.guns.api.item.builder.GunItemBuilder;
 import com.tacz.guns.api.item.gun.FireMode;
@@ -15,8 +16,11 @@ import com.tacz.guns.init.ModItems;
 import com.tacz.guns.item.AmmoBoxItem;
 import com.tacz.guns.resource.pojo.data.gun.Bolt;
 import com.tacz.guns.resource.pojo.data.gun.GunData;
+import com.tacz.guns.util.AttachmentDataUtils;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import net.minecraft.core.component.DataComponents;
@@ -154,14 +158,19 @@ public final class HuntTaCZBridge {
     }
 
     static boolean giveGun(ServerPlayer p, String id, int ammo, String fallbackItemId, int slot) {
-        return giveGun(p, id, ammo, fallbackItemId, slot, 0);
+        return giveGun(p, id, ammo, fallbackItemId, slot, 0, "", Map.of());
     }
 
     static boolean giveGun(ServerPlayer p, String id, int ammo, String fallbackItemId, int slot, int logisticsLv) {
+        return giveGun(p, id, ammo, fallbackItemId, slot, logisticsLv, "", Map.of());
+    }
+
+    static boolean giveGun(ServerPlayer p, String id, int ammo, String fallbackItemId, int slot, int logisticsLv,
+                           String fireMode, Map<String, String> attachments) {
         if (p == null) return false;
         try {
             if (!PRESENT) return putWeapon(p, vanilla(fallbackItemId), slot);
-            return Inner.giveGunAndAmmo(p, ResourceLocation.parse(id), ammo, slot, logisticsLv);
+            return Inner.giveGunAndAmmo(p, ResourceLocation.parse(id), ammo, slot, logisticsLv, fireMode, attachments);
         } catch (LinkageError | RuntimeException e) {
             Cs2CoopModels.LOGGER.warn("[cs2hunt] Cannot create gun {}", id, e);
             return false;
@@ -173,7 +182,8 @@ public final class HuntTaCZBridge {
         if (item.isGun()) {
             if (PRESENT && player != null) {
                 try {
-                    ItemStack gun = Inner.iconGun(player, ResourceLocation.parse(item.itemId()));
+                    ItemStack gun = Inner.iconGun(player, ResourceLocation.parse(item.itemId()),
+                            item.fireMode(), item.attachments());
                     if (!gun.isEmpty()) return gun;
                 } catch (LinkageError | RuntimeException ignored) {}
             }
@@ -414,11 +424,65 @@ public final class HuntTaCZBridge {
 
         private record BoxSlot(ItemStack stack, Consumer<ItemStack> replace) {}
 
-        static ItemStack iconGun(ServerPlayer p, ResourceLocation id) {
+        private static AttachmentType parseAttachmentType(String key) {
+            if (key == null) return AttachmentType.NONE;
+            return switch (key.trim().toUpperCase(Locale.ROOT)) {
+                case "SCOPE" -> AttachmentType.SCOPE;
+                case "MUZZLE" -> AttachmentType.MUZZLE;
+                case "GRIP" -> AttachmentType.GRIP;
+                case "EXTENDED_MAG" -> AttachmentType.EXTENDED_MAG;
+                case "STOCK" -> AttachmentType.STOCK;
+                case "LASER" -> AttachmentType.LASER;
+                default -> AttachmentType.NONE;
+            };
+        }
+
+        private static void applyAttachments(GunItemBuilder builder, Map<String, String> attachments) {
+            if (attachments == null || attachments.isEmpty()) return;
+            for (var entry : attachments.entrySet()) {
+                AttachmentType type = parseAttachmentType(entry.getKey());
+                if (type == AttachmentType.NONE) continue;
+                String raw = entry.getValue();
+                if (raw == null || raw.isBlank()) continue;
+                ResourceLocation attId = ResourceLocation.tryParse(raw.trim());
+                if (attId != null && TimelessAPI.getCommonAttachmentIndex(attId).isPresent()) {
+                    builder.putAttachment(type, attId);
+                }
+            }
+        }
+
+        private static FireMode pickFireMode(List<FireMode> modes, String preferred) {
+            if (preferred != null && !preferred.isBlank()) {
+                String key = preferred.trim().toUpperCase(Locale.ROOT);
+                for (FireMode fm : modes) {
+                    if (fm.name().equalsIgnoreCase(key)) return fm;
+                }
+            }
+            return modes.contains(FireMode.AUTO) ? FireMode.AUTO
+                    : modes.contains(FireMode.SEMI) ? FireMode.SEMI : modes.getFirst();
+        }
+
+        private static int attachedBaseMag(ItemStack stack, GunData data) {
+            int fallback = data.getAmmoAmount();
+            if (stack == null || stack.isEmpty()) return fallback;
+            ItemStack probe = stack.copy();
+            CustomData custom = probe.get(DataComponents.CUSTOM_DATA);
+            if (custom != null && custom.contains(MAG_PCT_TAG)) {
+                CustomData.update(DataComponents.CUSTOM_DATA, probe, tag -> tag.remove(MAG_PCT_TAG));
+            }
+            int resolved = AttachmentDataUtils.getAmmoCountWithAttachment(probe, data);
+            return resolved > 0 ? resolved : fallback;
+        }
+
+        static ItemStack iconGun(ServerPlayer p, ResourceLocation id, String fireMode, Map<String, String> attachments) {
             var index = TimelessAPI.getCommonGunIndex(id).orElse(null);
             if (index == null) return ItemStack.EMPTY;
-            var gun = GunItemBuilder.create().setId(id).setCount(1)
-                    .setAmmoCount(0).setAmmoInBarrel(false).build(p.registryAccess());
+            var builder = GunItemBuilder.create().setId(id).setCount(1)
+                    .setAmmoCount(0).setAmmoInBarrel(false);
+            var modes = index.getGunData().getFireModeSet();
+            if (!modes.isEmpty()) builder.setFireMode(pickFireMode(modes, fireMode));
+            applyAttachments(builder, attachments);
+            var gun = builder.build(p.registryAccess());
             return !gun.isEmpty() && id.toString().equals(gunId(gun)) ? gun : ItemStack.EMPTY;
         }
 
@@ -524,7 +588,8 @@ public final class HuntTaCZBridge {
                 var idx = TimelessAPI.getCommonGunIndex(gid).orElse(null);
                 if (idx == null) return false;
                 GunData data = idx.getGunData();
-                if (data.getAmmoAmount() <= 0 || isMagExcluded(gid.toString(), data.getAmmoAmount())) continue;
+                int baseMag = attachedBaseMag(stack, data);
+                if (baseMag <= 0 || isMagExcluded(gid.toString(), baseMag)) continue;
                 CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.putInt(MAG_PCT_TAG, magPct));
             }
             HuntLoadout.sync(p);
@@ -571,39 +636,44 @@ public final class HuntTaCZBridge {
         }
 
         static int effectiveMagAmount(ItemStack stack, GunData data, String gunIdStr) {
-            int base = data.getAmmoAmount();
+            int base = attachedBaseMag(stack, data);
             if (base <= 0) return 0;
             CustomData custom = stack.get(DataComponents.CUSTOM_DATA);
             int pct = custom != null && custom.contains(MAG_PCT_TAG) ? custom.copyTag().getInt(MAG_PCT_TAG) : 0;
             return scaleMag(base, pct, gunIdStr);
         }
 
-        static boolean giveGunAndAmmo(ServerPlayer p, ResourceLocation id, int ammo, int slot, int logisticsLv) {
+        static boolean giveGunAndAmmo(ServerPlayer p, ResourceLocation id, int ammo, int slot, int logisticsLv,
+                                      String fireMode, Map<String, String> attachments) {
             var index = TimelessAPI.getCommonGunIndex(id).orElse(null);
             if (index == null) return false;
             var data = index.getGunData();
             var modes = data.getFireModeSet();
             if (modes.isEmpty()) return false;
-            var mode = modes.contains(FireMode.AUTO) ? FireMode.AUTO
-                    : modes.contains(FireMode.SEMI) ? FireMode.SEMI : modes.getFirst();
+            var mode = pickFireMode(modes, fireMode);
             String idStr = id.toString();
             HuntConfig.WeaponCategory cat = HuntConfig.WeaponCategory.classifyGunId(idStr);
             boolean isPrimary = cat != HuntConfig.WeaponCategory.PISTOL && cat != HuntConfig.WeaponCategory.LAUNCHER;
-            var gun = GunItemBuilder.create().setId(id).setCount(1).setFireMode(mode)
-                    .setAmmoCount(0).setAmmoInBarrel(false).build(p.registryAccess());
+            var builder = GunItemBuilder.create().setId(id).setCount(1).setFireMode(mode)
+                    .setAmmoCount(0).setAmmoInBarrel(false);
+            applyAttachments(builder, attachments);
+            var gun = builder.build(p.registryAccess());
             if (gun.isEmpty() || !idStr.equals(gunId(gun))) return false;
 
-            if (gun.getItem() instanceof IGun gunApi && !gunApi.useInventoryAmmo(gun) && data.getAmmoAmount() > 0) {
-                if (isPrimary && !isMagExcluded(idStr, data.getAmmoAmount())) {
-                    int magPct = HuntUpgrades.magazineBonusPct(logisticsLv);
-                    if (magPct > 0) {
-                        CustomData.update(DataComponents.CUSTOM_DATA, gun, tag -> tag.putInt(MAG_PCT_TAG, magPct));
+            if (gun.getItem() instanceof IGun gunApi && !gunApi.useInventoryAmmo(gun)) {
+                int baseMag = attachedBaseMag(gun, data);
+                if (baseMag > 0) {
+                    if (isPrimary && !isMagExcluded(idStr, baseMag)) {
+                        int magPct = HuntUpgrades.magazineBonusPct(logisticsLv);
+                        if (magPct > 0) {
+                            CustomData.update(DataComponents.CUSTOM_DATA, gun, tag -> tag.putInt(MAG_PCT_TAG, magPct));
+                        }
                     }
+                    int magCap = effectiveMagAmount(gun, data, idStr);
+                    boolean chambered = data.getBolt() != Bolt.OPEN_BOLT;
+                    gunApi.setBulletInBarrel(gun, chambered);
+                    gunApi.setCurrentAmmoCount(gun, Math.max(0, magCap - (chambered ? 1 : 0)));
                 }
-                int magCap = effectiveMagAmount(gun, data, idStr);
-                boolean chambered = data.getBolt() != Bolt.OPEN_BOLT;
-                gunApi.setBulletInBarrel(gun, chambered);
-                gunApi.setCurrentAmmoCount(gun, Math.max(0, magCap - (chambered ? 1 : 0)));
             }
             if (!putWeapon(p, gun, slot)) return false;
             if (isPrimary) {

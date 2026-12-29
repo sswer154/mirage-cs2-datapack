@@ -10,262 +10,433 @@
       "amount": 1,
       "ammoAmount": 180,
       "fallbackItem": "minecraft:iron_sword",
-      "tradeInEligible": false
+      "tradeInEligible": false,
+      "fireMode": "SEMI",
+      "attachments": {
+        "EXTENDED_MAG": "tacz:light_extended_mag_1",
+        "SCOPE": "tacz:sight_rmr_dot",
+        "MUZZLE": "tacz:muzzle_silencer_ptilopsis",
+        "LASER": "tacz:laser_compact"
+      }
     }
   ],
   "items": [
     {
-      "id": "ump45",
-      "name": "UMP45 冲锋枪",
+      "id": "p90",
+      "name": "P90 冲锋枪",
       "kind": "gun",
-      "itemId": "tacz:ump45",
-      "cost": 850,
+      "itemId": "tacz:p90",
+      "cost": 900,
       "amount": 1,
-      "ammoAmount": 120,
+      "ammoAmount": 180,
       "fallbackItem": "minecraft:iron_sword",
-      "tradeInEligible": true
+      "tradeInEligible": true,
+      "fireMode": "AUTO",
+      "attachments": {
+        "SCOPE": "tacz:sight_p90",
+        "MUZZLE": "tacz:muzzle_brake_cthulhu",
+        "LASER": "tacz:laser_compact"
+      }
     },
     {
       "id": "mp5",
       "name": "MP5A5 冲锋枪",
       "kind": "gun",
       "itemId": "tacz:hk_mp5a5",
-      "cost": 900,
+      "cost": 1150,
       "amount": 1,
-      "ammoAmount": 120,
+      "ammoAmount": 180,
       "fallbackItem": "minecraft:iron_sword",
-      "tradeInEligible": true
+      "tradeInEligible": true,
+      "fireMode": "AUTO",
+      "attachments": {
+        "EXTENDED_MAG": "huanmeng:n7n31_9x19_mag",
+        "SCOPE": "tacz:sight_coyote",
+        "MUZZLE": "tacz:muzzle_brake_cthulhu",
+        "GRIP": "tacz:grip_se_5",
+        "STOCK": "tacz:stock_carbon_bone_c5",
+        "LASER": "tacz:laser_compact"
+      }
+    },
+    {
+      "id": "ump45",
+      "name": "UMP45 冲锋枪",
+      "kind": "gun",
+      "itemId": "tacz:ump45",
+      "cost": 1300,
+      "amount": 1,
+      "ammoAmount": 144,
+      "fallbackItem": "minecraft:iron_sword",
+      "tradeInEligible": true,
+      "fireMode": "AUTO",
+      "attachments": {
+        "EXTENDED_MAG": "huanmeng:hydrashok_45_mag",
+        "SCOPE": "tacz:sight_coyote",
+        "MUZZLE": "tacz:muzzle_brake_cthulhu",
+        "GRIP": "tacz:grip_se_5",
+        "LASER": "tacz:laser_compact"
+      }
     },
     {
       "id": "vector45",
       "name": "Vector .45 冲锋枪",
       "kind": "gun",
       "itemId": "tacz:vector45",
-      "cost": 1350,
+      "cost": 1450,
       "amount": 1,
-      "ammoAmount": 120,
+      "ammoAmount": 150,
       "fallbackItem": "minecraft:iron_sword",
-      "tradeInEligible": true
-    },
-    {
-      "id": "p90",
-      "name": "P90 冲锋枪",
-      "kind": "gun",
-      "itemId": "tacz:p90",
-      "cost": 1550,
-      "amount": 1,
-      "ammoAmount": 180,
-      "fallbackItem": "minecraft:iron_sword",
-      "tradeInEligible": true
+      "tradeInEligible": true,
+      "fireMode": "AUTO",
+      "attachments": {
+        "EXTENDED_MAG": "tacz:light_extended_mag_3",
+        "SCOPE": "tacz:sight_coyote",
+        "MUZZLE": "tacz:muzzle_brake_cthulhu",
+        "GRIP": "tacz:grip_rk1_b25u",
+        "STOCK": "tacz:stock_carbon_bone_c5",
+        "LASER": "tacz:laser_compact"
+      }
     },
     {
       "id": "m870",
       "name": "M870 霰弹枪",
       "kind": "gun",
       "itemId": "tacz:m870",
-      "cost": 1100,
+      "cost": 950,
       "amount": 1,
       "ammoAmount": 48,
       "fallbackItem": "minecraft:iron_axe",
-      "tradeInEligible": true
-    },
-    {
-      "id": "spas12",
-      "name": "SPAS-12 霰弹枪",
-      "kind": "gun",
-      "itemId": "tacz:spas_12",
-      "cost": 1650,
-      "amount": 1,
-      "ammoAmount": 48,
-      "fallbackItem": "minecraft:iron_axe",
-      "tradeInEligible": true
+      "tradeInEligible": true,
+      "fireMode": "SEMI",
+      "attachments": {
+        "EXTENDED_MAG": "tacz:shotgun_extended_mag_3",
+        "MUZZLE": "tacz:muzzle_brake_mastiff_sg"
+      }
     },
     {
       "id": "m1014",
       "name": "M1014 连喷",
       "kind": "gun",
       "itemId": "tacz:m1014",
-      "cost": 2200,
+      "cost": 1700,
       "amount": 1,
       "ammoAmount": 64,
       "fallbackItem": "minecraft:diamond_axe",
-      "tradeInEligible": true
+      "tradeInEligible": true,
+      "fireMode": "SEMI",
+      "attachments": {
+        "EXTENDED_MAG": "tacz:ammo_mod_fmj",
+        "MUZZLE": "tacz:muzzle_brake_mastiff_sg",
+        "SCOPE": "tacz:sight_coyote"
+      }
+    },
+    {
+      "id": "spas12",
+      "name": "SPAS-12 霰弹枪",
+      "kind": "gun",
+      "itemId": "tacz:spas_12",
+      "cost": 2250,
+      "amount": 1,
+      "ammoAmount": 48,
+      "fallbackItem": "minecraft:iron_axe",
+      "tradeInEligible": true,
+      "fireMode": "BURST",
+      "attachments": {
+        "EXTENDED_MAG": "tacz:shotgun_extended_mag_3",
+        "MUZZLE": "tacz:muzzle_brake_mastiff_sg",
+        "SCOPE": "tacz:sight_coyote",
+        "STOCK": "tacz:stock_tactical_spas_12"
+      }
     },
     {
       "id": "aa12",
       "name": "AA-12 自动霰弹",
       "kind": "gun",
       "itemId": "tacz:aa12",
-      "cost": 2900,
+      "cost": 2950,
       "amount": 1,
       "ammoAmount": 72,
       "fallbackItem": "minecraft:diamond_axe",
-      "tradeInEligible": true
-    },
-    {
-      "id": "ak47",
-      "name": "AK-47 步枪",
-      "kind": "gun",
-      "itemId": "tacz:ak47",
-      "cost": 1500,
-      "amount": 1,
-      "ammoAmount": 120,
-      "fallbackItem": "minecraft:diamond_sword",
-      "tradeInEligible": true
+      "tradeInEligible": true,
+      "fireMode": "AUTO",
+      "attachments": {
+        "EXTENDED_MAG": "tacz:extended_mag_1",
+        "GRIP": "tacz:grip_rk1_b25u",
+        "MUZZLE": "tacz:muzzle_brake_mastiff_sg",
+        "SCOPE": "tacz:sight_exp3"
+      }
     },
     {
       "id": "m4a1",
       "name": "M4A1 步枪",
       "kind": "gun",
       "itemId": "tacz:m4a1",
-      "cost": 1600,
+      "cost": 1550,
       "amount": 1,
       "ammoAmount": 120,
       "fallbackItem": "minecraft:diamond_sword",
-      "tradeInEligible": true
-    },
-    {
-      "id": "aug",
-      "name": "AUG 步枪",
-      "kind": "gun",
-      "itemId": "tacz:aug",
-      "cost": 1750,
-      "amount": 1,
-      "ammoAmount": 120,
-      "fallbackItem": "minecraft:diamond_sword",
-      "tradeInEligible": true
+      "tradeInEligible": true,
+      "fireMode": "AUTO",
+      "attachments": {
+        "EXTENDED_MAG": "huanmeng:m856a1_556_mag",
+        "GRIP": "tacz:grip_se_5",
+        "MUZZLE": "tacz:muzzle_brake_cthulhu",
+        "SCOPE": "tacz:scope_hamr",
+        "STOCK": "tacz:stock_carbon_bone_c5"
+      }
     },
     {
       "id": "qbz191",
       "name": "QBZ-191 步枪",
       "kind": "gun",
       "itemId": "tacz:qbz_191",
-      "cost": 1850,
+      "cost": 1700,
       "amount": 1,
       "ammoAmount": 120,
       "fallbackItem": "minecraft:diamond_sword",
-      "tradeInEligible": true
+      "tradeInEligible": true,
+      "fireMode": "AUTO",
+      "attachments": {
+        "EXTENDED_MAG": "huanmeng:dbp191_58_mag",
+        "GRIP": "tacz:grip_vertical_ranger",
+        "MUZZLE": "tacz:muzzle_brake_cthulhu",
+        "SCOPE": "tacz:scope_hamr",
+        "STOCK": "tacz:stock_carbon_bone_c5"
+      }
+    },
+    {
+      "id": "ak47",
+      "name": "AK-47 步枪",
+      "kind": "gun",
+      "itemId": "tacz:ak47",
+      "cost": 1750,
+      "amount": 1,
+      "ammoAmount": 120,
+      "fallbackItem": "minecraft:diamond_sword",
+      "tradeInEligible": true,
+      "fireMode": "AUTO",
+      "attachments": {
+        "EXTENDED_MAG": "huanmeng:ps_762x39_mag",
+        "MUZZLE": "tacz:muzzle_brake_cyclone_d2",
+        "SCOPE": "tacz:scope_hamr",
+        "STOCK": "tacz:oem_stock_tactical"
+      }
     },
     {
       "id": "hk416d",
       "name": "HK416D 步枪",
       "kind": "gun",
       "itemId": "tacz:hk416d",
-      "cost": 2000,
+      "cost": 1900,
       "amount": 1,
       "ammoAmount": 120,
       "fallbackItem": "minecraft:diamond_sword",
-      "tradeInEligible": true
+      "tradeInEligible": true,
+      "fireMode": "AUTO",
+      "attachments": {
+        "EXTENDED_MAG": "huanmeng:m856a1_556_mag",
+        "GRIP": "tacz:grip_se_5",
+        "MUZZLE": "tacz:muzzle_brake_cthulhu",
+        "SCOPE": "tacz:scope_hamr",
+        "STOCK": "tacz:stock_carbon_bone_c5"
+      }
+    },
+    {
+      "id": "aug",
+      "name": "AUG 步枪",
+      "kind": "gun",
+      "itemId": "tacz:aug",
+      "cost": 2150,
+      "amount": 1,
+      "ammoAmount": 120,
+      "fallbackItem": "minecraft:diamond_sword",
+      "tradeInEligible": true,
+      "fireMode": "AUTO",
+      "attachments": {
+        "EXTENDED_MAG": "huanmeng:hp_556_mag",
+        "MUZZLE": "tacz:muzzle_brake_cthulhu",
+        "SCOPE": "tacz:scope_hamr",
+        "LASER": "tacz:laser_peq15"
+      }
     },
     {
       "id": "scar_h",
       "name": "SCAR-H 战斗步枪",
       "kind": "gun",
       "itemId": "tacz:scar_h",
-      "cost": 2350,
+      "cost": 2800,
       "amount": 1,
-      "ammoAmount": 96,
+      "ammoAmount": 120,
       "fallbackItem": "minecraft:diamond_sword",
-      "tradeInEligible": true
-    },
-    {
-      "id": "rpk",
-      "name": "RPK 轻机枪",
-      "kind": "gun",
-      "itemId": "tacz:rpk",
-      "cost": 2300,
-      "amount": 1,
-      "ammoAmount": 180,
-      "fallbackItem": "minecraft:netherite_sword",
-      "tradeInEligible": true
-    },
-    {
-      "id": "fn_evolys",
-      "name": "FN Evolys 轻机枪",
-      "kind": "gun",
-      "itemId": "tacz:fn_evolys",
-      "cost": 2650,
-      "amount": 1,
-      "ammoAmount": 192,
-      "fallbackItem": "minecraft:netherite_sword",
-      "tradeInEligible": true
+      "tradeInEligible": true,
+      "fireMode": "AUTO",
+      "attachments": {
+        "EXTENDED_MAG": "tacz:extended_mag_3",
+        "GRIP": "tacz:grip_se_5",
+        "MUZZLE": "tacz:muzzle_brake_cthulhu",
+        "SCOPE": "tacz:scope_hamr",
+        "STOCK": "tacz:stock_tactical_ar",
+        "LASER": "tacz:laser_peq15"
+      }
     },
     {
       "id": "m249",
       "name": "M249 轻机枪",
       "kind": "gun",
       "itemId": "tacz:m249",
-      "cost": 2800,
+      "cost": 2300,
       "amount": 1,
       "ammoAmount": 200,
       "fallbackItem": "minecraft:netherite_sword",
-      "tradeInEligible": true
+      "tradeInEligible": true,
+      "fireMode": "AUTO",
+      "attachments": {
+        "EXTENDED_MAG": "tacz:extended_mag_3",
+        "GRIP": "tacz:grip_vertical_talon",
+        "MUZZLE": "tacz:muzzle_brake_cyclone_d2",
+        "SCOPE": "tacz:scope_hamr",
+        "LASER": "tacz:laser_peq15"
+      }
+    },
+    {
+      "id": "rpk",
+      "name": "RPK 轻机枪",
+      "kind": "gun",
+      "itemId": "tacz:rpk",
+      "cost": 2650,
+      "amount": 1,
+      "ammoAmount": 180,
+      "fallbackItem": "minecraft:netherite_sword",
+      "tradeInEligible": true,
+      "fireMode": "AUTO",
+      "attachments": {
+        "EXTENDED_MAG": "tacz:extended_mag_3",
+        "MUZZLE": "tacz:muzzle_brake_cyclone_d2",
+        "SCOPE": "tacz:scope_hamr",
+        "STOCK": "tacz:oem_stock_tactical"
+      }
+    },
+    {
+      "id": "fn_evolys",
+      "name": "FN Evolys 轻机枪",
+      "kind": "gun",
+      "itemId": "tacz:fn_evolys",
+      "cost": 3550,
+      "amount": 1,
+      "ammoAmount": 200,
+      "fallbackItem": "minecraft:netherite_sword",
+      "tradeInEligible": true,
+      "fireMode": "AUTO",
+      "attachments": {
+        "EXTENDED_MAG": "tacz:extended_mag_3",
+        "GRIP": "tacz:grip_vertical_talon",
+        "MUZZLE": "tacz:muzzle_brake_cyclone_d2",
+        "SCOPE": "tacz:scope_hamr",
+        "STOCK": "tacz:stock_carbon_bone_c5",
+        "LASER": "tacz:laser_peq15"
+      }
     },
     {
       "id": "minigun",
       "name": "Minigun 加特林",
       "kind": "gun",
       "itemId": "tacz:minigun",
-      "cost": 4200,
+      "cost": 4500,
       "amount": 1,
       "ammoAmount": 288,
       "fallbackItem": "minecraft:netherite_sword",
-      "tradeInEligible": true
-    },
-    {
-      "id": "mk14",
-      "name": "MK14 EBR 连狙",
-      "kind": "gun",
-      "itemId": "tacz:mk14",
-      "cost": 2200,
-      "amount": 1,
-      "ammoAmount": 60,
-      "fallbackItem": "minecraft:bow",
-      "tradeInEligible": true
+      "tradeInEligible": true,
+      "fireMode": "AUTO",
+      "attachments": {}
     },
     {
       "id": "awm",
       "name": "AWM 狙击枪",
       "kind": "gun",
       "itemId": "tacz:ai_awp",
-      "cost": 3000,
+      "cost": 1950,
       "amount": 1,
       "ammoAmount": 40,
       "fallbackItem": "minecraft:bow",
-      "tradeInEligible": true
+      "tradeInEligible": true,
+      "fireMode": "SEMI",
+      "attachments": {
+        "EXTENDED_MAG": "tacz:sniper_extended_mag_3",
+        "MUZZLE": "tacz:muzzle_silencer_ursus",
+        "SCOPE": "tacz:scope_standard_8x"
+      }
+    },
+    {
+      "id": "mk14",
+      "name": "MK14 EBR 连狙",
+      "kind": "gun",
+      "itemId": "tacz:mk14",
+      "cost": 2850,
+      "amount": 1,
+      "ammoAmount": 60,
+      "fallbackItem": "minecraft:bow",
+      "tradeInEligible": true,
+      "fireMode": "AUTO",
+      "attachments": {
+        "EXTENDED_MAG": "tacz:extended_mag_3",
+        "GRIP": "tacz:grip_se_5",
+        "MUZZLE": "tacz:muzzle_brake_cthulhu",
+        "SCOPE": "tacz:scope_elcan_4x",
+        "STOCK": "tacz:stock_carbon_bone_c5",
+        "LASER": "tacz:laser_peq15"
+      }
     },
     {
       "id": "m107",
       "name": "M107 反器材",
       "kind": "gun",
       "itemId": "tacz:m107",
-      "cost": 3800,
+      "cost": 4600,
       "amount": 1,
       "ammoAmount": 40,
       "fallbackItem": "minecraft:bow",
-      "tradeInEligible": true
-    },
-    {
-      "id": "deagle",
-      "name": "Deagle 沙鹰（副武器）",
-      "kind": "gun",
-      "itemId": "tacz:deagle",
-      "cost": 650,
-      "amount": 1,
-      "ammoAmount": 96,
-      "fallbackItem": "minecraft:iron_sword",
-      "tradeInEligible": true
+      "tradeInEligible": true,
+      "fireMode": "SEMI",
+      "attachments": {
+        "EXTENDED_MAG": "tacz:sniper_extended_mag_3",
+        "MUZZLE": "tacz:muzzle_silencer_vulture",
+        "SCOPE": "tacz:scope_standard_8x"
+      }
     },
     {
       "id": "b93r",
       "name": "B93R 连发手枪（副武器）",
       "kind": "gun",
       "itemId": "tacz:b93r",
-      "cost": 700,
+      "cost": 600,
       "amount": 1,
       "ammoAmount": 120,
       "fallbackItem": "minecraft:iron_sword",
-      "tradeInEligible": true
+      "tradeInEligible": true,
+      "fireMode": "BURST",
+      "attachments": {
+        "EXTENDED_MAG": "huanmeng:n7n31_9x19_mag",
+        "SCOPE": "tacz:sight_rmr_dot",
+        "MUZZLE": "tacz:muzzle_silencer_wraith"
+      }
+    },
+    {
+      "id": "deagle",
+      "name": "Deagle 沙鹰（副武器）",
+      "kind": "gun",
+      "itemId": "tacz:deagle",
+      "cost": 900,
+      "amount": 1,
+      "ammoAmount": 96,
+      "fallbackItem": "minecraft:iron_sword",
+      "tradeInEligible": true,
+      "fireMode": "SEMI",
+      "attachments": {
+        "EXTENDED_MAG": "tacz:light_extended_mag_3",
+        "SCOPE": "tacz:sight_t1",
+        "MUZZLE": "tacz:muzzle_silencer_wraith",
+        "LASER": "tacz:laser_compact"
+      }
     },
     {
       "id": "ammo_refill",

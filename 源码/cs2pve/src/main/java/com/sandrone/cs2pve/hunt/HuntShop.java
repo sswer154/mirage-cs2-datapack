@@ -242,7 +242,7 @@ public final class HuntShop {
     private static boolean grantShopItem(ServerPlayer player, HuntConfig.ShopItemDef item, int logisticsLv) {
         if (item.isGun()) {
             return HuntTaCZBridge.giveGun(player, item.itemId(), item.ammoAmount(),
-                    item.fallbackItem(), gunSlot(item), logisticsLv);
+                    item.fallbackItem(), gunSlot(item), logisticsLv, item.fireMode(), item.attachments());
         }
         if (item.isArmor()) {
             boolean full = hasFreshIron(player, EquipmentSlot.HEAD, Items.IRON_HELMET)
@@ -393,6 +393,9 @@ public final class HuntShop {
             }
             lore.add("§e价格: " + it.cost() + " 金币" + (refund > 0 ? " §a(折抵后 " + (it.cost() - refund) + ")" : ""));
             if (it.isGun()) {
+                if (!it.attachments().isEmpty()) {
+                    lore.add("§b配置: 已装 " + it.attachments().size() + " 项满改配件");
+                }
                 if (cat.bonusAgainstStructures()) lore.add("§6特性: 路障/母巢伤害 1.5×");
                 if (cat.bonusAgainstBossWeakpoint()) lore.add("§d特性: 首领弱点伤害 1.25×");
                 lore.add(cat == HuntConfig.WeaponCategory.PISTOL
