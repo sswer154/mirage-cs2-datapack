@@ -131,6 +131,12 @@ final class HistoryPage {
         return new ShopDefinition(PAGE_ID, "个人战绩", 4, -1, entries);
     }
 
+    // Keep versioned keys for record grouping, strip the build label only for display.
+    static String raidCategory(String key) {
+        int split = key.indexOf(" · 高难 · ");
+        return split < 0 ? key : key.substring(split + 3);
+    }
+
     static int raid(ServerPlayer viewer, int page) {
         var player = target(viewer);
         var data = MatchHistory.raidHistory(viewer.server, player.uuid());
@@ -138,7 +144,7 @@ final class HistoryPage {
         entries.add(nav(0, Items.ARROW, "返回个人战绩", "突袭独立统计", "cs2history page 1"));
         entries.add(new ShopDefinition.ShopEntry(1, headStack(viewer, player), List.of(), List.of(), 0, ""));
         if (data == null) {
-            entries.add(card(13, Items.BARRIER, "突袭战绩暂不可用", "请确认服务器已加载配套 cs2ai"));
+            entries.add(card(13, Items.BARRIER, "突袭战绩暂不可用", "请联系管理员"));
         } else {
             var recent = data.getList("Recent", net.minecraft.nbt.Tag.TAG_COMPOUND);
             var best = data.getCompound("BestTimes");
@@ -154,14 +160,14 @@ final class HistoryPage {
             if (keys.isEmpty()) entries.add(card(4, Items.CLOCK, "暂无个人最佳", "成功抵达 H 区并撤离后解锁"));
             for (int i = page * 6; i < Math.min(keys.size(), page * 6 + 6); i++) {
                 var key = keys.get(i);
-                entries.add(card(3 + i % 6, Items.CLOCK, "个人最佳 · " + best.getString(key), key));
+                entries.add(card(3 + i % 6, Items.CLOCK, "个人最佳 · " + best.getString(key), raidCategory(key)));
             }
             if (recent.isEmpty()) entries.add(card(13, Items.MAP, "暂无突袭记录", "出击后可在这里回顾阶段、搜集与救援"));
             for (int i = page * 18; i < Math.min(recent.size(), page * 18 + 18); i++) {
                 var row = recent.getCompound(i);
                 var lines = new ArrayList<String>();
                 lines.add(new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm").format(new java.util.Date(row.getLong("Date"))));
-                lines.add(row.getString("Category") + "/7");
+                lines.add(raidCategory(row.getString("Category")) + "/7");
                 lines.add("有效用时 " + row.getString("Time"));
                 lines.add("小队救援 " + row.getInt("Rescues") + " 次 · 本人 " + row.getInt("Helped") + " 次");
                 lines.add("本人倒地 " + row.getInt("Downs") + " 次 · 物资点 "

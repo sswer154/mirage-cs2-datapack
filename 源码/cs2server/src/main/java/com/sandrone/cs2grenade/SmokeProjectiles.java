@@ -21,7 +21,7 @@ final class SmokeProjectiles {
     static void impact(ProjectileImpactEvent event) {
         if (starts.isEmpty() || !(event.getProjectile().level() instanceof ServerLevel level)) return;
         var from = starts.remove(event.getProjectile());
-        if (from != null) GrenadeManager.traceSmoke(level, from, event.getRayTraceResult().getLocation());
+        if (from != null) GrenadeManager.traceSmoke(level, event.getProjectile(), from, event.getRayTraceResult().getLocation());
     }
 
     static void end(EntityTickEvent.Post event) {
@@ -35,7 +35,11 @@ final class SmokeProjectiles {
         if (p.isRemoved() && level.hasChunkAt(net.minecraft.core.BlockPos.containing(to))) {
             to = level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, p)).getLocation();
         }
-        GrenadeManager.traceSmoke(level, from, to);
+        GrenadeManager.traceSmoke(level, p, from, to);
+    }
+
+    static Vec3 segmentStart(Projectile round) {
+        return starts.getOrDefault(round, round.position());
     }
 
     static void clear() { if (!starts.isEmpty()) starts.clear(); }

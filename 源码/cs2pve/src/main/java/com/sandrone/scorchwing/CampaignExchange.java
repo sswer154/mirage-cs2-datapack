@@ -59,7 +59,8 @@ final class CampaignExchange {
                 return new ShopView.Gun(e.id(),e.name(),e.category(),e.role(),PortCatalog.caliber(gun.caliber()),
                     gun.magazine(),gun.reserve(),e.stars(),e.target(),e.tip(),true);
             }catch(IllegalStateException missing){
-                return new ShopView.Gun(e.id(),e.name(),e.category(),e.role(),"—",0,0,e.stars(),e.target(),missing.getMessage(),false);
+                com.mojang.logging.LogUtils.getLogger().warn("Rainport weapon {} unavailable",e.id(),missing);
+                return new ShopView.Gun(e.id(),e.name(),e.category(),e.role(),"—",0,0,e.stars(),e.target(),"该武器暂不可用，请选其他武器。",false);
             }
         }).toList());
     }
@@ -90,7 +91,7 @@ final class CampaignExchange {
         if(!sessions.remove(p.getUUID(),token))return;
         if(action.equals("cancel"))return;
         sessions.put(p.getUUID(),token);
-        transact(p,action,a,b);
+        transact(p,action,a,b,true);
     }
     private Undo previous(ServerPlayer p){
         var stack=receipts.get(p.getUUID());
@@ -132,6 +133,9 @@ final class CampaignExchange {
         };
     }
     boolean transact(ServerPlayer p,String action,String a,String b){
+        return transact(p,action,a,b,false);
+    }
+    private boolean transact(ServerPlayer p,String action,String a,String b,boolean fromScreen){
         if(!c.member(p))return false;
         boolean select=action.equals("select")||action.equals("fallback");
         String message;
@@ -149,9 +153,11 @@ final class CampaignExchange {
         }catch(IllegalStateException invalid){
             message=invalid.getMessage()==null?"操作失败，未扣分":invalid.getMessage();
         }
-        p.sendSystemMessage(Component.literal((ok?"§a":"§e")+message+"  §7"+c.wallet(p)));
-        if(!inStore(p)&&!canChoose(p))seal(p);
-        else if(browsing(p))send(p,ok&&action.equals("swap")?"shop":"update",message);
+        boolean open=inStore(p)||canChoose(p);
+        boolean receipt=fromScreen && open && browsing(p);
+        if(!receipt)p.sendSystemMessage(Component.literal((ok?"§a":"§e")+message+"  §7"+c.wallet(p)));
+        if(!open)seal(p);
+        else if(browsing(p))send(p,ok&&action.equals("swap")?"shop":"update",receipt?message:"");
         if(ok&&(select||action.equals("swap")||a.equals("undo")))broadcast(p);
         return ok;
     }
@@ -172,12 +178,12 @@ final class CampaignExchange {
         var s=c.seat(p);
         var q=quote(p,id);
         if(!q.enabled())throw new IllegalStateException(q.reason());
+        if("swap".equals(id)&&(!PortCatalog.keys(false).contains(gun)||s.primary.equals(gun)))
+            throw new IllegalStateException("请选择另一把主武器。");
         var before=s.capture(PortKit.Bag.read(p));
         try{
             switch(id){
                 case "swap" -> {
-                    if(!PortCatalog.keys(false).contains(gun)||s.primary.equals(gun))
-                        throw new IllegalStateException("请选择另一把主武器。");
                     PortKit.swap(p,gun,s.secondary,s.ammo,true);s.primary=gun;
                     if(q.cost()==0)s.freeUsed=true;
                 }
@@ -213,8 +219,7 @@ final class CampaignExchange {
         return "已撤销"+last.title+" · 退还 "+last.paid+" 分";
     }
     private static IllegalStateException issue(RuntimeException e){
-        if(e instanceof IllegalStateException known)return known;
         com.mojang.logging.LogUtils.getLogger().warn("Rainport delivery rolled back",e);
-        return new IllegalStateException("发放失败，已恢复原配装与余额。");
+        return new IllegalStateException("发放失败，已恢复原配装与余额，未扣分。");
     }
 }

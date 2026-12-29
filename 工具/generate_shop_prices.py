@@ -77,9 +77,10 @@ def rewrite_fire(text: str, price: int, ct_price: int) -> str:
         f'execute if score @s cs2_team matches 1 if score @s cs2_money matches ..{price - 1} run return 0',
         f'execute if score @s cs2_team matches 2 if score @s cs2_money matches ..{ct_price - 1} run tellraw @s "资金不足：燃烧弹需要 ${ct_price}。"',
         f'execute if score @s cs2_team matches 2 if score @s cs2_money matches ..{ct_price - 1} run return 0',
+        # Keep the shop's failed-placement guard when refreshing prices and descriptions.
+        'execute unless function cs2:util/give_fire run return 0',
         f'execute if score @s cs2_team matches 1 run scoreboard players remove @s cs2_money {price}',
         f'execute if score @s cs2_team matches 2 run scoreboard players remove @s cs2_money {ct_price}',
-        'function cs2:util/give_fire',
         'tellraw @s [{"text":"已购买 ","color":"green"},{"text":"燃烧弹","color":"yellow"},{"text":"  余额 $","color":"gray"},{"score":{"name":"@s","objective":"cs2_money"},"color":"gold"}]',
         'scoreboard players set @s cs2_util_fire 1',
         'scoreboard players add @s cs2_item_count 1',

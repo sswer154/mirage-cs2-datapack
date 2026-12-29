@@ -51,6 +51,28 @@ public final class SmokeRegression {
         check(grid((x,y,z) -> 0).cells.length == 0, "no jump out of a solid");
     }
 
+    private static void smallShots() {
+        var recent = new java.util.ArrayList<Hole>();
+        var shot = new Hole(true, LEFT, RIGHT, .18f, 4, 2, 4);
+        check(!SmokeZone.acceptShot(recent, shot, 0) && recent.isEmpty(), "zero disables tunnels");
+        check(SmokeZone.acceptShot(recent, shot, 3), "first tracer");
+        check(!new SmokeRay(LEFT, RIGHT).obscured(ONE, 0, List.of(shot), 4), "on axis");
+        check(new SmokeRay(LEFT.add(0,.2,0), RIGHT.add(0,.2,0)).obscured(ONE, 0, List.of(shot), 4),
+                "off axis remains occluded");
+        check(shot.radiusAt(8) < .091 && shot.expired(10), "four tick refill");
+        for (int i = 5; i < 16; i++) {
+            check(!SmokeZone.acceptShot(recent, new Hole(true, RIGHT.add(0,.1,0), LEFT, .18f, i, 2, 4), 3),
+                    "reversed automatic fire cannot sustain a tunnel");
+        }
+        check(SmokeZone.acceptShot(recent, new Hole(true, LEFT, RIGHT, .18f, 16, 2, 4), 3), "lane recovers");
+        for (int i = 1; i <= 3; i++) {
+            var h = new Hole(true, LEFT.add(0,i,0), RIGHT.add(0,i,0), .18f, 16, 2, 4);
+            check(SmokeZone.acceptShot(recent, h, 3) == (i < 3), "three slot cap");
+        }
+        check(new SmokeVoxelVolume(BlockPos.ZERO, 1, 6, 220, (x,y,z) -> 0x80).cells.length == 0,
+                "no automatic jump into a disconnected pocket");
+    }
+
     private static void rays() {
         var he = new Hole(false, new Vec3(.5,.5,.5), new Vec3(.5,.5,.5), 1, 4, 20, 70);
         var shot = new Hole(true, LEFT, RIGHT, .52f, 4, 9, 11);
@@ -127,6 +149,7 @@ public final class SmokeRegression {
 
     public static void main(String[] args) {
         propagation();
+        smallShots();
         rays();
         protocol();
         System.out.println("SmokeRegression passed " + checks);

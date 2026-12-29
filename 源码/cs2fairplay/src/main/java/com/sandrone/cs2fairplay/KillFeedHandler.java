@@ -257,7 +257,7 @@ public final class KillFeedHandler {
 
     static MutableComponent gunName(ResourceLocation gunId) {
         // The common index carries the translation key on a dedicated server.
-        // Keep TaCZ optional and show the known ID when its index cannot supply a name.
+        // Keep TaCZ optional. Registry keys are not display names.
         try {
             Class<?> api = Class.forName("com.tacz.guns.api.TimelessAPI");
             if (api.getMethod("getCommonGunIndex", ResourceLocation.class).invoke(null, gunId)
@@ -266,13 +266,13 @@ public final class KillFeedHandler {
                 Object config = index.getClass().getMethod("getPojo").invoke(index);
                 if (config != null && config.getClass().getMethod("getName").invoke(config)
                         instanceof String name && !name.isBlank()) {
-                    return Component.translatableWithFallback(name, gunId.toString());
+                    return Component.translatableWithFallback(name, "枪械");
                 }
             }
         } catch (ReflectiveOperationException | LinkageError ignored) {
             // A different TaCZ build can still have a usable projectile ID.
         }
-        return Component.literal(gunId.toString());
+        return Component.literal("枪械");
     }
 
     static ResourceLocation resolveGunId(DamageSource source, ItemStack weapon) {

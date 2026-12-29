@@ -63,7 +63,9 @@ final class ChallengeHudRegression {
         var battle = new Frame("ENDLESS", 15, 19, -1, List.of(frame.cards().getFirst()));
         check(feed.changed(114, battle) && battle.progress(0).equals("剩余 19"), "roster change and combat counter");
         check(battle.waveLabel().equals("15波") && battle.remainingWaves() == -1
-                && battle.waveDetail().equals("无尽 · 第 15 波"), "endless wave summary");
+                && battle.waveDetail().equals("第 15 波"), "endless wave summary");
+        check(new Frame("ENDLESS", 2, 0, 0, 100, List.of(frame.cards().getFirst())).waveDetail()
+                .equals("准备第 2 波"), "endless rest shows upcoming wave");
         var campaign = new Frame("CAMPAIGN", 3, 10, 5, -1, List.of(frame.cards().getFirst()));
         var campaignRest = new Frame("CAMPAIGN", 4, 10, 0, 200, List.of(frame.cards().getFirst()));
         check(campaign.waveLabel().equals("3/10波") && campaign.remainingWaves() == 7

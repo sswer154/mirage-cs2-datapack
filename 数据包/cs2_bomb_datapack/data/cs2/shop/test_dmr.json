@@ -1,5 +1,5 @@
 {
-  "title": "测试商店 · 射手步枪",
+  "title": "训练商店 · 射手步枪",
   "rows": 6,
   "balance_slot": 49,
   "items": [
@@ -17,9 +17,7 @@
       },
       "name": "刘将军步枪",
       "lore": [
-        "价格 $3000",
-        "裸枪 · 默认半自动",
-        "测试 · 免费"
+        "裸枪 · 默认半自动"
       ],
       "commands": [
         "function cs2:test_items/liu"
@@ -59,11 +57,6 @@
         }
       },
       "name": "SKS",
-      "lore": [
-        "价格 $3600",
-        "T 专属",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/sks"
       ],
@@ -103,10 +96,7 @@
       },
       "name": "SPR-15 HB",
       "lore": [
-        "价格 $3600",
-        "CT 专属",
-        "M856A1 弹药",
-        "测试 · 免费"
+        "M856A1 弹药"
       ],
       "commands": [
         "function cs2:test_items/spr15"
@@ -138,10 +128,7 @@
       },
       "name": "MK14 EBR",
       "lore": [
-        "价格 $5200",
-        "CT 专属",
-        "配瞄准镜",
-        "测试 · 免费"
+        "配瞄准镜"
       ],
       "commands": [
         "function cs2:test_items/mk14"

@@ -228,7 +228,7 @@ public final class HuntShop {
             container.clearContent();
             itemSlots.clear();
             container.setItem(0, icon(Items.IRON_SWORD, "§b军械购枪", List.of("点击切换至枪械/补给商店")));
-            container.setItem(1, icon(Items.ANVIL, "§6属性成长", List.of("点击切换至线性属性升级")));
+            container.setItem(1, icon(Items.ANVIL, "§6属性成长", List.of("点击升级属性")));
             String boxName = switch (HuntUpgrades.ammoBoxLevel(state.logisticsLv)) {
                 case 1 -> "金弹药盒（6组）";
                 case 2 -> "钻石弹药盒（9组）";
@@ -334,9 +334,9 @@ public final class HuntShop {
             lore.add("§e价格: " + it.cost() + " 金币" + (refund > 0 ? " §a(折抵后 " + (it.cost() - refund) + ")" : ""));
             if (it.isGun()) {
                 if (cat.bonusAgainstStructures()) lore.add("§6特性: 路障/母巢伤害 1.5×");
-                if (cat.bonusAgainstBossWeakpoint()) lore.add("§d特性: Boss 弱点部位伤害 1.25×");
+                if (cat.bonusAgainstBossWeakpoint()) lore.add("§d特性: 首领弱点伤害 1.25×");
                 lore.add(cat == HuntConfig.WeaponCategory.PISTOL
-                        ? "§7装备于 2 号位副武器（保留独立免费兜底备弹）"
+                        ? "§7副武器放入第 2 格，应急备弹免费"
                         : "§7自动切换主弹药盒口径并灌满（含旧枪 7 折折抵）");
             } else if (it.isAmmo()) {
                 lore.add("§7将主武器弹药盒一键灌满（无主枪时补满手枪）");

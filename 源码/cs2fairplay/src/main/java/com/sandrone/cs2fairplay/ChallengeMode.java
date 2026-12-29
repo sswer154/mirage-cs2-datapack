@@ -997,6 +997,13 @@ final class ChallengeMode {
         return root;
     }
 
+    private static int unavailable(CommandSourceStack source, String detail) {
+        Cs2FairPlay.LOGGER.warn("Challenge start rejected: {}", detail);
+        // The lobby elevates the command source for dispatch. Check the actual player.
+        return error(source, source.getEntity() instanceof ServerPlayer player && !player.hasPermissions(2)
+                ? "挑战暂不可用，请联系管理员。" : detail);
+    }
+
     private int start(CommandSourceStack source, Mode requested, ChallengeDifficulty explicitDifficulty) {
         var server = source.getServer();
         if (session != null || !idle(server)) return error(source, "请先结束当前对局。");
@@ -1008,16 +1015,16 @@ final class ChallengeMode {
             return error(source, "当前地图与大厅选择不一致，请重新选择地图后开赛。");
         if (server.getScoreboard().getObjective("cs2_state") == null || server.getFunctions().get(EQUIP).isEmpty()
                 || server.getCommands().getDispatcher().findNode(List.of("cs2shop", "challenge")) == null) {
-            return error(source, "请先加载支持挑战模式的数据包和商店模组。");
+            return unavailable(source, "请先加载支持挑战模式的数据包和商店模组。");
         }
         var starts = readPoints(server, "player");
         var waves = readPoints(server, "enemy");
         var map = server.getCommandStorage().get(MAP);
         boolean authored = map.getString("submode").equals("expedition");
-        if (starts.isEmpty() || !authored && waves.isEmpty()) return error(source, "当前地图缺少玩家点或刷怪点。");
+        if (starts.isEmpty() || !authored && waves.isEmpty()) return unavailable(source, "当前地图缺少玩家点或刷怪点。");
         var arena = starts.getFirst().level();
         if (starts.stream().anyMatch(p -> p.level() != arena) || waves.stream().anyMatch(p -> p.level() != arena)) {
-            return error(source, "当前地图的挑战点位需要在同一个维度。");
+            return unavailable(source, "当前地图的挑战点位需要在同一个维度。");
         }
         var ready = LobbyModeGate.roster(source, queue);
         if (ready == null) return 0;
@@ -1036,10 +1043,10 @@ final class ChallengeMode {
         difficulty = resolvedDifficulty;
         if (!loadStages(server, starts, requested)) {
             difficulty = ChallengeDifficulty.NORMAL;
-            return error(source, "战役需要同维度撤离点，且每个阶段的 stage 和 horde 必须成对配置。");
+            return unavailable(source, "战役需要同维度撤离点，且每个阶段的 stage 和 horde 必须成对配置。");
         }
         if (GateSnapshots.count(server) != 0 && !GateSnapshots.restoreAll(server))
-            return error(source, "有未还原的门禁快照，请检查日志并执行 /cs2challenge gates restore。");
+            return unavailable(source, "有未还原的门禁快照，请检查日志并执行 /cs2challenge gates restore。");
         if (authored) {
             var key = map.getString("active");
             if (!key.matches("[a-z0-9_-]{1,32}")) return error(source, "没有有效的探索地图。");
@@ -1048,17 +1055,17 @@ final class ChallengeMode {
                         server.createCommandSourceStack().withSuppressedOutput());
                 if (readyToPlay != 1) {
                     String reason = server.getCommandStorage().get(EXPEDITION_STATUS).getString("reason");
-                    return error(source, reason.isBlank() ? "探索地图尚未准备就绪。" : "探索地图配置有误 · " + reason);
+                    return unavailable(source, reason.isBlank() ? "探索地图尚未准备就绪。" : "探索地图配置有误 · " + reason);
                 }
             } catch (com.mojang.brigadier.exceptions.CommandSyntaxException missing) {
-                return error(source, "请安装支持探索的 CS2 AI 服务端模组。");
+                return unavailable(source, "请安装支持探索的 CS2 AI 服务端模组。");
             }
         }
         String week = ChallengeBoard.week();
         mode = requested;
         if (requested == Mode.WEEKLY) {
             String locked = ChallengeBoard.lockedMap(server, week);
-            if (!locked.isBlank() && !locked.equals(mapId)) return error(source, "本周挑战地图已锁定为 " + locked);
+            if (!locked.isBlank() && !locked.equals(mapId)) return error(source, "本周挑战已锁定，请选择" + ChallengeBoard.displayMap(server, locked) + "。");
         }
         // Preflight the entire team before taking anyone's inventory or consuming lobby readiness.
         var snapshots = new LinkedHashMap<ServerPlayer, CompoundTag>();
@@ -1071,12 +1078,12 @@ final class ChallengeMode {
                 snapshots.put(player, snapshot);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
                 Cs2FairPlay.LOGGER.error("Cannot snapshot challenge inventory for {}", player.getUUID(), failure);
-                return error(source, player.getScoreboardName() + " 的背包无法完整保存，挑战未开始。请检查背包模组与日志。");
+                return error(source, player.getScoreboardName() + " 的背包无法完整保存，挑战未开始。请联系管理员。");
             }
         }
         var pendingGates = new ChallengeGates(mapId, authored ? "expedition" : mode.name().toLowerCase(java.util.Locale.ROOT),
                 starts.getFirst(), role -> readPoints(server, role), relays.keySet());
-        if (!pendingGates.install()) return error(source, "门禁放置失败，未开赛。请检查日志与门禁快照。");
+        if (!pendingGates.install()) return unavailable(source, "门禁放置失败，未开赛。请检查日志与门禁快照。");
         gates = pendingGates;
         weeklySeed = (week + "/" + mapId).hashCode();
         weeklyModifier = mode == Mode.WEEKLY ? Math.floorMod((int) weeklySeed, 3) : -1;
@@ -1124,7 +1131,7 @@ final class ChallengeMode {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
             Cs2FairPlay.LOGGER.error("Cannot equip challenge team", failure);
             end(server, "挑战入场失败，正在返还背包。", Result.ABORTED);
-            return error(source, "挑战入场失败，请检查日志。");
+            return unavailable(source, "挑战入场失败，请检查日志。");
         }
         // A failed handoff keeps the complete waiting list and its ready flags available for a retry.
         queue.clear();
@@ -1619,7 +1626,7 @@ final class ChallengeMode {
         if (expedition) {
             String result = server.getCommandStorage().get(EXPEDITION_STATUS).getString("result");
             if ("success".equals(result)) end(server, "探索完成 · 全员成功撤离。", Result.VICTORY);
-            else if ("failed".equals(result)) end(server, "探索中止 · 小队未能生成，请检查地图点位。", Result.ABORTED);
+            else if ("failed".equals(result)) end(server, "探索中止，请联系管理员。", Result.ABORTED);
             return;
         }
         gates.tick(now, alive, playerPoints);
@@ -1661,7 +1668,7 @@ final class ChallengeMode {
             if (!stopped && spawned < enemyCount && enemies.size() < rules.limit(teamSize, wave, difficulty) && now >= nextSpawn) {
                 nextSpawn = now + rules.spawnInterval(teamSize, wave, difficulty);
                 if (!spawnEnemy(now, alive)) {
-                    end(server, "刷怪失败，挑战已停止。请检查刷怪点。", Result.ABORTED);
+                    end(server, "挑战中止，请联系管理员。", Result.ABORTED);
                     return;
                 }
                 spawned++;
@@ -1719,7 +1726,7 @@ final class ChallengeMode {
             String status = nextWave >= 0 ? "休整 " + Math.max(0, (nextWave - now + 19) / 20) + " 秒"
                     : "剩余敌人 " + (enemyCount - spawned + enemies.size()) + waveReward.progress();
             String diffPrefix = difficulty == ChallengeDifficulty.NORMAL ? "" : difficulty.badge() + " ";
-            String baseText = diffPrefix + "挑战 · 第 " + Math.max(1, wave) + "/"
+            String baseText = diffPrefix + (nextWave >= 0 ? "准备第 " : "第 ") + (nextWave >= 0 ? wave + 1 : wave) + "/"
                     + (mode == Mode.ENDLESS ? "∞" : rules.totalWaves(difficulty)) + " 波 · " + status;
             for (var player : online) {
                 var coop = players.get(player.getUUID()).coop;
@@ -1962,7 +1969,7 @@ final class ChallengeMode {
                         wave, mob.getUUID(), mob.blockPosition(), mob.getRemovalReason());
                 if (evacuation == 0) {
                     if (champion(mob)) {
-                        end(server, "精英或首领异常离场，挑战中止。请检查地图区块。", Result.ABORTED);
+                        end(server, "精英或首领异常离场，挑战中止。", Result.ABORTED);
                         return false;
                     }
                     lostLiveEnemy(server, "敌人异常离场");
@@ -1985,11 +1992,11 @@ final class ChallengeMode {
             if (paused) continue;
             switch (action) {
                 case HINT -> announce(server, "§e敌人长时间未移动 · " + mob.blockPosition().toShortString());
-                case RELOCATE -> announce(server, "§e受困敌人已返回本阶段刷怪点。");
+                case RELOCATE -> Cs2FairPlay.debug("Relocated stuck enemy {}", mob.getUUID());
                 case DISCARD -> {
                     Cs2FairPlay.LOGGER.warn("Challenge wave {} discarded unreachable {} at {}",
                             wave, mob.getUUID(), mob.blockPosition());
-                    if (evacuation == 0) lostLiveEnemy(server, "已移除无法到达队员的敌人");
+                    if (evacuation == 0) lostLiveEnemy(server, "敌人异常离场");
                     mob.discard();
                     iterator.remove();
                     continue;
@@ -1997,7 +2004,7 @@ final class ChallengeMode {
                 case ABORT -> {
                     Cs2FairPlay.LOGGER.warn("Challenge wave {} still blocked by {} at {}",
                             wave, mob.getUUID(), mob.blockPosition());
-                    end(server, "敌人持续受困，挑战中止。请检查本阶段刷怪点和通路。", Result.ABORTED);
+                    end(server, "敌人持续受困，挑战中止。", Result.ABORTED);
                     return false;
                 }
                 default -> { }

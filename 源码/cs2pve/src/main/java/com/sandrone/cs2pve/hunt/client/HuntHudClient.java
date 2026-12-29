@@ -26,7 +26,7 @@ public final class HuntHudClient {
         g.drawString(font, "§f" + h.stageName(), x, y + 11, 0xFFFFFF);
         g.drawString(font, "§e" + h.objectiveText(), x, y + 22, 0xFFEE88);
         if (h.inSafehouse()) {
-            g.drawString(font, "§a安全屋  /cs2hunt shop", x, y + 32, 0x55FF88);
+            g.drawString(font, "§a安全屋 · 可补给", x, y + 32, 0x55FF88);
         }
 
         // Bottom-left economy + Frenzy bar + DPS %

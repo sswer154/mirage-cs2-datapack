@@ -168,10 +168,11 @@ public final class HuntBoss {
         return true;
     }
 
-    public void onPillarBroken(String pillarId, HuntSession session) {
-        if (activePillarId.isEmpty() || !activePillarId.equals(pillarId) || !isAlive()) return;
+    public boolean onPillarBroken(String pillarId, HuntSession session) {
+        if (activePillarId.isEmpty() || !activePillarId.equals(pillarId) || !isAlive()) return false;
         stun(session, def.stunTicks());
         session.broadcast("§a[首领] 共振中断！§e" + def.name() + " 陷入 " + (stunTicks / 20) + " 秒虚弱。");
+        return true;
     }
 
     private void cancelAttack() {

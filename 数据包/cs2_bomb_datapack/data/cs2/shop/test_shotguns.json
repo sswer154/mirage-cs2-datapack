@@ -1,5 +1,5 @@
 {
-  "title": "测试商店 · 霰弹枪",
+  "title": "训练商店 · 霰弹枪",
   "rows": 6,
   "balance_slot": 49,
   "items": [
@@ -15,10 +15,6 @@
         }
       },
       "name": "DB-4",
-      "lore": [
-        "价格 $1100",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/db4"
       ],
@@ -39,10 +35,6 @@
         }
       },
       "name": "M870",
-      "lore": [
-        "价格 $1400",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/m870"
       ],
@@ -99,10 +91,6 @@
         }
       },
       "name": "AA12",
-      "lore": [
-        "价格 $2300",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/aa12"
       ],
@@ -150,10 +138,6 @@
         }
       },
       "name": "满改 M1014",
-      "lore": [
-        "价格 $3600",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/xm1014_full"
       ],
@@ -174,10 +158,6 @@
         }
       },
       "name": "M1014",
-      "lore": [
-        "价格 $2800",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/xm1014"
       ],
@@ -198,11 +178,6 @@
         }
       },
       "name": "M2火焰喷射器",
-      "lore": [
-        "价格 $4500",
-        "T 专属",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/ef46"
       ],

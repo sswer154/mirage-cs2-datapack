@@ -1977,16 +1977,10 @@ final class Deathmatch {
                 if (!isCast && self == null) continue;
                 for (var line : summary) player.sendSystemMessage(line);
                 if (self != null && !self.withdrawn) {
-                    var mine = Component.literal("本场个人 K/D  ").withStyle(ChatFormatting.GOLD)
-                            .append(Component.literal(self.pvpKills() + " / " + self.deaths
-                                    + "（K/D " + formatKd(self.pvpKills(), self.deaths) + "）").withStyle(ChatFormatting.WHITE));
-                    if (self.botKills > 0) {
-                        mine.append(Component.literal(" · AI 击杀 " + self.botKills).withStyle(ChatFormatting.GRAY));
-                    }
-                    mine.append(Component.literal("  [查看个人战绩]").withStyle(style -> style
-                            .withColor(ChatFormatting.AQUA)
-                            .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/cs2history"))));
-                    player.sendSystemMessage(mine);
+                    var mine = Component.literal("[查看个人战绩]").withStyle(style -> style
+                        .withColor(ChatFormatting.AQUA)
+                        .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/cs2history")));
+                player.sendSystemMessage(mine);
                 }
             }
         }

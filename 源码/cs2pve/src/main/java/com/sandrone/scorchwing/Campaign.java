@@ -73,13 +73,16 @@ final class Campaign extends CampaignTeam {
         return s.balance()+" 分 · 针 "+s.packs+" · 雷 "+s.grenades+" · 券 "+(s.ticket?1:0);
     }
     String report(){
+        return "第 "+WavePlan.act(wave)+" 幕 · "+ACT[checkpoint]+" · 第 "+wave+"/15 波 · "+objective()+" · 重试 "+retries+" 次";
+    }
+    String diagnostics(){
         return "act="+WavePlan.act(wave)+" step="+state+" wave="+wave+" cleared="+cleared+
                 " checkpoint="+checkpoint+" retries="+retries+" players="+fighters().size()+"/"+players+
                 " flags="+flags+" relays="+relays+" age="+age+" completed="+completed+" "+director.report();
     }
     void start(){
         tell("四幕战役 · "+players+" 人 · "+new String[]{"普通","困难","地狱"}[difficulty]+" · 共享重试 "+retries+" 次");
-        if(!balance.standard())tell("§e"+balance.label()+" · 本局不更新最佳纪录");
+        if(!balance.standard())tell("§e自定义规则，本局不更新最佳纪录");
         tell("全员确认主副武器后出发。/rainport loadout 重选");
         caches.roll(online().getFirst());
         change(Step.LOADOUT);setCleared(0);
@@ -457,7 +460,7 @@ final class Campaign extends CampaignTeam {
     private String objective(){
         return switch(state){
             case APPROACH -> "前往"+new String[]{"","泊位入口","主堆场","","阀门","箱巷前哨","龙门吊","","吊装区","一号仓","油罐区","二号仓","","槽车区","调度广场",""}[wave];
-            case FIGHT -> wave==4&&!valve?"潜行开启液压阀":"清剿 "+director.kills()+"/"+director.total()+" · 已入场 "+director.spawned();
+            case FIGHT -> wave==4&&!valve?"潜行开启液压阀":"清剿 "+director.kills()+"/"+director.total();
             case ALARM -> "下一波 "+Math.max(0,(99-age)/20)+" 秒";
             case LOADOUT -> "等待全员确认主副武器";
             case VALVE -> "液压阀 · 潜行 1.5 秒";

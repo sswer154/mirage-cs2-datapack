@@ -59,6 +59,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import net.minecraft.world.entity.projectile.Projectile;
 import java.util.Optional;
 import java.util.PriorityQueue;
 import java.util.Set;
@@ -541,7 +542,7 @@ public final class GrenadeManager {
         GrenadeManager.tickSmoke();
         GrenadeManager.tickSmokeHiss(paused, Util.getMillis());
         GrenadeManager.tickFires();
-        TeargasCloud.tick();
+        TeargasCloud.tick(serverRef, SMOKE_ZONES);
         if (++sweepTimer >= 80) {
             sweepTimer = 0;
             if (shouldRunSweep(startupSweepPending, !ACTIVE.isEmpty(), !SMOKE_ZONES.isEmpty(),
@@ -622,7 +623,7 @@ public final class GrenadeManager {
     }
 
     public static boolean inTeargas(LivingEntity entity) {
-        return TeargasCloud.affects(entity);
+        return TeargasCloud.affects(entity, SMOKE_ZONES);
     }
 
     /** Clear this raid's projectiles and tear gas without touching legacy match state. */
@@ -805,8 +806,10 @@ public final class GrenadeManager {
             if (before <= 0) continue;
             Cs2Grenade.debug("\u6e05\u7406\u6b8b\u7559\u70df\u7247 {} \u4e2a", before);
         }
+        for (ServerLevel level : server.getAllLevels()) TeargasCloud.clear(level);
         SMOKE_ZONES.forEach(GrenadeManager::removeSmoke);
         SMOKE_ZONES.clear();
+        SMOKE_PASSAGES.clear();
         stopAllSmokeHiss(server);
     }
 
@@ -1074,7 +1077,7 @@ public final class GrenadeManager {
     private static final int PROJECTILE_CHUNK_WAIT_TICKS = 100;
 
     /** 弹体正下方 0.08 格内有没有碰撞面，用来判断是不是贴着地面在滑。 */
-    private static BlockHitResult clipSmoke(ServerLevel level, Entity thrower, Vec3 from, Vec3 to) {
+    static BlockHitResult clipSmoke(ServerLevel level, Entity thrower, Vec3 from, Vec3 to) {
         // 栅栏等碰撞体会伸入上一格，普通方块射线可能不会访问其所在的格子。
         BlockHitResult nearest = null;
         double distance = Double.POSITIVE_INFINITY;
@@ -1486,11 +1489,73 @@ public final class GrenadeManager {
 
     static boolean trackingSmoke() { return !SMOKE_ZONES.isEmpty(); }
 
-    static void traceSmoke(ServerLevel level, Vec3 from, Vec3 to) {
+    // A shot may cross the smoke several ticks before the damage event. Keep only
+    // a weak key and scalar evidence, never the shooter, a target position or a world.
+    private record Passage(int volume, int tick) {}
+    private static final Map<Projectile, Passage> SMOKE_PASSAGES = new java.util.WeakHashMap<>();
+
+    static void traceSmoke(ServerLevel level, Projectile round, Vec3 from, Vec3 to) {
         if (SMOKE_ZONES.isEmpty() || from.distanceToSqr(to) < 1e-8) return;
         int now = level.getServer().getTickCount();
         var ray = new SmokeRay(from, to);
-        for (SmokeZone zone : SMOKE_ZONES) if (zone.level == level) zone.bullet(ray, now);
+        boolean record = round.getOwner() instanceof ServerPlayer p && p.getTags().contains("cs2_icebreaker");
+        for (SmokeZone zone : SMOKE_ZONES) {
+            if (zone.level != level) continue;
+            // Measure before this round opens its own hole. A pre-existing clear channel does not count.
+            if (record && zone.opaque(now) && ray.obscured(zone.grid, zone.frontAt(now), zone.holes, now - zone.startTick)) {
+                SMOKE_PASSAGES.put(round, new Passage(zone.volumeId, now));
+                record = false;
+            }
+            zone.bullet(ray, now);
+        }
+    }
+
+    /** A negative id means there is no evidence of an actual obscured segment before this hit. */
+    public static int smokePassage(Projectile round, LivingEntity victim) {
+        if (SMOKE_ZONES.isEmpty() || !(round.level() instanceof ServerLevel level) || victim.level() != level) return -1;
+        int now = level.getServer().getTickCount();
+        Passage prior = SMOKE_PASSAGES.get(round);
+        if (prior != null && now >= prior.tick && now - prior.tick <= 20 && activeSmoke(level, prior.volume))
+            return prior.volume;
+
+        // TaCZ can apply damage before its end-of-tick movement and hole callback.
+        // Project only as far as the hit, never along a ray behind the victim or back to the owner.
+        Vec3 from = SmokeProjectiles.segmentStart(round);
+        Vec3 travel = round.getDeltaMovement();
+        double length = travel.length();
+        if (!Double.isFinite(length) || length < 1e-5) return -1;
+        Vec3 direction = travel.scale(1 / length);
+        var body = victim.getBoundingBox();
+        if (body.contains(from)) return -1;
+        double distance = body.getCenter().subtract(from).dot(direction);
+        if (!(distance >= .5 && distance <= length + 1)) return -1;
+        // A defender at the edge of the cloud may have only their back in the smoke.
+        // Stop at the near face. For compensated hits outside the current box, retain
+        // the projection along the real shot, bounded by the current tick of flight.
+        Vec3 end = from.add(direction.scale(Math.min(length, distance)));
+        var ray = new SmokeRay(from, body.clip(from, end).orElse(end));
+        for (SmokeZone zone : SMOKE_ZONES) {
+            if (zone.level == level && zone.opaque(now)
+                    && ray.obscured(zone.grid, zone.frontAt(now), zone.holes, now - zone.startTick)) return zone.volumeId;
+        }
+        return -1;
+    }
+
+    public static boolean activeSmoke(ServerLevel level, int id) {
+        int now = level.getServer().getTickCount();
+        for (SmokeZone zone : SMOKE_ZONES) {
+            if (zone.volumeId == id && zone.level == level && zone.opaque(now)) return true;
+        }
+        return false;
+    }
+
+    /** Holes cut by bullets are not walkable corridors for a repositioning unit. */
+    public static boolean insideSmoke(ServerLevel level, Vec3 point) {
+        int now = level.getServer().getTickCount();
+        for (SmokeZone zone : SMOKE_ZONES) {
+            if (zone.level == level && zone.opaque(now) && zone.grid.contains(point, zone.frontAt(now))) return true;
+        }
+        return false;
     }
 
     static void forgetSmoke(ServerPlayer player) {
@@ -1506,7 +1571,6 @@ public final class GrenadeManager {
     }
 
     public static boolean hasActiveSmoke(ServerLevel level) {
-        if (TeargasCloud.active(level)) return true;
         if (SMOKE_ZONES.isEmpty() || serverRef == null || level == null) {
             return false;
         }
@@ -1520,12 +1584,11 @@ public final class GrenadeManager {
     }
 
     public static List<SmokeVolume> activeSmokeVolumes(ServerLevel level) {
-        if ((SMOKE_ZONES.isEmpty() && !TeargasCloud.active(level)) || serverRef == null || level == null) {
+        if (SMOKE_ZONES.isEmpty() || serverRef == null || level == null) {
             return List.of();
         }
         int now = serverRef.getTickCount();
         ArrayList<SmokeVolume> result = new ArrayList<>();
-        TeargasCloud.volumes(level, result);
         for (SmokeZone s : SMOKE_ZONES) {
             if (s.level != level) continue;
             int remaining = s.lifeTicks - (now - s.startTick);
@@ -1544,12 +1607,11 @@ public final class GrenadeManager {
 
     public static boolean isRayOccludedBySmoke(ServerLevel level, Vec3 start, Vec3 end, boolean includeTeargas) {
         if (level == null) return false;
-        if (includeTeargas && TeargasCloud.obscures(level, start, end)) return true;
         if (SMOKE_ZONES.isEmpty() || serverRef == null) return false;
         int now = serverRef.getTickCount();
         SmokeRay ray = null;
         for (SmokeZone s : SMOKE_ZONES) {
-            if (s.level != level || !s.opaque(now)) continue;
+            if (s.level != level || !s.opaque(now) || (s.teargas && !includeTeargas)) continue;
             if (ray == null) ray = new SmokeRay(start, end);
             if (ray.obscured(s.grid, s.frontAt(now), s.holes, now - s.startTick)) return true;
         }
@@ -1559,7 +1621,7 @@ public final class GrenadeManager {
     private static boolean smokeCovers(ServerLevel level, Vec3 pos) {
         if (SMOKE_ZONES.isEmpty()) return false;
         int now = level.getServer().getTickCount();
-        for (SmokeZone s : SMOKE_ZONES) if (s.level == level && s.covers(pos, now)) return true;
+        for (SmokeZone s : SMOKE_ZONES) if (s.level == level && !s.teargas && s.covers(pos, now)) return true;
         return false;
     }
 
@@ -1691,7 +1753,7 @@ public final class GrenadeManager {
 
     private static void smokeExplode(Grenade g, Vec3 pos) {
         var zone = new SmokeZone(g.level, pos, g.level.getServer().getTickCount(), g.type,
-                ++smokeVolumeId, g.display, g.raid);
+                ++smokeVolumeId, g.display, g.raid, g.icebreaker);
         if (zone.grid.cells.length == 0) {
             if (g.display != null) g.display.discard();
             return;
@@ -1940,8 +2002,9 @@ public final class GrenadeManager {
     private static void explode(Grenade g, Vec3 pos) {
         ServerLevel level = g.level;
         if (g.raid && "teargas".equals(g.type.effect())) {
+            // Timed detonation can occur in midair. Do not leave a floating canister there.
             if (g.display != null) g.display.discard();
-            TeargasCloud.release(level, pos, g.type);
+            smokeExplode(g, pos);
             return;
         }
         if (g.raid && ("he".equals(g.type.effect()) || "impact".equals(g.type.effect()))) {
@@ -2045,7 +2108,7 @@ public final class GrenadeManager {
         final ServerLevel level;
         final LivingEntity thrower;
         final GrenadeType type;
-        final boolean raid;
+        final boolean raid, icebreaker;
         final Arena breach;
         Vec3 vel;
         Vec3 lastPos;
@@ -2067,6 +2130,8 @@ public final class GrenadeManager {
             this.thrower = thrower;
             this.type = type;
             this.raid = RaidGrenades.participant(thrower);
+            // Snapshot the mode before a death, disconnect or round change can remove the tag.
+            this.icebreaker = raid && thrower.getTags().contains("cs2_icebreaker");
             this.breach = DoorRecovery.arm(level, thrower, type.effect(), raid);
             this.vel = vel;
             this.lastPos = display == null ? Vec3.ZERO : display.position();

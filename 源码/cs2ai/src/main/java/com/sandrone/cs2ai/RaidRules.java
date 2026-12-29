@@ -19,7 +19,6 @@ final class RaidRules {
     static final int LIMIT = 60000, BLEED = 2400, RESCUE = 400, REPAIR_TICKS = 200;
     static final Map<String, Integer> GATE_TICKS = Map.of("engine", 16, "locker", 60, "chain", 160,
             "code_1", 80, "code_2", 80, "frozen", 100, "captain", 60, "return", 80);
-    static final String WARNING = "全队无 C4，无法炸门挑战 Wedge 或进入舰桥。只能找信号棒、花留存积分从停机坪撤离。再点确认出击。";
 
     static int budget(int n) {
         return switch (n) {

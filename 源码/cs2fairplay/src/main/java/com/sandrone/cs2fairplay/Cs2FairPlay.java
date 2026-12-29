@@ -77,6 +77,7 @@ public final class Cs2FairPlay {
                     RoundBloodDecals.stop(event.getServer()));
         }
         if (FMLEnvironment.dist == Dist.CLIENT) {
+            RadarToggle.register(modBus, container);
             FairPlayClient.register(modBus);
             SpectatorGunRenderer.register();
             NeoForge.EVENT_BUS.register(InputAuditClient.class);

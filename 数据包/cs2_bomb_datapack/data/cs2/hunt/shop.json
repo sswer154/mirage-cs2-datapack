@@ -60,7 +60,7 @@
     },
     {
       "id": "m870",
-      "name": "M870 霰弹枪（拆障1.5×）",
+      "name": "M870 霰弹枪",
       "kind": "gun",
       "itemId": "tacz:m870",
       "cost": 1100,
@@ -71,7 +71,7 @@
     },
     {
       "id": "spas12",
-      "name": "SPAS-12 霰弹枪（拆障1.5×）",
+      "name": "SPAS-12 霰弹枪",
       "kind": "gun",
       "itemId": "tacz:spas_12",
       "cost": 1650,
@@ -82,7 +82,7 @@
     },
     {
       "id": "m1014",
-      "name": "M1014 连喷（拆障1.5×）",
+      "name": "M1014 连喷",
       "kind": "gun",
       "itemId": "tacz:m1014",
       "cost": 2200,
@@ -93,7 +93,7 @@
     },
     {
       "id": "aa12",
-      "name": "AA-12 自动霰弹（拆障1.5×）",
+      "name": "AA-12 自动霰弹",
       "kind": "gun",
       "itemId": "tacz:aa12",
       "cost": 2900,
@@ -214,7 +214,7 @@
     },
     {
       "id": "mk14",
-      "name": "MK14 EBR 连狙（弱点1.25×）",
+      "name": "MK14 EBR 连狙",
       "kind": "gun",
       "itemId": "tacz:mk14",
       "cost": 2200,
@@ -225,7 +225,7 @@
     },
     {
       "id": "awm",
-      "name": "AWM 狙击枪（弱点1.25×）",
+      "name": "AWM 狙击枪",
       "kind": "gun",
       "itemId": "tacz:ai_awp",
       "cost": 3000,
@@ -236,7 +236,7 @@
     },
     {
       "id": "m107",
-      "name": "M107 反器材（弱点1.25×）",
+      "name": "M107 反器材",
       "kind": "gun",
       "itemId": "tacz:m107",
       "cost": 3800,

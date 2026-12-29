@@ -111,7 +111,7 @@ final class HuntDeployment extends SavedData {
     static Site resolve(CommandSourceStack src, HuntMapDef map) {
         if (!METRO.equals(map.id())) {
             if (HuntMapDef.canSelect(map.id(), src.hasPermission(2))) return new Site(src.getLevel(), BlockPos.containing(src.getPosition()));
-            fail(src, "测试地图仅允许管理员在当前位置启动。");
+            fail(src, "该地图仅限管理员在当前位置开局。");
             return null;
         }
         var data = data(src);
@@ -160,6 +160,10 @@ final class HuntDeployment extends SavedData {
     }
 
     private static int fail(CommandSourceStack src, String text) {
+        if (src.getEntity() instanceof net.minecraft.server.level.ServerPlayer player && !player.hasPermissions(2)) {
+            com.sandrone.cs2coopmodels.Cs2CoopModels.LOGGER.warn("Hunt deployment: {}", text);
+            text = "地图暂不可用，请联系管理员。";
+        }
         src.sendFailure(Component.literal("[猎场] " + text));
         return 0;
     }

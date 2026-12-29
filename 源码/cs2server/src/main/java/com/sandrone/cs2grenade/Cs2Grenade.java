@@ -52,10 +52,11 @@ public class Cs2Grenade {
         VOXELS = builder.defineInRange("voxel_limit", 220, 180, 240);
         SPREAD = builder.defineInRange("spread_ticks", 12, 1, 60);
         FADE = builder.defineInRange("fade_ticks", 60, 1, 120);
-        TUNNELS = builder.defineInRange("bullet_limit", 12, 0, 12);
-        HOLE_RADIUS = builder.defineInRange("bullet_radius", .52, .45, .60);
-        HOLE_HOLD = builder.defineInRange("bullet_open_ticks", 9, 8, 10);
-        HOLE_RECOVERY = builder.defineInRange("bullet_recovery_ticks", 11, 10, 12);
+        // Bound existing installations too. NeoForge clamps old values, including 12/.52/9/11.
+        TUNNELS = builder.defineInRange("bullet_limit", 3, 0, 3);
+        HOLE_RADIUS = builder.defineInRange("bullet_radius", .18, .05, .18);
+        HOLE_HOLD = builder.defineInRange("bullet_open_ticks", 2, 1, 2);
+        HOLE_RECOVERY = builder.defineInRange("bullet_recovery_ticks", 4, 1, 4);
         builder.pop();
         SPEC = builder.build();
     }
@@ -66,6 +67,7 @@ public class Cs2Grenade {
         modBus.addListener(SmokeVolumePayload::register);
         NeoForge.EVENT_BUS.addListener(SmokeProjectiles::start);
         NeoForge.EVENT_BUS.addListener(SmokeProjectiles::impact);
+        NeoForge.EVENT_BUS.addListener(TeargasCloud::added);
         NeoForge.EVENT_BUS.addListener(SmokeProjectiles::end);
         NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedInEvent e) -> {
             if (e.getEntity() instanceof ServerPlayer player && !GrenadeSoundPayload.supports(player, SmokeVolumePayload.TYPE.id()))
@@ -152,6 +154,7 @@ public class Cs2Grenade {
 
     private void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            TeargasCloud.forget(player);
             PracticeGrenadeReplay.forget(player);
             c4Objective.onLogout(player);
             C4Plant.cancel(player, false);

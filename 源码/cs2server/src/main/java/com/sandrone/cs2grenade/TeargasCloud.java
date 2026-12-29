@@ -1,39 +1,42 @@
 package com.sandrone.cs2grenade;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import net.minecraft.core.Holder;
-import net.minecraft.core.particles.DustParticleOptions;
-import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.Vec3;
-import org.joml.Vector3f;
+import net.neoforged.neoforge.event.entity.living.MobEffectEvent;
 
-/** Server-thread only. Geometry, particles and exposure use the same center and radius. */
-record TeargasCloud(ServerLevel level, Vec3 center, double radius, int start, int duration) {
-    private static final List<TeargasCloud> ACTIVE = new ArrayList<>();
+/** Chemical effects only. SmokeZone is the single source of occupancy, cuts and lifetime. */
+final class TeargasCloud {
+    private TeargasCloud() {}
+
     private static final Map<ServerPlayer, Exposure> EXPOSED = new HashMap<>();
-    private static final DustParticleOptions HAZE = new DustParticleOptions(new Vector3f(.49f, .53f, .37f), 1.6f);
 
-    static void release(ServerLevel level, Vec3 at, GrenadeType type) {
-        var cloud = new TeargasCloud(level, at.add(0, .75, 0),
-                Math.clamp(type.cloudRadius(), 1.0, 8.0), level.getServer().getTickCount(),
-                Math.clamp(type.cloudSeconds(), 1, 60) * 20);
-        ACTIVE.add(cloud);
-        cloud.emit(0);
-        cloud.affectPlayers();
+    // Vanilla merges equal effects into the same instance. A flash that lands inside gas
+    // must retain its own expiry even if the gas pulse would hide it.
+    static void added(MobEffectEvent.Added event) {
+        if (EXPOSED.isEmpty() || !(event.getEntity() instanceof ServerPlayer player)) return;
+        Exposure exposure = EXPOSED.get(player);
+        if (exposure == null || event.getOldEffectInstance() == null) return;
+        var previous = event.getOldEffectInstance();
+        if (previous == exposure.blindness.owned) exposure.blindness.external(event.getEffectInstance(), player.tickCount);
+        if (previous == exposure.slow.owned) exposure.slow.external(event.getEffectInstance(), player.tickCount);
+    }
+
+    static void forget(ServerPlayer player) {
+        var previous = EXPOSED.remove(player);
+        if (previous != null) previous.removeEffects(player);
     }
 
     static void clear(ServerLevel level) {
-        ACTIVE.removeIf(cloud -> cloud.level == level);
         EXPOSED.entrySet().removeIf(entry -> {
             if (entry.getValue().level != level) return false;
             entry.getValue().removeEffects(entry.getKey());
@@ -41,90 +44,58 @@ record TeargasCloud(ServerLevel level, Vec3 center, double radius, int start, in
         });
     }
 
-    static boolean active(ServerLevel level) {
-        for (var cloud : ACTIVE) if (cloud.level == level) return true;
-        return false;
-    }
-
-    static void volumes(ServerLevel level, List<GrenadeManager.SmokeVolume> result) {
-        for (var cloud : ACTIVE) {
-            if (cloud.level != level) continue;
-            Vec3 c = cloud.center;
-            result.add(new GrenadeManager.SmokeVolume(level.dimension(), c.x, c.y, c.z, cloud.radius,
-                    cloud.start + cloud.duration - level.getServer().getTickCount()));
-        }
-    }
-
-    static boolean obscures(ServerLevel level, Vec3 start, Vec3 end) {
-        for (var cloud : ACTIVE) {
-            if (cloud.level == level && RaidGrenadeRules.obscures(cloud.center, cloud.radius, start, end)) return true;
-        }
-        return false;
-    }
-
-    static boolean affects(LivingEntity entity) {
-        if (ACTIVE.isEmpty() || !entity.isAlive() || entity.isSpectator()
+    static boolean affects(LivingEntity entity, List<SmokeZone> zones) {
+        if (zones.isEmpty() || !entity.isAlive() || entity.isSpectator()
                 || !RaidGrenadeRules.susceptible(entity.getTags())) return false;
-        for (var cloud : ACTIVE) if (cloud.contains(entity)) return true;
+        for (var zone : zones) {
+            if (zone.teargas && zone.level == entity.level()
+                    && zone.covers(entity.getBoundingBox().getCenter(), zone.level.getServer().getTickCount()))
+                return true;
+        }
         return false;
     }
 
-    private boolean contains(LivingEntity entity) {
-        Vec3 at = entity.getBoundingBox().getCenter();
-        return level == entity.level() && at.distanceToSqr(center) <= radius * radius
-                && RaidGrenades.clear(level, center, at, entity);
-    }
-
-    static void tick() {
-        if (ACTIVE.isEmpty() && EXPOSED.isEmpty()) return;
-        ACTIVE.removeIf(cloud -> cloud.level.getServer().getTickCount() - cloud.start >= cloud.duration);
-        for (var cloud : ACTIVE) {
-            int age = cloud.level.getServer().getTickCount() - cloud.start;
-            if (age % 4 == 0) cloud.emit(age);
-            cloud.affectPlayers();
-        }
+    static void tick(MinecraftServer server, List<SmokeZone> zones) {
+        if (server == null || zones.isEmpty() && EXPOSED.isEmpty()) return;
+        // A damage callback can end the raid and clear its volumes. Never damage players
+        // while iterating the volume list. Overlapping clouds share one clock per player.
+        if (hasGas(zones)) applyPlayers(server, zones);
         EXPOSED.entrySet().removeIf(entry -> {
-            ServerPlayer player = entry.getKey();
-            Exposure exposure = entry.getValue();
-            if (exposure.lastTick == exposure.level.getServer().getTickCount() && player.level() == exposure.level)
-                return false;
-            exposure.removeEffects(player);
-            return true;
+            var p = entry.getKey();
+            var exposure = entry.getValue();
+            if (exposure.level == p.level() && exposure.lastTick == server.getTickCount()) return false;
+            exposure.removeEffects(p);
+            // A momentary bullet hole must not reset the once-per-second damage cap.
+            return exposure.level != p.level() || server.getTickCount() >= exposure.nextHit;
         });
     }
 
-    private void affectPlayers() {
-        for (var player : level.getEntitiesOfClass(ServerPlayer.class, new AABB(center, center).inflate(radius))) {
-            if (!player.isAlive() || player.isSpectator() || !RaidGrenadeRules.susceptible(player.getTags())
-                    || !contains(player)) continue;
-            EXPOSED.computeIfAbsent(player, p -> new Exposure(level)).apply(player);
+    private static boolean hasGas(List<SmokeZone> zones) {
+        for (var zone : zones) if (zone.teargas) return true;
+        return false;
+    }
+
+    private static void applyPlayers(MinecraftServer server, List<SmokeZone> zones) {
+        for (var level : server.getAllLevels()) {
+            for (var player : level.players()) {
+                if (!affects(player, zones)) continue;
+                var exposure = EXPOSED.get(player);
+                if (exposure == null || exposure.level != level) {
+                    if (exposure != null) exposure.removeEffects(player);
+                    exposure = new Exposure(level);
+                    EXPOSED.put(player, exposure);
+                }
+                exposure.apply(player);
+            }
         }
     }
 
-    // Translucent chemical mist: marks the hazard volume without acting as an opaque smoke wall.
-    private void emit(int age) {
-        level.sendParticles(ParticleTypes.SMOKE, center.x, center.y, center.z, 8,
-                radius * .35, radius * .25, radius * .35, .005);
-        for (int i = 0; i < 18; i++) {
-            boolean rim = i < 12;
-            double y = 1 - 2 * ((rim ? i : i - 12) + .5) / (rim ? 12 : 6);
-            double angle = i * 2.3999632297 + age * .14;
-            double r = radius * (rim ? .88 : .48);
-            double horizontal = Math.sqrt(1 - y * y) * r;
-            var point = center.add(horizontal * Math.cos(angle), y * r, horizontal * Math.sin(angle));
-            double spread = radius * (rim ? .12 : .18);
-            level.sendParticles(HAZE, point.x, point.y, point.z, rim ? 3 : 4, spread, spread, spread, 0);
-        }
-    }
-
-    // Overlapping clouds share a clock. Never remove pre-existing effects or stronger replacements.
     private static final class Exposure {
         final ServerLevel level;
         int lastTick = -1;
         int nextHit;
-        int nextRefresh;
-        MobEffectInstance blindness;
-        MobEffectInstance slow;
+        final Dose blindness = new Dose(MobEffects.BLINDNESS);
+        final Dose slow = new Dose(MobEffects.MOVEMENT_SLOWDOWN);
 
         Exposure(ServerLevel level) { this.level = level; }
 
@@ -132,11 +103,8 @@ record TeargasCloud(ServerLevel level, Vec3 center, double radius, int start, in
             int tick = level.getServer().getTickCount();
             if (lastTick == tick) return;
             lastTick = tick;
-            if (tick >= nextRefresh) {
-                blindness = refresh(player, MobEffects.BLINDNESS, blindness);
-                slow = refresh(player, MobEffects.MOVEMENT_SLOWDOWN, slow);
-                nextRefresh = tick + 10;
-            }
+            blindness.apply(player);
+            slow.apply(player);
             if (tick >= nextHit) {
                 nextHit = tick + 20;
                 // Do not grant a window of invulnerability to subsequent regular attacks.
@@ -151,24 +119,94 @@ record TeargasCloud(ServerLevel level, Vec3 center, double radius, int start, in
             }
         }
 
-        private MobEffectInstance refresh(ServerPlayer player, Holder<MobEffect> type, MobEffectInstance owned) {
-            var current = player.getEffect(type);
-            if (current != null && (current != owned || current.getAmplifier() != 0 || !current.endsWithin(40))) {
-                return null;
-            }
-            var effect = new MobEffectInstance(type, 40, 0, false, false, true);
-            player.addEffect(effect);
-            return current == null ? effect : current;
-        }
-
         void removeEffects(ServerPlayer player) {
-            remove(player, blindness);
-            remove(player, slow);
+            blindness.clear(player);
+            slow.clear(player);
+        }
+    }
+
+    private static final class Dose {
+        private static final int DURATION = 40;
+        private final Holder<MobEffect> type;
+        private MobEffectInstance owned, applying;
+        // Allocated only for an actual overlap. Keep the longest independent expiry
+        // per amplifier, in ascending order for vanilla's stronger/shorter stack.
+        private TreeMap<Integer, Pending> deferred;
+        private record Pending(MobEffectInstance effect, int start) {
+            int left(int now) {
+                return effect.isInfiniteDuration() ? MobEffectInstance.INFINITE_DURATION
+                        : effect.getDuration() - (now - start);
+            }
         }
 
-        private void remove(ServerPlayer player, MobEffectInstance effect) {
-            if (effect != null && player.getEffect(effect.getEffect()) == effect
-                    && effect.getAmplifier() == 0 && effect.endsWithin(40)) player.removeEffect(effect.getEffect());
+        Dose(Holder<MobEffect> type) { this.type = type; }
+
+        void apply(ServerPlayer player) {
+            var current = player.getEffect(type);
+            if (current != owned) {
+                owned = null;
+                deferred = null;
+                if (current != null) return;
+            } else if (current != null && current.getAmplifier() != 0) {
+                // Hand the stack back to vanilla before its stronger effect can
+                // resurrect a hidden gas pulse after the player put on a mask.
+                clear(player);
+                return;
+            }
+            // Check both effects independently. If a shorter external effect just ended,
+            // gas takes over on this tick, without waiting for the next ten-tick refresh.
+            if (current != null && !current.endsWithin(DURATION - 10)) return;
+            applying = new MobEffectInstance(type, DURATION, 0, false, false, true);
+            try {
+                if (player.addEffect(applying) && current == null) owned = applying;
+            } finally {
+                applying = null;
+            }
+        }
+
+        void external(MobEffectInstance other, int now) {
+            if (other == applying || other == null) return;
+            if (owned.getAmplifier() == 0 && (other.isInfiniteDuration() || other.getDuration() >= owned.getDuration())) {
+                owned = null;
+                deferred = null;
+                return;
+            }
+            if (deferred == null) deferred = new TreeMap<>();
+            var prior = deferred.get(other.getAmplifier());
+            if (prior == null || other.isInfiniteDuration()
+                    || (!prior.effect.isInfiniteDuration() && other.getDuration() > prior.left(now))) {
+                deferred.put(other.getAmplifier(), new Pending(new MobEffectInstance(other), now));
+            }
+        }
+
+        private MobEffectInstance remaining(int now) {
+            MobEffectInstance stack = null;
+            if (deferred == null) return null;
+            for (var entry : deferred.values()) {
+                var effect = entry.effect;
+                int left = entry.left(now);
+                if (!effect.isInfiniteDuration() && left <= 0) continue;
+                if (effect.isInfiniteDuration() || stack != null && stack.endsWithin(left)) stack = null;
+                stack = new MobEffectInstance(type, left, effect.getAmplifier(), effect.isAmbient(),
+                        effect.isVisible(), effect.showIcon(), stack);
+                stack.getCures().clear();
+                stack.getCures().addAll(effect.getCures());
+            }
+            return stack;
+        }
+
+        void clear(ServerPlayer player) {
+            var effect = owned;
+            owned = null;
+            var restore = remaining(player.tickCount);
+            deferred = null;
+            if (effect == null || player.getEffect(type) != effect) return;
+            if (restore != null && player.isAlive()) {
+                // A normal addEffect would merge the unwanted hidden pulse back in.
+                player.forceAddEffect(restore, null);
+            } else if (effect.getAmplifier() == 0 && effect.endsWithin(DURATION)) {
+                player.removeEffect(type);
+            }
         }
     }
 }

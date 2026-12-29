@@ -409,7 +409,7 @@ public final class RaidLoopRegression {
         check(RaidLoop.stagesToSpawn(3).equals(List.of(3, 4)), "stage 3 pre-spawns uturn and chain");
         check(RaidLoop.stagesToSpawn(4).equals(List.of(4)), "stage 4 fallback spawn");
         check(RaidLoop.stagesToSpawn(5).equals(List.of(5)), "stage 5 spawns wedge");
-        check(RaidLoop.stagesToSpawn(6).equals(List.of(6)), "stage 6 spawns rooms");
+        check(RaidLoop.stagesToSpawn(6).equals(List.of(6)), "stage 6 retains the idempotent rooms fallback");
         check(RaidLoop.stagesToSpawn(7).isEmpty(), "stage 7 spawns nothing");
         check(!r.signal(true, true) && !r.paid && r.points == 1499, "short");
         r.stage = 5;

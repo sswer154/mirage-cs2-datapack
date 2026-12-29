@@ -126,7 +126,8 @@ public final class HuntSession {
             var first = currentStage();
             var look = first.arrival() == null ? null : first.objectivePos();
             area.move(squad, map.spawnOffset(), null, look);
-            broadcast("§6§l[猎场] §f" + map.name() + "（" + difficulty.label + "）开战！狂热蓄满后按绑定键（默认 V）或输入 §e/cs2hunt frenzy§f。");
+            for (var p : squad) p.sendSystemMessage(Component.literal("§6§l[猎场] §f" + map.name()
+                    + "（" + difficulty.label + "）开战！" + (hasHud(p) ? "" : "狂热蓄满后输入 §e/cs2hunt frenzy")));
             prepare(false);
             return !ended;
         } catch (RuntimeException | LinkageError e) {
@@ -241,7 +242,7 @@ public final class HuntSession {
                 default -> "点击确认出发";
             };
             for (var p : livingMembers()) {
-                p.sendSystemMessage(HuntCommands.action("§6[集结] §e" + label + " §7/cs2hunt ready", "ready"));
+                p.sendSystemMessage(HuntCommands.action("§6[集结] §e" + label + (hasHud(p) ? "" : " §7/cs2hunt ready"), "ready"));
             }
         }
         if (!route.activate(present, required)) return;
@@ -320,7 +321,7 @@ public final class HuntSession {
                 }
                 if (isInSafehouse(p)) {
                     if (shopping.add(p.getUUID())) {
-                        p.sendSystemMessage(HuntCommands.action("§a[安全屋] §e点击购买武器、补给或升级 §7/cs2hunt shop", "shop"));
+                        p.sendSystemMessage(HuntCommands.action("§a[安全屋] §e点击购买武器、补给或升级" + (hasHud(p) ? "" : " §7/cs2hunt shop"), "shop"));
                     }
                 } else shopping.remove(p.getUUID());
                 traps.suggest(p);
@@ -509,9 +510,9 @@ public final class HuntSession {
         var d = map.destructible(id);
         if (d != null && d.kind() == HuntDestructible.Kind.NEST) {
             horde.stopNest(id);
-            if (currentStage().portals().stream().anyMatch(p -> id.equals(p.requiresNest()))) {
-                broadcast("§a[支线] " + d.name() + " 已清除，对应增援口已关闭。");
-            }
+            boolean closed = currentStage().portals().stream().anyMatch(p -> id.equals(p.requiresNest()));
+            broadcast("§a[猎场] 已清除" + d.name() + (closed ? "，对应增援口已关闭" : "")
+                    + "（全队 +" + d.coinReward() + " 金币，狂热 +" + d.frenzyReward() + "%）");
         }
     }
 
@@ -524,8 +525,10 @@ public final class HuntSession {
         rewardSquadCoins(600);
     }
 
-    public void onPillarBroken(String pillarId) {
-        for (var b : bosses) b.onPillarBroken(pillarId, this);
+    public boolean onPillarBroken(String pillarId) {
+        boolean interrupted = false;
+        for (var b : bosses) interrupted |= b.onPillarBroken(pillarId, this);
+        return interrupted;
     }
 
     public void handleMobKill(ServerPlayer killer, LivingEntity victim, boolean headshot) {
@@ -591,7 +594,7 @@ public final class HuntSession {
                     + " §e" + String.format("%.1f%%", stats.dpsSharePct(e.uuid))
                     + " §7| 击杀 " + e.kills + " | 拆障 " + Math.round(e.objectiveDamage) + " | 救援 " + e.revives);
         }
-        close("§a[猎场] 本局结算完毕。");
+        close("");
     }
 
     public boolean activateFrenzy(ServerPlayer player) {
@@ -636,7 +639,15 @@ public final class HuntSession {
         return false;
     }
 
+    private static boolean hasHud(ServerPlayer player) {
+        return HuntBossWire.connected(player) && player.connection.hasChannel(HuntWire.HudPayload.TYPE);
+    }
+
     public String objectiveText() {
+        return objectiveText(false);
+    }
+
+    private String objectiveText(boolean hud) {
         var stage = currentStage();
         if (stage == null) return "已完成";
         if (checkpoint.isVoting()) return "重试投票 " + checkpoint.voteSecondsLeft() + " 秒";
@@ -644,7 +655,7 @@ public final class HuntSession {
             int arrived = present().size();
             if (arrived == 0) return stage.assembly() || stage.confirm() ? "前往集结区" : "前往下一处任务点";
             if (arrived < required()) return "集结 " + arrived + "/" + required();
-            if (stage.confirm()) return "确认 " + route.confirmed() + "/" + required() + " /cs2hunt ready";
+            if (stage.confirm()) return "确认 " + route.confirmed() + "/" + required() + (hud ? "" : " /cs2hunt ready");
             return "队员已到达";
         }
         return switch (stage.type()) {
@@ -669,7 +680,7 @@ public final class HuntSession {
         }
         horde.collectWarnings(tele, difficulty);
         int timer = route.seconds() > 0 && !checkpoint.isVoting() ? route.seconds() : -1;
-        String objective = objectiveText();
+        String objective = objectiveText(true);
         String title = stage.act() == 0 ? stage.name() : "第" + stage.act() + "幕 · " + stage.name();
         for (var p : onlineMembers()) {
             var ps = players.get(p.getUUID());
@@ -682,7 +693,7 @@ public final class HuntSession {
                     timer, isInSafehouse(p)));
             HuntWire.sendTelegraphs(p, tele);
             if (elapsedTicks % 20 == 0 && HuntBossWire.connected(p) && !p.connection.hasChannel(HuntWire.HudPayload.TYPE)) {
-                p.displayClientMessage(Component.literal("§6" + title + " §f" + objective), true);
+                p.displayClientMessage(Component.literal("§6" + title + " §f" + objectiveText()), true);
             }
         }
     }
@@ -706,7 +717,7 @@ public final class HuntSession {
                 resetPlayer(p);
             }
             prepare(true);
-            broadcast("§d[调试] 已跳转至 " + id + "，本局不写入战绩。");
+            if (!ended) broadcast("§e[猎场] 已跳转至" + currentStage().name() + "，本局不计战绩。");
         } catch (RuntimeException | LinkageError e) {
             abort(e);
         }
@@ -715,7 +726,7 @@ public final class HuntSession {
     public void debugSpawnBoss(String bossId) {
         HuntBossDef def = map.bosses().get(bossId);
         if (def == null) {
-            broadcast("§c[调试] 未知首领 " + bossId);
+            Cs2CoopModels.LOGGER.warn("Unknown hunt boss {}", bossId);
             return;
         }
         for (var stage : map.stages()) {
@@ -730,7 +741,7 @@ public final class HuntSession {
             var pos = area.hold(map.spawnOffset().add(new HuntMapDef.Vec3i(8, 0, 0)));
             bosses.add(new HuntBoss(level, def, pos, difficulty, startPlayerCount));
             stats.resetBossWindow();
-            broadcast("§d[调试] 已单开首领战 " + def.name());
+            broadcast("§e[猎场] 已开启" + def.name() + "首领战，本局不计战绩。");
         } catch (RuntimeException | LinkageError e) {
             abort(e);
         }
@@ -755,7 +766,7 @@ public final class HuntSession {
 
     private void abort(Throwable failure) {
         Cs2CoopModels.LOGGER.error("[cs2hunt] Aborting {} at {}", map.id(), graph.currentId(), failure);
-        close("§c[猎场] 本局已中止，" + failure.getMessage());
+        close("§c[猎场] 本局已中止，请联系管理员。");
     }
 
     public void close(String reason) {

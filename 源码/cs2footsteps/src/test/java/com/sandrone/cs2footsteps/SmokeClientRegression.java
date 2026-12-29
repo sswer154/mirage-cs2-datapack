@@ -2,6 +2,7 @@ package com.sandrone.cs2footsteps;
 
 import static com.sandrone.cs2footsteps.SmokeVolumePayload.*;
 import io.netty.buffer.Unpooled;
+import org.joml.Vector3f;
 import java.util.Arrays;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -54,6 +55,12 @@ public final class SmokeClientRegression {
         cloud.update(51,ROOM);
         check(cloud.immersion(eye,51) > .99 && cloud.shell.size() == 26, "recovery");
         check(cloud.fade(370) == .5 && !cloud.expired(2369) && cloud.expired(2370), "fade");
+        var narrow = new Hole(true, eye.add(-3,0,0), eye.add(3,0,0), .18f, 52,2,4);
+        cloud.apply(transfer(new SmokeVolumePayload(Action.HOLE,44,dim,52,a,0,0,0,0,0,null,null,List.of(narrow))),2022);
+        cloud.update(52, ROOM);
+        check(cloud.immersion(eye,52) == 0 && cloud.immersion(eye.add(0,.2,0),52) > 0, "narrow bullet");
+        cloud.update(58, ROOM);
+        check(cloud.immersion(eye,58) > .99 && cloud.shell.size() == 26, "fast recovery");
         cells[0] = (short)index(0,0,0);
         masks[0] = (byte)0xcc;
         var half = new SmokeCloud(transfer(new SmokeVolumePayload(Action.SPAWN,1,dim,0,a,400,6,12,60,0,
@@ -61,6 +68,22 @@ public final class SmokeClientRegression {
         half.update(0, ROOM);
         check(half.shell.size() == 4 && half.immersion(eye.add(0,-.2,0),0) == 0
                 && half.immersion(eye.add(0,.2,0),0) > 0, "slab");
+        var slab = new SmokeCloud(transfer(new SmokeVolumePayload(Action.SPAWN,1,dim,0,a,400,6,12,60,0,
+                new short[]{cells[0],(short)index(0,1,0)},new byte[]{masks[0],-1},List.of())), 0);
+        slab.update(0, new SmokeCloud.Scene() {
+            public int tint(BlockPos p) { return 0xffffff; }
+            public boolean solid(BlockPos p) { return p.getY() <= 50; }
+        });
+        check(slab.shell.size() == 5 && slab.immersion(eye.add(0,.5,0),0) > 0, "slab seam volume");
+        var up = new Vector3f(0,1,0);
+        for (var puff : slab.shell) {
+            float w = puff.size * .94f;
+            float edge = SmokeRenderer.limit(puff.y < 51 ? w : -w, puff, 4);
+            check(puff.y + edge == 51, "shared face, no wall penetration");
+            check(Math.abs(SmokeRenderer.projected(0, edge, 0, up, w)) < .58f, "opaque shared edge");
+            check(puff.y + SmokeRenderer.limit(-w, puff, 4) >= 50.5, "solid slab stays clear");
+        }
+        check(SmokeRenderer.projected(0, .7f, 0, up, .7f) == 1, "free edges still fade");
         int dark = SmokeEffects.color(0,0,false), light = SmokeEffects.color(0,15,false);
         check((dark >> 16) < (dark & 255) && (light >> 16) > (light & 255) && light > dark, "night and day");
         check(SmokeEffects.color(5,0,true) > SmokeEffects.color(5,0,false), "red light");

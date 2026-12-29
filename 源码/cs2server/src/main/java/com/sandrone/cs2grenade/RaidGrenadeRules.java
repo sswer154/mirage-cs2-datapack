@@ -58,16 +58,9 @@ final class RaidGrenadeRules {
         return closest;
     }
 
-    // At least half a block of gas must lie on the finite sight line, as for ordinary smoke.
-    static boolean obscures(Vec3 center, double radius, Vec3 start, Vec3 end) {
-        Vec3 dir = end.subtract(start);
-        double length = dir.length();
-        if (length < .5) return false;
-        Vec3 offset = center.subtract(start);
-        double along = offset.dot(dir) / length;
-        double halfSquared = radius * radius - (offset.lengthSqr() - along * along);
-        if (halfSquared <= 0) return false;
-        double half = Math.sqrt(halfSquared);
-        return Math.min(length, along + half) - Math.max(0, along - half) >= .5;
+    static int cloudTicks(boolean icebreaker, String effect, int seconds) {
+        if ("teargas".equals(effect)) return Math.clamp(seconds, 1, 60) * 20;
+        if (icebreaker && "smoke".equals(effect)) return 40 * 20;
+        return Math.clamp(seconds, 3, 3600) * 20;
     }
 }

@@ -312,7 +312,7 @@ final class MatchReview {
             source.sendFailure(Component.literal("找不到场次 " + match + " 的 TaCZ 射击判定时间线（" + ShootTimeline.FILE + "）。"));
             return;
         }
-        deliver(source, match + " · TaCZ 服务端射击判定时间线（#590）");
+        deliver(source, match + " · TaCZ 服务端射击判定时间线");
         int matchedPlayers = 0;
         for (var summary : timeline.players()) {
             if (playerFilter != null && !summary.playerId().equalsIgnoreCase(playerFilter)) continue;

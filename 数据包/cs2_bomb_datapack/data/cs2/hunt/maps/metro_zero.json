@@ -578,7 +578,7 @@
     {
       "id": "street",
       "act": 1,
-      "name": "01 封锁街口 · 清理车阵",
+      "name": "封锁街口 · 清理车阵",
       "type": "CLEAR_BREACH",
       "next": ["square"],
       "arrival": [-8, 0, -8, 8, 4, 8],
@@ -627,7 +627,7 @@
     {
       "id": "square",
       "act": 1,
-      "name": "02 疏散广场 · 摧毁临时巢",
+      "name": "疏散广场 · 摧毁临时巢",
       "type": "NEST_PURGE",
       "next": ["hall"],
       "arrival": [79, 0, -25, 130, 4, 29],
@@ -672,7 +672,7 @@
     {
       "id": "hall",
       "act": 1,
-      "name": "03 检票大厅 · 击穿 0 号口",
+      "name": "检票大厅 · 击穿 0 号口",
       "type": "CLEAR_BREACH",
       "next": ["mall"],
       "arrival": [144, 0, 0, 183, 4, 32],
@@ -716,7 +716,7 @@
     {
       "id": "mall",
       "act": 2,
-      "name": "04 换乘商街 · 清巢补给",
+      "name": "换乘商街 · 清巢补给",
       "type": "NEST_PURGE",
       "next": ["platform"],
       "arrival": [195, -6, 9, 207, -2, 23],
@@ -765,7 +765,7 @@
     {
       "id": "platform",
       "act": 2,
-      "name": "05 停运站台 · 分路清剿",
+      "name": "停运站台 · 分路清剿",
       "type": "CLEAR_BREACH",
       "next": ["substation"],
       "arrival": [274, -10, -19, 326, -2, 28],
@@ -818,7 +818,7 @@
     {
       "id": "substation",
       "act": 2,
-      "name": "06 牵引变电室 · 合闸守电 60 秒",
+      "name": "牵引变电室 · 合闸守电 60 秒",
       "type": "HOLD_TIMER",
       "next": ["siding"],
       "arrival": [337, -6, -17, 362, -1, 14],
@@ -867,7 +867,7 @@
     {
       "id": "siding",
       "act": 3,
-      "name": "07 折返线 · 穿过列车",
+      "name": "折返线 · 穿过列车",
       "type": "CLEAR_BREACH",
       "next": ["freight"],
       "arrival": [368, -6, -8, 380, -2, 6],
@@ -922,7 +922,7 @@
     {
       "id": "freight",
       "act": 3,
-      "name": "08 货运中转库 · 双点拆巢",
+      "name": "货运中转库 · 双点拆巢",
       "type": "NEST_PURGE",
       "next": ["depot"],
       "arrival": [273, -6, 49, 324, -2, 100],
@@ -973,7 +973,7 @@
     {
       "id": "depot",
       "act": 3,
-      "name": "09 转向架检修库 · 盾锤屠夫",
+      "name": "转向架检修库 · 盾锤屠夫",
       "type": "BOSS_ARENA",
       "next": ["pump"],
       "arrival": [250, -6, 66, 262, -2, 78],
@@ -1025,7 +1025,7 @@
     {
       "id": "pump",
       "act": 4,
-      "name": "10 泵房 · 清理进水口",
+      "name": "泵房 · 清理进水口",
       "type": "NEST_PURGE",
       "next": ["filter"],
       "arrival": [142, -6, 49, 182, -2, 96],
@@ -1071,7 +1071,7 @@
     {
       "id": "filter",
       "act": 4,
-      "name": "11 沉淀池 · 清剿滤床",
+      "name": "沉淀池 · 清剿滤床",
       "type": "CLEAR_BREACH",
       "next": ["locks"],
       "arrival": [66, -12, 52, 126, -8, 102],
@@ -1116,7 +1116,7 @@
     {
       "id": "locks",
       "act": 4,
-      "name": "12 防洪闸 · 守住泄压阀",
+      "name": "防洪闸 · 守住泄压阀",
       "type": "HOLD_TIMER",
       "next": ["drain"],
       "arrival": [5, -12, 66, 46, -7, 105],
@@ -1163,7 +1163,7 @@
     {
       "id": "drain",
       "act": 4,
-      "name": "13 排水总渠 · 四桥撤离 90 秒",
+      "name": "排水总渠 · 四桥撤离 90 秒",
       "type": "ESCAPE_RUN",
       "next": ["ward"],
       "arrival": [19, -12, 118, 31, -8, 130],
@@ -1234,7 +1234,7 @@
     {
       "id": "ward",
       "act": 5,
-      "name": "14 隔离病区 · 清出隔离带",
+      "name": "隔离病区 · 清出隔离带",
       "type": "CLEAR_BREACH",
       "next": ["incubator"],
       "arrival": [199, -12, 142, 211, -8, 154],
@@ -1283,7 +1283,7 @@
     {
       "id": "incubator",
       "act": 5,
-      "name": "15 孵化中枢 · 捣毁双巢",
+      "name": "孵化中枢 · 捣毁双巢",
       "type": "NEST_PURGE",
       "next": ["reactor"],
       "arrival": [277, -12, 127, 302, -8, 188],
@@ -1327,7 +1327,7 @@
     {
       "id": "reactor",
       "act": 5,
-      "name": "16 0 号反应堆 · 猩红母巢执政官",
+      "name": "0 号反应堆 · 猩红母巢执政官",
       "type": "BOSS_ARENA",
       "next": [],
       "arrival": [310, -12, 150, 324, -8, 164],

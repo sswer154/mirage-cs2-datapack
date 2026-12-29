@@ -45,6 +45,10 @@ final class RaidZoneUpgrade {
                 if (!id.equals(stock.get("zoneId").getAsString())) continue;
                 var current = translated(stock, offset);
                 if (!id.equals("BotZoneRooms")) {
+                    if (id.equals("BotZoneWedge") && previousWedge(zone, current, offset)) {
+                        zones.set(i, current);
+                        break;
+                    }
                     if (!zone.has("patrolPoints") && current.has("patrolPoints")
                             && oldPatrolLayout(current, offset).equals(zone)) zones.set(i, current);
                     break;
@@ -73,6 +77,25 @@ final class RaidZoneUpgrade {
                 break;
             }
         }
+    }
+
+    // A relocation pack can shadow raid_v3.json without shadowing encounters.json.
+    // Upgrade only the exact previous stock layout. Preserve custom defenders and patrols.
+    private static boolean previousWedge(JsonObject zone, JsonObject current, BlockPos offset) {
+        if (!current.has("patrolPoints") || current.getAsJsonArray("patrolPoints").size() <= 3
+                || !current.has("spawns") || current.getAsJsonArray("spawns").size() != 6) return false;
+        var legacy = current.deepCopy();
+        var spawn = legacy.getAsJsonArray("spawns").get(3).getAsJsonObject();
+        if (!spawn.has("id") || !"BotZoneWedge_04".equals(spawn.get("id").getAsString())) return false;
+        var feet = JsonParser.parseString("[11,80,46]").getAsJsonArray();
+        var pos = JsonParser.parseString("[11.5,80,46.5]").getAsJsonArray();
+        shift(feet, offset);
+        shift(pos, offset);
+        spawn.add("feet", feet);
+        spawn.add("pos", pos);
+        spawn.addProperty("yaw", 170);
+        legacy.getAsJsonArray("patrolPoints").set(3, feet.deepCopy());
+        return zone.equals(legacy);
     }
 
     private static JsonObject oldPatrolLayout(JsonObject current, BlockPos offset) {

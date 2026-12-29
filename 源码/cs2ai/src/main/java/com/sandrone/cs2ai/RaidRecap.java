@@ -100,7 +100,7 @@ final class RaidRecap {
                     reason, success, arrived, everyone, rescues, m.rescues, m.downs, searched.size(), rules.caches.size(), cargo);
             var row = RaidRecords.get(level.getServer()).record(m.id, result);
             if (row == null || m.player == null || m.player.hasDisconnected()) return;
-            m.tell("§b破冰船 · " + reason + " §f" + RaidRecords.duration(ticks) + "  阶段 " + rules.stage + "/7");
+            m.tell("§b破冰船 · 用时 §f" + RaidRecords.duration(ticks) + "  阶段 " + rules.stage + "/7");
             m.tell("§7小队救援 " + rescues + " 次（你 " + m.rescues + " 次） · 个人倒地 " + m.downs
                     + " 次 · 已搜物资点 " + searched.size() + "/" + rules.caches.size());
             if (arrived) m.tell("§e带出收藏品 " + cargo.count() + " 件 · 个人撤离得分 +" + cargo.points());

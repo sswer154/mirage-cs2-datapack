@@ -1,5 +1,5 @@
 {
-  "title": "测试商店 · 步枪",
+  "title": "训练商店 · 步枪",
   "rows": 6,
   "balance_slot": 49,
   "items": [
@@ -33,11 +33,6 @@
         }
       },
       "name": "G36K突击步枪",
-      "lore": [
-        "价格 $1800",
-        "T 专属",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/g36k"
       ],
@@ -59,9 +54,7 @@
       },
       "name": "VG1-5 人民突击步枪",
       "lore": [
-        "价格 $1900",
-        "默认全自动",
-        "测试 · 免费"
+        "默认全自动"
       ],
       "commands": [
         "function cs2:test_items/vg15"
@@ -92,11 +85,6 @@
         }
       },
       "name": "AUG突击步枪",
-      "lore": [
-        "价格 $1950",
-        "CT 专属",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/aug"
       ],
@@ -153,11 +141,6 @@
         }
       },
       "name": "满改 AKM",
-      "lore": [
-        "价格 $2700",
-        "T 专属",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/ak_full"
       ],
@@ -187,11 +170,6 @@
         }
       },
       "name": "AK-47",
-      "lore": [
-        "价格 $2400",
-        "T 专属",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/ak"
       ],
@@ -257,11 +235,6 @@
         }
       },
       "name": "满改 M16A4",
-      "lore": [
-        "价格 $2800",
-        "CT 专属",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/m16_full"
       ],
@@ -301,10 +274,7 @@
       },
       "name": "M16A4（全息）",
       "lore": [
-        "价格 $2400",
-        "CT 专属",
-        "全息镜 · 方窗",
-        "测试 · 免费"
+        "全息镜 · 方窗"
       ],
       "commands": [
         "function cs2:test_items/m16"
@@ -371,11 +341,6 @@
         }
       },
       "name": "满改 M4A1",
-      "lore": [
-        "价格 $2900",
-        "CT 专属",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/m4a1_full"
       ],
@@ -405,11 +370,6 @@
         }
       },
       "name": "M4A1",
-      "lore": [
-        "价格 $2600",
-        "CT 专属",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/m4a1"
       ],
@@ -466,11 +426,6 @@
         }
       },
       "name": "满改 SCAR-L",
-      "lore": [
-        "价格 $3200",
-        "T 专属",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/scar_full"
       ],
@@ -491,11 +446,6 @@
         }
       },
       "name": "SCAR-L",
-      "lore": [
-        "价格 $2800",
-        "T 专属",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/scar"
       ],
@@ -562,10 +512,7 @@
       },
       "name": "HK416",
       "lore": [
-        "价格 $3400",
-        "CT 专属",
-        "满改配置与 M4A1 一致",
-        "测试 · 免费"
+        "满改配置与 M4A1 一致"
       ],
       "commands": [
         "function cs2:test_items/hk416"
@@ -632,10 +579,6 @@
         }
       },
       "name": "191式突击步枪",
-      "lore": [
-        "价格 $3900",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/qbz191"
       ],
@@ -665,10 +608,6 @@
         }
       },
       "name": "FN FAL",
-      "lore": [
-        "价格 $3900",
-        "测试 · 免费"
-      ],
       "commands": [
         "function cs2:test_items/fnfal"
       ],

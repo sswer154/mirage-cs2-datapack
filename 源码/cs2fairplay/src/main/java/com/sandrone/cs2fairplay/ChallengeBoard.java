@@ -195,6 +195,13 @@ final class ChallengeBoard {
         return lines;
     }
 
+    static String displayMap(MinecraftServer server, String key) {
+        var data = server.getCommandStorage().get(ResourceLocation.fromNamespaceAndPath("cs2", "map"));
+        String name = data.getString("lobby_map_name");
+        if (key.equals(data.getString("lobby_points_map")) && !name.isBlank()) return name;
+        return key.equals(data.getString("active")) ? "当前地图" : "本周地图";
+    }
+
     static int show(CommandSourceStack source, String map, String mode, boolean team, Edition edition) {
         return show(source, map, mode, mode.equals("weekly") ? ChallengeDifficulty.HARD : ChallengeDifficulty.NORMAL,
                 team, edition);
@@ -214,12 +221,19 @@ final class ChallengeBoard {
         };
         var rows = read(source.getServer().getCommandStorage().get(ID), boardKey);
         String diffTag = edition == Edition.CURRENT ? " · " + effective.label() : "";
-        String title = switch (edition) {
-            case CURRENT -> (endless ? "无尽" : mode) + diffTag + " · 合作挑战";
-            case PREVIOUS -> (endless ? "无尽 v2" : mode) + " · 上版旧榜";
-            case LEGACY -> "无尽 v1 · 旧榜（结算耗时）";
+        String label = switch (mode) {
+            case "survival" -> "生存";
+            case "campaign" -> "战役";
+            case "weekly" -> "每周挑战";
+            case "endless" -> "无尽";
+            default -> "合作挑战";
         };
-        source.sendSystemMessage(Component.literal("§6" + map + " · " + title + (mode.equals("weekly") ? " " + week : "")
+        String title = label + switch (edition) {
+            case CURRENT -> diffTag;
+            case PREVIOUS -> endless ? " · 历史榜（清波用时）" : " · 历史榜";
+            case LEGACY -> " · 历史榜（结算耗时）";
+        };
+        source.sendSystemMessage(Component.literal("§6" + displayMap(source.getServer(), map) + " · " + title + (mode.equals("weekly") ? " " + week : "")
                 + (team ? " · 团队榜" : " · 单人榜") + (rows.isEmpty() ? " · 暂无记录" : "")));
         for (var line : formatRows(rows, endless && edition != Edition.LEGACY)) source.sendSystemMessage(Component.literal(line));
         return rows.size();

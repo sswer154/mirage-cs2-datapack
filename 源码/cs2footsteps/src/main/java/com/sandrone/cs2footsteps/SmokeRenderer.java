@@ -91,7 +91,16 @@ final class SmokeRenderer {
                     float dx = (u * right.x + v * up.x) * w;
                     float dy = (u * right.y + v * up.y) * w;
                     float dz = (u * right.z + v * up.z) * w;
-                    mesh.addVertex(pose, x + limit(dx, p, 1), y + limit(dy, p, 4), z + limit(dz, p, 16))
+                    if (p.clip != 0) {
+                        dx = limit(dx, p, 1);
+                        dy = limit(dy, p, 4);
+                        dz = limit(dz, p, 16);
+                        // Crop the texture with the face. Stretching a transparent rim to
+                        // every clipped edge leaves a sightline across slab-height smoke.
+                        u = projected(dx, dy, dz, right, w);
+                        v = projected(dx, dy, dz, up, w);
+                    }
+                    mesh.addVertex(pose, x + dx, y + dy, z + dz)
                             .setUv((p.seed & 1) == 0 ? (u + 1) / 2 : (1 - u) / 2, (v + 1) / 2)
                             .setColor(p.tint >> 16 & 255, p.tint >> 8 & 255, p.tint & 255, a);
                 }
@@ -107,7 +116,11 @@ final class SmokeRenderer {
         }
     }
 
-    private static float limit(float d, SmokeCloud.Puff p, int negative) {
+    static float projected(float x, float y, float z, Vector3f axis, float width) {
+        return Math.clamp(axis.dot(x, y, z) / width, -1f, 1f);
+    }
+
+    static float limit(float d, SmokeCloud.Puff p, int negative) {
         return (p.clip & (d < 0 ? negative : negative * 2)) == 0 ? d : Math.clamp(d, -p.half, p.half);
     }
 }

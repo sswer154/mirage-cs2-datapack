@@ -22,6 +22,11 @@ public final class TeamRadar {
         if (FMLEnvironment.dist == Dist.CLIENT) RadarHud.register(bus);
     }
 
+    /** Local input must not change the preference in a lobby or another dimension. */
+    public static boolean active(String dimension) {
+        return FMLEnvironment.dist == Dist.CLIENT && RadarHud.active(dimension);
+    }
+
     private static void registerPackets(RegisterPayloadHandlersEvent event) {
         event.registrar("cs2-2").optional().playToClient(Frame.TYPE, Frame.CODEC,
                 (frame, context) -> RadarHud.receive(frame));

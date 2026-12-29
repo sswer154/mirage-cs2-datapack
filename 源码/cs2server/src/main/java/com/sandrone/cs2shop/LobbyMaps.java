@@ -555,6 +555,7 @@ public final class LobbyMaps {
         }
         map.put("lobby_points", runtimePoints);
         map.putString("lobby_points_map", key);
+        map.putString("lobby_map_name", entry.name());
         storage.set(MAP, map);
 
         switch (LobbyMenu.Mode.byId(entry.mode)) {

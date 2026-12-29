@@ -62,6 +62,6 @@ record PortBalance(String parameter,int act,int percent) {
             int a=WavePlan.act(w);
             rows.add(Math.round(PortKind.base(a)*plan.hpScale(a))+" HP / "+String.format(Locale.ROOT,"%.2f",PortKind.melee(a)*plan.attackScale(a))+" 伤害 / "+plan.interval(w)+" 刻");
         }
-        return label()+" · "+n+" 人"+NAMES.get(d)+" · 灼翼 "+boss(n,d)+" HP\n普通敌人生命 / 近战 / 批间隔\n"+rows;
+        return (standard()?"标准规则":"自定义规则，本局不更新最佳纪录")+" · "+n+" 人"+NAMES.get(d)+" · 灼翼 "+boss(n,d)+" HP\n普通敌人生命 / 近战 / 批间隔\n"+rows;
     }
 }

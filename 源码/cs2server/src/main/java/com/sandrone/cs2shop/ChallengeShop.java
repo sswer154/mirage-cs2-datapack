@@ -83,7 +83,7 @@ final class ChallengeShop {
                     var name = icon.get(DataComponents.CUSTOM_NAME);
                     if (icon.isEmpty() || name == null || name.getString().isBlank()) continue;
                     matches.add(new Product(offer.slot(), offer.sku(), offer.cost(), offer.unlock(), icon.copy(),
-                            menu.title().replaceFirst("^测试商店\\s*·\\s*", ""), offer));
+                            menu.title().replaceFirst("^(?:训练|测试)商店\\s*·\\s*", ""), offer));
                 }
             }
             if (matches.size() == 1) products.add(matches.getFirst());

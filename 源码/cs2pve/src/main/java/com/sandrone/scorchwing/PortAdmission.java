@@ -19,7 +19,7 @@ final class PortAdmission {
     static String clientProblem(ServerPlayer p){
         if(p.isFakePlayer()||p.connection==null||p.hasDisconnected()||p.isRemoved()||p.server.getPlayerList().getPlayer(p.getUUID())!=p)
             return "玩家不在线，请重新核对队伍。";
-        return ShopWire.supported(p)?null:"雨夜临港需要安装或更新客户端模组 cs2pve（含灼翼），移除旧版独立灼翼后重启游戏。";
+        return ShopWire.supported(p)?null:"请用更新器安装或更新雨夜临港模组，移除旧版独立灼翼后重启游戏。";
     }
 
     // Read-only. The lobby still has its own menu open while the player readies.

@@ -24,14 +24,15 @@ final class SmokeZone {
     final ResourceLocation type;
     final Display.ItemDisplay display;
     final SmokeVoxelVolume grid;
-    final boolean raid;
+    final boolean raid, teargas;
     final List<Hole> holes = new ArrayList<>();
+    private final List<Hole> recentShots = new ArrayList<>();
     private final List<Hole> pending = new ArrayList<>();
     private final Set<UUID> viewers = new HashSet<>();
     private int lastSync = Integer.MIN_VALUE;
     boolean fadedOut;
 
-    SmokeZone(ServerLevel level, Vec3 pos, int now, GrenadeType grenade, int id, Display.ItemDisplay display, boolean raid) {
+    SmokeZone(ServerLevel level, Vec3 pos, int now, GrenadeType grenade, int id, Display.ItemDisplay display, boolean raid, boolean icebreaker) {
         this.level = level;
         this.pos = pos;
         this.raid = raid;
@@ -39,7 +40,8 @@ final class SmokeZone {
         this.volumeId = id;
         this.display = display;
         type = grenade.id();
-        lifeTicks = Math.clamp(grenade.cloudSeconds(), 3, 3600) * 20;
+        teargas = raid && "teargas".equals(grenade.effect());
+        lifeTicks = RaidGrenadeRules.cloudTicks(icebreaker, grenade.effect(), grenade.cloudSeconds());
         maxRadius = Double.isFinite(grenade.cloudRadius()) ? (float)Math.clamp(grenade.cloudRadius(), .5, 6) : 6;
         spread = Cs2Grenade.SPREAD.get();
         fade = Math.min(lifeTicks - 1, Cs2Grenade.FADE.get());
@@ -75,10 +77,29 @@ final class SmokeZone {
         if (tunnels == 0 || !opaque(now) || !ray.intersects(grid, frontAt(now))) return;
         var a = ray.entryPoint();
         var b = ray.exitPoint();
-        for (var h : pending) {
-            if (h.bullet() && h.a().distanceToSqr(a) < .01 && h.b().distanceToSqr(b) < .01) return;
+        var next = new Hole(true, a, b, bulletRadius, now - startTick, bulletHold, bulletRecovery);
+        if (acceptShot(recentShots, next, tunnels)) add(next);
+    }
+
+    // Reserve a shot slot through recovery plus six ticks of solid smoke. Reversing direction or
+    // nudging the aim must not reopen the same sightline. Blasts never use these slots.
+    static boolean acceptShot(List<Hole> recent, Hole next, int limit) {
+        recent.removeIf(h -> h.expired(next.born() - 6));
+        if (recent.size() >= limit) return false;
+        for (var h : recent) {
+            if (nearLane(h, next) || nearLane(next, h)) return false;
         }
-        add(new Hole(true, a, b, bulletRadius, now - startTick, bulletHold, bulletRecovery));
+        recent.add(next);
+        return true;
+    }
+
+    private static boolean nearLane(Hole a, Hole b) {
+        var mid = a.a().lerp(a.b(), .5);
+        if (b.distanceSqr(mid.x, mid.y, mid.z) > .36 * .36) return false;
+        var u = a.b().subtract(a.a());
+        var v = b.b().subtract(b.a());
+        var dot = u.dot(v);
+        return dot * dot >= .96 * u.lengthSqr() * v.lengthSqr();
     }
 
     private void add(Hole next) {

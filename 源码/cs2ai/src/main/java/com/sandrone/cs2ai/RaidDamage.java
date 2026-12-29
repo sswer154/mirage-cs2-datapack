@@ -152,8 +152,8 @@ record RaidDamage(double head, double penetration, double highPen, double outgoi
         Component tool;
         if (gun != null) {
             String key = TimelessAPI.getCommonGunIndex(gun).map(idx -> idx.getPojo().getName()).orElse("");
-            tool = key.isBlank() ? Component.literal(gun.toString())
-                    : Component.translatableWithFallback(key, gun.toString());
+            tool = key.isBlank() ? Component.literal("枪械")
+                    : Component.translatableWithFallback(key, "枪械");
         } else if (source instanceof GrenadeExplosionDamageSource) tool = Component.literal("高爆手雷");
         else if (source.is(DamageTypeTags.IS_EXPLOSION)) tool = Component.literal("爆炸");
         else if (source.is(DamageTypeTags.IS_FIRE) || source.typeHolder().is(FIRE)) tool = Component.literal("燃烧弹");

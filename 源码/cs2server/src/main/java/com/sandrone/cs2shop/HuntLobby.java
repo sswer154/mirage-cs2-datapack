@@ -19,7 +19,7 @@ final class HuntLobby {
     static final String MODE = "hunt";
     static final String KEY = "cs2hunt:metro_zero";
     static final String NAME = "0号封锁线";
-    static final String MISSING = "猎场大厅不可用，请检查 cs2pve 1.1.5 及以上版本";
+    static final String MISSING = "猎场大厅暂不可用，请联系管理员";
     static final LobbyMaps.MapEntry MAP = new LobbyMaps.MapEntry(NAME, "pve", MODE, List.of());
     private static final List<String> SPECS = List.of("firepower", "medic", "cryo");
     private HuntLobby() {}
@@ -79,7 +79,7 @@ final class HuntLobby {
             if (data.isEmpty()) return MISSING;
             if (other()) return "其他猎场队伍正在使用猎场，请稍候";
             if (active()) return "猎场进行中 · 本局无法中途加入";
-            if (!data.getBoolean("loaded")) return "缺少猎场地图配置，请检查主数据包";
+            if (!data.getBoolean("loaded")) return "猎场地图暂不可用，请联系管理员";
             if (!data.getBoolean("bound")) return "地图尚未绑定，请联系管理员部署";
             return "";
         }
@@ -87,7 +87,7 @@ final class HuntLobby {
             String issue = problem();
             if (!issue.isEmpty()) return issue;
             var party = members();
-            if (party.isEmpty()) return "已绑定 · 等待加入队伍";
+            if (party.isEmpty()) return "等待加入队伍";
             long ready = party.stream().filter(m -> m.getBoolean("ready")).count();
             return ready == party.size() ? "全员已准备 · 可以出发" : "已准备 " + ready + "/" + party.size();
         }
@@ -114,7 +114,7 @@ final class HuntLobby {
                 team ? "hunt team" : "hunt home", status, "点击刷新"));
         if (team) {
             entries.add(icon(2, Items.LIME_BANNER, me != null ? "已加入猎场" : "加入猎场",
-                    me == null && available ? "hunt join " + diff : "", status));
+                    me == null && available ? "hunt join " + diff : ""));
             entries.add(icon(6, Items.BARRIER, "离开队伍", me != null && !v.active() ? "hunt leave" : "",
                     v.active() ? "局内退出使用 /cs2hunt leave" : "退队后清除本人的专精与准备状态"));
             for (int i = 0; i < party.size(); i++) {
@@ -131,19 +131,19 @@ final class HuntLobby {
         entries.add(icon(10, Items.WRITABLE_BOOK, "猎场指南", "", "1–4 人 · 五幕 · 双首领", "选图 → 组队 → 专精 → 准备 → 出发",
                 "首人入队后锁定难度，清空小队可重选", "进图后按集结提示确认 · /cs2hunt ready"));
         entries.add(icon(12, Mode.PVE.icon(), "合作 PvE", "page modes", "僵尸猎场"));
-        entries.add(icon(14, Items.RAIL, mapped ? NAME : "选择地图", "page maps", status));
+        entries.add(icon(14, Items.RAIL, mapped ? NAME : "选择地图", "page maps", "点击选择地图"));
         entries.add(icon(16, Items.PLAYER_HEAD, "队伍 · " + party.size() + "/4 人", "page team", "查看队员、专精和准备状态"));
         entries.add(icon(28, difficultyIcon(diff), "猎场难度 · " + difficultyName(diff), "page difficulty",
                 v.locked() ? "组队期间已锁定" : "普通 / 困难 / 地狱"));
         entries.add(icon(30, me == null ? Items.LIME_BANNER : Items.BARRIER,
                 me == null ? "加入猎场" : "离开队伍", me == null ? available ? "hunt join " + diff : ""
-                        : !v.active() ? "hunt leave" : "", status));
+                        : !v.active() ? "hunt leave" : ""));
         boolean ready = me != null && me.getBoolean("ready");
         entries.add(icon(32, !available || me == null ? Items.GRAY_WOOL : ready ? Items.LIME_WOOL : Items.RED_WOOL,
                 ready ? "已准备 · 点击取消" : "准备出发", available && me != null ? "hunt ready" : "",
-                me == null ? "请先加入队伍" : status, "全员准备后右键或点击右侧出发"));
+                me == null ? "请先加入队伍" : "全员准备后右键或点击右侧出发"));
         entries.add(icon(34, Items.MINECART, "出发", available && (me != null || viewer.hasPermissions(2)) ? "hunt start" : "",
-                "队员或管理员可发起，需要全员准备", status));
+                "全员准备后，任一队员均可发起"));
         if (!v.other() && !v.data.isEmpty()) for (int i = 0; i < SPECS.size(); i++) {
             String spec = SPECS.get(i);
             var item = switch (i) { case 0 -> Items.BLAZE_POWDER; case 1 -> Items.GOLDEN_APPLE; default -> Items.BLUE_ICE; };

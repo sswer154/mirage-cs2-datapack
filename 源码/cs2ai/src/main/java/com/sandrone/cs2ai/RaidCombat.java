@@ -24,6 +24,8 @@ final class RaidCombat {
     final AimEscalation aim = new AimEscalation();
     final RaidThrow throwing = new RaidThrow();
     final RaidTactics tactics = new RaidTactics();
+    final RaidSuppression suppression = new RaidSuppression();
+    private boolean suppressing;
     private final TrainingBot bot;
     private final ServerLevel level;
     private final double rangeSquared;
@@ -132,6 +134,14 @@ final class RaidCombat {
         // A projectile can arrive long after the shooter has left. Do not ask the owner where they are now.
         var velocity = damage.getDirectEntity() instanceof Projectile shot ? shot.getDeltaMovement() : null;
         var blast = damage.is(net.minecraft.tags.DamageTypeTags.IS_EXPLOSION) ? damage.sourcePositionRaw() : null;
+        if (bot.raidMatch != null && role.blackFox() && bot.isAlive() && !blinded() && !bot.isReloading()
+                && !bot.treating() && tactics.canRespond(now) && suppression.available(now)
+                && !damage.is(net.minecraft.tags.DamageTypeTags.IS_EXPLOSION)
+                && damage.getDirectEntity() instanceof com.tacz.guns.entity.EntityKineticBullet round
+                && round.getOwner() == player) {
+            int volume = GrenadeManager.smokePassage(round, bot);
+            if (volume >= 0) suppression.begin(role, player.getUUID(), velocity, volume, now, bot.getRandom());
+        }
         var point = pursuit(impact(bot.position(), velocity, blast));
         var id = player.getUUID();
         var hit = RaidContacts.Fix.signal(id, point, now, bot.getUUID(), RaidContacts.Source.HIT);
@@ -267,6 +277,8 @@ final class RaidCombat {
     }
 
     private boolean investigate(RaidInvestigation.Event event, Vec3 point, int now, UUID id) {
+        // Reject the entire entrance lead, including the sweep around its origin.
+        if (bot.brain.blocksRaidApproach(point)) return false;
         // A heard shot is still a location hint, including when it was radioed by a peer.
         if (event == RaidInvestigation.Event.REPORT || event == RaidInvestigation.Event.FIGHT) {
             if (target != null && !target.getUUID().equals(id)) return false;
@@ -280,7 +292,7 @@ final class RaidCombat {
     // Use the last observation or report only. An unseen player's live position
     // must never steer door interactions after contact is lost.
     Vec3 doorTarget(int now) {
-        if (blinded() || RaidLoop.paused() || bot.committedTreatment() || tactics.evading()) return null;
+        if (blinded() || RaidLoop.paused() || bot.committedTreatment() || tactics.evading() || suppression.active()) return null;
         if (roam.goal() != null) return roam.goal();
         Vec3 clue = investigation.activeGoal();
         if (clue != null) return clue;
@@ -292,6 +304,7 @@ final class RaidCombat {
     }
 
     void interrupt() {
+        suppression.cancel();
         patrol.clearAim();
         throwing.reset();
         prediction.clear();
@@ -316,6 +329,7 @@ final class RaidCombat {
     }
 
     void removeContact(ServerPlayer player, boolean downed) {
+        suppression.forget(player.getUUID());
         retaliation.remove(player.getUUID());
         sightGain.remove(player.getUUID());
         perception.forget(player.getUUID());
@@ -349,16 +363,16 @@ final class RaidCombat {
         lastSeen = null;
     }
 
-    static boolean ignoresTeargas(BotRole role) {
+    static boolean immuneToGasEffects(BotRole role) {
         return role != null && role.blackFox();
     }
 
     private boolean smokeOccluded(Vec3 start, Vec3 end) {
-        return GrenadeManager.isRayOccludedBySmoke(level, start, end, !ignoresTeargas(role));
+        return GrenadeManager.isRayOccludedBySmoke(level, start, end);
     }
 
     private boolean blinded() {
-        return bot.hasEffect(MobEffects.BLINDNESS) || (!ignoresTeargas(role) && GrenadeManager.inTeargas(bot));
+        return bot.hasEffect(MobEffects.BLINDNESS) || (!immuneToGasEffects(role) && GrenadeManager.inTeargas(bot));
     }
 
     private boolean clear(Vec3 point) {
@@ -414,6 +428,8 @@ final class RaidCombat {
         ServerPlayer best = null;
         for (var player : level.players()) {
             if (!sensesThroughCover(role, bot.position(), player.position()) || !accepts(player)) continue;
+            // A personal proximity hint must not supply live coordinates through smoke.
+            if (smokeOccluded(bot.getEyePosition(), player.getBoundingBox().getCenter())) continue;
             // On the ship, close sensing is personal. Only a confirmed visual can be relayed.
             if (bot.raidMatch == null) {
                 for (var peer : peers) {
@@ -687,9 +703,23 @@ final class RaidCombat {
             int remaining = role.warmMemory - Math.max(role.hotMemory, age);
             forget(target);
             contact = false;
-            if (searchOrigin != null && remaining > 0 && investigation.offerSearch(searchOrigin, dir, now, remaining, duty)) {
+            if (searchOrigin != null && !bot.brain.blocksRaidApproach(searchOrigin) && remaining > 0
+                    && investigation.offerSearch(searchOrigin, dir, now, remaining, duty)) {
                 investigating = id;
             }
+        }
+        // Always let emergency movement take precedence. The reaction never samples
+        // a hidden target, advances normal aim or borrows an exit-prediction shot.
+        if (tactics.emergency(bot, role, zoneId, lastSeen, now)) {
+            interrupt();
+            bot.brain.clearRoamAvoidance();
+            roam.reset();
+            bot.aimWeapon(false, now);
+            return;
+        }
+        if (suppression.active()) {
+            if (visible || blind || !fox) suppression.cancel();
+            else if (suppression.tick(bot, peers, now)) return;
         }
         if (searching) aim.tick(target, now, visible, role.fastAim(), delay, bot.raidMatch != null);
         boolean patrolShot = fox && patrol.engage(now, bot.position(), bot.holdingAim(now) ? bot.getMainHandItem() : null,
@@ -851,13 +881,49 @@ final class RaidCombat {
         }
     }
 
+    boolean freeToFlank(int now) {
+        return role.blackFox() && target == null && !dormant() && !blinded() && !bot.treating()
+                && !bot.isReloading() && !bot.emptyMagazine() && tactics.canPatrol(now);
+    }
+
+    void startResponse() {
+        stopRoaming();
+        tactics.release();
+        investigation.clear();
+        investigating = null;
+        incoming = null;
+        prediction.clear();
+        throwing.reset();
+        patrol.reset();
+        aim.reset();
+        sighted = crossingShot = false;
+    }
+
+    boolean weaponReady(int now) { return now >= nextShot; }
+
+    boolean suppress(Vec3 point, int now) {
+        if (!suppression.active() || !weaponReady(now)) return false;
+        aimPoint = point;
+        suppressing = true;
+        authorizedAt = now;
+        try {
+            if (!bot.shootAt(bot.getXRot(), bot.getYRot(), now) || bot.lastServerShotTick != now) return false;
+            nextShot = now + 2;
+            bot.brain.trace(now, "raid_suppress", role.name(), point);
+            return true;
+        } finally {
+            authorizedAt = -1;
+            suppressing = false;
+        }
+    }
+
     boolean canFire(int now) {
         return now == authorizedAt && bot.isAlive() && !tactics.evading()
-                && (crossingShot || aim.ready(now)) && !blinded();
+                && (suppressing || crossingShot || aim.ready(now)) && !blinded();
     }
 
     void launch(Projectile bullet, int now) {
-        bullet.getPersistentData().putBoolean("cs2ai_air", aim.stage() == AimEscalation.Stage.AIR);
+        bullet.getPersistentData().putBoolean("cs2ai_air", !suppressing && aim.stage() == AimEscalation.Stage.AIR);
         bullet.getPersistentData().putInt("cs2ai_tick", now);
         // Override TaCZ spread at launch only. Trajectory, obstructions and travel time stay physical.
         double speed = bullet.getDeltaMovement().length();

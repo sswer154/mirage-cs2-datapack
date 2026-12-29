@@ -67,10 +67,17 @@ final class RadarHud {
         return new double[]{right * SCALE, -forward * SCALE};
     }
 
+    static boolean active(String dimension) {
+        return frame.active() && frame.dimension().equals(dimension);
+    }
+
     private static void draw(GuiGraphics gui, DeltaTracker time) {
         var mc = Minecraft.getInstance();
-        if (!frame.active() || mc.level == null || mc.player == null
-                || !mc.level.dimension().location().toString().equals(frame.dimension())) {
+        if (!com.sandrone.cs2fairplay.RadarToggle.visible()) {
+            scannedLevel = null;
+            return;
+        }
+        if (mc.level == null || mc.player == null || !active(mc.level.dimension().location().toString())) {
             return;
         }
         var view = mc.getCameraEntity();

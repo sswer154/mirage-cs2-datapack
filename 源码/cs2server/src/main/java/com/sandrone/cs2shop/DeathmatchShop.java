@@ -101,7 +101,7 @@ final class DeathmatchShop {
                 }
             }
         }
-        String title = original.title().replaceFirst("^(?:测试)?商店", "死斗商店");
+        String title = original.title().replaceFirst("^(?:训练|测试)?商店", "死斗商店");
         return new ShopDefinition(id, title, original.rows(), -1, entries);
     }
 
@@ -183,12 +183,13 @@ final class DeathmatchShop {
         if (oldLore != null) {
             for (var line : oldLore.lines()) {
                 String text = line.getString();
-                if (!text.equals("测试 · 免费")) {
+                if (!text.equals("测试 · 免费") && !text.equals("训练 · 免费")
+                        && !text.startsWith("价格 $") && !text.equals("T 专属") && !text.equals("CT 专属")) {
                     lines.add(line);
                 }
             }
         }
-        lines.add(Component.literal("死斗 · 免费领取"));
+        lines.add(Component.literal("免费领取"));
         display.set(DataComponents.LORE, new ItemLore(lines));
         return new ShopDefinition.ShopEntry(item.slot(), display, List.of(command), List.of(), 0, item.group());
     }
