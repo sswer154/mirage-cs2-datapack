@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from plan import GATES, POINTS, SHAFT
+from bounds import CURTAINS
+from plan import ACCESS, FAILURE, GATES, POINTS, SALLY_X, SALLY_Z, SHAFT
 from walk import TOUCH
+from world import ANCHOR, HIGH, D, W
 
 OBJECTIVE = "port_walk"
 TAG = "port_visitor"
@@ -20,10 +22,10 @@ ACTIONS = [
     ("card", 3, "海运楼 · 在倒地取款机旁取门卡"),
     ("d3", 4, "行政楼 D3 · 刷卡"),
     ("second", 4, "进入 D3 安全室"),
-    ("sz1", 5, "双仓库 · 取 SZ-1"),
+    ("sz3", 5, "双仓库 · 取 SZ-1"),
     ("heavy", 5, "油库重门 · 使用 SZ-1"),
     ("kit", 6, "重门南侧 · 取工具包"),
-    ("ep5", 7, "蓝色配电箱 · 排除故障"),
+    (FAILURE, 7, "油库重门外 · 检修蓝色电箱 EP02"),
     ("drain", 8, "泵站 · 启动排水"),
     ("pier_key", 9, "下层保险箱 · 取码头钥匙"),
     ("fork", 10, "穿过铁路货场 · 抵达黄色叉车"),
@@ -32,10 +34,9 @@ ACTIONS = [
     ("exit", 11, "全队登船 · 抵达绿色撤离区"),
 ]
 AUTO = {"second", "fork", "ramp", "exit"}
-CHOICES = {"key1": ["key1", "key2", "key3"], "sz1": [f"sz{i}" for i in range(1, 8)]}
+CHOICES = {"key1": ["key1", "key2", "key3"], "sz3": [f"sz{i}" for i in range(1, 6)]}
 DRAIN = 12
 DONE = len(ACTIONS) + 1
-ACCESS = ((180, 60, 136), (180, 62, 138))
 FOLDER = "data/terminal_walk/function/"
 
 
@@ -62,7 +63,7 @@ def trial(b, paths):
     obj = OBJECTIVE
     members = f"@a[tag={TAG},gamemode=!spectator]"
     guided = f"@a[tag={TAG},gamemode=!spectator,scores={{port_guide=1}}]"
-    pack = {"pack.mcmeta": dump({"pack": {"pack_format": 48, "description": "终点站 · 港区通路演练"}})}
+    pack = {"pack.mcmeta": dump({"pack": {"pack_format": 48, "description": "终点站 2.0 · 雨夜港区"}})}
 
     def fn(key, lines):
         pack[FOLDER + key + ".mcfunction"] = "\n".join(lines) + "\n"
@@ -91,10 +92,22 @@ def trial(b, paths):
             "predicate": {"flags": {"is_sneaking": True}},
         }
     )
-    # No tick-time edits before somebody opts in on the quartz marker.
+    # A rehearsing player is recovered even if a test command put them past the seawall.
+    # The pump stairs, sump and insurance box at feet Y=60 are legitimate locations.
+    sx, sy, sz = ANCHOR
+    spawn = f"{sx + 0.5} {sy} {sz + 0.5}"
+    safe = f"tp @s {spawn} 90 0"
+    rescue = f"execute as {members} at @s if dimension minecraft:overworld "
+    fn(
+        "safety",
+        [
+            f"execute unless entity @s[x=1,y=58,z=1,dx={W - 3},dy={HIGH - 53},dz={D - 3}] run {safe}",
+            f"execute if entity @s[y=-64,dy=126] unless entity @s[x=223,y=58,z=135,dx=17,dy=7,dz=37] run {safe}",
+        ],
+    )
     join = "execute as @a[tag=!port_visitor,gamemode=!spectator] at @s if dimension minecraft:overworld "
-    join += "positioned 562.5 65 218.5 if entity @s[distance=..2.5] if block 562 64 218 minecraft:chiseled_quartz_block "
-    join += "if block 561 64 218 minecraft:sea_lantern if block 563 64 218 minecraft:sea_lantern run "
+    join += f"positioned {spawn} if entity @s[distance=..2.5] if block {sx} 64 {sz} minecraft:chiseled_quartz_block "
+    join += f"if block {sx - 1} 64 {sz} minecraft:sea_lantern if block {sx + 1} 64 {sz} minecraft:sea_lantern run "
     fn(
         "tick",
         [
@@ -127,6 +140,7 @@ def trial(b, paths):
         [
             f"scoreboard objectives add {obj} dummy",
             "scoreboard objectives add port_guide trigger",
+            "scoreboard objectives add port_return trigger",
             "data modify storage terminal_walk:state installed set value 1b",
             number("twenty", 20),
             number("step", 0),
@@ -138,10 +152,12 @@ def trial(b, paths):
     fn(
         "play",
         [
+            rescue + "run function terminal_walk:safety",
             f"scoreboard players add #pulse {obj} 1",
             f"execute if score #pulse {obj} matches 10.. run function terminal_walk:display",
             score(f"16..{DONE - 1}", "function terminal_walk:countdown"),
-            f"execute if score #water {obj} matches 1.. if loaded 172 60 118 if loaded 179 63 145 if loaded 180 60 136 run function terminal_walk:pump",
+            f"execute if score #water {obj} matches 1.. if loaded {pos(SHAFT[0])} if loaded {pos(SHAFT[1])} if loaded {pos(ACCESS[0])} run function terminal_walk:pump",
+            score(f"{DONE}..", "function terminal_walk:rejoin"),
             f"execute as {members} at @s if dimension minecraft:overworld run function terminal_walk:nearby",
         ],
     )
@@ -154,12 +170,21 @@ def trial(b, paths):
             f"execute if score #time {obj} matches ..0 run function terminal_walk:timeout",
         ],
     )
-    fn("timeout", [number("step", DONE + 1), say("登船时间已过。回到整备屋可重新出发。")])
+    # The one-way doors stay one-way. Make a repeat run possible without operator commands.
+    fn(
+        "rejoin",
+        [
+            f"scoreboard players enable {members} port_return",
+            f"execute as @a[tag={TAG},gamemode=!spectator,scores={{port_return=1..}}] in minecraft:overworld run {safe}",
+            f"scoreboard players set @a[tag={TAG},scores={{port_return=1..}}] port_return 0",
+        ],
+    )
+    fn("timeout", [number("step", DONE + 1), say("登船时间已过。输入 /trigger port_return 回到整备屋。")])
     fn(
         "finish",
         [
             "title " + members + " title " + dump({"text": "撤离成功", "color": "green"}),
-            say("人员与证据箱已登船。"),
+            say("人员与证据箱已登船。输入 /trigger port_return 回到整备屋。"),
         ],
     )
     p, q = SHAFT
@@ -178,17 +203,61 @@ def trial(b, paths):
         ]
     )
     fn("pump", pump)
+    # Use a consistent sign for the plant relay and the entry shutters. Cross-chunk
+    # actions are retried on display only when a player has loaded that end of the site.
+    ex, ey, ez = POINTS[FAILURE]
+    panel = (ex, ey + 1, ez)
+    px, py, pz = POINTS["drain"]
+    lever = (px, py + 2, pz)
+    indicator = (px + 1, py + 1, pz)
+    gate_low, gate_high = GATES["pump_gate"]
+    fn(
+        "open_pump_gate",
+        [
+            f"execute if loaded {pos(gate_low)} if block {pos(gate_low)} iron_block run fill {pos(gate_low)} {pos(gate_high)} air"
+        ],
+    )
+    grilles = [((x, 65, SALLY_Z - 2), (x, 66, SALLY_Z - 2)) for x in SALLY_X]
+    for flag, mat, old in (("open", "air", "iron_block"), ("shut", "iron_block", "air")):
+        fn(
+            flag + "_grilles",
+            [
+                f"execute if loaded {pos(a)} if block {pos(a)} {old} run fill {pos(a)} {pos(c)} {mat}"
+                for a, c in grilles
+            ],
+        )
+    unlock = []
+    lock = []
+    for a, c in CURTAINS:
+        x, _, z = a
+        u, _, w = c
+        prefix = f"execute if loaded {pos(a)}"
+        unlock.extend(
+            [
+                prefix + f" if block {pos(a)} barrier run fill {pos(a)} {u} 62 {w} water",
+                prefix + f" if block {x} 63 {z} barrier run fill {x} 63 {z} {pos(c)} air",
+            ]
+        )
+        lock.append(prefix + f" unless block {pos(a)} barrier run fill {pos(a)} {pos(c)} barrier")
+    fn("lower_curtains", unlock)
+    fn("raise_curtains", lock)
     op = {
         "armory_lock": [block_gate("armory_lock")],
         "d3": [block_gate("d3")],
         "heavy": [f"fill {pos(GATES['heavy'][0])} {pos(GATES['heavy'][1])} air"],
-        "ep5": ["setblock 306 66 198 lime_concrete"],
+        FAILURE: [f"setblock {pos(panel)} lime_concrete", "function terminal_walk:open_pump_gate"],
         "drain": [
             number("water", 1),
-            "setblock 185 66 120 lime_concrete",
-            "setblock 184 67 120 lever[face=floor,facing=north,powered=true]",
+            f"setblock {pos(indicator)} lime_concrete",
+            f"setblock {pos(lever)} lever[face=floor,facing=north,powered=true]",
         ],
-        "evac": [block_gate("evac"), number("time", 3600), number("left", 180)],
+        "pier_key": ["function terminal_walk:open_grilles"],
+        "evac": [
+            block_gate("evac"),
+            "function terminal_walk:lower_curtains",
+            number("time", 3600),
+            number("left", 180),
+        ],
         "exit": ["function terminal_walk:finish"],
     }
     near = []
@@ -215,7 +284,8 @@ def trial(b, paths):
             test += f" positioned {x + 0.5} {y} {z + 0.5} if entity @s[distance=..1.8]"
             if key == "drain":
                 near.append(
-                    test + " if block 184 67 120 lever[powered=true] run function terminal_walk:take/drain"
+                    test
+                    + f" if block {pos(lever)} lever[powered=true] run function terminal_walk:take/drain"
                 )
             if key == "exit":
                 test += f" unless entity @a[tag={TAG},gamemode=!spectator,distance=3.2..]"
@@ -247,20 +317,20 @@ def trial(b, paths):
     hints.extend(
         [
             f"execute if score #water {obj} matches 1.. run title {members} actionbar "
-            + dump({"text": "排水中  ·  水位降低后，从右侧楼梯下到沟底", "color": "aqua"}),
+            + dump({"text": "排水中  ·  水位降低后，从黄黑条纹标记处下楼", "color": "aqua"}),
             score(
                 DONE,
                 "title "
                 + members
                 + " actionbar "
-                + dump({"text": "11/11  ·  登船完毕，回到整备屋蹲下可重走", "color": "green"}),
+                + dump({"text": "11/11  ·  登船完毕   /trigger port_return 返回整备屋", "color": "green"}),
             ),
             score(
                 DONE + 1,
                 "title "
                 + members
                 + " actionbar "
-                + dump({"text": "已超时  ·  回到整备屋 562 65 218 蹲下可重走", "color": "red"}),
+                + dump({"text": "已超时  ·  /trigger port_return 返回整备屋", "color": "red"}),
             ),
         ]
     )
@@ -281,45 +351,45 @@ def trial(b, paths):
     for y in (lo[1], hi[1]):
         heavy.extend(restore(lo[0], y, z) for z in range(lo[2], hi[2] + 1))
     fn("restore_heavy", heavy)
-    hints.append(
-        score(
-            "..9",
-            "execute if loaded 315 65 192 if block 315 65 192 air run function terminal_walk:restore_heavy",
+
+    def retry(steps, where, condition, command):
+        hints.append(
+            score(steps, f"execute if loaded {pos(where)} if block {pos(where)} {condition} run {command}")
         )
-    )
-    hints.append(
-        score(
-            "..11",
-            "execute if loaded 306 66 198 if block 306 66 198 lime_concrete run " + restore(306, 66, 198),
-        )
+
+    retry("..9", lo, "air", "function terminal_walk:restore_heavy")
+    retry("..11", panel, "lime_concrete", restore(*panel))
+    retry("..11", gate_low, "air", f"fill {pos(gate_low)} {pos(gate_high)} iron_block")
+    hints.extend(
+        [
+            score("12..", "function terminal_walk:open_pump_gate"),
+            score("..13", "function terminal_walk:shut_grilles"),
+            score("14..", "function terminal_walk:open_grilles"),
+            score("..15", "function terminal_walk:raise_curtains"),
+            score("16..", "function terminal_walk:lower_curtains"),
+        ]
     )
     fn(
         "refill",
         [
             f"fill {pos(ACCESS[0])} {pos(ACCESS[1])} iron_block",
             f"fill {p[0]} 60 {p[2]} {pos(q)} water replace air",
-            restore(185, 66, 120),
-            restore(184, 67, 120),
+            restore(*indicator),
+            restore(*lever),
         ],
     )
     hints.append(
         score(
             "..12",
-            f"execute if score #water {obj} matches 0 if loaded 185 66 120 if block 185 66 120 lime_concrete if loaded {pos(p)} if loaded {pos(q)} run function terminal_walk:refill",
+            f"execute if score #water {obj} matches 0 if loaded {pos(indicator)} if block {pos(indicator)} lime_concrete if loaded {pos(p)} if loaded {pos(q)} run function terminal_walk:refill",
         )
     )
-    hints.append(
-        score(
-            "..11",
-            "execute if loaded 184 67 120 if block 184 67 120 lever[powered=true] run "
-            + restore(184, 67, 120),
-        )
-    )
+    retry("..11", lever, "lever[powered=true]", restore(*lever))
     fn(
         "nearby",
         near
         + [
-            f"execute if score #step {obj} matches {DONE}.. positioned 562.5 65 218.5 if entity @s[distance=..2] if predicate terminal_walk:using run function terminal_walk:restart"
+            f"execute if score #step {obj} matches {DONE}.. positioned {spawn} if entity @s[distance=..2] if predicate terminal_walk:using run function terminal_walk:restart"
         ],
     )
     for key, cells in paths.items():
@@ -348,7 +418,7 @@ def trial(b, paths):
             number("time", 0),
             number("pulse", 9),
             f"tag @s add {TAG}",
-            f"execute in minecraft:overworld run tp {members} 562.5 65 218.5 90 0",
+            f"execute in minecraft:overworld run tp {members} {spawn} 90 0",
             say("通路已重置。按坐标前进，可用 /trigger port_guide 开关个人引路光点。"),
         ],
     )

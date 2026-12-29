@@ -57,30 +57,29 @@ def drums(b, x, z, n=3, y=65, color=BLUE):
         b.put(x + i, y + 1, z, BOX if i % 3 else "cauldron")
 
 
-def container(b, x, z, color, *, length=11, vertical=False, y=65, opened=False):
-    """A 4 m wide corrugated shipping container, open at the low coordinate if specified."""
+def container(b, x, z, color, *, vertical=False, y=65, opened=False):
+    """A standard 12 × 3 × 3 bay. An open end gives one walkable lane with a solid roof."""
 
-    def box(i, j, k, u, v, w, mat):
+    def box(i, h, k, u, v, w, mat):
         if vertical:
-            b.fill(x + k, y + j, z + i, x + w, y + v, z + u, mat)
+            b.fill(x + k, y + h, z + i, x + w, y + v, z + u, mat)
         else:
-            b.fill(x + i, y + j, z + k, x + u, y + v, z + w, mat)
+            b.fill(x + i, y + h, z + k, x + u, y + v, z + w, mat)
 
-    end = length - 1
-    box(0, 0, 0, end, 3, 3, color)
-    box(1, 0, 1, end - 1, 2, 2, AIR)
-    for side in (0, 3):
-        for i in (0, end):
-            box(i, 0, side, i, 3, side, DARK)
-        for i in range(2, end - 1, 3):
-            box(i, 3, side, i, 3, side, FRAME)
-    for i in (0, end):
-        box(i, 2, 1, i, 2, 1, PALE)
-        box(i, 0, 2, i, 2, 2, IRON)
-    box(1, 2, 0, 2, 2, 0, WHITE)
+    b.containers.append((x, y, z, "Z" if vertical else "X"))
+    box(0, 0, 0, 11, 2, 2, color)
+    for side in (0, 2):
+        for i in (0, 11):
+            box(i, 0, side, i, 2, side, DARK)
+        for i in (2, 5, 8):
+            box(i, 2, side, i, 2, side, FRAME)
+    for i in (0, 11):
+        box(i, 1, 1, i, 2, 1, PALE)
+        box(i, 0, 1, i, 0, 1, IRON)
+    box(1, 1, 0, 2, 1, 0, WHITE)
     if opened:
-        box(0, 0, 1, 0, 2, 2, AIR)
-        box(end - 2, 0, 1, end - 1, 0, 2, WOOD)
+        box(0, 0, 1, 9, 1, 1, AIR)
+        box(9, 0, 1, 9, 0, 1, WOOD)
 
 
 def truck(b, x, z, *, cab=WHITE, body=PALE, left=True, y=65, flat=False):

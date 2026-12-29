@@ -38,7 +38,7 @@ class Vessel:
         dx, dz = end[0] - x, end[1] - z
         length = math.hypot(dx, dz)
         self.n = round(length)
-        self.r = beam // 2
+        self.r = (beam - 1) // 2
         pad = self.r + 1
         a, c = np.mgrid[
             min(x, end[0]) - pad : max(x, end[0]) + pad + 1, min(z, end[1]) - pad : max(z, end[1]) + pad + 1
@@ -48,16 +48,30 @@ class Vessel:
         self.a, self.c = a, c
         bow = np.clip((self.i - self.n + beam) / beam, 0, 1)
         stern = np.clip(1 - self.i / 4, 0, 1)
-        width = self.r * (1 - 0.75 * bow**2 - 0.15 * stern)
-        self.hull = (self.i >= 0) & (self.i <= self.n) & (np.abs(self.j) <= width + 0.1)
+        width = ((beam - 1) / 2) * (1 - 0.75 * bow**2 - 0.15 * stern)
+        across = np.abs(self.j + (0 if beam % 2 else 0.5))
+        self.hull = (self.i >= 0) & (self.i <= self.n) & (across <= width + 0.1)
         b.ships.append(
-            {"berth": name, "stern": start, "bow": end, "beam": beam, "deck": deck, "kind": style}
+            {
+                "berth": name,
+                "stern": start,
+                "bow": end,
+                "length": self.n + 1,
+                "beam": beam,
+                "deck": deck,
+                "kind": style,
+            }
         )
         # Displace water with the submerged hull only. A sloping keel leaves no air pockets.
-        self.box(0, 59, -self.r, self.n, 62, self.r, WATER)
-        self.box(0, 63, -self.r, self.n, deck + 1, self.r, AIR)
+        xs, zs = a[self.hull], c[self.hull]
+        overlap = (b.blocks[62 - LOW, zs, xs] != b.code(WATER)) | b.ship_mask[zs, xs]
+        if np.any(overlap):
+            raise ValueError(
+                ("slip occupied", name, list(zip(xs[overlap].tolist(), zs[overlap].tolist()))[:6])
+            )
+        b.ship_mask[zs, xs] = True
         for y in range(59, deck + 1):
-            hit = self.hull & (np.abs(self.j) <= width - max(0, 62 - y) * 0.65 + 0.1)
+            hit = self.hull & (across <= width - max(0, 62 - y) * 0.65 + 0.1)
             color = (
                 "red_terracotta"
                 if y < 62
@@ -111,14 +125,22 @@ class Vessel:
             else:
                 self.b.fill(a - 2, y + 3, c, a + 2, y + 3, c, PALE)
             self.b.put(a, y + 5, c, LAMP)
+        if wide:
+            # Vent stacks and two slightly overhanging observation wings.
+            for s in (-1, 1):
+                a = s * (r - 2)
+                self.box(5, h + 9, a - 1, 7, h + 11, a + 1, DARK)
+                self.box(5, h + 11, a - 1, 7, h + 11, a + 1, RED)
+                self.box(n - 3, h + 6, min(s * r, s * (r + 1)), n, h + 6, max(s * r, s * (r + 1)), IRON)
+            self.box(6, h + 9, -2, n - 3, h + 9, 2, TEAL)
         return n + 3
 
     def cargo(self, high=False):
         start = self.bridge(high)
-        bay = 11 if high else 8
-        for i in range(start, self.n - self.r - 4, bay + 1):
-            end = min(i + bay - 1, self.n - self.r - 2)
-            for k in range(-self.r + 1, self.r - 3, 4):
+        bay = 12
+        for i in range(start, self.n - self.r - 12, bay + 1):
+            end = i + bay - 1
+            for k in range(-self.r + 1, self.r - 1, 4):
                 num = self.b.rng.randint(1, 3 if high else 2)
                 for tier in range(num):
                     y = self.h + 1 + tier * 3
@@ -139,75 +161,98 @@ class Vessel:
 
 
 def hover(b):
-    Vessel(b, "T9", (228, 383), (282, 383), 14, 65, "hover")
-    for z in (376, 390):
-        b.fill(229, 63, z, 268, 65, z, INK)
-        for x in range(231, 267, 4):
-            b.fill(x, 63, z, x, 64, z, "gray_wool")
-    # Twin ducted thrusters, a ribbed skirt and offset bridge leave a wide boarding deck.
-    for center in (380, 387):
-        for j in (0, 1):
-            for z in range(-3, 4):
-                for y in range(-3, 4):
-                    d = math.hypot(z, y)
-                    if d > 3.55:
+    # Amphibious deck on a rounded pressure skirt. Stern and bow are fifty cells inclusive.
+    b.ships.append(
+        {
+            "berth": "T9",
+            "stern": (257, 586),
+            "bow": (306, 586),
+            "length": 50,
+            "beam": 21,
+            "deck": 65,
+            "kind": "hover",
+        }
+    )
+    for x in range(257, 307):
+        radius = 10 - max(0, 260 - x, x - 302)
+        for z in range(586 - radius, 587 + radius):
+            assert b.at(x, 62, z) == WATER and not b.ship_mask[z, x]
+            b.ship_mask[z, x] = True
+            b.fill(x, 61, z, x, 64, z, INK)
+            band = abs(z - 586) == radius or x in (257, 306)
+            if band:
+                b.fill(x, 62, z, x, 64, z, "gray_wool" if (x + z) % 3 else INK)
+            b.put(x, 65, z, DARK if band else "green_terracotta")
+    # Large paired ducted propellers with counter-rotating blades and two engine pods.
+    for center in (581, 591):
+        for x in (259, 260, 261):
+            for dz in range(-4, 5):
+                for dy in range(-4, 5):
+                    d = math.hypot(dz, dy)
+                    if d > 4.55:
                         continue
-                    material = INK if d > 2.5 else MIST
-                    if d <= 2.5 and (abs(y) == abs(z) if j == 0 else y * z == 0):
+                    material = INK if d > 3.5 else MIST
+                    if d <= 3.5 and (abs(dy) == abs(dz) if x == 259 else dy * dz == 0):
                         material = IRON
-                    b.put(231 + j, 70 + y, center + z, material)
-            b.put(231 + j, 70, center, GOLD)
-            b.fill(231 + j, 66, center - 1, 231 + j, 67, center + 1, FRAME)
-        b.fill(235, 66, center - 1, 240, 68, center + 1, "green_terracotta")
-        b.fill(235, 69, center - 1, 240, 69, center + 1, "iron_trapdoor[half=top]")
-    b.fill(244, 66, 383, 251, 69, 388, TEAL)
-    b.fill(244, 69, 383, 251, 69, 388, MIST)
-    b.fill(243, 70, 382, 252, 70, 389, DARK)
-    b.fill(247, 71, 386, 247, 74, 386, POST)
-    b.fill(245, 73, 386, 249, 73, 386, IRON)
-    b.put(247, 75, 386, LAMP)
-    for x in (260, 265):
-        b.fill(x, 66, 381, x + 2, 67, 383, "green_terracotta")
-        b.put(x + 1, 68, 382, BOX)
-    b.fill(254, 65, 379, 258, 65, 384, GREEN)
-    for z in (379, 384):
-        b.put(256, 65, z, LAMP)
-    b.fill(249, 64, 366, 262, 64, 376, DARK)
-    b.fill(251, 64, 366, 260, 64, 375, "green_terracotta")
-    b.fill(251, 65, 375, 260, 65, 375, stair("polished_andesite", "south"))
-    b.fill(249, 65, 376, 262, 65, 377, PAVE)
-    b.fill(251, 66, 376, 260, 67, 377, AIR)
-    for a in (249, 262):
-        railing(b, a, 367, a, 374)
-        b.put(a, 66, 376, LAMP)
-    for x in (243, 267):
-        b.put(x, 66, 378, LAMP)
-    b.sample("T9", 256, 381, 67)
+                    b.put(x, 70 + dy, center + dz, material)
+            b.put(x, 70, center, GOLD)
+            b.fill(x, 66, center - 2, x, 67, center + 2, FRAME)
+        b.fill(264, 66, center - 2, 269, 68, center + 2, "green_terracotta")
+        b.fill(264, 69, center - 2, 269, 69, center + 2, "iron_trapdoor[half=top]")
+        for x in range(264, 270, 2):
+            b.fill(x, 69, center - 1, x, 69, center + 1, DARK)
+    b.fill(270, 66, 585, 276, 69, 592, TEAL)
+    b.fill(270, 69, 585, 276, 69, 592, MIST)
+    b.fill(269, 70, 584, 277, 70, 593, DARK)
+    b.fill(273, 71, 589, 273, 75, 589, POST)
+    b.fill(271, 74, 589, 275, 74, 589, IRON)
+    b.put(273, 76, 589, LAMP)
+    for x in (290, 295):
+        b.fill(x, 66, 584, x + 2, 67, 588, "green_terracotta")
+        b.put(x + 1, 68, 585, BOX)
+        b.put(x, 67, 588, FRAME)
+    b.fill(279, 65, 583, 285, 65, 589, GREEN)
+    for z in (583, 589):
+        b.put(282, 65, z, LAMP)
+    b.fill(275, 64, 570, 289, 64, 575, DARK)
+    b.fill(277, 64, 570, 287, 64, 575, "green_terracotta")
+    b.fill(277, 65, 575, 287, 65, 575, stair("polished_andesite", "south"))
+    b.fill(275, 65, 576, 289, 65, 577, PAVE)
+    b.fill(277, 66, 576, 287, 67, 577, AIR)
+    for a in (275, 289):
+        railing(b, a, 570, a, 574)
+        b.put(a, 66, 576, LAMP)
+    for x in (271, 298):
+        b.put(x, 66, 581, LAMP)
+    for z in (577, 595):
+        for x in (263, 272, 294, 300):
+            b.put(x, 66, z, DARK)
+    b.sample("T9", 282, 586, 67)
 
 
 def vessels(b):
-    # The drawing represents some ships over solid land. Keep their berths, but allow
-    # clearance between the hull and the quay, especially at M1, S2 and L3.
+    # Ends describe cell centers. No freighter at L2, the empty apron is intentional.
     for name, a, c, beam in (
-        ("B1", (221, 35), (401, 74), 25),
-        ("L1", (292, 318), (382, 334), 19),
-        ("L2", (226, 324), (285, 324), 17),
-        ("L3", (168, 325), (222, 325), 17),
-        ("M1", (186, 200), (232, 200), 11),
-        ("M2", (119, 193), (160, 193), 11),
-        ("M3", (85, 264), (85, 310), 11),
-        ("M4", (82, 320), (82, 355), 11),
-        ("S1", (516, 296), (543, 296), 7),
-        ("S2", (466, 299), (507, 299), 11),
-        ("S3", (421, 319), (456, 319), 9),
+        ("B1", (223, 35), (613, 133), 51),
+        ("L3", (128, 485), (300, 485), 31),
+        ("L1", (409, 483), (561, 508), 29),
+        ("M1", (173, 253), (267, 253), 14),
+        ("M2", (78, 253), (151, 253), 13),
+        ("M3", (28, 319), (28, 405), 13),
+        ("M4", (28, 440), (28, 520), 13),
+        ("S1", (789, 428), (823, 428), 10),
+        ("S2", (674, 435), (763, 430), 14),
+        ("S3", (602, 430), (654, 430), 11),
     ):
         v = Vessel(b, name, a, c, beam, 66 if beam >= 17 else 65, "freight")
         v.cargo(beam >= 17)
-    for key, start, end in (("F1", (97, 73), (155, 84)), ("F2", (101, 104), (158, 116))):
-        Vessel(b, key, start, end, 11, 65, "tanker").tanker()
-    ferry = Vessel(b, "T3", (467, 40), (458, 74), 7, 65, "ferry")
+    for name, start, end in (("F1", (105, 91), (193, 113)), ("F2", (114, 133), (190, 150))):
+        Vessel(b, name, start, end, 11, 65, "tanker").tanker()
+    ferry = Vessel(b, "T3", (679, 63), (665, 120), 11, 65, "ferry")
     ferry.bridge()
-    ferry.box(11, 66, -2, 27, 68, 2, WHITE)
-    ferry.box(11, 67, -2, 27, 67, 2, GLASS)
-    ferry.box(11, 69, -2, 27, 69, 2, TEAL)
+    ferry.box(11, 66, -4, 46, 68, 4, WHITE)
+    ferry.box(11, 67, -4, 46, 67, 4, GLASS)
+    ferry.box(11, 69, -4, 46, 69, 4, TEAL)
+    for n in range(12, 46, 5):
+        ferry.box(n, 67, -4, n, 68, 4, WHITE)
     hover(b)

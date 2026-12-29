@@ -16,8 +16,8 @@ from walk import audit
 from world import ANCHOR, HIGH, LOW, D, W
 
 VERSION = 3955
-NAME = "Terminal-1.21.1"
-WORLD = NAME + "-world.zip"
+NAME = "Terminal-1.21.1-v2"
+WORLD = "Terminal-1.21.1-world.zip"
 PACK = "Terminal-Trial.zip"
 
 
@@ -92,7 +92,7 @@ def level_dat():
         DataVersion=number(VERSION),
         version=number(19133),
         Version=compound(Name=text("1.21.1"), Id=number(VERSION), Snapshot=byte(0), Series=text("main")),
-        LevelName=text("终点站 · 港区通路演练"),
+        LevelName=text("终点站 2.0 · 雨夜港区"),
         GameType=number(2),
         allowCommands=byte(1),
         DragonFight=compound(NeedsStateScanning=byte(1), DragonKilled=byte(0), PreviouslyKilled=byte(0)),

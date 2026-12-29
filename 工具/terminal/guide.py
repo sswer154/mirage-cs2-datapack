@@ -7,25 +7,27 @@ import numpy as np
 from build import DEST, SCHEM, harbor, make_plan, read_schem
 from PIL import Image, ImageDraw, ImageFont
 from walk import TOUCH, audit
-from world import LOW
+from world import LOW, D, W
 
 GUIDE = "Terminal-导览.png"
 # Datum, label landing in X,Z and short human-facing text. The marked positions are
 # taken directly from the playtest path; adjusting the drawing changes the chart too.
 LABELS = [
-    ("spawn", 552, 261, "整备屋"),
-    ("key1", 542, 166, "仓库钥匙"),
-    ("armory_lock", 446, 133, "军械库"),
-    ("card", 530, 66, "海运楼"),
-    ("d3", 450, 258, "D3 安全室"),
-    ("heavy", 368, 117, "油库重门"),
-    ("kit", 368, 248, "工具包"),
-    ("ep5", 263, 220, "故障电箱"),
-    ("drain", 194, 70, "泵站"),
-    ("pier_key", 85, 143, "沟底保险箱"),
-    ("fork", 235, 312, "黄色叉车"),
-    ("evac", 43, 308, "检票门"),
-    ("exit", 331, 367, "登船"),
+    ("spawn", 855, 305, "整备屋"),
+    ("key1", 788, 213, "检查站钥匙"),
+    ("armory_lock", 620, 197, "军械库"),
+    ("card", 712, 115, "海运楼门卡"),
+    ("d3", 618, 366, "D3 安全室"),
+    ("sz3", 523, 138, "SZ-1 炸药"),
+    ("heavy", 433, 280, "油库重门"),
+    ("kit", 371, 249, "工具包"),
+    ("ep2", 389, 147, "蓝色电箱 EP02"),
+    ("drain", 253, 80, "泵站排水"),
+    ("pier_key", 155, 196, "下层保险箱"),
+    ("fork", 264, 415, "黄色叉车"),
+    ("evac", 112, 449, "蓝色检票口"),
+    ("ramp", 346, 540, "T9 坡道"),
+    ("exit", 346, 600, "全队登船"),
 ]
 INK = "#0c2830"
 PAPER = "#f7f4e9"
@@ -67,12 +69,11 @@ def base_map(vol, palette):
         return [136, 150, 144]
 
     water = palette.index("minecraft:water[level=0]")
-    height = len(vol) - 1 - np.argmax(vol[::-1] != 0, axis=0)
+    visible = (vol[::-1] != 0) & (vol[::-1] != palette.index("minecraft:barrier"))
+    height = len(vol) - 1 - np.argmax(visible, axis=0)
     z, x = np.indices(height.shape)
     surface = vol[height, z, x]
-    sea = (surface == water) | (
-        (height + LOW <= 62) & (surface == palette.index("minecraft:blue_stained_glass"))
-    )
+    sea = surface == water
     color = np.asarray([material(k) for k in palette], np.float32)[surface]
     # Hillshade from this map's actual rooflines, cranes, lamp standards and quay walls.
     light = np.ones_like(height, dtype=float)
@@ -81,8 +82,8 @@ def base_map(vol, palette):
         light -= (tall > height + n // 2) * (0.18 if n == 1 else 0.055)
     light += np.clip((height + LOW - 64) * 0.012, 0, 0.17)
     light += (height > np.roll(height, 1, axis=0)) * 0.16
-    depth = np.argmax((vol[::-1] != 0) & (vol[::-1] != water), axis=0)
-    color[sea] = np.array([21, 65, 78]) + np.clip((39 - depth[sea, None]) * 2, -4, 13)
+    bed = len(vol) - 1 - np.argmax(visible & (vol[::-1] != water), axis=0)
+    color[sea] = np.array([21, 65, 78]) + np.clip((6 + bed[sea, None] - height[sea, None]) * 3, -7, 16)
     return np.clip(color * light[:, :, None], 0, 255).astype(np.uint8)
 
 
@@ -92,7 +93,7 @@ def draw(folder, fontfile, out):
     audit(vol, palette, make_plan(harbor(), meta, ""), detail=routes)
     ids = {r["id"]: r["step"] for r in routes}
     field = Image.fromarray(base_map(vol, palette))
-    width, height = 640 * S, 400 * S
+    width, height = W * S, D * S
     paper = Image.new("RGB", (width + 2 * X, Y + height + 114), INK)
     paper.paste(field.resize((width, height), Image.Resampling.NEAREST), (X, Y))
     pen = ImageDraw.Draw(paper, "RGBA")
@@ -105,25 +106,31 @@ def draw(folder, fontfile, out):
         pen.text(point, s, font=f, fill=fill, anchor=anchor)
 
     pen.rectangle((X, 40, X + 10, 101), fill=OCHRE)
-    label((X + 32, 69), "终点站    /    港区通路", 45)
-    label((X + 564, 72), "TERMINAL     ·     11 步演练", 25, "#a5caca")
-    label((X + width, 72), "640 × 400 格       海面 Y 62       甲板 Y 64", 25, "#c2dede", "rm")
-    for i in range(0, 640, 40):
+    label((X + 32, 69), "终点站  2.0    /    雨夜港区", 45)
+    label((X + 680, 72), "TERMINAL    /    11 步战役演练", 25, "#a5caca")
+    label(
+        (X + width, 72),
+        "928 × 640 格        海面 Y 62        码头 Y 64        网格 64 格",
+        25,
+        "#c2dede",
+        "rm",
+    )
+    for i in range(0, W, 64):
         x = X + i * S
         label((x, 131), str(i), 18, "#94baba", "mm")
         pen.line((x, Y, x, Y + height), fill=(218, 235, 231, 24))
-    for j in range(0, 400, 40):
+    for j in range(0, D, 64):
         z = Y + j * S
         label((X - 14, z), str(j), 18, "#94baba", "rm")
         pen.line((X, z, X + width, z), fill=(218, 235, 231, 24))
     pen.rectangle((X, Y, X + width, Y + height), outline="#587a7e", width=1)
     for row in routes:
         path = [xy(x, z) for x, _, z in row["cells"]]
-        pen.line(path, INK, width=10, joint="curve")
+        pen.line(path, INK, width=12, joint="curve")
     for row in routes:
         path = [xy(x, z) for x, _, z in row["cells"]]
         color = MINT if row["step"] == 11 else OCHRE
-        pen.line(path, color, width=5, joint="curve")
+        pen.line(path, color, width=6, joint="curve")
         for i in range(12, len(path) - 6, 29):
             x, y = path[i]
             dx, dy = np.subtract(path[i + 3], path[i - 3])
@@ -137,7 +144,7 @@ def draw(folder, fontfile, out):
                 fill=color,
                 outline=INK,
             )
-    for key, u, v, title in LABELS:
+    for key, u, v, _ in LABELS:
         tx, tz = xy(u, v)
         x, _, z = TOUCH[key]
         px, pz = xy(x, z)
@@ -152,13 +159,13 @@ def draw(folder, fontfile, out):
         )
     for key, u, v, title in LABELS:
         tx, tz = xy(u, v)
-        n = ids[key]
+        n = 0 if key == "spawn" else ids[key]
         size = ImageFont.truetype(str(fontfile), 25).getlength(title)
         left = round(tx - (size + 70) / 2)
         pen.rounded_rectangle(
             (left, tz - 23, left + size + 70, tz + 23), 7, fill=INK, outline="#b6cec7", width=2
         )
-        label((left + 11, tz - 1), f"{n:02d}", 24, MINT if n == 11 else OCHRE)
+        label((left + 11, tz - 1), f"{n:02d}" if n else "起", 24, MINT if n == 11 else OCHRE)
         label((left + 51, tz - 1), title, 25)
     c, d = xy(53, 52)
     for right, up, name in [(1, 0, "北 +X"), (0, -1, "西 −Z")]:
@@ -177,14 +184,18 @@ def draw(folder, fontfile, out):
     for i, (text, color) in enumerate(
         [("查找物资与门禁", OCHRE), ("限时登船  ·  180 秒", MINT), ("交互点", PAPER)]
     ):
-        a = X + 340 * i
+        a = X + 408 * i
         if i == 2:
             pen.ellipse((a, yy - 7, a + 14, yy + 7), fill=color)
         else:
             pen.line((a, yy, a + 52, yy), fill=color, width=6)
         label((a + (32 if i == 2 else 68), yy), text, 23)
     label(
-        (X + width, yy), "出生点  562  65  218       图示采用 1 号钥匙点与 1 号炸药点", 22, "#b1cfcf", "rm"
+        (X + width, yy),
+        "出生点  794  65  323        图示为 1 号钥匙点、3 号炸药点与故障电箱 EP02",
+        22,
+        "#b1cfcf",
+        "rm",
     )
     paper.save(out, optimize=True)
 

@@ -7,9 +7,9 @@ import random
 
 import numpy as np
 
-W, D, LOW, HIGH = 640, 400, 52, 92
+W, D, LOW, HIGH = 928, 640, 52, 96
 DECK = 64
-ANCHOR = (562, DECK + 1, 218)
+ANCHOR = (794, DECK + 1, 323)
 
 AIR, WATER = "air", "water[level=0]"
 PAVE, TRIM, ROAD = "polished_andesite", "smooth_stone", "gray_concrete"
@@ -76,6 +76,7 @@ class Port:
         self.ids = {AIR: 0}
         self.rng = random.Random(1339)
         self.sites = []
+        self.sign_pixels = []
         self.steps = []
         self.doors = []
         self.lighting = []
@@ -83,6 +84,10 @@ class Port:
         self.ships = []
         self.cranes = []
         self.gates = []
+        self.containers = []
+        self.wagons = []
+        self.playable = None
+        self.ship_mask = np.zeros((D, W), bool)
 
     def code(self, block):
         if block not in self.ids:
@@ -190,7 +195,9 @@ class Port:
             for j, row in enumerate(LETTERS[ch]):
                 for i in range(3):
                     if int(row) & (4 >> i):
-                        self.put(x + b * (k * 4 + i), y + 4 - j, z - a * (k * 4 + i), ink)
+                        u, h, w = x + b * (k * 4 + i), y + 4 - j, z - a * (k * 4 + i)
+                        self.put(u, h, w, ink)
+                        self.sign_pixels.append((text, (u, h, w), (u + a, h, w + b), ink))
 
 
 LETTERS = {

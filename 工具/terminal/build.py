@@ -7,13 +7,28 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from bounds import CURTAINS, seal, zone_records
 from east import eastern_quarter
-from plan import BERTHS, CIVILIANS, FOX, GARRISON, GATES, POINTS, SCAV, SHAFT, ZONES
+from plan import (
+    ACCESS,
+    BERTHS,
+    CIVILIANS,
+    CONTACTS,
+    FAILURE,
+    FOX,
+    GARRISON,
+    GATES,
+    PERIMETER,
+    POINTS,
+    SALLY_Z,
+    SCAV,
+    SHAFT,
+)
 from plant import industrial_quarter
 from terrain import landscape
 from vessels import vessels
 from walk import TOUCH, audit
-from world import ANCHOR, LOW, Port
+from world import ANCHOR, HIGH, LOW, D, Port, W
 from yard import intermodal
 
 HERE = Path(__file__).resolve().parent
@@ -30,12 +45,41 @@ def harbor():
     b = Port()
     for draw in (landscape, eastern_quarter, industrial_quarter, intermodal, vessels):
         draw(b)
+    seal(b)
+    # Roof flashings and angled corners must not overwrite or hide painted lettering.
+    for label, point, front, ink in b.sign_pixels:
+        assert b.at(*point) == ink and b.at(*front) in ("air", "barrier"), ("hidden sign", label, point)
     return b
 
 
 def make_plan(b, meta, sha):
     return {
-        "format": "terminal-layout-v1",
+        "format": "terminal-layout-v2",
+        "survey": {
+            "sourcePixels": [2000, 1372],
+            "pixelsPerBlock": 2.16,
+            "worldSize": [W, D],
+            "chunkGrid": [W // 16, D // 16],
+            "northQuarterRunRise": [4, 1],
+            "pumpDatum": [234, 65, 153],
+            "pumpShellCenterXZ": [234, 151],
+            "stationing": "测点位于泵池 X=234 一侧的栏杆，外墙中心向 -Z 调整 2 格以容纳开关和楼梯。",
+        },
+        "security": {
+            "outlineXZ": PERIMETER,
+            "seaGateCurtains": CURTAINS,
+            "sallyGrilleZ": SALLY_Z - 2,
+            "slotHeight": [65, 66],
+            "pumpRelay": FAILURE,
+            "zoneRule": "各区由闭区间 [x0,z0,x1,z1] 的并集定义。无重叠，港外与装饰船不分区。轮廓在 T9 收窄至实际坡道和甲板。",
+        },
+        "freight": {
+            "containerLWH": [12, 3, 3],
+            "containerBasesXYZAxis": b.containers,
+            "railcarLWH": [15, 3, 4],
+            "railcarBasesXYZ": b.wagons,
+            "tracksZ": [343, 350, 357, 364],
+        },
         "schematic": {**meta, "file": SCHEM, "sha256": sha},
         "axes": {
             "order": "X,Y,Z",
@@ -46,10 +90,7 @@ def make_plan(b, meta, sha):
             "spawnFeet": ANCHOR,
             "seaBlockY": 62,
         },
-        "zones": [
-            {"id": key, "name": name, "min": (x, y, z), "max": (u, v, w)}
-            for key, name, x, z, u, w, y, v in ZONES
-        ],
+        "zones": zone_records(),
         "buildings": b.sites,
         "berths": BERTHS,
         "ships": b.ships,
@@ -65,14 +106,48 @@ def make_plan(b, meta, sha):
         "pump": {
             "volume": SHAFT,
             "drainLayers": [63, 62, 61, 60],
-            "access": [[180, 60, 136], [180, 62, 138]],
+            "access": ACCESS,
         },
         "referenceOnly": {
             "enabled": False,
+            "campaignVersion": "1.0",
+            "encounterNotes": CONTACTS,
             "declaredFoxes": 34,
-            "listedFoxes": sum(row[3] for row in FOX),
-            "note": "原表十组。双仓库分列两处。保留图上标记，数量待确认。位置供布防参考，未作实体出生点使用。",
-            "fox": [{"zone": k, "x": x, "z": z, "count": n} for k, x, z, n in FOX],
+            "listedFoxes": sum(row[-1] for row in FOX),
+            "plannedFoxes": sum(row[-1] for row in FOX),
+            "note": "按 v1.0 的十组明细合计 36 人。双仓 2+2，T5/T7 为同组 2+1。保留战役布防，不在独立存档刷怪。",
+            "fox": [{"group": g, "zone": k, "x": x, "z": z, "count": n} for g, k, x, z, n in FOX],
+            "boss": {
+                "zone": "Z08",
+                "anchor": POINTS["fork"],
+                "poolSize": 5,
+                "groups": 1,
+                "weights": [1, 1, 1, 1, 1],
+                "candidates": ["Killa", "Tagilla", "Glukhar", "Reshala", "Sanitar"],
+            },
+            "rules": {
+                "party": [1, 3],
+                "singleLife": True,
+                "revive": False,
+                "keepEvidence": True,
+                "evacSeconds": 180,
+                "heavy": ["SZ-1", "strength", "pair"],
+                "repairsSolo": 1,
+                "repairsTeam": [1, 3],
+                "doorCard": "BD",
+                "evidenceAtExit": "Alpha-1",
+                "shareKeyItems": True,
+                "onDeath": "spectate-or-leave",
+                "squadWipe": "fail",
+                "onEnd": "restore-loadout",
+                "unassistedRepair": {"success": 0.1, "failureDamagePerArm": 10},
+                "activeZoneRadius": 1,
+                "activeAiTarget": [20, 30],
+                "mortarWarningSeconds": [1.5, 2],
+                "friendlyFire": "RUAF and civilian provoke RUAF in their zone",
+                "weather": "midnight rain",
+                "ambient": ["mortar", "wire", "out-of-bounds"],
+            },
             "garrison": GARRISON,
             "civilian": CIVILIANS,
             "scav": SCAV,
@@ -85,9 +160,9 @@ def build(folder, check=False, trace=None):
     offset = tuple(v - w for v, w in zip((0, LOW, 0), ANCHOR))
     path = folder / SCHEM
     if not check:
-        write_schem(path, fresh.blocks, fresh.palette, offset, anchor=ANCHOR, name="Terminal | Port 02")
+        write_schem(path, fresh.blocks, fresh.palette, offset, anchor=ANCHOR, name="Terminal | Harbor v2")
     vol, palette, origin, meta = read_schem(path, return_metadata=True)
-    assert origin == offset and meta["minimum"] == (0, LOW, 0) and meta["maximum"] == (639, 92, 399)
+    assert origin == offset and meta["minimum"] == (0, LOW, 0) and meta["maximum"] == (W - 1, HIGH, D - 1)
     assert palette == fresh.palette and np.array_equal(vol, fresh.blocks), "committed geometry differs"
     data = make_plan(fresh, meta, hashlib.sha256(path.read_bytes()).hexdigest())
     data["route"] = audit(vol, palette, data, detail=trace)

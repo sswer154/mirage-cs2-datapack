@@ -1,38 +1,40 @@
-"""Z08–10. Intermodal transfer, gantries, freight arbors and the last jetty."""
+"""Four active quay cranes, rail yard, staging sheds and the gated evacuation pier."""
 
+from facade import paint_sign
 from kit import (
     CARGO,
     barricade,
     container,
     crate,
-    desk,
     drums,
     forklift,
     gate,
     hall,
-    railing,
     shelf,
     stripe,
     tent,
     truck,
     yard_fence,
 )
-from terrain import road_light
+from plan import BERTHS, QUAY_CRANES
 from world import (
     AIR,
     BLUE,
-    CRATE,
     DARK,
     FRAME,
     GLASS,
     GOLD,
+    GREEN,
     INK,
     IRON,
     LAMP,
+    LETTERS,
+    MIST,
     PALE,
-    PAVE,
     POST,
     RED,
+    ROAD,
+    RUST,
     TEAL,
     UNLIT,
     WARM,
@@ -42,117 +44,103 @@ from world import (
 )
 
 
-def wagon(b, x, z, n, material, engine=False):
-    b.fill(x, 66, z - 1, x + n - 1, 66, z + 1, DARK)
-    for i in (1, 2, n - 3, n - 2):
+def wagon(b, x, z, mat):
+    """Four high from axle to roof, with couplers inset under the end posts."""
+    b.wagons.append((x, 65, z - 1))
+    for i in (1, 2, 12, 13):
+        for k in (-1, 1):
+            b.put(x + i, 65, z + k, INK)
+    b.fill(x, 66, z - 1, x + 14, 66, z + 1, DARK)
+    b.fill(x, 67, z - 1, x + 14, 68, z + 1, mat)
+    for i in range(0, 15, 2):
         for k in (z - 1, z + 1):
-            b.put(x + i, 65, k, INK)
-    if engine:
-        b.fill(x + 1, 67, z - 1, x + n - 2, 69, z + 1, RED)
-        b.fill(x + 2, 70, z - 1, x + 5, 70, z + 1, GLASS)
-        b.fill(x + 2, 71, z - 1, x + 5, 71, z + 1, PALE)
-        b.fill(x + 8, 70, z - 1, x + n - 3, 70, z + 1, FRAME)
-        b.fill(x + 9, 71, z, x + 9, 72, z, POST)
-        for k in (z - 1, z + 1):
-            b.put(x, 67, k, LAMP)
-            b.fill(x + 1, 68, k, x + n - 2, 68, k, GOLD)
-    else:
-        b.fill(x + 1, 67, z - 1, x + n - 2, 70, z + 1, material)
-        b.fill(x + 1, 71, z - 1, x + n - 2, 71, z + 1, slab("polished_deepslate"))
-        for i in range(x + 2, x + n - 2, 4):
-            for k in (z - 1, z + 1):
-                b.fill(i, 67, k, i, 70, k, PAVE)
+            b.put(x + i, 67, k, TEAL)
+            if i in (0, 14):
+                b.put(x + i, 68, k, PALE)
+    b.fill(x + 1, 68, z, x + 13, 68, z, FRAME)
+    b.put(x + 6, 67, z - 1, WHITE)
 
 
 def tracks(b):
-    for z in (228, 240, 266, 276):
-        for x in range(145, 537):
-            if any(
-                s["min"][0] - 1 <= x <= s["max"][0] + 1 and s["min"][2] - 2 <= z <= s["max"][2] + 2
-                for s in b.sites
-            ):
+    for i, z in enumerate((343, 350, 357, 364)):
+        for x in range(103, 829):
+            if 560 <= x <= 568 or 651 <= x <= 654 and z == 350:
                 continue
-            if b.at(x, 64, z) not in (PAVE, "smooth_stone", "gray_concrete", "white_concrete", GOLD):
+            if any(b.at(x, 65, z + d) != AIR for d in [-1, 0, 1]):
                 continue
-            if b.at(x, 65, z) != AIR:
-                continue
-            for j in (-1, 0, 1):
-                b.put(x, 64, z + j, WOOD if x % 3 == 1 else "gravel")
+            for d in range(-1, 2):
+                b.put(x, 64, z + d, WOOD if x % 3 == 1 else "gravel")
             b.put(x, 65, z, "rail[shape=east_west]")
-    for x, z in ((195, 228), (318, 266), (428, 266)):
-        for i in range(11):
-            if b.at(x + i, 65, z + i + 1) != AIR:
-                continue
-            b.put(x + i, 64, z + i + 1, WOOD)
-            b.put(x + i, 65, z + i + 1, "rail[shape=north_east]")
-            b.put(x + i + 1, 65, z + i + 1, "rail[shape=south_west]")
-    for x, z, n, i in (
-        (166, 228, 17, 2),
-        (184, 228, 17, 1),
-        (202, 228, 15, 0),
-        (293, 228, 21, 5),
-        (258, 266, 17, 0),
-        (276, 266, 19, 3),
-        (332, 276, 15, 5),
-        (348, 276, 18, 4),
-        (187, 240, 17, 1),
-        (473, 266, 20, 2),
-        (493, 266, 18, 6),
-        (450, 276, 15, 0),
-    ):
-        wagon(b, x, z, n, CARGO[i], engine=(x in (202, 258)))
-    for x, z in ((161, 226), (215, 238), (312, 230), (329, 274), (368, 268), (470, 268)):
-        b.fill(x, 65, z, x, 69, z, POST)
-        b.put(x, 70, z, INK)
-        b.put(x, 69, z, RED if x % 2 else "lime_concrete")
-    b.sample("fork", 226, 268)
+        for j, x in enumerate(
+            [
+                (115, 132, 149, 254, 271, 288, 379, 396, 413, 430, 505, 522, 593, 610, 683, 766),
+                (178, 195, 234, 251, 357, 374, 391, 466, 483, 589, 606, 699, 716),
+                (117, 134, 151, 270, 287, 304, 445, 462, 594, 611, 628, 740, 757, 774),
+                (173, 190, 305, 353, 370, 387, 490, 507, 524, 688, 705, 790),
+            ][i]
+        ):
+            wagon(b, x, z, CARGO[(j + i) % len(CARGO)])
+        for x in (103, 558, 571, 829):
+            b.fill(x, 65, z - 1, x, 66, z + 1, FRAME)
+            b.put(x, 66, z, RED)
+    # Protected pedestrian track crossings, alternate flanks, working signal boxes.
+    for x in (164, 216, 332, 422, 547, 670, 810):
+        for z in (338, 368):
+            b.fill(x, 65, z, x, 70, z, FRAME)
+            b.fill(x, 69, z, x + 1, 71, z, INK)
+            b.put(x + 1, 70, z, RED)
+            b.put(x + 1, 69, z, GREEN)
+    for x, z in ((296, 334), (496, 374), (695, 375)):
+        crate(b, x, z, n=3)
+    b.sample("rail-X", 219, 351)
 
 
 def gantry(b, x):
-    b.cranes.append({"type": "quay", "center": (x, 64, 285), "boom": (x, 86, 334), "top": 92})
-    # Four bogies, a broad A-frame and two projecting truss girders.
+    """Twin overhung Warren trusses. Each trolley clears a loaded ship."""
+    b.cranes.append({"type": "quay", "center": (x, 64, 447), "boom": (x, 88, 505), "top": 96})
+    hook = 485 if x < 300 else 492 if x < 400 else 497
     for side in (-1, 1):
-        for z in (277, 295):
+        for z in (437, 457):
             k = x + side * 7
             b.fill(k - 2, 65, z - 2, k + 2, 66, z + 2, FRAME)
             b.fill(k - 2, 67, z - 2, k + 2, 68, z + 2, RED)
-            for y in range(69, 85):
-                c = x + side * (7 - (y - 69) // 4)
-                b.fill(c - 1, y, z - 1, c + 1, y, z + 1, WHITE if 73 <= y <= 75 else RED)
-            b.fill(x - 4, 84, z - 1, x + 4, 85, z + 1, RED)
-        for z in range(256, 333, 7):
-            b.line((x + side * 2, 84, z), (x + side * 2, 87, min(z + 4, 334)), WHITE)
-            b.line((x + side * 2, 87, min(z + 4, 334)), (x + side * 2, 84, min(z + 7, 334)), WHITE)
-        for y in (84, 87):
-            b.fill(x + side * 2, y, 256, x + side * 2, y, 334, RED)
-        for z in (278, 294):
-            b.fill(x + side * 2, 88, z, x + side * 2, 91, z, RED)
-            b.put(x + side * 2, 92, z, WARM)
-            b.line((x + side * 2, 91, z), (x + side * 2, 87, 257 if z < 290 else 332), DARK)
-        b.line((x + side * 7, 68, 277), (x + side * 4, 83, 295), RED)
-        b.line((x + side * 7, 68, 295), (x + side * 4, 83, 277), RED)
-    b.fill(x - 1, 84, 256, x + 1, 84, 334, FRAME)
-    b.fill(x - 2, 85, 256, x + 2, 88, 262, RED)
-    b.fill(x - 2, 86, 256, x + 2, 87, 256, WHITE)
-    b.fill(x - 2, 81, 302, x + 2, 83, 306, GOLD)
-    b.fill(x - 2, 82, 302, x + 2, 82, 306, GLASS)
-    b.put(x, 81, 304, LAMP)
-    b.fill(x - 2, 83, 314, x + 2, 83, 319, TEAL)
+            for y in range(69, 89):
+                a = x + side * (7 - (y - 69) // 5)
+                b.fill(a - 1, y, z - 1, a + 1, y, z + 1, WHITE if 74 <= y <= 76 else RED)
+            b.fill(x - 4, 87, z - 1, x + 4, 88, z + 1, RED)
+        for z in range(409, 505, 8):
+            a = x + side * 2
+            b.line((a, 88, z), (a, 91, z + 4), WHITE)
+            b.line((a, 91, z + 4), (a, 88, z + 8), WHITE)
+        for y in (88, 91):
+            b.fill(x + side * 2, y, 409, x + side * 2, y, 505, RED)
+        for z in (437, 457):
+            a = x + side * 2
+            b.fill(a, 92, z, a, 95, z, RED)
+            b.put(a, 96, z, WARM)
+            b.line((a, 95, z), (a, 91, 411 if z == 437 else 504), DARK)
+        b.line((x + side * 7, 68, 437), (x + side * 4, 86, 457), RED)
+        b.line((x + side * 7, 68, 457), (x + side * 4, 86, 437), RED)
+        b.fill(x + side * 7, 64, 433, x + side * 7, 64, 460, IRON)
+    b.fill(x - 1, 88, 409, x + 1, 88, 505, FRAME)
+    b.fill(x - 2, 89, 409, x + 2, 92, 417, RED)
+    b.fill(x - 2, 90, 409, x + 2, 91, 409, WHITE)
+    b.fill(x - 2, 85, 462, x + 2, 87, 466, GOLD)
+    b.fill(x - 2, 86, 462, x + 2, 86, 466, GLASS)
+    b.put(x, 85, 464, LAMP)
+    b.fill(x - 2, 87, hook - 3, x + 2, 87, hook + 3, TEAL)
     for i in (-1, 1):
-        for j in (315, 318):
-            b.fill(x + i, 77, j, x + i, 82, j, "chain")
-    b.fill(x - 1, 76, 314, x + 1, 76, 319, GOLD)
-    b.fill(x - 1, 73, 314, x + 1, 75, 319, BLUE)
-    for z in (264, 281, 297, 332):
-        b.put(x, 83, z, LAMP)
-    # Keep the working lane in shadow. Mark clearance with paint.
-    for side in (-1, 1):
-        k = x + side * 7
-        for z in range(272, 305):
-            if b.at(k, 65, z) == AIR:
-                b.put(k, 64, z, GOLD if z % 5 < 4 else INK)
-    for z in (275, 285, 296):
-        b.put(x, 64, z, WHITE)
+        for j in (-2, 2):
+            b.fill(x + i, 81, hook + j, x + i, 86, hook + j, "chain")
+    b.fill(x - 1, 80, hook - 3, x + 1, 80, hook + 3, GOLD)
+    if x != 354:
+        b.fill(x - 1, 77, hook - 5, x + 1, 79, hook + 6, BLUE)
+        b.fill(x - 1, 77, hook - 5, x + 1, 79, hook - 5, FRAME)
+    for z in (418, 437, 458, 503):
+        b.put(x, 87, z, LAMP)
+    for i in (-10, 10):
+        stripe(b, x + i, 434, x + i, 459)
+    b.sample("quay-" + str(x), x, 447)
 
 
 def jib(b, x, z):
@@ -174,155 +162,208 @@ def jib(b, x, z):
     b.put(x + 17, 70, z - 8, slab("polished_blackstone"))
 
 
-def freight(b):
-    for i, (x, z, w, d) in enumerate(((256, 232, 34, 24), (300, 232, 22, 18), (334, 238, 28, 20)), 1):
-        hall(
-            b,
-            f"FREIGHT-{i}",
-            x,
-            z,
-            w,
-            d,
-            74,
-            wall=TEAL if i != 2 else PALE,
-            band=GOLD,
-            vault=True,
-            trim=DARK,
-            windows=False,
-        )
-        gate(b, x, z + d // 2, "west", 4)
-        gate(b, x + w - 1, z + d // 2, "east", 4)
-        gate(b, x + w // 2, z + d - 1, "south", 5)
-        shelf(b, x + 3, z + 3, w - 6)
-        crate(b, x + 3, z + d - 6, n=3, height=3)
-        desk(b, x + w - 8, z + d - 4, south=False)
-    for i, (x, z, w, d) in enumerate(((114, 250, 52, 30), (114, 282, 46, 28)), 1):
-        hall(b, f"CANOPY-{i}", x, z, w, d, 77, wall=WHITE, band=BLUE, windows=False, vault=True, trim=PALE)
-        for k in (x, x + w - 1):
-            gate(b, k, z + d // 2, "east", 11, 6)
-        gate(b, x + 15, z, "north", 6, 4)
-        gate(b, x + 15, z + d - 1, "south", 6, 4)
-        for a in (x + 3, x + w - 16):
-            container(b, a, z + 3, CARGO[(i + a) % len(CARGO)], opened=True)
-            for k in range(0, 12, 4):
-                crate(b, a + k, z + d - 7, n=3, height=2 + k % 3)
-        for a in (x + 8, x + 25, x + w - 5):
-            b.fill(a, 65, z + 8, a, 72, z + 8, DARK)
-            b.fill(a, 65, z + d - 9, a, 72, z + d - 9, DARK)
-            b.fill(a, 72, z + 8, a, 72, z + d - 9, IRON)
-            b.put(a, 71, z + 15, LAMP if a == x + 8 else UNLIT)
-        truck(b, x + 20, z + 18, cab=TEAL, flat=True)
-        desk(b, x + 20, z + 7)
-    tracks(b)
-    # Staggered lanes with two long east-west sight lines and several cross-aisles.
-    for i, (x, z, n) in enumerate(
+def yard_rows(b):
+    # The cross-aisles in each bank align with a different wagon gap.
+    for j, (z, segments) in enumerate(
         (
-            (174, 245, 3),
-            (178, 251, 3),
-            (211, 243, 2),
-            (215, 250, 2),
-            (235, 232, 1),
-            (236, 253, 1),
-            (177, 270, 2),
-            (212, 278, 2),
-            (220, 288, 1),
-            (268, 278, 4),
-            (266, 289, 3),
-            (350, 286, 2),
-            (125, 225, 2),
-            (114, 232, 2),
-            (133, 239, 2),
-            (302, 296, 2),
-            (452, 246, 2),
-            (548, 261, 2),
-            (488, 276, 2),
+            (300, [(175, 207), (251, 278), (351, 390)]),
+            (307, [(186, 215), (237, 279), (348, 399)]),
+            (319, [(170, 203), (240, 260), (298, 325), (352, 387)]),
+            (328, [(172, 207), (241, 278), (359, 387), (436, 473)]),
+            (374, [(264, 297), (350, 400), (440, 474)]),
+            (394, [(229, 272), (299, 327), (361, 387), (416, 474), (501, 537)]),
+            (401, [(247, 274), (312, 342), (352, 381), (403, 434), (497, 536)]),
+            (415, [(234, 263), (306, 333), (371, 398), (421, 474)]),
+            (424, [(170, 196), (238, 275), (301, 332), (365, 401), (444, 479)]),
+            (438, [(177, 197), (226, 258), (303, 331), (377, 418), (430, 468)]),
         )
     ):
-        for j in range(n):
-            a = x + 13 * j
-            color = CARGO[(i * 5 + j) % len(CARGO)]
-            container(b, a, z, color, opened=(i + j) % 4 == 1)
-            if (j + i) % 3 == 0:
-                container(b, a, z, CARGO[(i + j + 3) % len(CARGO)], y=69)
-    for x in (184, 250, 336):
-        gantry(b, x)
-    for x, z in ((146, 214), (202, 214), (104, 304), (104, 340)):
+        for start, end in segments:
+            for x in range(start, end - 10, 14):
+                n = b.rng.randrange(len(CARGO))
+                container(b, x, z, CARGO[n], opened=(x + j) % 5 == 1)
+                if (x + z) % 4 in (0, 3):
+                    container(b, x, z, CARGO[(n + 3) % len(CARGO)], y=68)
+    for i, (x, z) in enumerate(
+        (
+            (193, 368),
+            (239, 368),
+            (274, 399),
+            (344, 393),
+            (388, 400),
+            (475, 398),
+            (202, 400),
+            (293, 310),
+            (346, 316),
+            (427, 312),
+            (397, 312),
+        )
+    ):
+        container(b, x, z, CARGO[(i + 1) % 8], vertical=True, opened=i % 3 == 1)
+    # Cover waist lines, pallet lanes, field workshop and loading docks.
+    for x, z in [
+        (214, 379),
+        (233, 388),
+        (268, 316),
+        (311, 307),
+        (384, 389),
+        (427, 434),
+        (318, 386),
+        (523, 382),
+        (318, 277),
+        (388, 278),
+        (144, 312),
+        (145, 365),
+    ]:
+        crate(b, x, z, n=3, height=2)
+        drums(b, x + 4, z + 1)
+    for i, (x, z) in enumerate(
+        (
+            (188, 287),
+            (253, 288),
+            (269, 331),
+            (297, 371),
+            (317, 431),
+            (398, 404),
+            (417, 329),
+            (459, 385),
+            (518, 412),
+            (411, 279),
+            (102, 325),
+            (90, 399),
+            (108, 453),
+        )
+    ):
+        truck(b, x, z, body=CARGO[i % 8], cab=PALE if i % 3 else RED, flat=i % 2 == 1, left=i % 3 != 1)
+    for x, z in ((222, 370), (299, 416), (410, 314), (477, 427)):
+        forklift(b, x, z)
+    b.sample("boss-yard", 222, 367)
+    # Field encampment, with a blast apron and two static mortar tubes.
+    for x in (273, 287):
+        tent(b, x, 304, w=10, d=11)
+    for x in (280, 292):
+        barricade(b, x - 1, 325, 7)
+        b.fill(x, 65, 321, x + 2, 65, 323, TEAL)
+        b.line((x + 1, 65, 322), (x + 2, 68, 324), DARK)
+        b.put(x + 2, 68, 324, INK)
+    tent(b, 450, 306)
+    tent(b, 468, 312, w=12)
+    crate(b, 515, 329, n=4)
+    for x, z in ((433, 348), (534, 406), (240, 291), (405, 368)):
+        if b.at(x, 65, z) == AIR:
+            drums(b, x, z)
+
+
+def wharf(b):
+    # Concrete bays and rail-side warehouses on either bank. Each arch has a distinct use.
+    for i, (x, z, w, d) in enumerate(((101, 389, 55, 19), (83, 422, 65, 21)), 1):
+        hall(b, f"CANOPY-{i}", x, z, w, d, 75, wall=WHITE, band=PALE, vault=True)
+        for a, f in ((x, "west"), (x + w - 1, "east")):
+            gate(b, a, z + d // 2, f, 7, 5, trim=TEAL)
+        gate(b, x + w // 2, z + d - 1, "south", 4, 4)
+        for a in range(x + 6, x + w - 6, 13):
+            crate(b, a, z + 3, n=3, height=3)
+            crate(b, min(a + 4, x + w - 5), z + d - 7, n=3)
+        truck(b, x + 12, z + 8, cab=WHITE, flat=i == 1)
+        b.sample("COVER-" + str(i), x + w - 10, z + 10)
+    truck(b, 135, 415, cab=WHITE, body=BLUE)
+    truck(b, 79, 414, cab=PALE, flat=True)
+    x, z, w, d = 83, 295, 47, 23
+    hall(b, "M-STORE", x, z, w, d, 75, wall=TEAL, band=RUST)
+    gate(b, 83, 308, "west", 5, 5)
+    gate(b, 112, 317, "south", 4, 5)
+    shelf(b, 89, 298, 34)
+    shelf(b, 88, 314, 15)
+    truck(b, 112, 305, flat=True)
+    for x, z in ((53, 278), (53, 315), (53, 378), (53, 448)):
         jib(b, x, z)
-    for x in (190, 216, 278, 302, 323, 366):
-        road_light(b, x, 301, lit=x in (190, 302))
-    truck(b, 160, 292)
-    forklift(b, 222, 266)
-    tent(b, 363, 234, 9, 14)
-    for x, z in ((201, 263), (234, 280), (219, 232), (238, 265), (301, 254), (112, 245), (142, 319)):
-        barricade(b, x, z, 7)
-    for x, z in ((419, 288), (434, 296), (465, 284), (521, 279)):
-        crate(b, x, z, n=3)
-        drums(b, x + 4, z)
-    # Mark the field camp with a low sandbag arc and an inert spotting tube.
-    for x in range(373, 380):
-        b.put(x, 65, 242, "sandstone")
-    for z in range(243, 247):
-        b.put(379, 65, z, "sandstone")
-    b.fill(375, 65, 244, 377, 65, 246, TEAL)
-    b.put(376, 66, 245, DARK)
-    b.put(376, 67, 245, POST)
-    b.put(376, 68, 245, "cauldron")
-    crate(b, 373, 245, height=1)
-    b.sample("L2", 252, 302)
+    for i, x in enumerate((78, 84, 90)):
+        for z in (333, 350, 367):
+            container(b, x, z, CARGO[(x + z) % 8], vertical=True)
+            if i != 1:
+                container(b, x, z, CARGO[i], y=68, vertical=True)
+    for x, z in ((78, 285), (82, 382), (113, 376), (168, 409), (99, 453), (201, 451), (283, 449)):
+        crate(b, x, z, n=3, height=2)
+        drums(b, x + 4, z + 4)
+    barricade(b, 78, 445, 6)
+    b.sample("shed-courtyard", 130, 411)
 
 
-def evac(b):
-    # The pass-through container straddles the head of the long pier.
-    b.fill(95, 63, 314, 118, 64, 323, PAVE)
-    for x in (96, 117):
-        for z in (315, 322):
-            b.fill(x, 54, z, x, 64, z, DARK)
-    hall(b, "EVAC", 96, 315, 22, 8, 75, wall=BLUE, band=BLUE, trim=DARK, windows=False)
-    gate(b, 108, 315, "north", 5, 4, trim=WHITE)
-    gate(b, 108, 322, "south", 5, 4, trim=WHITE)
-    b.fill(97, 65, 318, 116, 70, 318, BLUE)
-    b.door(108, 65, 318, "south")
-    b.put(108, 67, 318, LAMP)
-    b.fill(98, 69, 314, 115, 73, 314, BLUE)
-    b.letters("EVAC", 114, 69, 313, "north")
-    desk(b, 99, 316, width=4)
-    b.fill(110, 65, 320, 111, 65, 321, CRATE)
-    for x in (97, 116):
-        b.fill(x, 70, 315, x, 76, 315, DARK)
-        b.fill(x, 76, 313, x, 76, 315, WHITE)
-        b.put(x, 75, 313, LAMP)
-    for x in (95, 117):
-        for z in range(327, 352, 6):
-            b.fill(x, 64, z, x, 64, z + 3, GOLD)
-    # Close both shoulders. Otherwise the quay provides a dry bypass one block east of the gate.
-    yard_fence(b, 118, 315, 118, 325, h=3)
-    yard_fence(b, 95, 315, 95, 323, h=3)
-    yard_fence(b, 96, 324, 96, 351, h=2)
-    railing(b, 117, 325, 117, 352)
-    crate(b, 111, 331, n=3)
-    drums(b, 108, 346, n=3)
-    for x, z in ((122, 359), (154, 366), (185, 359), (216, 366)):
-        container(b, x, z, CARGO[x % len(CARGO)], opened=True)
-        stripe(b, x, z - 1, x + 10, z - 1)
-    for x in range(113, 249, 13):
-        z = 370 if x % 2 else 355
-        crate(b, x, z, n=3, height=2 + x % 3)
-        drums(b, x + 4, z, n=2)
-    truck(b, 200, 360, flat=True)
-    for x in (98, 135, 174, 221, 270):
-        b.fill(x, 65, 373, x, 68, 373, DARK)
-        b.put(x, 69, 373, WARM if x in (98, 174, 270) else UNLIT)
-    for x in range(120, 270, 12):
-        b.fill(x, 64, 364, x + 5, 64, 364, WHITE)
-    for x in (105, 111):
-        b.fill(x, 64, 307, x, 64, 314, WHITE)
-    stripe(b, 106, 313, 110, 314)
-    b.sample("T5", 107, 359)
-    b.sample("T8", 218, 363)
-    b.sample("rail-yard", 308, 300)
-    b.sample("jetty-west", 148, 365)
+def berth_number(b, berth):
+    """Non-luminous deck stencils, read on approach before each bollard or turn."""
+    x, z = BERTHS[berth]
+    dx, dz = (0, 1) if berth == "T5" else (1, 0)
+    for ahead in range(-3, 4):
+        for side in range(-3, 4):
+            u = x + (ahead - 8) * dx - side * dz
+            w = z + (ahead - 8) * dz + side * dx
+            assert b.at(u, 65, w) == AIR, ("covered marker", berth, u, w)
+            paint = ROAD
+            if abs(ahead) < 3 and side:
+                letter = berth[int(side > 0)]
+                if int(LETTERS[letter][2 - ahead]) & (4 >> ((side + 3) % 4)):
+                    paint = WHITE if side < 0 else GOLD
+            b.put(u, 64, w, paint)
+
+
+def evacuation(b):
+    # Shore-to-shore ticket fence, full-height posts and a box with a blue portal.
+    yard_fence(b, 46, 477, 85, 477, h=6)
+    b.fill(58, 65, 474, 80, 72, 480, BLUE)
+    b.fill(59, 65, 475, 79, 70, 479, AIR)
+    b.fill(58, 65, 477, 80, 71, 477, FRAME)
+    b.fill(58, 65, 474, 80, 65, 474, DARK)
+    for x in (61, 64, 74, 77):
+        b.fill(x - 1, 66, 474, x, 68, 474, MIST)
+        b.fill(x - 1, 66, 480, x, 68, 480, MIST)
+        b.put(x, 66, 476, TEAL)
+    gate(b, 69, 474, "north", 3, 4)
+    gate(b, 69, 480, "south", 3, 4)
+    gate(b, 69, 477, "south", 1, 2, trim=WHITE)
+    b.door(69, 65, 477, "south")
+    b.put(68, 66, 476, RED)
+    b.fill(59, 72, 473, 79, 72, 476, BLUE)
+    paint_sign(b, "EVAC", 76, 70, 473, "north", BLUE, WHITE)
+    for x in (60, 78):
+        b.fill(x, 65, 472, x, 74, 472, FRAME)
+        b.fill(x, 74, 470, x, 74, 474, FRAME)
+        b.put(x, 73, 470, LAMP)
+    b.site("EVAC", 58, 474, 23, 7, 72)
+    b.sample("EVAC", 69, 471)
+    stripe(b, 61, 468, 77, 468)
+    # Gantry wheel marks and furniture frame the long dark stretch after the gate.
+    for i, z in enumerate(range(489, 546, 12)):
+        x = 57 if i % 2 == 0 else 75
+        crate(b, x, z, n=3, height=2)
+        drums(b, x + 4, z + 3)
+    for i, x in enumerate(range(82, 268, 14)):
+        z = 551 if i % 2 else 565
+        crate(b, x, z, n=3, height=2 if i % 3 == 0 else 3)
+        drums(b, x + 4, z + 1, color=TEAL if i % 3 else BLUE)
+        if i % 3 == 1:
+            barricade(b, x - 1, z - 1 if z > 562 else z + 4, 7)
+    for x, z in ((77, 548), (116, 558), (159, 550), (200, 568), (216, 549), (232, 566)):
+        container(b, x, z, CARGO[x % 8], opened=x in (159, 216))
+    for x in (65, 135, 211, 250, 301):
+        b.fill(x - 2, 64, 571, x + 2, 64, 571, INK)
+        b.fill(x - 2, 65, 571, x + 2, 65, 571, DARK)
+        b.fill(x, 66, 571, x, 70, 571, POST)
+        b.put(x, 71, 571, WARM if x in (135, 301) else UNLIT)
+    for name, x in (("T5", 69), ("T6", 140), ("T7", 211), ("T8", 247), ("T9-approach", 282)):
+        b.sample(name, x, 562)
+        berth_number(b, name[:2])
+        b.fill(x - 2, 64, 558, x + 2, 64, 558, GOLD)
+        b.fill(x - 2, 64, 566, x + 2, 64, 566, GOLD)
+    for x in (59, 113, 184, 271, 294):
+        b.fill(x, 53, 573, x + 1, 65, 574, DARK)
+        b.put(x, 66, 573, IRON)
+    b.sample("quay-corner", 69, 545)
 
 
 def intermodal(b):
-    freight(b)
-    evac(b)
+    tracks(b)
+    yard_rows(b)
+    wharf(b)
+    for x in QUAY_CRANES:
+        gantry(b, x)
+    evacuation(b)
