@@ -64,7 +64,8 @@ final class VariantCoopModel extends DefaultBipedCoopModel {
     public void renderParts(PoseStack pose, VertexConsumer buffer, int light, int overlay, int color) {
         Draw draw = new Draw(pose, buffer, light, overlay, color);
         switch (id) {
-            case CoopVariant.HEAVY, CoopVariant.ELITE, CoopVariant.BOSS -> armored(draw);
+            case CoopVariant.HEAVY, CoopVariant.ELITE, CoopVariant.BOSS,
+                    CoopVariant.HUNT_BRUTE, CoopVariant.HUNT_ELITE -> armored(draw);
             case CoopVariant.HEALER -> {
                 // Medical pack with two canisters. The cross is readable from front and rear.
                 draw.at(body, Part.CORE, 0, 5, 4.25f, 8, 9, 4);
@@ -74,7 +75,7 @@ final class VariantCoopModel extends DefaultBipedCoopModel {
                     draw.at(body, Part.PAD, side * 5.5f, 1.4f, 0, 4, 2.5f, 5);
                 }
             }
-            case CoopVariant.SPORE -> {
+            case CoopVariant.SPORE, CoopVariant.HUNT_SPITTER -> {
                 // Staggered umbrella caps and suspended shoulder sacs.
                 for (int side : SIDES) {
                     float base = side < 0 ? -3.2f : -1.4f;
@@ -85,7 +86,7 @@ final class VariantCoopModel extends DefaultBipedCoopModel {
                     draw.at(body, Part.SAC, side * 3, 4, 3.7f, size, size, size);
                 }
             }
-            case CoopVariant.SPLITTER -> {
+            case CoopVariant.SPLITTER, CoopVariant.HUNT_BOOMER -> {
                 for (int side : SIDES) {
                     float size = 4.8f + side * pulse * 0.32f;
                     draw.at(body, Part.SAC, side * 2.65f, 5 + side, -3.15f, size, size + 2, size);
@@ -103,7 +104,7 @@ final class VariantCoopModel extends DefaultBipedCoopModel {
                     draw.at(body, Part.PLATE, side * 3.3f, 5, 2.7f, 2, 12 + side * 1.5f, 1);
                 }
             }
-            case CoopVariant.QUICK -> {
+            case CoopVariant.QUICK, CoopVariant.HUNT_RUNNER -> {
                 // Thin warning-striped cuffs follow the sprinting arms.
                 draw.at(rightArm, Part.PAD, -1, 5, 0, 4.7f, 2.25f, 4.7f);
                 draw.at(leftArm, Part.PAD, 1, 5, 0, 4.7f, 2.25f, 4.7f);
@@ -117,7 +118,7 @@ final class VariantCoopModel extends DefaultBipedCoopModel {
 
     private void armored(Draw draw) {
         boolean boss = CoopVariant.BOSS.equals(id);
-        boolean elite = CoopVariant.ELITE.equals(id);
+        boolean elite = CoopVariant.ELITE.equals(id) || CoopVariant.HUNT_ELITE.equals(id);
         draw.at(head, Part.PLATE, 0, -8.25f, 0, 9.4f, 1.2f, 9.4f);
         draw.at(head, Part.VISOR, 0, -3.6f, -4.55f, 8.5f, boss ? 3 : 4.5f, 1.4f);
         draw.at(body, Part.CHEST, 0, 5, 0, 9.5f, 10.5f, 6.2f);

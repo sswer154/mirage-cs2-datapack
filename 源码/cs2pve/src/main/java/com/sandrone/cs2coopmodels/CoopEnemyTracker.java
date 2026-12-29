@@ -9,6 +9,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -117,6 +118,11 @@ public final class CoopEnemyTracker {
             return fresh;
         });
         applyServerAttributes(entity, profile);
+        if (entity.level() instanceof ServerLevel sl) {
+            for (ServerPlayer watcher : sl.getChunkSource().chunkMap.getPlayersWatching(entity)) {
+                tracked.watchers.add(watcher);
+            }
+        }
         // StartTracking is authoritative. Nearness does not imply a client knows the entity.
         broadcastState(tracked);
     }

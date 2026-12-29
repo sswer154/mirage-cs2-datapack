@@ -6,12 +6,16 @@ import java.util.List;
 import java.util.Map;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Unit;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.SimpleMenuProvider;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Inventory;
@@ -23,10 +27,60 @@ import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.ItemLore;
 
 /** Option-1 Safehouse Shop & Linear Upgrade Station (54-slot categorized ChestMenu). */
 public final class HuntShop {
+    static final String MEDKIT_TAG = "cs2hunt_medkit";
+    static final float MEDKIT_HEAL_RATIO = 0.60f;
+    static final float MEDKIT_ABSORPTION = 4.0f;
+    static final int MEDKIT_ABSORPTION_TICKS = 20 * 60;
+
+    static float medkitHealAmount(float maxHealth) {
+        return Math.max(0f, maxHealth) * MEDKIT_HEAL_RATIO;
+    }
+
+    static ItemStack createMedkit(int count) {
+        ItemStack stack = new ItemStack(Items.BREEZE_ROD, Math.max(1, count));
+        stack.set(DataComponents.MAX_STACK_SIZE, 8);
+        stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+        stack.set(DataComponents.ITEM_NAME, Component.literal("§a急救针"));
+        stack.set(DataComponents.LORE, new ItemLore(List.of(
+                Component.literal("§7右键立即注射").withStyle(st -> st.withItalic(false)),
+                Component.literal("§a直接恢复 60% 最大生命").withStyle(st -> st.withItalic(false)),
+                Component.literal("§e获得 4 点伤害吸收（60 秒）").withStyle(st -> st.withItalic(false)))));
+        CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.putBoolean(MEDKIT_TAG, true));
+        return stack;
+    }
+
+    static boolean isMedkit(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return false;
+        var data = stack.get(DataComponents.CUSTOM_DATA);
+        return data != null && data.copyTag().getBoolean(MEDKIT_TAG);
+    }
+
+    static boolean useMedkit(ServerPlayer player, ItemStack stack, HuntSession session) {
+        if (!isMedkit(stack) || !session.isCombatant(player)) return false;
+        if (player.getHealth() >= player.getMaxHealth() && player.getAbsorptionAmount() >= MEDKIT_ABSORPTION) {
+            player.displayClientMessage(Component.literal("§e生命与护盾已满"), true);
+            return false;
+        }
+        float heal = medkitHealAmount(player.getMaxHealth());
+        float before = player.getHealth();
+        player.heal(heal);
+        player.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, MEDKIT_ABSORPTION_TICKS, 0, false, false, true));
+        player.setAbsorptionAmount(Math.max(player.getAbsorptionAmount(), MEDKIT_ABSORPTION));
+        stack.shrink(1);
+        HuntEffects.sound(session, player.blockPosition(), SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.9f, 1.45f);
+        HuntEffects.particles(session, ParticleTypes.HEART, player.getX(), player.getY() + 1.1, player.getZ(),
+                6, 0.35, 0.35, 0.35, 0.02);
+        player.displayClientMessage(Component.literal(
+                String.format("§a[急救针] 恢复 %.1f 生命 · 伤害吸收 +4", Math.max(0f, player.getHealth() - before))), true);
+        HuntLoadout.sync(player);
+        return true;
+    }
+
     public static boolean isShop(AbstractContainerMenu menu) {
         return menu instanceof ShopMenu;
     }
@@ -188,16 +242,29 @@ public final class HuntShop {
     private static boolean grantShopItem(ServerPlayer player, HuntConfig.ShopItemDef item, int logisticsLv) {
         if (item.isGun()) {
             return HuntTaCZBridge.giveGun(player, item.itemId(), item.ammoAmount(),
-                    item.fallbackItem(), gunSlot(item), logisticsLv);
+                    item.fallbackItem(), gunSlot(item), logisticsLv, item.fireMode(), item.attachments());
         }
         if (item.isArmor()) {
-            var chest = player.getItemBySlot(EquipmentSlot.CHEST);
-            if (!chest.isEmpty() && !chest.isDamaged()) return false;
+            boolean full = hasFreshIron(player, EquipmentSlot.HEAD, Items.IRON_HELMET)
+                    && hasFreshIron(player, EquipmentSlot.CHEST, Items.IRON_CHESTPLATE)
+                    && hasFreshIron(player, EquipmentSlot.LEGS, Items.IRON_LEGGINGS)
+                    && hasFreshIron(player, EquipmentSlot.FEET, Items.IRON_BOOTS);
+            if (full) return false;
+            player.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
             player.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+            player.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+            player.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
             return true;
         }
-        return HuntTaCZBridge.giveItem(player, item.itemId().isEmpty() && item.isHeal()
-                ? "minecraft:golden_apple" : item.itemId(), item.amount());
+        if (item.isHeal()) {
+            return HuntTaCZBridge.giveStack(player, createMedkit(Math.max(1, item.amount())));
+        }
+        return HuntTaCZBridge.giveItem(player, item.itemId(), item.amount());
+    }
+
+    private static boolean hasFreshIron(ServerPlayer player, EquipmentSlot slot, Item item) {
+        ItemStack stack = player.getItemBySlot(slot);
+        return !stack.isEmpty() && stack.is(item) && !stack.isDamaged();
     }
 
     private static final class ShopMenu extends ChestMenu {
@@ -311,15 +378,8 @@ public final class HuntShop {
             HuntConfig.WeaponCategory cat = it.isGun()
                     ? HuntConfig.WeaponCategory.classifyGunId(it.itemId())
                     : HuntConfig.WeaponCategory.OTHER;
-            Item iconItem = switch (cat) {
-                case SMG -> Items.STONE_SWORD;
-                case SHOTGUN -> Items.IRON_AXE;
-                case RIFLE -> Items.IRON_SWORD;
-                case MG -> Items.NETHERITE_SWORD;
-                case SNIPER -> Items.SPYGLASS;
-                case PISTOL -> Items.CROSSBOW;
-                default -> it.isAmmo() ? Items.ARROW : it.isHeal() ? Items.GOLDEN_APPLE : Items.IRON_CHESTPLATE;
-            };
+            ItemStack display = HuntTaCZBridge.shopIcon(owner, it);
+            if (display.isEmpty()) display = new ItemStack(Items.BARRIER);
             List<String> lore = new ArrayList<>();
             int refund = 0;
             boolean equipped = it.isGun() && HuntTaCZBridge.findGun(owner, it.itemId()) >= 0;
@@ -333,18 +393,33 @@ public final class HuntShop {
             }
             lore.add("§e价格: " + it.cost() + " 金币" + (refund > 0 ? " §a(折抵后 " + (it.cost() - refund) + ")" : ""));
             if (it.isGun()) {
+                if (!it.attachments().isEmpty()) {
+                    lore.add("§b配置: 已装 " + it.attachments().size() + " 项满改配件");
+                }
                 if (cat.bonusAgainstStructures()) lore.add("§6特性: 路障/母巢伤害 1.5×");
                 if (cat.bonusAgainstBossWeakpoint()) lore.add("§d特性: 首领弱点伤害 1.25×");
                 lore.add(cat == HuntConfig.WeaponCategory.PISTOL
-                        ? "§7副武器放入第 2 格，应急备弹免费"
+                        ? "§7副武器放入第 2 格，自动同步并灌满副武器弹药盒"
                         : "§7自动切换主弹药盒口径并灌满（含旧枪 7 折折抵）");
             } else if (it.isAmmo()) {
-                lore.add("§7将主武器弹药盒一键灌满（无主枪时补满手枪）");
+                lore.add("§7将主、副武器弹药盒一键灌满");
                 lore.add("§7跳过 RPG-7 等限时重武器");
-            } else {
-                lore.add("§7消耗品/防具");
+            } else if (it.isHeal()) {
+                lore.add("§a右键立即注射：直接恢复 60% 最大生命");
+                lore.add("§e获得 4 点伤害吸收（60 秒）");
+            } else if (it.isArmor()) {
+                lore.add("§7穿戴或修满全套铁甲（头盔/胸甲/护腿/靴子）");
             }
-            container.setItem(slot, icon(iconItem, (equipped ? "§a[已装备] §f" : "§f") + it.name(), lore));
+            display.set(DataComponents.CUSTOM_NAME, Component.literal((equipped ? "§a[已装备] §f" : "§f") + it.name())
+                    .withStyle(st -> st.withItalic(false)));
+            if (equipped) display.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+            if (it.isGun()) display.set(DataComponents.HIDE_ADDITIONAL_TOOLTIP, Unit.INSTANCE);
+            List<Component> lines = new ArrayList<>();
+            for (String l : lore) {
+                lines.add(Component.literal(l).withStyle(st -> st.withColor(ChatFormatting.GRAY).withItalic(false)));
+            }
+            display.set(DataComponents.LORE, new ItemLore(lines));
+            container.setItem(slot, display);
         }
 
         private void populateUpgrades() {

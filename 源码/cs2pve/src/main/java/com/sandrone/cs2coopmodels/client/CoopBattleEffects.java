@@ -87,10 +87,10 @@ final class CoopBattleEffects {
             g.ring(12, 0, 8.5f, 0.38f, 0xb57ddcff);
         } else if (casting) {
             float age = state.skillAge(partial);
-            float duration = CoopVariant.SPORE.equals(state.variantId()) ? 20 : 16;
+            float duration = CoopVariant.SPORE.equals(state.variantId()) || CoopVariant.HUNT_SPITTER.equals(state.variantId()) ? 20 : 16;
             float t = state.isDummy() ? age % duration / duration : Mth.clamp(age / duration, 0, 1);
             switch (state.variantId()) {
-                case CoopVariant.SPORE -> g.spore(t, age);
+                case CoopVariant.SPORE, CoopVariant.HUNT_SPITTER -> g.spore(t, age);
                 case CoopVariant.SCREAMER -> g.wave(t, 1, -5, 0xff3734);
                 case CoopVariant.HEALER -> g.wave(t, 22, 0, 0x49ffa2);
                 default -> { }

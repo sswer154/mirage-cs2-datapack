@@ -26,6 +26,8 @@ public final class HuntPlayerState {
     public HuntFrenzySpec spec;
     public boolean downed;
     public int downRemainingTicks;
+    public int reviveProgressTicks;
+    public UUID activeRescuer;
     public boolean eliminated;
     public String tradeGun = "";
     public int tradeCredit;
@@ -62,6 +64,8 @@ public final class HuntPlayerState {
     void revive() {
         downed = false;
         downRemainingTicks = 0;
+        reviveProgressTicks = 0;
+        activeRescuer = null;
         eliminated = false;
     }
 

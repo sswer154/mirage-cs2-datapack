@@ -101,7 +101,7 @@ public final class HuntTrapManager {
             HuntEffects.particles(session, ParticleTypes.HAPPY_VILLAGER,
                     t.worldPos.getX() + 0.5, t.worldPos.getY() + 1.0, t.worldPos.getZ() + 0.5,
                     8, 0.4, 0.4, 0.4, 0.02);
-            player.sendSystemMessage(Component.literal("§a[补弹] 「" + t.def.name() + "」已补满主弹药盒（-" + t.def.cost() + " 金币）。"));
+            player.sendSystemMessage(Component.literal("§a[补弹] 「" + t.def.name() + "」已补满主/副弹药盒（-" + t.def.cost() + " 金币）。"));
             session.syncHudImmediate();
             return true;
         }
