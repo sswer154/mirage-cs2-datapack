@@ -130,6 +130,12 @@ public final class RaidRegression {
         check(RaidSuppression.blocks(box, new Vec3(0, 1, 0), new Vec3(10, 1, 0)), "ally crosses");
         check(!RaidSuppression.blocks(box, new Vec3(0, 1, 0), new Vec3(-10, 1, 0)), "ally behind");
         check(!RaidSuppression.blocks(box, new Vec3(0, 3, 0), new Vec3(10, 3, 0)), "another deck");
+        var end = new Vec3(4, 0, 0);
+        check(RaidSmokeShift.crosses(Vec3.ZERO, end, new Vec3(1.5, 0, .4)), "side step through ally");
+        check(RaidSmokeShift.crosses(Vec3.ZERO, end, new Vec3(4.7, 0, 0)), "occupied landing");
+        check(!RaidSmokeShift.crosses(Vec3.ZERO, end, new Vec3(2, 3, 0)), "same lane on other deck");
+        check(!RaidSmokeShift.crosses(Vec3.ZERO, end, new Vec3(-.2, 0, 0)), "leaving an overlap");
+        check(!RaidSmokeShift.crosses(Vec3.ZERO, end, new Vec3(2, 0, .9)), "clear lateral path");
         System.out.println("Raid suppression profiles, 3000 scatter samples, cooldown and friendly lanes passed");
     }
 

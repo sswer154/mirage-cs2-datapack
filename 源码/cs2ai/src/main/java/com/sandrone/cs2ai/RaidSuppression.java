@@ -44,6 +44,7 @@ final class RaidSuppression {
     private double flankSide;
 
     boolean active() { return axis != null; }
+    Vec3 reservedStep() { return moving ? destination : null; }
     boolean available(int now) { return now >= cooldown && (!active() || flanking); }
 
     boolean begin(BotRole role, UUID attacker, Vec3 travel, int smoke, int now, RandomSource random) {
@@ -132,7 +133,7 @@ final class RaidSuppression {
             }
         }
         if (moving) {
-            if (now < expires && destination != null && RaidSmokeShift.step(bot, destination, axis, now)) return true;
+            if (now < expires && destination != null && RaidSmokeShift.step(bot, peers, destination, axis, now)) return true;
             cancel();
             return false;
         }

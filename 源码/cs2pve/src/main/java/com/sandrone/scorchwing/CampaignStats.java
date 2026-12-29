@@ -177,13 +177,13 @@ final class CampaignStats {
         int score=diagnostic?0:score(win,timeline.clears(),flags,retries,rows.stream().mapToInt(PortResult.Member::downs).sum(),c.players);
         String title=win?"战役胜利":aborted?"战役中止":"战役失败";
         if(diagnostic)title+=simulated?" · 模拟":" · 流程不完整";
-        else if(training||!c.balance.standard())title+=training?" · 训练":" · 试调";
+        else if(training||!c.balance.standard())title+=training?" · 训练":" · 自定义";
         var result=timeline.summary(title,diagnostic?"—":grade(score),score,retries,flags,rows);
-        if(!PortArchive.export(c.level,run,timeline.metrics(run,result,outcome,training,simulated,samples)))
-            c.tell("§e未能保存本局联调数据，请检查服务端日志。");
+        PortArchive.export(c.level,run,timeline.metrics(run,result,outcome,training,simulated,samples));
         if(aborted)return;
         var slots=List.copyOf(members.keySet());
-        String rating=diagnostic?"诊断场次 · 不计分":result.grade()+" · "+score+" 分";
+        String rating=diagnostic ? (simulated ? "模拟对局不计分" : "流程未完成，不计分")
+                : result.grade()+" · "+score+" 分";
         c.tell("§6"+rating+" · /rainport result 查看战报"+(ranked?"":" · 本局不更新最佳纪录"));
         for(var p:online){
             try{
