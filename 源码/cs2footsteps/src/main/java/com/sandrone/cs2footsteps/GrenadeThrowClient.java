@@ -7,6 +7,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.phys.HitResult;
@@ -59,7 +60,7 @@ final class GrenadeThrowClient {
     }
 
     static String itemKey(ItemStack stack) {
-        if (stack == null || stack.isEmpty()) {
+        if (stack == null || stack.isEmpty() || !stack.is(Items.SNOWBALL)) {
             return null;
         }
         CustomData data = stack.get(DataComponents.CUSTOM_DATA);
@@ -71,7 +72,7 @@ final class GrenadeThrowClient {
             return null;
         }
         String util = tag.getString("cs2_util");
-        if (util.isEmpty() || "surgery_kit".equals(util) || "golden_star".equals(util)) {
+        if (!GrenadeThrowInput.grenadeUtil(util)) {
             return null;
         }
         return util + "|" + (tag.getBoolean("cs2_raid") ? "1" : "0");
@@ -103,6 +104,7 @@ final class GrenadeThrowClient {
             return;
         }
         if (event.isAttack()) {
+            INPUT.press(mc.player.getInventory().selected, itemKey(mc.player.getMainHandItem()), true);
             event.setSwingHand(false);
             event.setCanceled(true);
             return;
@@ -113,6 +115,9 @@ final class GrenadeThrowClient {
                     || INPUT.isPinned()
                     || mc.options.keyAttack.isDown()
                     || !worldTarget) {
+                if (event.getHand() == InteractionHand.MAIN_HAND) {
+                    INPUT.press(mc.player.getInventory().selected, itemKey(mc.player.getMainHandItem()), false);
+                }
                 event.setSwingHand(false);
                 event.setCanceled(true);
             }
@@ -127,6 +132,7 @@ final class GrenadeThrowClient {
             return;
         }
         event.setCanceled(true);
+        INPUT.press(mc.player.getInventory().selected, itemKey(event.getItemStack()), false);
         event.setCancellationResult(InteractionResult.FAIL);
         rmbAuthorized = true;
     }
@@ -138,12 +144,11 @@ final class GrenadeThrowClient {
             return;
         }
         boolean screenFree = mc.screen == null && mc.getOverlay() == null && mc.mouseHandler.isMouseGrabbed();
-        boolean leftDown = screenFree && mc.options.keyAttack.isDown();
-        boolean rightDown = screenFree && mc.options.keyUse.isDown();
-        if (!rightDown) {
+        boolean leftDown = mc.options.keyAttack.isDown();
+        boolean rightDown = mc.options.keyUse.isDown();
+        if (!screenFree || !rightDown) {
             rmbAuthorized = false;
-        }
-        if (rightDown && (mc.hitResult == null || mc.hitResult.getType() == HitResult.Type.MISS)) {
+        } else if (mc.hitResult == null || mc.hitResult.getType() == HitResult.Type.MISS) {
             rmbAuthorized = true;
         }
         ItemStack held = mc.player.getMainHandItem();
@@ -151,11 +156,9 @@ final class GrenadeThrowClient {
         boolean eligible = screenFree && !mc.player.isSpectator() && mc.player.isAlive() && key != null;
         boolean onCooldown = eligible && mc.player.getCooldowns().isOnCooldown(held.getItem());
         int slot = mc.player.getInventory().selected;
-        var decision = INPUT.tick(eligible, onCooldown, slot, key, leftDown, rightDown, rmbAuthorized);
-        if (decision != null) {
-            PacketDistributor.sendToServer(new GrenadeThrowPayload(
-                    decision.action(), decision.seq(), decision.slot(), decision.strength()));
-        }
+        INPUT.sample(eligible, onCooldown, slot, key, leftDown, rightDown, rmbAuthorized,
+                decision -> PacketDistributor.sendToServer(new GrenadeThrowPayload(
+                        decision.action(), decision.seq(), decision.slot(), decision.strength())));
     }
 
     private static void onRenderGui(RenderGuiEvent.Post event) {

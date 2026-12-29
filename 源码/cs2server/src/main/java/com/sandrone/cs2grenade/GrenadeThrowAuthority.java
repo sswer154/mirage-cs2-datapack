@@ -21,6 +21,7 @@ final class GrenadeThrowAuthority {
         final int pinTick;
         final int minReadyTick;
         final Object raidScope;
+        Object itemData;
         boolean released;
         GrenadeThrowPayload.ThrowStrength releaseStrength;
 
@@ -75,6 +76,15 @@ final class GrenadeThrowAuthority {
         return tags != null && (tags.contains("cs2_raid_down")
                 || tags.contains("cs2_rainport_down")
                 || tags.contains("cs2_hunt_down"));
+    }
+
+    // The client cycles through positive 31-bit values. Ignore a retransmitted
+    // start even after its original pin has already been thrown or cancelled.
+    static boolean fresh(int seq, Integer last) {
+        if (seq <= 0) return false;
+        if (last == null) return true;
+        int advance = (seq - last) & Integer.MAX_VALUE;
+        return advance > 0 && advance < (1 << 30);
     }
 
     static boolean worldInteractRecent(Integer lastInteractTick, int now) {

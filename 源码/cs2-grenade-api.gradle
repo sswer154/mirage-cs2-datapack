@@ -1,0 +1,20 @@
+// Use the server distribution from this checkout unless testing a local build.
+def overrideJar = providers.gradleProperty('grenadeJar')
+def serverJar
+if (overrideJar.isPresent()) {
+    serverJar = file(overrideJar.get())
+} else {
+    def directory = file('../../模组/mods/服务端模组')
+    def jars = fileTree(directory) { include 'cs2server-*.jar' }.files
+    if (jars.size() != 1) {
+        throw new GradleException("Expected one cs2server JAR in $directory, found " + jars*.name)
+    }
+    serverJar = jars.first()
+    def declaration = file('../cs2server/build.gradle').getText('UTF-8') =~ /(?m)^version\s*=\s*['"]([^'"]+)['"]/
+    if (!declaration.find() || serverJar.name != 'cs2server-' + declaration.group(1) + '.jar') {
+        throw new GradleException("Server distribution does not match cs2server/build.gradle: $serverJar")
+    }
+}
+if (!serverJar.isFile()) throw new GradleException("Missing grenade API: $serverJar")
+dependencies { compileOnly files(serverJar) }
+ext.cs2GrenadeJar = serverJar

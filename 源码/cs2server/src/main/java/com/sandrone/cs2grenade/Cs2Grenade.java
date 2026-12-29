@@ -76,10 +76,16 @@ public class Cs2Grenade {
                         "烟雾弹当前仅显示简化粒子。请使用更新器升级客户端 cs2footsteps，并重启游戏。"));
         });
         NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerChangedDimensionEvent e) -> {
-            if (e.getEntity() instanceof ServerPlayer player) GrenadeManager.forgetSmoke(player);
+            if (e.getEntity() instanceof ServerPlayer player) {
+                GrenadeManager.cancelPin(player);
+                GrenadeManager.forgetSmoke(player);
+            }
         });
         NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerRespawnEvent e) -> {
-            if (e.getEntity() instanceof ServerPlayer player) GrenadeManager.forgetSmoke(player);
+            if (e.getEntity() instanceof ServerPlayer player) {
+                GrenadeManager.cancelPin(player);
+                GrenadeManager.forgetSmoke(player);
+            }
         });
         NeoForge.EVENT_BUS.addListener(C4Wave::register);
         container.registerConfig(ModConfig.Type.COMMON, SPEC,

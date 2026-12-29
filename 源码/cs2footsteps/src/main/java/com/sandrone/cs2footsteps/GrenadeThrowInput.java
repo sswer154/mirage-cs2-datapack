@@ -2,7 +2,9 @@ package com.sandrone.cs2footsteps;
 
 import com.sandrone.cs2footsteps.GrenadeThrowPayload.Action;
 import com.sandrone.cs2footsteps.GrenadeThrowPayload.ThrowStrength;
+import java.util.ArrayDeque;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 /**
  * 客户端三键拉环输入状态机：左键高抛、双键中抛、右键低抛，含双键松开容错与反悔切档。
@@ -19,7 +21,75 @@ final class GrenadeThrowInput {
     private int midGraceRemaining;
     private boolean waitForRelease;
 
+    // KeyMapping consumes clicks before ClientTick.Post. Keep presses that were
+    // already released by the time the tick polls the physical key state.
+    private int clickSlot = -1;
+    private String clickItem;
+    private boolean clickLeft, clickRight;
+    private static final int QUEUE_TICKS = 8;
+    private int sampleTick, startedAt;
+    private record Queued(Decision cancel, String key, int start) {}
+    private final ArrayDeque<Queued> queued = new ArrayDeque<>();
+
+    void press(int slot, String key, boolean left) {
+        if (key == null || waitForRelease) return;
+        if (slot != clickSlot || !key.equals(clickItem)) clearClicks();
+        clickSlot = slot;
+        clickItem = key;
+        if (left) clickLeft = true;
+        else clickRight = true;
+    }
+
+    private void clearClicks() {
+        clickSlot = -1;
+        clickItem = null;
+        clickLeft = clickRight = false;
+    }
+
+    // A quick release can still be queued on the server for six ticks plus two
+    // ticks of draw tolerance. A menu or a slot change can still cancel that pin.
+    void sample(boolean eligible, boolean onCooldown, int slot, String key, boolean left, boolean right,
+                boolean rightAllowed, Consumer<Decision> send) {
+        sampleTick++;
+        // A rejected second tap must not displace a still-queued first tap.
+        // At most one start per sample, only the last eight ticks can be pending.
+        for (var it = queued.iterator(); it.hasNext();) {
+            var candidate = it.next();
+            if (sampleTick - candidate.start() > QUEUE_TICKS) {
+                it.remove();
+            } else if (!eligible || slot != candidate.cancel().slot() || !Objects.equals(candidate.key(), key)) {
+                send.accept(candidate.cancel());
+                it.remove();
+            }
+        }
+        boolean matched = slot == clickSlot && Objects.equals(key, clickItem);
+        boolean pressedLeft = matched && clickLeft, pressedRight = matched && clickRight;
+        clearClicks();
+        var decision = tick(eligible, onCooldown, slot, key, left || pressedLeft, right || pressedRight,
+                rightAllowed || pressedRight);
+        if (decision != null) emit(decision, key, send);
+        if (pinned && !left && !right && (pressedLeft || pressedRight)) {
+            var up = tick(eligible, onCooldown, slot, key, false, false, false);
+            if (up != null) emit(up, key, send);
+        }
+    }
+
+    private void emit(Decision d, String key, Consumer<Decision> send) {
+        if (d.action() == Action.PIN_START) {
+            startedAt = sampleTick;
+        } else if (d.action() == Action.RELEASE && sampleTick - startedAt < QUEUE_TICKS) {
+            var cancel = new Decision(Action.CANCEL, d.seq(), d.slot(), d.strength());
+            queued.addLast(new Queued(cancel, key, startedAt));
+        }
+        send.accept(d);
+    }
+
     record Decision(Action action, int seq, int slot, ThrowStrength strength) {
+    }
+
+    static boolean grenadeUtil(String util) {
+        return !util.isEmpty() && !"repair_kit".equals(util)
+                && !"surgery_kit".equals(util) && !"golden_star".equals(util);
     }
 
     static String hudLabel(ThrowStrength strength) {
@@ -41,9 +111,8 @@ final class GrenadeThrowInput {
                 waitForRelease = leftDown || rightDown;
                 return new Decision(Action.CANCEL, oldSeq, oldSlot, oldStrength);
             }
-            if (!leftDown && !rightDown) {
-                waitForRelease = false;
-            }
+            // A shot or interaction begun with another item must not turn into a pin.
+            waitForRelease = leftDown || rightDown;
             return null;
         }
         if (pinned) {
@@ -119,6 +188,7 @@ final class GrenadeThrowInput {
     }
 
     void onServerCancel(int cancelSeq, boolean anyKeyDown) {
+        queued.removeIf(candidate -> candidate.cancel().seq() == cancelSeq);
         if (pinned && seq == cancelSeq) {
             clearPin();
             waitForRelease = anyKeyDown;
@@ -127,6 +197,8 @@ final class GrenadeThrowInput {
 
     void reset() {
         clearPin();
+        clearClicks();
+        queued.clear();
         waitForRelease = false;
     }
 

@@ -143,6 +143,14 @@ public final class GrenadeThrowRegression {
         check(GrenadeThrowAuthority.tickPin(active, true, 310, 5, "fire", raidB).kind() == TickKind.CANCEL, "raid scope change cancels");
         check(GrenadeThrowAuthority.tickPin(active, false, 310, 5, "fire", raidA).kind() == TickKind.CANCEL, "ineligible cancels");
 
+        check(GrenadeThrowAuthority.fresh(1, null), "initial sequence");
+        check(!GrenadeThrowAuthority.fresh(0, null), "zero start ignored");
+        check(!GrenadeThrowAuthority.fresh(10, 10), "complete repeated press ignored");
+        check(!GrenadeThrowAuthority.fresh(8, 10), "expired press ignored");
+        check(GrenadeThrowAuthority.fresh(12, 10), "cancelled or lost press can be skipped");
+        check(GrenadeThrowAuthority.fresh(1, Integer.MAX_VALUE), "sequence wraps to positive one");
+        check(!GrenadeThrowAuthority.fresh(Integer.MAX_VALUE, 1), "old cycle ignored");
+
         // Downed tags & world interact window.
         check(!GrenadeThrowAuthority.isDowned(Set.of("cs2_icebreaker")), "not downed");
         check(GrenadeThrowAuthority.isDowned(Set.of("cs2_raid_down")), "raid down");

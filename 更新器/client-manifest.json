@@ -17,10 +17,10 @@
     },
     {
       "path": "模组/mods/客户端模组/cs2footsteps-0.3.10.jar",
-      "size": 6342111,
+      "size": 6345119,
       "version": "0.3.10",
-      "sha": "16ba48352ea58c31f72340d2ca553b000af5e26c",
-      "sha256": "257bbd3376ed5cd7ef7a31642c3fe45fcddd0d910b7f4bf6bb87a5d110ce44f3"
+      "sha": "c394ce88d48c84c6d28278760c5712721a0506c4",
+      "sha256": "5f51f6813865fdd14ad1e6f9940a06235199f29d80ad84996b3c6e51e61c5e37"
     },
     {
       "path": "模组/mods/客户端模组/cs2pve-1.1.6.jar",

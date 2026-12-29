@@ -149,8 +149,75 @@ public final class GrenadeThrowClientRegression {
         check("低抛".equals(GrenadeThrowInput.hudLabel(ThrowStrength.LOW)), "label low");
     }
 
+    private static void sampledInputChecks() {
+        for (String util : new String[] {"repair_kit", "surgery_kit", "golden_star", ""}) {
+            check(!GrenadeThrowInput.grenadeUtil(util), "non-throwable " + util);
+        }
+        check(GrenadeThrowInput.grenadeUtil("teargas") && GrenadeThrowInput.grenadeUtil("cs2:he"),
+                "raid and namespaced grenade");
+        for (var strength : ThrowStrength.values()) {
+            var input = new GrenadeThrowInput();
+            var sent = new java.util.ArrayList<Decision>();
+            if (strength != ThrowStrength.LOW) input.press(5, "he|0", true);
+            if (strength != ThrowStrength.HIGH) input.press(5, "he|0", false);
+            input.sample(true, false, 5, "he|0", false, false, false, sent::add);
+            check(sent.size() == 2 && sent.get(0).seq() == sent.get(1).seq(), "single-tick tap");
+            assertDecision(sent.get(0), Action.PIN_START, strength, "single-tick press");
+            assertDecision(sent.get(1), Action.RELEASE, strength, "single-tick release");
+            input.sample(false, false, 5, "he|0", false, false, false, sent::add);
+            assertDecision(sent.get(2), Action.CANCEL, strength, "opening menu during queued tap");
+            input.sample(false, false, 5, "he|0", false, false, false, sent::add);
+            check(sent.size() == 3, "cancel queued tap only once");
+        }
+
+        var input = new GrenadeThrowInput();
+        var sent = new java.util.ArrayList<Decision>();
+        input.sample(false, false, 0, null, true, false, false, sent::add);
+        input.press(4, "smoke|0", true);
+        input.sample(true, false, 4, "smoke|0", true, false, false, sent::add);
+        input.sample(true, false, 4, "smoke|0", false, false, false, sent::add);
+        check(sent.isEmpty(), "holding fire while switching to grenade never starts a pin");
+        input.press(4, "smoke|0", true);
+        input.sample(true, false, 5, "smoke|0", false, false, false, sent::add);
+        check(sent.isEmpty(), "slot change invalidates buffered press");
+        input.press(5, "smoke|0", true);
+        input.reset();
+        input.sample(true, false, 5, "smoke|0", false, false, false, sent::add);
+        check(sent.isEmpty(), "unload forgets buffered clicks");
+
+        input.press(5, "smoke|0", true);
+        input.sample(true, false, 5, "smoke|0", true, false, false, sent::add);
+        input.press(5, "smoke|0", false);
+        input.sample(true, false, 5, "smoke|0", true, false, false, sent::add);
+        input.sample(true, false, 5, "smoke|0", false, false, false, sent::add);
+        assertDecision(sent.get(1), Action.RELEASE, ThrowStrength.MID, "tap second button while holding");
+        for (int i = 0; i < 10; i++) input.sample(true, false, 5, "smoke|0", false, false, false, sent::add);
+        input.sample(false, false, 5, null, false, false, false, sent::add);
+        check(sent.size() == 2, "no late cancel after queue expires");
+
+        input.reset();
+        sent.clear();
+        for (int i = 0; i < 2; i++) {
+            input.press(5, "smoke|0", true);
+            input.sample(true, false, 5, "smoke|0", false, false, false, sent::add);
+        }
+        check(sent.size() == 4, "two taps captured");
+        input.onServerCancel(sent.get(2).seq(), false);
+        input.sample(false, false, 5, "smoke|0", false, false, false, sent::add);
+        check(sent.size() == 5 && sent.get(4).action() == Action.CANCEL
+                && sent.get(4).seq() == sent.get(0).seq(), "menu still cancels first queued throw");
+
+        input.reset();
+        sent.clear();
+        for (int i = 0; i < 12; i++) input.sample(true, false, 5, "smoke|0", true, false, false, sent::add);
+        input.sample(true, false, 5, "smoke|0", false, false, false, sent::add);
+        input.sample(false, false, 5, null, false, false, false, sent::add);
+        check(sent.size() == 2 && sent.get(1).action() == Action.RELEASE, "no cancel after held throw");
+    }
+
     public static void main(String[] args) {
         codecChecks();
+        sampledInputChecks();
         stateMachineChecks();
         System.out.println("GrenadeThrowClientRegression passed " + checks);
     }
