@@ -291,7 +291,7 @@ final class TerminalCampaign implements TerminalAccess.CampaignProvider {
                 }
             }
             if (members.values().stream().noneMatch(s -> !s.fallen)) finish(false, false, "全队阵亡");
-            else if (members.values().stream().anyMatch(s -> !s.fallen && s.online())) run.tick();
+            else if (run.mission.boarding() || members.values().stream().anyMatch(s -> !s.fallen && s.online())) run.tick();
         } catch (RuntimeException | LinkageError error) {
             LogUtils.getLogger().error("[cs2terminal] aborting campaign", error);
             finish(false, true, "行动中止");

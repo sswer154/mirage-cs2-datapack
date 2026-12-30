@@ -27,6 +27,17 @@ final class TerminalGuard {
     private final Map<UUID, Discharge> firing = new HashMap<>();
     private final Set<Object> attacks = new HashSet<>();
     private int sequence;
+    private int signals, nextSignal;
+
+    // All surviving sentries share a two-shot warning, even after sector re-entry.
+    boolean canSignal(int now) {
+        return response() == Response.WARN && signals < 2 && (signals == 0 || now - nextSignal >= 0);
+    }
+
+    void signalled(int now) {
+        signals++;
+        nextSignal = now + 10;
+    }
 
     static boolean assigned(String group, String zone, RaidFaction faction) {
         return faction == RaidFaction.RUAF && "Z10".equals(zone) && "garrison7".equals(group);

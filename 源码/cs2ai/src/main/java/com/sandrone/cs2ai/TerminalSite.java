@@ -35,6 +35,8 @@ final class TerminalSite {
     private final Map<String, BlockPos> points = new LinkedHashMap<>();
     private final Map<String, BlockPos> approaches = new HashMap<>();
     private final Map<String, List<BlockPos>> gates = new LinkedHashMap<>();
+    private final Map<String, List<BlockPos>> fixtures = new LinkedHashMap<>();
+    private final Map<BlockPos, String> original = new LinkedHashMap<>();
     private final Map<String, String> expected = new LinkedHashMap<>();
     private final List<BlockPos> pool, access, grilles = new ArrayList<>(), curtains = new ArrayList<>();
     private final List<AABB> wire = new ArrayList<>();
@@ -43,7 +45,8 @@ final class TerminalSite {
     final List<Group> groups = new ArrayList<>();
     final int ticks, boardingTicks, cap;
     final List<TerminalBossSquad.Encounter> bosses;
-    record Group(String id, String side, String zone, BlockPos center, List<BlockPos> spawn) {
+    record Group(String id, String side, String zone, BlockPos center, List<BlockPos> spawn,
+                 TerminalMission.Step phase, int radius, int delay, List<List<BlockPos>> paths) {
         int index() { return Integer.parseInt(zone.substring(1)); }
     }
 
@@ -106,19 +109,58 @@ final class TerminalSite {
             }
         }
         for (int z = 0; z < regions.length; z++) regions[z] = spans.get(z).stream().mapToInt(Integer::intValue).toArray();
+        var ids = new java.util.HashSet<String>();
+        var occupied = new java.util.HashSet<BlockPos>();
         for (var row : plan.getAsJsonArray("groups")) {
             var g = row.getAsJsonObject();
             var spawns = new ArrayList<BlockPos>();
             for (var p : g.getAsJsonArray("spawn")) spawns.add(pos(p));
+            var paths = new ArrayList<List<BlockPos>>();
+            for (var route : g.getAsJsonArray("paths")) {
+                var path = new ArrayList<BlockPos>();
+                for (var waypoint : route.getAsJsonArray()) path.add(pos(waypoint));
+                if (path.isEmpty() || path.size() > 8) throw new IllegalArgumentException("终点站巡逻路径无效");
+                paths.add(List.copyOf(path));
+            }
             var group = new Group(g.get("id").getAsString(), g.get("faction").getAsString(), g.get("zone").getAsString(),
-                    pos(g.get("center")), List.copyOf(spawns));
-            if (spawns.isEmpty() || spawns.size() > 10 || spawns.stream().anyMatch(p -> zone(p) != group.index())
+                    pos(g.get("center")), List.copyOf(spawns),
+                    TerminalMission.Step.valueOf(g.get("phase").getAsString()),
+                    bounded(g, "radius", 12, 96), bounded(g, "delay", 0, 1200), List.copyOf(paths));
+            if (spawns.isEmpty() || spawns.size() > 10 || !ids.add(group.id()) || paths.size() != spawns.size()
+                    || zone(group.center()) != group.index() || occupied.size() + spawns.size() > 160
+                    || spawns.stream().anyMatch(p -> !occupied.add(p) || zone(p) != group.index() || p.distSqr(group.center()) > 62 * 62)
                     || !List.of("fox", "scav", "civilian", "garrison", "boss").contains(group.side())
                     || "boss".equals(group.side()) && (spawns.size() < 7 || !group.zone().equals("Z08")))
                 throw new IllegalArgumentException("战区刷点无效 " + group.id());
+            for (int i = 0; i < paths.size(); i++) {
+                var from = spawns.get(i);
+                for (var to : paths.get(i)) {
+                    if (zone(to) != group.index() || from.distManhattan(to) > 10 || from.getY() != to.getY())
+                        throw new IllegalArgumentException("终点站巡逻路径断开 " + group.id());
+                    from = to;
+                }
+                if (!from.equals(group.center())) throw new IllegalArgumentException("终点站巡逻终点无效 " + group.id());
+            }
             groups.add(group);
         }
-        for (int i = 1; i <= 5; i++) point("sz" + i);
+        for (var entry : plan.getAsJsonObject("fixtures").entrySet()) {
+            var cells = new ArrayList<BlockPos>();
+            for (var row : entry.getValue().getAsJsonArray()) {
+                var cell = row.getAsJsonObject();
+                var p = pos(cell.get("at"));
+                if (original.put(p, cell.get("from").getAsString()) != null || original.size() > 96)
+                    throw new IllegalArgumentException("终点站场景方块重复或超限");
+                cells.add(p);
+            }
+            if (cells.isEmpty()) throw new IllegalArgumentException("终点站机关为空");
+            fixtures.put(entry.getKey(), List.copyOf(cells));
+        }
+        if (!fixtures.keySet().equals(java.util.Set.of("seal", "cage", "mesh", "window", "crate", "table"))
+                || fixtures.get("cage").size() != 4 || fixtures.get("mesh").size() != 9)
+            throw new IllegalArgumentException("终点站临时机关不完整");
+        for (var name : List.of("body", "cage", "cage_side", "mesh", "kit2", "kit3", "diagram")) point(name);
+        for (int i = 1; i <= 10; i++) point("locker" + i);
+        for (int i = 1; i <= 6; i++) point("sz" + i);
         for (int i = 1; i <= 10; i++) point("ep" + i);
         if (!point("spawn").equals(raw(site.get("anchor"))) || grilles.size() != 14 || curtains.size() != 108
                 || !gates.keySet().equals(java.util.Set.of("armory_lock", "armory_rear", "d3", "heavy", "pump_gate", "evac"))
@@ -192,6 +234,7 @@ final class TerminalSite {
             chunks.add(new ChunkPos(p));
         };
         points.values().forEach(collect);
+        original.keySet().forEach(collect);
         approaches.values().forEach(collect);
         for (var group : groups) group.spawn().forEach(collect);
         gates.values().forEach(ps -> ps.forEach(collect));
@@ -269,12 +312,46 @@ final class TerminalSite {
             check(level, p, level.getBlockState(p).is(i == 2 ? Blocks.RED_CONCRETE : Blocks.LIME_CONCRETE));
             changed.add(p);
         }
+        for (var cell : original.entrySet()) {
+            var p = cell.getKey();
+            var block = level.getBlockState(p).getBlock();
+            check(level, p, changed.add(p) && block != Blocks.BEDROCK && block != Blocks.BARRIER
+                    && BuiltInRegistries.BLOCK.getKey(block).equals(ResourceLocation.withDefaultNamespace(cell.getValue())));
+        }
         var records = new ListTag();
         for (var p : changed) {
             check(level, p, level.getBlockEntity(p) == null);
             records.add(RaidWorld.cell(level, p));
         }
         return records;
+    }
+
+    // All edits are in the durable rollback journal before the first block is touched.
+    void dress(ServerLevel level) {
+        open(level, "armory_lock");
+        fixtures.forEach((kind, cells) -> {
+            var block = switch (kind) {
+                case "window" -> Blocks.AIR;
+                case "seal" -> Blocks.IRON_BLOCK;
+                case "table" -> Blocks.SPRUCE_PLANKS;
+                case "crate" -> Blocks.STRIPPED_SPRUCE_WOOD;
+                case "mesh", "cage" -> Blocks.IRON_BARS;
+                default -> throw new IllegalArgumentException(kind);
+            };
+            for (var p : cells) RaidWorld.write(level, p, block.defaultBlockState());
+        });
+    }
+
+    void release(ServerLevel level, String kind) {
+        for (var p : fixtures.get(kind)) RaidWorld.write(level, p, Blocks.AIR.defaultBlockState());
+    }
+
+    boolean perimeter(BlockPos p) {
+        if (zone(p) != 0 || p.getY() < offset.getY() + 60 || p.getY() > offset.getY() + 76) return false;
+        int x = p.getX() - offset.getX(), z = p.getZ() - offset.getZ();
+        // Only the outer shore and the back of the railway. Never interior voids or the pier.
+        return x >= 677 && x <= 832 && z >= 475 && z <= 485
+                || x >= 133 && x <= 377 && z >= 533 && z <= 543;
     }
 
     void panel(ServerLevel level, String key, boolean fixed) {

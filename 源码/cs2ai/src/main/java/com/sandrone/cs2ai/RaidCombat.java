@@ -21,7 +21,6 @@ final class RaidCombat {
     final BotRole role;
     final RaidFaction faction;
     final boolean pierGuard;
-    private int signals;
     private boolean firingBlank;
     private final RaidDuel duel = new RaidDuel();
     private boolean duelShot;
@@ -863,7 +862,7 @@ final class RaidCombat {
         }
         stopRoaming();
         RaidMovement.brake(bot);
-        if (blind || signals >= 2 || bot.raidMatch.guard.response() != TerminalGuard.Response.WARN) {
+        if (blind || !bot.raidMatch.guard.canSignal(now)) {
             bot.aimWeapon(false, now);
             return;
         }
@@ -896,7 +895,7 @@ final class RaidCombat {
         authorizedAt = now;
         try {
             if (bot.shootAt(bot.getXRot(), bot.getYRot(), now) && bot.lastServerShotTick == now) {
-                signals++;
+                bot.raidMatch.guard.signalled(now);
                 nextShot = now + 10;
                 level.sendParticles(net.minecraft.core.particles.ParticleTypes.CRIT,
                         above.x, above.y, above.z, 4, .10, .05, .10, .02);

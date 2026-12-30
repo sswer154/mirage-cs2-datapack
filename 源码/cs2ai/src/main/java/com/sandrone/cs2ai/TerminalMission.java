@@ -23,10 +23,10 @@ import net.minecraft.world.phys.Vec3;
 /** The route owns party progress. Only the optional evidence case travels in a player's inventory. */
 final class TerminalMission {
     enum Step {
-        KEY("寻找军械库钥匙", "armory_key"),
-        UNLOCK("打开军械库", "gate"),
-        LOADOUT("领取个人装备", "locker"),
-        CARD("海运楼 · 取门禁卡", "card"),
+        KEY("搜查遗体或外间桌面", null),
+        UNLOCK("打开军械库内门", "gate"),
+        LOADOUT("搜查个人装备柜", null),
+        CARD("海运楼 · 搜索取款机上的武器箱", "card"),
         OFFICE("刷卡进入 D3", "gate"),
         SAFE("进入第二安全室", null),
         CHARGE("油库重门 · SZ-1、力量或双人推门", "charge"),
@@ -34,8 +34,8 @@ final class TerminalMission {
         TOOLS("取得工具包", "toolset"),
         POWER("修复蓝色电箱", "panel"),
         DRAIN("泵站 · 启动排水", "pump"),
-        PIER("取得码头钥匙", "pier_key"),
-        YARD("穿过铁路货场", null),
+        PIER("搜索保险箱", "pier_key"),
+        YARD("自选路线前往检票口", null),
         EVAC("开启撤离检票门", "evac"),
         RAMP("沿长码头前往 T9", null),
         BOARD("全员登上气垫船", null);
@@ -46,7 +46,10 @@ final class TerminalMission {
     private final TerminalRun run;
     private final TerminalSite site;
     private final ServerLevel level;
-    private final String key, charge;
+    private final String spareKey, charge;
+    private final Map<UUID, String> lockers = new HashMap<>();
+    private final TerminalProps props;
+    private boolean meshOpen;
     private final List<String> panels = new ArrayList<>();
     private final Map<String, Display.ItemDisplay> models = new HashMap<>();
     private final Map<UUID, Integer> lastUse = new HashMap<>(), crouch = new HashMap<>();
@@ -61,14 +64,24 @@ final class TerminalMission {
         this.run = run;
         site = run.site;
         level = run.level;
-        key = "key" + (1 + level.random.nextInt(3));
-        charge = "sz" + (1 + level.random.nextInt(5));
-        // EP1 is immediately behind the pump entrance, so never make it a prerequisite for entry.
-        var options = new ArrayList<>(List.of("ep3", "ep4", "ep5", "ep6", "ep7", "ep8", "ep9", "ep10"));
+        props = new TerminalProps(run);
+        spareKey = "key" + (1 + level.random.nextInt(3));
+        charge = "sz" + (1 + level.random.nextInt(6));
+        var free = new ArrayList<String>();
+        var options = new ArrayList<String>();
+        for (int i = 1; i <= 10; i++) {
+            free.add("locker" + i);
+            options.add("ep" + i);
+        }
+        for (var member : run.campaign.roster())
+            lockers.put(member.id, free.remove(level.random.nextInt(free.size())));
+        // The pump lobby opens with the fuel gate. The submerged safe remains sealed.
         totalPanels = run.campaign.size() == 1 ? 1 : 1 + level.random.nextInt(3);
-        while (panels.size() + 1 < totalPanels) panels.add(options.remove(level.random.nextInt(options.size())));
-        panels.add("ep2");
+        while (panels.size() < totalPanels)
+            panels.add(options.remove(level.random.nextInt(options.size())));
     }
+
+    String locker(TerminalCampaign.Seat member) { return lockers.get(member.id); }
 
     Step step() { return step; }
     boolean reached(Step target) { return step.ordinal() >= target.ordinal(); }
@@ -85,8 +98,8 @@ final class TerminalMission {
 
     String goal() {
         return switch (step) {
-            case KEY -> key;
-            case UNLOCK -> "armory_lock";
+            case KEY -> "body";
+            case UNLOCK -> "cage";
             case LOADOUT -> "gear";
             case CARD -> "card";
             case OFFICE -> "d3";
@@ -97,7 +110,7 @@ final class TerminalMission {
             case POWER -> panels.getFirst();
             case DRAIN -> "drain";
             case PIER -> "pier_key";
-            case YARD -> "fork";
+            case YARD -> "evac";
             case EVAC -> "evac";
             case RAMP -> "ramp";
             case BOARD -> "exit";
@@ -106,7 +119,9 @@ final class TerminalMission {
 
     private String personal(TerminalCampaign.Seat member) {
         if (canCollect(member) && near(member.player, "rations", 3)) return "rations";
-        if (reached(Step.LOADOUT) && !member.equipped) return "gear";
+        if (reached(Step.LOADOUT) && !member.equipped) return locker(member);
+        if (step == Step.TOOLS) return List.of("kit", "kit2", "kit3").stream().min(
+                java.util.Comparator.comparingDouble(k -> site.feet(k).distanceToSqr(member.player.position()))).orElseThrow();
         if (!issued && member.kit.alpha && member.equipped && step == Step.CARD
                 && near(member.player, "alpha1", 9)) return "alpha1";
         return goal();
@@ -129,6 +144,16 @@ final class TerminalMission {
         int left = Math.max(0, (timeLeft() + 19) / 20);
         String clock = "%02d:%02d".formatted(left / 60, left % 60);
         if (s.equipped && step == Step.CHARGE && (player.hasEffect(net.minecraft.world.effect.MobEffects.DAMAGE_BOOST) || assistant != null && assistedUntil >= run.ticks)) k = "heavy";
+        if (step == Step.KEY && !k.equals("rations"))
+            return "§e" + clock + "  §f" + step.label + " · 右键或潜行";
+        if (k.startsWith("locker")) return "§e" + clock + "  §f搜查个人装备柜 · 右键或潜行";
+        if (step == Step.CHARGE && !meshOpen && near(player, "mesh", 3))
+            return "§e" + clock + "  §f拆开铁网 · 右键或潜行";
+        if ((step == Step.POWER || step == Step.TOOLS) && near(player, "diagram", 2)
+                && panels.stream().noneMatch(key -> near(player, key, 2)))
+            return "§e" + clock + "  §f查看泵站线路图 · 右键或潜行";
+        if (step == Step.BOARD && site.aboard(player.position()))
+            return "§e" + clock + "  §f留在船上，等待撤离";
         String label = switch (k) {
             case "rations" -> "领取桌上口粮";
             case "heavy" -> Step.HEAVY.label;
@@ -138,7 +163,7 @@ final class TerminalMission {
         };
         if (s.equipped && step == Step.POWER) label += " " + (totalPanels - panels.size()) + "/" + totalPanels;
         if (s.equipped && step == Step.DRAIN && drainStart >= 0) label = "排水中";
-        if (step == Step.BOARD && site.aboard(player.position())) label = "等待队友登船";
+
         var delta = site.feet(k).subtract(player.position());
         int d = (int) Math.ceil(delta.length());
         int angle = Math.floorMod((int) Math.round((Math.toDegrees(Math.atan2(-delta.x, delta.z))
@@ -159,31 +184,50 @@ final class TerminalMission {
         if (!near(player, k, 3.25)) return false;
         var target = site.point(k);
         if (hit != null) {
+            if ((k.equals("body") || k.equals("key1") || k.equals("key2")) && hit.equals(target.below())) return true;
+            if (k.equals("mesh") && hit.getX() == target.getX() && Math.abs(hit.getZ() - target.getZ()) <= 1
+                    && hit.getY() >= target.getY() && hit.getY() <= target.getY() + 2) return true;
             if (k.equals("heavy")) return hit.getX() == target.getX() && Math.abs(hit.getZ() - target.getZ()) <= 4
                     && hit.getY() >= target.getY() && hit.getY() <= target.getY() + 4;
             if (k.equals("d3") && hit.getX() == target.getX() - 1) hit = hit.east();
             return hit.getX() == target.getX() && hit.getZ() == target.getZ()
                     && hit.getY() >= target.getY() && hit.getY() <= target.getY() + 2;
         }
+        if (k.startsWith("locker") && !near(player, k, 1.2)) return false;
         var end = site.feet(k).add(0, 1, 0);
         return level.clip(new ClipContext(player.getEyePosition(), end, ClipContext.Block.COLLIDER,
                 ClipContext.Fluid.NONE, player)).getType() == HitResult.Type.MISS;
     }
 
     void begin() {
-        for (var panel : panels) site.panel(level, panel, false);
+        for (int i = 1; i <= 10; i++) site.panel(level, "ep" + i, !panels.contains("ep" + i));
         updateModels();
     }
 
     private void updateModels() {
+        props.tick();
         var targets = new LinkedHashMap<String, String>();
+        if (step == Step.KEY) {
+            for (String k : List.of("body", spareKey)) {
+                var pos = site.point(k);
+                for (var s : run.campaign.roster()) if (s.standing() && near(s.player, k, 8))
+                    level.sendParticles(s.player, ParticleTypes.END_ROD, false, pos.getX() + .5,
+                            pos.getY() + (k.equals("key3") ? 1.14 : .63), pos.getZ() + .5,
+                            1, .025, .025, .025, 0);
+            }
+        }
+        if (step == Step.TOOLS || step == Step.POWER) targets.put("diagram", "panel");
+        if (step == Step.TOOLS) {
+            targets.put("kit2", "toolset");
+            targets.put("kit3", "toolset");
+        }
         if (step.art != null && drainStart < 0) targets.put(goal(), step.art);
         if (step == Step.CHARGE) targets.put("heavy", "gate");
         if (step == Step.POWER) panels.forEach(k -> targets.put(k, "panel"));
         for (var member : run.campaign.roster()) {
             if (canCollect(member)) targets.put("rations", "rations");
             if (member.fallen || !reached(Step.LOADOUT)) continue;
-            if (!member.equipped) targets.put("gear", "locker");
+
             if (!issued && member.kit.alpha && member.equipped) targets.put("alpha1", "alpha1");
         }
         models.entrySet().removeIf(e -> {
@@ -261,6 +305,22 @@ final class TerminalMission {
         return true;
     }
 
+    private String panelLocation(String k) {
+        return switch (k) {
+            case "ep1" -> "泵房门旁";
+            case "ep2" -> "油库重门北侧";
+            case "ep3" -> "二号货仓北侧";
+            case "ep4" -> "一号货仓南侧";
+            case "ep5" -> "货仓通道";
+            case "ep6" -> "行政楼前";
+            case "ep7" -> "军械库南侧";
+            case "ep8" -> "行政楼东路";
+            case "ep9" -> "铁道旁";
+            case "ep10" -> "检查站南侧";
+            default -> throw new IllegalArgumentException(k);
+        };
+    }
+
     private boolean canOpen(TerminalCampaign.Seat s) {
         if (step == Step.HEAVY) return true;
         if (s.player.hasEffect(net.minecraft.world.effect.MobEffects.DAMAGE_BOOST)) return true;
@@ -288,7 +348,9 @@ final class TerminalMission {
             updateModels();
             return true;
         }
-        if (reached(Step.LOADOUT) && !s.equipped && touches(p, "gear", clicked)) {
+        if (step == Step.KEY && touches(p, spareKey, clicked)) k = spareKey;
+        if (step == Step.UNLOCK && touches(p, "cage_side", clicked)) k = "cage_side";
+        if (reached(Step.LOADOUT) && !s.equipped && touches(p, locker(s), clicked)) {
             lastUse.put(s.id, run.ticks + 6);
             p.stopUsingItem();
             s.rations.exchange(p, s.order);
@@ -305,21 +367,42 @@ final class TerminalMission {
             lastUse.put(s.id, run.ticks + 8);
             return claimCase(s);
         }
+        if (reached(Step.CHARGE) && !meshOpen && touches(p, "mesh", clicked)) {
+            meshOpen = true;
+            site.release(level, "mesh");
+            level.playSound(null, site.point("mesh"), SoundEvents.IRON_DOOR_OPEN, SoundSource.BLOCKS, 1, .8f);
+            return true;
+        }
         if (step == Step.CHARGE && touches(p, "heavy", clicked)) k = "heavy";
+        if (step == Step.TOOLS) {
+            if (touches(p, "kit2", clicked)) k = "kit2";
+            else if (touches(p, "kit3", clicked)) k = "kit3";
+        }
         if (step == Step.POWER || step == Step.TOOLS) {
-            for (var panel : panels) if (touches(p, panel, clicked)) { k = panel; break; }
+            String fault = null;
+            for (var panel : panels) if (touches(p, panel, clicked)) { fault = panel; break; }
+            if (fault != null) k = fault;
+            else if (touches(p, "diagram", clicked)) {
+                lastUse.put(s.id, run.ticks + 40);
+                String list = panels.stream().map(this::panelLocation).collect(java.util.stream.Collectors.joining("、"));
+                p.sendSystemMessage(Component.literal("泵站断路 · " + list));
+                return true;
+            }
         }
         if (auto(step) || !touches(p, k, clicked)) return false;
         lastUse.put(s.id, run.ticks + 8);
         if (k.startsWith("ep")) {
             if (step == Step.TOOLS && level.random.nextInt(10) != 0) {
-                run.penalty(s, 20);
-                return notice(p, "强修失败 · 先拿工具包可安全维修");
+                lastUse.put(s.id, run.ticks + 50);
+                // An injured arm briefly slows work without killing a full-health player.
+                if (p.getHealth() > 1) run.penalty(s, Math.min(4f, p.getHealth() - 1));
+                p.addEffect(new net.minecraft.world.effect.MobEffectInstance(
+                        net.minecraft.world.effect.MobEffects.DIG_SLOWDOWN, 100, 1, false, false));
+                return notice(p, "手臂受伤 · 使用工具包维修");
             }
             site.panel(level, k, true);
             panels.remove(k);
             if (panels.isEmpty()) {
-                site.open(level, "pump_gate");
                 next(Step.DRAIN);
             } else updateModels();
             return true;
@@ -327,7 +410,8 @@ final class TerminalMission {
         switch (step) {
             case KEY -> next(Step.UNLOCK);
             case UNLOCK -> {
-                site.open(level, k);
+                site.release(level, "cage");
+                level.playSound(null, site.point(k), SoundEvents.IRON_DOOR_OPEN, SoundSource.BLOCKS, 1, 1);
                 next(Step.LOADOUT);
             }
             case LOADOUT -> { return notice(p, "等待队友领取装备"); }
@@ -345,6 +429,7 @@ final class TerminalMission {
                                 site.point(k).getZ() + .5, 4, .4, .7, 1, 0);
                     }
                     site.open(level, "heavy");
+                    site.open(level, "pump_gate");
                     next(Step.TOOLS);
                 }
             }
@@ -371,8 +456,8 @@ final class TerminalMission {
     }
 
     void tick() {
-        if (timeLeft() <= 0) {
-            run.campaign.finish(false, false, boarding() ? "未能及时登船" : "行动超时");
+        if (!boarding() && timeLeft() <= 0) {
+            run.campaign.finish(false, false, "行动超时");
             return;
         }
         if (step == Step.LOADOUT && !waitingForGear()) {
@@ -398,7 +483,8 @@ final class TerminalMission {
             var p = s.player;
             if (!site.aboard(p.position())) allAboard = false;
             if (step == Step.SAFE && near(p, "second", 4)) next(Step.CHARGE);
-            if (step == Step.YARD && near(p, "fork", 12)) next(Step.EVAC);
+            // Any of the seven sally gates leads to an eligible yard approach.
+            if (step == Step.YARD && (site.zone(p.blockPosition()) >= 8 || near(p, "evac", 8))) next(Step.EVAC);
             boolean atRamp = step == Step.RAMP && (near(p, "ramp", 6) || site.aboard(p.position()));
             if ((atRamp || step == Step.BOARD) && refused()) {
                 run.campaign.finish(false, false, TerminalGuard.Response.REFUSE.notice);
@@ -412,12 +498,15 @@ final class TerminalMission {
                 if (held % 15 == 0) use(s, null);
             } else crouch.remove(s.id);
         }
-        if (step == Step.BOARD && survivors > 0 && allAboard)
-            run.campaign.finish(true, false, "撤离结束");
+        if (boarding() && timeLeft() <= 0) {
+            boolean success = step == Step.BOARD && survivors > 0 && allAboard && !refused();
+            run.campaign.finish(success, false, success ? "撤离结束" : "未能及时登船");
+        }
     }
 
     void clear() {
         models.values().forEach(Display.ItemDisplay::discard);
         models.clear();
+        props.clear();
     }
 }

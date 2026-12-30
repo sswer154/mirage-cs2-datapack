@@ -1,12 +1,10 @@
 package com.sandrone.cs2ai;
 
 import com.sandrone.cs2ai.TerminalBossSquad.Encounter;
-import com.sandrone.cs2ai.TerminalMission.Step;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Set;
-import net.minecraft.core.BlockPos;
+import java.util.Map;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -16,12 +14,14 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 
-/** Proximity triggers are consumed once. Distant sectors do not keep level tickets or ticking mobs. */
+/** Finite mission squads. Distant sectors do not keep level tickets or ticking mobs. */
 final class TerminalEncounters {
     private final TerminalRun run;
     private final ServerLevel level;
     final RaidZones zones;
-    private final Set<TerminalSite.Group> fired = new HashSet<>();
+    private record Slot(Wave wave, int index) {}
+    private final List<Wave> waves;
+    private final Map<TrainingBot, Slot> owners = new IdentityHashMap<>();
     private final List<TrainingBot> actors = new ArrayList<>();
     private final int party;
     private final Encounter commander;
@@ -34,6 +34,7 @@ final class TerminalEncounters {
         party = run.campaign.size();
         zones = new RaidZones(level, party);
         commander = run.site.bosses.get(level.random.nextInt(run.site.bosses.size()));
+        waves = run.site.groups.stream().map(Wave::new).toList();
     }
 
     static List<BotRole> roles(Encounter encounter) {
@@ -50,52 +51,27 @@ final class TerminalEncounters {
         };
     }
 
-    private static Step trigger(String id) {
-        return switch (id) {
-            case "armory" -> Step.CARD;
-            case "screening" -> Step.CARD;
-            case "admin", "siding" -> Step.OFFICE;
-            case "depots" -> Step.CHARGE;
-            case "fuel" -> Step.TOOLS;
-            case "fork", "command" -> Step.YARD;
-            case "north", "sheds" -> Step.EVAC;
-            case "pier" -> Step.RAMP;
-            default -> Step.KEY;
-        };
-    }
-
     private boolean inRange(TerminalSite.Group group, List<TerminalCampaign.Seat> live) {
-        if (!run.mission.reached(trigger(group.id()))) return false;
+        if (!run.mission.reached(group.phase())) return false;
         for (var s : live) {
             var p = s.player.blockPosition();
             if (Math.abs(run.site.zone(p) - group.index()) > 1) continue;
-            if (group.center().distSqr(p) <= 62 * 62) return true;
+            if (group.center().distSqr(p) <= group.radius() * group.radius()) return true;
         }
         return false;
     }
 
-    void track(ServerPlayer p) {
-        int zone = run.site.zone(p.blockPosition());
-        zones.terminalMember(p, zone < 10 ? "Z0" + zone : "Z10");
-    }
+    private final class Wave {
+        final TerminalSite.Group group;
+        final RaidFaction faction;
+        final List<BotRole> roles;
+        final int[] eligible;
+        final float[] remaining;
+        int start = -1;
 
-    void tick(List<TerminalCampaign.Seat> live) {
-        for (var s : live) track(s.player);
-        if (run.ticks % 10 != 0) return;
-        actors.removeIf(bot -> {
-            if (bot.isAlive() && !bot.isRemoved()) {
-                if (live.stream().anyMatch(s -> s.player.distanceToSqr(bot) <= 112 * 112)) return false;
-                bot.discard();
-            }
-            zones.retireTerminal(bot);
-            return true;
-        });
-        // A split party can keep several sectors active. The commander and all
-        // escorts must fit together even if other squads are still alive.
-        int reserved = commanderDeployed ? 0 : roles(commander).size();
-        for (var group : run.site.groups) {
-            if (fired.contains(group) || !inRange(group, live)) continue;
-            var faction = switch (group.side()) {
+        Wave(TerminalSite.Group group) {
+            this.group = group;
+            faction = switch (group.side()) {
                 case "fox" -> RaidFaction.FOX;
                 case "boss" -> RaidFaction.BOSS;
                 case "garrison" -> RaidFaction.RUAF;
@@ -103,15 +79,45 @@ final class TerminalEncounters {
                 case "scav" -> RaidFaction.SCAV;
                 default -> throw new IllegalArgumentException(group.side());
             };
-            var roles = faction == RaidFaction.BOSS ? roles(commander) :
+            roles = faction == RaidFaction.BOSS ? roles(commander) :
                     java.util.Collections.nCopies(group.spawn().size(),
                             faction == RaidFaction.FOX ? BotRole.BLACK_DIV : BotRole.ROGUE);
-            int limit = faction == RaidFaction.BOSS ? run.site.cap : run.site.cap - reserved;
-            if (actors.size() + roles.size() > limit) continue;
+            eligible = new int[roles.size()];
+            remaining = new float[roles.size()];
+        }
+
+        void retire(int slot, TrainingBot bot) {
+            // Only a living non-boss leaving the simulation can return, once, with
+            // its old health. A slain slot never enters the deployment queue again.
+            if (faction != RaidFaction.BOSS && remaining[slot] == 0 && bot.getHealth() > 0
+                    && (!bot.isRemoved() || bot.getRemovalReason() == net.minecraft.world.entity.Entity.RemovalReason.UNLOADED_TO_CHUNK)) {
+                remaining[slot] = bot.getHealth();
+                eligible[slot] = run.ticks + 100;
+            }
+        }
+
+        int deploy(List<TerminalCampaign.Seat> live, int budget) {
+            if (budget == 0 || !inRange(group, live)) return 0;
+            if (start < 0) start = run.ticks + group.delay();
+            if (run.ticks < start) return 0;
+            var slots = new ArrayList<Integer>();
+            for (int i = 0; i < eligible.length; i++) {
+                if (run.ticks < eligible[i]) continue;
+                var pos = group.spawn().get(i);
+                if (live.stream().anyMatch(s -> pos.distSqr(s.player.blockPosition()) < 16)) continue;
+                slots.add(i);
+            }
+            if (slots.isEmpty() || slots.size() > budget || actors.size() + slots.size() > run.site.cap
+                    - (commanderDeployed || faction == RaidFaction.BOSS ? 0 : roles(commander).size())) return 0;
+            if (faction == RaidFaction.BOSS && slots.size() != roles.size()) return 0;
+
             var team = new ArrayList<TrainingBot>();
             try {
-                for (int i = 0; i < roles.size(); i++)
-                    team.add(spawn(group, group.spawn().get(i), faction, roles.get(i)));
+                for (int i : slots) {
+                    var bot = spawn(group, i, faction, roles.get(i));
+                    team.add(bot);
+                    if (remaining[i] > 0) bot.setHealth(Math.min(bot.getMaxHealth(), remaining[i]));
+                }
                 if (faction == RaidFaction.BOSS && team.size() > 1) {
                     var leader = team.getFirst();
                     var squad = new TerminalBossSquad(TerminalBossSquad.Kind.valueOf(commander.name()),
@@ -123,29 +129,61 @@ final class TerminalEncounters {
                 team.forEach(TrainingBot::discard);
                 throw error;
             }
-            actors.addAll(team);
-            fired.add(group);
-            if (faction == RaidFaction.BOSS) {
-                commanderDeployed = true;
-                reserved = 0;
+            for (int n = 0; n < slots.size(); n++) {
+                int i = slots.get(n);
+                eligible[i] = Integer.MAX_VALUE;
+                owners.put(team.get(n), new Slot(this, i));
             }
+            actors.addAll(team);
+            if (faction == RaidFaction.BOSS) commanderDeployed = true;
             peak = Math.max(actors.size(), peak);
+            return team.size();
         }
     }
 
-    private TrainingBot spawn(TerminalSite.Group group, BlockPos at, RaidFaction faction, BotRole role) {
+    void track(ServerPlayer p) {
+        int zone = run.site.zone(p.blockPosition());
+        zones.terminalMember(p, zone < 10 ? "Z0" + zone : "Z10");
+    }
+
+    void tick(List<TerminalCampaign.Seat> live) {
+        for (var s : live) track(s.player);
+        if (run.ticks % 10 != 0) return;
+        actors.removeIf(bot -> {
+            if (bot.isAlive() && !bot.isRemoved()
+                    && live.stream().anyMatch(s -> s.player.distanceToSqr(bot) <= 112 * 112)) return false;
+            var owner = owners.remove(bot);
+            owner.wave().retire(owner.index(), bot);
+            if (bot.isAlive() && !bot.isRemoved()) bot.discard();
+            zones.retireTerminal(bot);
+            return true;
+        });
+        // Limit per-pass chunk and entity work in addition to the live cap.
+        int budget = 8;
+        for (var wave : waves) budget -= wave.deploy(live, budget);
+    }
+
+    private TrainingBot spawn(TerminalSite.Group group, int index, RaidFaction faction, BotRole role) {
+        var at = group.spawn().get(index);
+        boolean sniper = group.id().equals("sniper");
+        boolean guard = TerminalGuard.assigned(group.id(), group.zone(), faction);
         var spec = RaidWeapons.resolve(role, level.random);
         String gun = spec == null ? TerminalArsenal.AK : spec.gun().toString();
         if (faction == RaidFaction.FOX) gun = List.of("tacz:m4a1", "tacz:hk416d", "tacz:scar_l").get(level.random.nextInt(3));
+        if (sniper) gun = "tacz:m700";
         var variant = run.campaign.arsenal().get(gun);
         if (variant == null) variant = run.campaign.arsenal().get(TerminalArsenal.AK);
         var setup = new BotAuthoring.Setup(role.name(), role.terminalUnit() ? BotProfile.BOSS : BotProfile.HARD,
                 role.health(party), 0, net.minecraft.resources.ResourceLocation.parse(variant.id()));
-        var bounds = new AABB(group.center()).inflate(68, 13, 68);
-        var patrol = group.spawn().stream().map(Vec3::atBottomCenterOf).toList();
+        int range = Math.max(68, group.radius());
+        var bounds = new AABB(group.center()).inflate(range, 13, range);
+        var path = group.paths().get(index).stream().map(Vec3::atBottomCenterOf).toList();
+        var patrol = List.of(path.getLast(), Vec3.atBottomCenterOf(at));
+        var direction = path.getFirst().subtract(patrol.getLast());
+        float yaw = (float) Math.toDegrees(Math.atan2(-direction.x, direction.z));
         var zone = new RaidZones.Zone(group.zone(), group.index(), bounds, List.of(), patrol);
         var source = level.getServer().createCommandSourceStack().withLevel(level)
-                .withRotation(new Vec2(0, level.random.nextInt(360))).withSuppressedOutput();
+                .withRotation(new Vec2(0, yaw)).withSuppressedOutput();
         level.getChunkAt(at);
         var actor = Cs2Ai.spawnRaid(source, Vec3.atBottomCenterOf(at), setup, zone, variant.parts());
         try {
@@ -153,7 +191,8 @@ final class TerminalEncounters {
             config.putString("zoneId", group.zone());
             config.putString("botRole", role.name());
             config.putString("raidFaction", faction.name());
-            config.putBoolean("terminalGuard", TerminalGuard.assigned(group.id(), group.zone(), faction));
+            config.putBoolean("terminalGuard", guard);
+            if (guard || sniper) config.putInt("aggroRange", range);
             actor.addTag(TerminalCampaign.PLAYING);
             actor.addTag("cs2_raid_bot");
             actor.addTag("cs2_role." + role.name());
@@ -162,6 +201,7 @@ final class TerminalEncounters {
             actor.configureRaid(config, party);
             actor.raid.setPatrolPoints(patrol);
             actor.raid.wake();
+            actor.raid.opening(path);
             if (faction == RaidFaction.CIVILIAN) {
                 actor.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
             } else {
@@ -176,6 +216,7 @@ final class TerminalEncounters {
                     actor.setDropChance(slot, 0);
                 }
             }
+            Cs2Ai.broadcastAppearance(actor);
             return actor;
         } catch (RuntimeException error) {
             actor.discard();
@@ -185,6 +226,7 @@ final class TerminalEncounters {
 
     void clear() {
         zones.clear();
+        owners.clear();
         actors.clear();
     }
 }
