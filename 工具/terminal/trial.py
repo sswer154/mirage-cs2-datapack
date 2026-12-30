@@ -113,11 +113,21 @@ def trial(b, paths):
     fn(
         "tick",
         [
-            join
-            + "title @s actionbar "
-            + dump({"text": "在石英标记上蹲下，进入港区", "color": "yellow"}),
-            join + "execute if predicate terminal_walk:using run function terminal_walk:join",
+            join + "function terminal_walk:reception",
             f"execute if entity {members} in minecraft:overworld run function terminal_walk:play",
+        ],
+    )
+    # A late visitor is still in the staging room. They cannot reach the ship
+    # in time, so don't add them to the boarding count after the gate opens.
+    fn(
+        "reception",
+        [
+            f"execute if data storage terminal_walk:state installed if score #step {obj} matches 16..{DONE - 1} "
+            + "run return run title @s actionbar "
+            + dump({"text": "队伍正在撤离，请等本轮结束后再加入", "color": "yellow"}),
+            "title @s actionbar "
+            + dump({"text": "在石英标记上蹲下，进入港区", "color": "yellow"}),
+            "execute if predicate terminal_walk:using run function terminal_walk:join",
         ],
     )
     # A visitor can be offline when the party restarts. Persist one round
@@ -127,6 +137,7 @@ def trial(b, paths):
         [
             f"scoreboard players operation @s {obj} = #round {obj}",
             "scoreboard players reset @s port_return",
+            "tag @s remove port_release",
         ],
     )
     fn("regroup", ["function terminal_walk:register", safe])
@@ -136,6 +147,9 @@ def trial(b, paths):
             "execute unless data storage terminal_walk:state installed run function terminal_walk:init",
             f"tag @s add {TAG}",
             "function terminal_walk:register",
+            # Never let the same crouch both join and reset the entire team.
+            score(f"{DONE}..", "tag @s add port_release"),
+            score(f"{DONE}..", "tellraw @s " + dump({"text": "本轮已结束，松开潜行再蹲下可为全队重开。", "color": "yellow"})),
             "scoreboard players set @s port_guide 0",
             "scoreboard players enable @s port_guide",
             "tellraw @s "
@@ -426,7 +440,8 @@ def trial(b, paths):
         "nearby",
         near
         + [
-            f"execute if score #step {obj} matches {DONE}.. positioned {spawn} if entity @s[distance=..2] if predicate terminal_walk:using run function terminal_walk:restart"
+            "execute if entity @s[tag=port_release] unless predicate terminal_walk:using run tag @s remove port_release",
+            f"execute if score #step {obj} matches {DONE}.. positioned {spawn} if entity @s[tag=!port_release,distance=..2] if predicate terminal_walk:using run function terminal_walk:restart"
         ],
     )
     for key, cells in paths.items():

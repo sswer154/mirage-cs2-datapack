@@ -426,6 +426,17 @@ class Rehearsal(unittest.TestCase):
         self.assertIn("set #time port_walk 3600", self.functions["take/evac"])
         self.assertIn("run function terminal_walk:boarding", self.functions["nearby"])
 
+    def test_no_reinforcements_during_boarding(self):
+        self.assertIn("function terminal_walk:reception", self.functions["tick"])
+        reception = self.functions["reception"]
+        stop = reception.index("if score #step port_walk matches 16..17 run return run title")
+        self.assertLess(stop, reception.index("run function terminal_walk:join"))
+        self.assertIn("matches 18.. run tag @s add port_release", self.functions["join"])
+        near = self.functions["nearby"]
+        self.assertIn("unless predicate terminal_walk:using run tag @s remove port_release", near)
+        self.assertIn("if entity @s[tag=!port_release,distance=..2]", near)
+        self.assertIn("tag @s remove port_release", self.functions["register"])
+
     def test_boarding_and_offline_restart(self):
         party = f"@a[tag={TAG},gamemode=!spectator"
         counts = self.functions["boarding"].splitlines()
