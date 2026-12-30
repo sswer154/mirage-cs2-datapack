@@ -198,8 +198,8 @@ final class RaidSupplies {
         }
     }
 
-    static String objective(RaidRules run, ServerPlayer p, Collection<RaidLoop.Member> squad) {
-        if (run.paid) return run.objective();
+    static String objective(RaidRules run, ServerPlayer p, Collection<RaidLoop.Member> squad, boolean roomsClear) {
+        if (run.paid) return run.objective(roomsClear);
         var held = holders(squad);
         String guide = "";
         double best = Double.POSITIVE_INFINITY;
@@ -243,10 +243,10 @@ final class RaidSupplies {
                     ? "信号棒已取走 · /cs2raid status 查询去向" : "绞车室取绿色信号棒 · /cs2raid status";
             if (!held.containsKey("engine_keycard") && !done(run, "engine_keycard")) {
                 if (run.taken.contains("engine_keycard")) return "门卡已取走 · /cs2raid status 查询去向";
-                return run.gates.containsKey("locker") ? "医务室取更衣室门卡 · 轮机舱自由通行" : "医务室取轮机舱钥匙卡";
+                return run.gates.containsKey("locker") ? "医务室取更衣室门卡" : "医务室取轮机舱钥匙卡";
             }
-            return run.gates.containsKey("locker") ? "前往轮机舱 · 无需刷卡" : "刷卡开启轮机舱";
+            return run.gates.containsKey("locker") ? "前往轮机舱" : "刷卡开启轮机舱";
         }
-        return run.objective();
+        return run.objective(roomsClear);
     }
 }

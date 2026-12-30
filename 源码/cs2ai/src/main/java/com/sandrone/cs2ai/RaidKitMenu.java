@@ -23,7 +23,7 @@ final class RaidKitMenu extends ChestMenu {
     // Only the public roster preview has no cart. A cart always belongs to an enrolled seat.
     private final RaidKit.Cart cart;
     private final int budget;
-    static final int EXIT = 46, TEAM = 48, BACK = 49, JOIN = 42, LOBBY = 38;
+    static final int EXIT = 46, TEAM = 48, BACK = 49, JOIN = 42, LOBBY = 38, TICKET = 40;
     private String previewStatus;
 
     static void preview(ServerPlayer p) {
@@ -68,7 +68,8 @@ final class RaidKitMenu extends ChestMenu {
         if (slot < 18) return (slot < 16 ? "主武器" : "副武器") + " · 与基础盒共占 2 格";
         if (slot <= 21) return "出击时自动穿戴，不占背包格";
         if (slot <= 26) return "决定解锁格数，与护甲独立";
-        if (slot == 27) return "出击时自动启用，不占头盔";
+        if (slot == RaidKit.MASK_SLOT) return "出击时自动启用，不占头盔";
+        if (slot == RaidKit.VISION_SLOT) return "默认关闭，不占头盔";
         if (slot == RaidKit.C4_SLOT) return "炸开锁链门 · 占 " + count + " 格";
         if (slot == 36 || slot == 37) return "并入随枪钻石盒，不额外占格";
         if (slot == RaidKit.REPAIR_SLOT) return "持续右键 10 秒修满全身护甲 · 占 " + count + " 格";
@@ -92,7 +93,15 @@ final class RaidKitMenu extends ChestMenu {
             previewStatus = RaidLoop.lobbyStatus(owner);
             put(4, new ItemStack(Items.NETHER_STAR), "§b" + teamTitle(seats), "§f" + previewStatus,
                     "§7高难 · 1–4 人 · 限时 50 分钟", "§7仅查看不占位，加入后开始配装");
-            put(LOBBY, new ItemStack(Items.ARROW), "§b返回大厅", "§7不加入小队");
+            put(LOBBY, new ItemStack(Items.ARROW), "§b返回战术撤离");
+            put(31, new ItemStack(Items.WRITABLE_BOOK), "§b出击指南",
+                    "§7选择装备，余款汇入小队。全员准备后出击。",
+                    "§7靠近倒地队友，右键救援 20 秒。",
+                    "§7第三阶段带绿色信号棒到 H 区撤离。");
+            if (owner.server != null) {
+                var info = TerminalAccess.summary(owner.server, owner.getUUID());
+                drawTicket(info);
+            }
             boolean full = seats.size() >= 4;
             put(JOIN, new ItemStack(full ? Items.BARRIER : Items.LIME_CONCRETE),
                     full ? "§c小队已满" : "§a加入小队", "§7" + previewStatus,
@@ -118,12 +127,40 @@ final class RaidKitMenu extends ChestMenu {
         }
     }
 
+    private void drawTicket(net.minecraft.nbt.CompoundTag info) {
+        if (info.getBoolean("Unavailable")) {
+            put(TICKET, new ItemStack(Items.PAPER), "§6终点站 · 港口通行证", "§7" + info.getString("Message"));
+            return;
+        }
+        int tickets = info.getInt("Tickets"), max = info.getInt("MaxTickets"), reserved = info.getInt("Reserved");
+        long pts = info.getLong("ExchangePoints");
+        int cost = info.getInt("ExchangeCost");
+        String t = info.getBoolean("TidalCleared") ? "§a✓" : "§7○";
+        String r = info.getBoolean("RainportCleared") ? "§a✓" : "§7○";
+        String h = info.getBoolean("HuntCleared") ? "§a✓" : "§7○";
+        var pass = new ItemStack(tickets > 0 ? Items.NAME_TAG : Items.PAPER);
+        if (info.getBoolean("Alpha1Unlocked")) pass.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+        put(TICKET, pass, "§6终点站 · 港口通行证 §e" + tickets + "/" + max
+                        + (reserved > 0 ? " §7· 对局预扣 " + reserved : ""),
+                "§7可兑换藏品积分 §f" + pts + " §7/ 单价 §e" + cost,
+                "§7Alpha-1 罪证箱 " + info.getInt("ClearedCount") + "/3 · "
+                        + t + " §f潮汐  " + r + " §f雨港  " + h + " §f猎场",
+                tickets + reserved >= max ? "§e已达门票持有上限"
+                        : pts >= cost ? "§a左键立即兑换 1 张门票" : "§7撤离带出收藏品攒够积分后可兑换");
+    }
+
     RaidKitMenu(int id, Inventory inv, ServerPlayer owner, RaidKit.Cart cart, int budget) {
         super(MenuType.GENERIC_9x6, id, inv, new SimpleContainer(54), 6);
         this.owner = owner;
         this.cart = cart;
         this.budget = budget;
-        if (cart != null && RaidRecords.get(owner.server).firstVisit(owner.getUUID())) cart.guide = true;
+        if (cart != null) {
+            try {
+                if (RaidRecords.get(owner.server).firstVisit(owner.getUUID())) cart.guide = true;
+            } catch (TerminalLedger.Unavailable ignored) {
+                cart.guide = true;
+            }
+        }
         draw();
     }
 
@@ -143,7 +180,8 @@ final class RaidKitMenu extends ChestMenu {
             case 24 -> Items.CHEST;
             case 25 -> Items.BARREL;
             case 26 -> Items.ENDER_CHEST;
-            case 27 -> Items.TINTED_GLASS;
+            case RaidKit.MASK_SLOT -> Items.TINTED_GLASS;
+            case RaidKit.VISION_SLOT -> Items.SPYGLASS;
             default -> Items.DIAMOND;
         });
     }
@@ -152,7 +190,8 @@ final class RaidKitMenu extends ChestMenu {
         if (slot < 18) return (slot < 16 ? "主武器" : "副武器") + " · 附 " + RaidKit.baseGroups() + " 组钻石盒备弹";
         if (slot < 22) return slot == 18 ? "不穿戴防具" : "含全套四件护甲，不影响背包容量；6 级甲附保护 I";
         if (slot < 27) return RaidKit.unlocked(owner) < 0 ? "未启用锁格，当前可用 36 格" : "固定解锁格数，与护甲独立";
-        if (slot == 27) return "出击时自动启用，/cs2raid mask 切换，不占头盔";
+        if (slot == RaidKit.MASK_SLOT) return "与夜视仪二选一 · 默认开启 · /cs2raid mask 切换";
+        if (slot == RaidKit.VISION_SLOT) return "与防毒面具二选一 · 默认关闭";
         if (slot == RaidKit.C4_SLOT) return "炸开锁链门，前往 Wedge 战区";
         if (slot >= 29 && slot <= 33) {
             var limit = RaidKit.limit(Math.max(1, seats.size()));
@@ -174,6 +213,7 @@ final class RaidKitMenu extends ChestMenu {
         warned = cart.warned;
         ready = cart.ready;
         controls();
+        put(50, new ItemStack(Items.ARROW), "§b返回战术撤离", "§7保留配装与小队席位");
         if (roster) {
             drawRoster();
             return;
@@ -198,6 +238,10 @@ final class RaidKitMenu extends ChestMenu {
             if (offer == null) continue;
             if (i < 18 && !RaidKit.registered(offer)) {
                 put(i, new ItemStack(Items.BARRIER), "§c" + offer.name(), "服务器缺少枪包或配件，暂不可选");
+                continue;
+            }
+            if (i == RaidKit.VISION_SLOT && !RaidVisionWire.supported(owner)) {
+                put(i, new ItemStack(Items.BARRIER), "§c夜视仪", "更新破冰船客户端模组后可选");
                 continue;
             }
             var preview = icon(i, offer);
@@ -292,16 +336,20 @@ final class RaidKitMenu extends ChestMenu {
         if (player != owner || owner.containerMenu != this) return;
         if (cart == null) {
             if (joinClick(slot, button, type)) RaidLoop.joinFromPreview(owner);
-            else if (type == ClickType.PICKUP && button == 0 && slot == LOBBY) {
-                owner.closeContainer();
-                var commands = owner.server.getCommands();
-                if (commands.getDispatcher().getRoot().getChild("cs2lobby") != null)
-                    commands.performPrefixedCommand(owner.createCommandSourceStack(), "cs2lobby");
+            else if (type == ClickType.PICKUP && button == 0 && slot == TICKET) {
+                TerminalCommands.exchange(owner);
+                draw();
+            } else if (type == ClickType.PICKUP && button == 0 && slot == LOBBY) {
+                RaidOwnership.returnToExtractions(owner);
             }
             if (owner.containerMenu == this) sendAllDataToRemote();
             return;
         }
         if (type == ClickType.PICKUP && (button == 0 || button == 1)) {
+            if (button == 0 && slot == 50) {
+                RaidOwnership.returnToExtractions(owner);
+                return;
+            }
             if (button == 0 && slot == EXIT) {
                 RaidLoop.leaveStaging(owner, cart);
                 return;
@@ -332,6 +380,7 @@ final class RaidKitMenu extends ChestMenu {
             } else if (slot == 53 && button == 0) {
                 RaidLoop.ready(owner);
             } else if (slot >= 0 && slot < RaidKit.SLOT_COUNT && RaidKit.offer(slot) != null) {
+                if (slot == RaidKit.VISION_SLOT && button == 0 && !RaidVisionWire.supported(owner)) return;
                 if (slot < 18 && button == 0 && !RaidKit.registered(RaidKit.offer(slot))) {
                     owner.sendSystemMessage(Component.literal("§c服务器缺少对应枪包或配件"));
                 } else {

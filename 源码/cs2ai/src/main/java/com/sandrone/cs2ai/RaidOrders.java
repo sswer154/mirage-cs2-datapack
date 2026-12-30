@@ -124,6 +124,18 @@ final class RaidOrders {
         return track != null && point != null && track.repeated(point, now);
     }
 
+    final FoxAdvance advance = new FoxAdvance();
+
+    boolean crossesLoss(Vec3 feet, Vec3 goal, int now) {
+        // Avoid the exact firing lane immediately, before a second loss marks a larger hazard.
+        for (var loss : losses) {
+            if (now - loss.tick < 50 && (FoxAdvance.inLane(feet, goal, loss.point)
+                    || goal.distanceToSqr(loss.point) < 2.25 && goal.distanceToSqr(loss.point) < feet.distanceToSqr(loss.point)))
+                return true;
+        }
+        return false;
+    }
+
     boolean loss(Vec3 origin, int now) {
         while (!losses.isEmpty() && now - losses.getFirst().tick >= 200) losses.removeFirst();
         boolean repeated = losses.stream().anyMatch(c -> origin.distanceToSqr(c.point) <= 36);

@@ -36,7 +36,14 @@ public final class Cs2AiClient {
         return bots.containsKey(id);
     }
     private record Skin(ResourceLocation texture, boolean slim, byte[] png) {}
-    private record Appearance(BotRole role, String ysmModel) {}
+    private record Appearance(BotRole role, String ysmModel, ResourceLocation skin) {
+        static Appearance of(BotRole role, String model) {
+            if (model.matches("terminal/[a-z_]+")) {
+                return new Appearance(role, "", ResourceLocation.fromNamespaceAndPath("cs2ai", "textures/entity/" + model + ".png"));
+            }
+            return new Appearance(role, model, null);
+        }
+    }
     private static final Map<UUID, Skin> skins = new HashMap<>();
     private static final Map<UUID, Appearance> appearances = new HashMap<>();
     private BotRenderer renderer;
@@ -90,6 +97,7 @@ public final class Cs2AiClient {
 
     public Cs2AiClient(IEventBus bus) {
         RaidVoteHud.register(bus);
+        RaidVisionClient.register(bus);
         RaidSceneClient.register();
         bus.addListener(Cs2AiClient::addEditorTools);
         bus.addListener((EntityRenderersEvent.AddLayers event) -> {
@@ -100,9 +108,16 @@ public final class Cs2AiClient {
             RaidDoorWire.register(event, (payload, context) -> context.enqueueWork(() -> {
                 raidDoors = payload.active();
                 RaidVoteHud.playing(raidDoors);
+                RaidVisionClient.playing(raidDoors);
             }));
-            RaidSceneWire.register(event, (payload, context) -> context.enqueueWork(() ->
-                    RaidSceneClient.receive(payload.data())));
+            RaidVisionWire.register(event, (payload, context) -> context.enqueueWork(() ->
+                    RaidVisionClient.permission(payload.active())));
+            RaidSceneWire.register(event, (payload, context) -> context.enqueueWork(() -> {
+                if (payload.data().getBoolean("terminal")) {
+                    RaidVoteHud.playing(false);
+                    RaidSceneClient.clear();
+                } else RaidSceneClient.receive(payload.data());
+            }));
             RaidAtmosphereWire.register(event, (payload, context) -> context.enqueueWork(() ->
                     RaidAtmosphereClient.setSnowing(payload.snowing())));
             LobbyPickerWire.register(event, (payload, context) -> context.enqueueWork(() -> {
@@ -158,7 +173,7 @@ public final class Cs2AiClient {
                 }
                 try {
                     BotRole role = BotRole.valueOf(payload.role());
-                    appearances.put(payload.entity(), new Appearance(role, payload.ysmModel()));
+                    appearances.put(payload.entity(), Appearance.of(role, payload.ysmModel()));
                 } catch (IllegalArgumentException ignored) {
                     appearances.remove(payload.entity());
                 }
@@ -214,6 +229,7 @@ public final class Cs2AiClient {
             RaidAtmosphereClient.setSnowing(false);
             RaidSceneClient.clear();
             RaidVoteHud.playing(false);
+            RaidVisionClient.playing(false);
             bots.clear();
             for (UUID id : java.util.List.copyOf(skins.keySet())) forgetSkin(id);
             appearances.clear();
@@ -295,7 +311,8 @@ public final class Cs2AiClient {
             });
             addLayer(new RaidGearLayer(this, bot -> {
                 var a = appearances.get(bot.getUUID());
-                return a == null ? null : a.role();
+                if (a == null || a.skin() != null && a.skin().getPath().endsWith("/civilian.png")) return null;
+                return a.role();
             }));
         }
 
@@ -322,6 +339,7 @@ public final class Cs2AiClient {
             if (skin != null) return skin.texture();
             var appearance = appearances.get(bot.getUUID());
             if (appearance != null) {
+                if (appearance.skin() != null) return appearance.skin();
                 var roleSkin = RAID_SKINS.get(appearance.role());
                 if (roleSkin != null) return roleSkin;
             }

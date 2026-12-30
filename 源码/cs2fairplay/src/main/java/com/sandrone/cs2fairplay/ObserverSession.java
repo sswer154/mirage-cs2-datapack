@@ -28,6 +28,17 @@ final class ObserverSession {
     boolean pveViewerActive;
     boolean waitingNotified;
     boolean lobbyWaitNotified;
+    private long nextCameraPing = Long.MIN_VALUE;
+
+    // The vanilla client stops sending movement reminders when its camera is attached.
+    // Use the play ping/pong, not a synthetic move or a second keep-alive challenge.
+    boolean cameraPingDue(boolean attached, long millis) {
+        if (!attached || !(isActiveInEye() || mode == Mode.BOMB)) return false;
+        if (nextCameraPing == Long.MIN_VALUE) nextCameraPing = millis + 10_000;
+        if (millis < nextCameraPing) return false;
+        nextCameraPing = millis + 10_000;
+        return true;
+    }
 
     ObserverSession(UUID viewerUuid, long sessionId) {
         this.viewerUuid = viewerUuid;

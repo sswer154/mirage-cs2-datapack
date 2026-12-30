@@ -235,6 +235,11 @@ public final class CoopEnemyTracker {
         return CoopVariant.inferFromChallengeProperties(customName, isHusk, hasIronChest, baseSpeed);
     }
 
+    static int castingFlag(String variantId, boolean casting) {
+        return casting && (CoopVariant.SPORE.equals(variantId) || CoopVariant.HUNT_SPITTER.equals(variantId))
+                ? CoopVariant.FLAG_CASTING : 0;
+    }
+
     private static int computeFlags(LivingEntity entity, String variantId) {
         CompoundTag data = entity.getPersistentData();
         int flags = data.getInt(CoopVariant.EXPLICIT_ANIM_TAG) & CoopVariant.STATE_MASK;
@@ -247,11 +252,11 @@ public final class CoopEnemyTracker {
         boolean frozen = data.contains("Cs2CoopFrozen") ? data.getBoolean("Cs2CoopFrozen")
                 : entity instanceof Zombie zombie && zombie.isNoAi();
         if (frozen) flags |= CoopVariant.FLAG_FROZEN;
-        if (CoopVariant.SPORE.equals(variantId)) {
+        if (CoopVariant.SPORE.equals(variantId) || CoopVariant.HUNT_SPITTER.equals(variantId)) {
             AttributeInstance speed = entity.getAttribute(Attributes.MOVEMENT_SPEED);
             boolean casting = data.contains("Cs2CoopCasting") ? data.getBoolean("Cs2CoopCasting")
-                    : speed != null && speed.hasModifier(SPORE_HOLD_ID);
-            if (casting) flags |= CoopVariant.FLAG_CASTING;
+                    : CoopVariant.SPORE.equals(variantId) && speed != null && speed.hasModifier(SPORE_HOLD_ID);
+            flags |= castingFlag(variantId, casting);
         } else if (CoopVariant.SCREAMER.equals(variantId) || CoopVariant.HEALER.equals(variantId)) {
             // Do not predict a pulse from cooldowns: a heal or summon may have been blocked.
             if (data.getInt("Cs2CoopPulseUntil") > tick) flags |= CoopVariant.FLAG_PULSE;

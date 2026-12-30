@@ -39,15 +39,12 @@ final class LobbyMenu {
     private static final int READY_NOTICE_COOLDOWN_TICKS = 60;
     private static final int ROWS = 6;
     private static final String TRAINING = "training";
-    private static final String RAID_ACTION = "icebreaker";
-    private static final String RAID_NAME = "破冰船 · 黑狐突袭";
-    private static final String RAID_WARNING = "【高难】";
 
     enum Mode {
         BOMB("bomb", "爆破", "攻防、安包与拆包", "function cs2:match/start", "standard", TRAINING),
         TEAM_DM("team_dm", "团队死斗", "双方争夺击杀分数", "cs2dm start_team", "standard", "infinite_he"),
         SOLO_DM("solo_dm", "个人死斗", "各自争夺击杀分数", "cs2dm start", "standard"),
-        PVE("pve", "合作 PvE", "合作挑战敌人波次", "cs2challenge start",
+        PVE("pve", "合作 PvE", "战术撤离、推进战役、波次挑战和探索", "cs2challenge start",
                 "standard", "campaign", "endless", "weekly", "expedition");
 
         final String id;
@@ -204,7 +201,7 @@ final class LobbyMenu {
         };
     }
 
-    private static Item submodeIcon(Mode mode, String choice) {
+    static Item submodeIcon(Mode mode, String choice) {
         return switch (choice) {
             case TRAINING -> Items.TARGET;
             case HuntLobby.MODE -> Items.MINECART;
@@ -216,7 +213,7 @@ final class LobbyMenu {
         };
     }
 
-    private static String submodeDesc(Mode mode, String choice) {
+    static String submodeDesc(Mode mode, String choice) {
         if (TRAINING.equals(choice)) return "可单边开局，提供训练商店和训练工具";
         if (mode != Mode.PVE) return "";
         return switch (choice) {
@@ -392,38 +389,50 @@ final class LobbyMenu {
 
     private static int page(ServerPlayer viewer, String name, String argument) {
         LobbyPickerAccess.forget(viewer);
-        boolean selecting = name.equals("modes") || name.equals("submodes") || name.equals("maps");
+        // Switching to the PvE browser supersedes any unconfirmed PvP choice.
+        // Closing a read-only preview must never commit the old choice for everyone.
+        if (PveCatalog.catalog(name) || !PveCatalog.listMode(name).isEmpty()) discardSelection(viewer);
+        var displayed = displayedSelection(viewer);
+        if (displayed.mode() == Mode.PVE) {
+            if (name.equals("submodes")) return page(viewer, PveCatalog.ROOT, "");
+            if (name.equals("maps")) return page(viewer, PveCatalog.pageFor(displayed.submode(), displayed.map()), argument);
+        }
+        String browse = PveCatalog.listMode(name);
+        boolean catalog = PveCatalog.catalog(name);
+        boolean selecting = catalog || !browse.isEmpty() || name.equals("modes") || name.equals("submodes") || name.equals("maps");
         if (!selecting) commitSelection(viewer);
         if (!name.equals("edit_delete")) LobbyMapEditor.forgetDelete(viewer);
         var server = viewer.server;
         if (!List.of("rules", "presets", "structure", "timing", "economy", "equipment", "combat").contains(name)) {
             LobbyRules.flushPendingReset(server);
         }
-        var selection = selecting ? displayedSelection(viewer) : currentSelection(server);
+        var selection = !browse.isEmpty() ? new Selection(Mode.PVE, browse,
+                displayed.mode() == Mode.PVE && browse.equals(displayed.submode()) && !RainportLobby.KEY.equals(displayed.map())
+                        ? displayed.map() : "") : selecting ? displayed : currentSelection(server);
         var mode = selection.mode();
         var maps = name.startsWith("edit_") ? LobbyMaps.all(server) : HuntLobby.choices(server);
         String mapKey = selection.map();
         boolean rainport = RainportLobby.selected(mode, selection.submode(), mapKey);
+        String activity = rainport ? "推进战役" : submodeName(selection.submode());
         boolean hunt = mode == Mode.PVE && HuntLobby.MODE.equals(selection.submode());
         var currentMap = maps.get(mapKey);
         List<ShopDefinition.ShopEntry> entries = new ArrayList<>();
         String title = "大厅";
-        switch (name) {
+        switch (catalog ? "catalog" : !browse.isEmpty() ? "maps" : name) {
+            case "catalog" -> {
+                if (!catalog) return 0;
+                entries.add(icon(4, Items.COMPASS, PveCatalog.title(name), "page " + name));
+                for (var row : PveCatalog.entries(viewer, name)) entries.add(row.card());
+            }
             case "modes" -> {
                 title = "选择模式";
                 entries.add(modeIcon(4, mode.icon(), true, "当前模式 · " + mode.name, "page submodes",
-                        "子模式 · " + submodeName(selection.submode()), "点击这里选择子模式"));
+                        "子模式 · " + activity, "点击这里选择子模式"));
                 entries.addAll(liveModes(viewer));
-                entries.add(icon(33, Items.WRITABLE_BOOK, "破冰船 · 出击指南", "",
-                        "每人按队伍人数分配预算，余款汇入小队。",
-                        "全员在配装页确认准备后出击。",
-                        "靠近倒地队友，右键救援 20 秒。",
-                        "第三阶段起，带绿色信号棒去 H 区撤离。",
-                        "/cs2raid guide 回看"));
             }
             case "submodes" -> {
                 title = "选择子模式";
-                entries.add(modeIcon(4, mode.icon(), true, "当前模式 · " + mode.name, "", "子模式 · " + submodeName(selection.submode())));
+                entries.add(modeIcon(4, mode.icon(), true, "当前模式 · " + mode.name, "", "子模式 · " + activity));
                 int count = mode.submodes.size();
                 int[] slots = switch (count) {
                     case 1 -> new int[]{22};
@@ -438,15 +447,6 @@ final class LobbyMenu {
                     int slot = idx < slots.length ? slots[idx] : 27 + idx;
                     entries.add(modeIcon(slot, submodeIcon(mode, choice), selection.submode().equals(choice),
                             submodeName(choice), "submode " + choice, submodeDesc(mode, choice)));
-                }
-                if (mode == Mode.PVE && !"expedition".equals(selection.submode())) {
-                    String diff = effectiveChallengeDifficulty(selection.submode(), challengeDifficulty(server));
-                    if (hunt) diff = HuntLobby.view(server).difficulty(diff);
-                    boolean locked = "weekly".equals(selection.submode());
-                    entries.add(icon(40, difficultyIcon(diff),
-                            "挑战难度 · " + difficultyName(diff) + (locked ? "（每周锁定）" : ""),
-                            "page difficulty",
-                            locked ? "每周挑战固定困难难度，点击查看详情" : "点击切换 普通 / 困难 / 地狱"));
                 }
             }
             case "difficulty" -> {
@@ -484,29 +484,17 @@ final class LobbyMenu {
                 if (editing && !LobbyMapEditor.canEdit(viewer)) return LobbyMapEditor.denied(viewer);
                 title = editing ? "选择要编辑的地图" : "选择地图";
                 entries.add(icon(4, Items.MAP, "当前地图 · " + (currentMap == null ? "未选择" : currentMap.name()), "",
-                        mode.name + " · " + submodeName(selection.submode())));
+                        mode.name + " · " + activity));
                 String selected = selection.submode();
-                var filtered = maps.entrySet().stream().filter(entry -> editing || mapMatches(entry.getValue(), mode, selected))
+                var filtered = maps.entrySet().stream().filter(entry -> editing || (browse.isEmpty()
+                        ? mapMatches(entry.getValue(), mode, selected)
+                        : PveCatalog.ordinaryMap(entry.getKey(), entry.getValue(), selected)))
                         .sorted(Map.Entry.comparingByKey()).toList();
                 int page = pageIndex(argument, filtered.size(), 28);
                 int start = page * 28;
                 for (int i = start; i < Math.min(start + 28, filtered.size()); ++i) {
                     var entry = filtered.get(i);
                     var map = entry.getValue();
-                    if (!editing && HuntLobby.KEY.equals(entry.getKey())) {
-                        entries.add(modeIcon(innerSlot(i - start), Items.RAIL, mapKey.equals(entry.getKey()),
-                                HuntLobby.NAME, "map " + entry.getKey() + " " + page,
-                                "僵尸猎场 · 五幕 · 双首领 · 1–4 人", HuntLobby.view(server).status()));
-                        continue;
-                    }
-                    if (!editing && RainportLobby.KEY.equals(entry.getKey())) {
-                        var item = modeIcon(innerSlot(i - start), Items.LODESTONE, mapKey.equals(entry.getKey()),
-                                RainportLobby.NAME, "map " + entry.getKey() + " " + page,
-                                "四幕战役 · 15 波 · 灼翼终战", "1–4 人 · 自选武器与战备商店",
-                                RainportLobby.active(server) ? "战役进行中 · 请等待本局结束" : "选图后回大厅组队并准备");
-                        entries.add(item);
-                        continue;
-                    }
                     var shownMap = editing ? map : LobbyMaps.forMode(map, mode, selected);
                     String issue = LobbyMaps.issue(server, shownMap);
                     boolean chosen = mapKey.equals(entry.getKey());
@@ -525,7 +513,8 @@ final class LobbyMenu {
                     } else if (!issue.isEmpty()) lore.add("地图暂不可用，请联系管理员");
                     var item = icon(innerSlot(i - start), Items.MAP,
                             map.name(), editing ? "page edit_map " + entry.getKey() + ":" + page + ":0"
-                                    : "map " + entry.getKey() + " " + page, lore.toArray(String[]::new));
+                                    : browse.isEmpty() ? "map " + entry.getKey() + " " + page : "pve_map " + browse + " " + entry.getKey(),
+                            lore.toArray(String[]::new));
                     if (chosen) item.display().set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
                     entries.add(item);
                 }
@@ -533,6 +522,13 @@ final class LobbyMenu {
                         ? icon(22, Items.BARRIER, "此模式没有已登记地图", "", "管理员可用 /cs2map add 登记")
                         : icon(22, Items.BARRIER, "此模式暂无地图", ""));
                 arrows(entries, name, page, filtered.size(), 28);
+                if (!editing && !browse.isEmpty() && !"expedition".equals(browse)) {
+                    boolean active = mode(server) == Mode.PVE && browse.equals(submode(server)) && !RainportLobby.selected(server);
+                    var difficulty = effectiveChallengeDifficulty(browse, challengeDifficulty(server));
+                    entries.add(icon(46, difficultyIcon(difficulty), "挑战难度 · " + difficultyName(difficulty),
+                            active ? "page difficulty" : "", "weekly".equals(browse) ? "每周挑战固定为困难"
+                                    : active ? "点击切换难度" : "选图后可切换难度"));
+                }
                 if (editing) {
                     entries.add(icon(49, Items.ARROW, "返回地图列表", "page maps " + page));
                     var tool = icon(48, Items.PAPER, "获取地图编辑工具", "mapedit tool",
@@ -542,7 +538,8 @@ final class LobbyMenu {
                     entries.add(icon(50, Items.EMERALD, "新增地图", "mapedit newmap " + page,
                             "自动生成 ID · 模式取当前大厅选择"));
                 }
-                else if (!hunt && LobbyMapEditor.canEdit(viewer)) {
+                else if (!hunt && LobbyMapEditor.canEdit(viewer)
+                        && (browse.isEmpty() || mode(server) == Mode.PVE && browse.equals(submode(server)))) {
                     entries.add(icon(50, Items.WRITABLE_BOOK, "编辑地图", "page edit_maps " + page));
                 }
             }
@@ -637,15 +634,14 @@ final class LobbyMenu {
                         ? effectiveChallengeDifficulty(selection.submode(), challengeDifficulty(server)) : "";
                 boolean inPort = rainport && RainportLobby.active(server);
                 entries.add(icon(12, mode.icon(), mode.name, "page modes",
-                        submodeName(selection.submode()) + (pveDiff.isEmpty() ? "" : " · " + difficultyName(pveDiff)),
+                        activity + (pveDiff.isEmpty() ? "" : " · " + difficultyName(pveDiff)),
                         rainport ? (inPort ? "战役进行中 · " : "大厅候场 · ") + roster(server).size() + "/4 人"
                                 : "已加入 · " + (roster(server).size() + LobbyBots.list(server).size()) + " 人"));
                 entries.add(icon(14, rainport ? Items.LODESTONE : Items.MAP,
-                        currentMap == null ? "选择地图" : currentMap.name(), "page maps",
-                        mode.name + " · " + submodeName(selection.submode()),
+                        currentMap == null ? "选择地图" : currentMap.name(), rainport ? "page " + PveCatalog.STORY : "page maps",
+                        mode.name + " · " + activity,
                         inPort ? "战役进行中" : idle(server) ? "等待开赛" : "比赛进行中"));
                 entries.add(icon(16, Items.PLAYER_HEAD, "队伍", "page team", sideName(viewer)));
-                entries.add(raidShortcut());
                 if (!pveDiff.isEmpty()) {
                     boolean locked = "weekly".equals(selection.submode());
                     entries.add(icon(28, difficultyIcon(pveDiff),
@@ -678,10 +674,13 @@ final class LobbyMenu {
                         "全员准备后，任一队员或管理员都可发起"));
             }
         }
-        if (!name.equals("home") && !name.startsWith("edit_")) entries.add(icon(49, Items.ARROW, "返回", "page "
+        if (catalog || !browse.isEmpty()) {
+            entries.add(icon(49, Items.ARROW, "返回", "page " + PveCatalog.parent(name)));
+            entries.add(icon(51, Items.CLOCK, "返回大厅", "page home"));
+        } else if (!name.equals("home") && !name.startsWith("edit_")) entries.add(icon(49, Items.ARROW, "返回", "page "
                 + (List.of("presets", "structure", "timing", "economy", "combat", "equipment").contains(name) ? "rules"
                         : name.equals("submodes") ? "modes" : name.startsWith("bot_") ? "team" : "home")));
-        if ((name.equals("modes") || ((selecting || name.equals("bot_custom")) && idle(server)))
+        if ((name.equals("modes") || catalog || ((selecting || name.equals("bot_custom")) && idle(server)))
                 && LobbyPickerAccess.supported(viewer)) {
             entries.add(icon(48, Items.SPYGLASS, "搜索选项", "picker " + name));
         }
@@ -790,7 +789,7 @@ final class LobbyMenu {
     }
 
     static List<ShopDefinition.ShopEntry> modeEntries(Mode selected) {
-        return modeEntries(selected, Map.of(), "");
+        return modeEntries(selected, Map.of());
     }
 
     static List<ShopDefinition.ShopEntry> liveModes(ServerPlayer viewer) {
@@ -825,7 +824,7 @@ final class LobbyMenu {
                     ? (port ? "rainport" : "cs2challenge") : null;
             String condition;
             if (needed != null && root.getChild(needed) == null) condition = "未加载对应模组 · " + needed;
-            else if (RaidSeat.active(viewer)) condition = "请先退出破冰船小队";
+            else if (RaidSeat.active(viewer)) condition = raidLeaveHint(viewer);
             else if (!idle(server)) condition = !chosen ? "其他比赛进行中" : switch (choice) {
                 case BOMB -> training ? "训练中 · 可加入" : "比赛中 · 按阵营排队";
                 case PVE -> "对局进行中 · 请等下一局";
@@ -857,33 +856,33 @@ final class LobbyMenu {
                     ? "训练难度按所选目标调整" : "对抗难度取决于对手与 Bot 设置");
             status.put(choice, lines);
         }
-        return modeEntries(current.mode(), status, raidStatus(viewer));
+        return modeEntries(current.mode(), status);
     }
 
-    private static String raidStatus(ServerPlayer viewer) {
+    static String raidStatus(ServerPlayer viewer) {
         var reason = raidUnavailable(viewer.server.getCommands().getDispatcher());
         if (reason != null) return reason;
         try {
             return (String) Class.forName("com.sandrone.cs2ai.RaidStatus")
                     .getMethod("status", ServerPlayer.class).invoke(null, viewer);
         } catch (ReflectiveOperationException | LinkageError unavailable) {
-            return "小队状态未知 · 请检查 cs2ai 版本";
+            return "小队状态暂不可用，请稍后重试";
         }
     }
 
-    static ShopDefinition.ShopEntry raidShortcut() {
-        return icon(22, Items.NETHER_STAR, RAID_WARNING + RAID_NAME, RAID_ACTION,
-                "打开小队大厅，查看队友与准备状态", "查看不会入队 · 确认加入后可配装");
+    private static String raidLeaveHint(ServerPlayer player) {
+        return player.getTags().contains("cs2_terminal_member")
+                ? "请先用 /cs2terminal leave 退出终点站" : "请先用 /cs2raid leave 退出破冰船";
     }
 
-    static List<ShopDefinition.ShopEntry> modeEntries(Mode selected, Map<Mode, List<String>> status, String raid) {
+    static List<ShopDefinition.ShopEntry> modeEntries(Mode selected, Map<Mode, List<String>> status) {
         var entries = new ArrayList<ShopDefinition.ShopEntry>();
         int slot = 19;
         for (Mode choice : Mode.values()) {
             var lore = new ArrayList<String>();
             lore.add(choice.description);
             lore.addAll(status.getOrDefault(choice, List.of()));
-            for (int i = 0; i < choice.submodes.size(); i += 3) {
+            if (choice != Mode.PVE) for (int i = 0; i < choice.submodes.size(); i += 3) {
                 lore.add((i == 0 ? "子模式 · " : "          ") + choice.submodes.stream().skip(i).limit(3)
                         .map(LobbyMenu::submodeName).reduce((a, b) -> a + " / " + b).orElse("标准"));
             }
@@ -891,18 +890,6 @@ final class LobbyMenu {
                     "mode " + choice.id, lore.toArray(String[]::new)));
             slot += 2;
         }
-        // The raid owns its own squad, equipment and map, independent of the lobby selection.
-        var star = new ItemStack(Items.NETHER_STAR);
-        star.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
-        star.set(DataComponents.CUSTOM_NAME, Component.literal(RAID_WARNING).withStyle(ChatFormatting.RED, ChatFormatting.BOLD)
-                .append(Component.literal(RAID_NAME).withStyle(ChatFormatting.WHITE)));
-        star.set(DataComponents.LORE, new ItemLore(List.of(
-                Component.literal(RAID_WARNING + "1–4 人 · 限时 50 分钟").withStyle(ChatFormatting.RED),
-                Component.literal("夜间突袭 · 到达停机坪 H 区撤离").withStyle(ChatFormatting.GRAY),
-                Component.literal("点击查看小队 · 确认加入后战备配装").withStyle(ChatFormatting.GRAY),
-                Component.literal(raid.isEmpty() ? "全员准备后出击" : raid).withStyle(ChatFormatting.AQUA),
-                Component.literal("查看不会入队 · 开局后不可加入").withStyle(ChatFormatting.GRAY))));
-        entries.add(new ShopDefinition.ShopEntry(31, star, List.of("cs2lobby click " + RAID_ACTION), List.of(), 0, ""));
         return entries;
     }
 
@@ -911,7 +898,6 @@ final class LobbyMenu {
         for (var mode : Mode.values()) {
             options.add(new LobbyPickerAccess.Option(mode.name, "mode " + mode.id, selected == mode));
         }
-        options.add(new LobbyPickerAccess.Option(RAID_WARNING + RAID_NAME, RAID_ACTION, false));
         return options;
     }
 
@@ -992,6 +978,10 @@ final class LobbyMenu {
     static void commands(RegisterCommandsEvent event) {
         event.getDispatcher().register(RainportLobby.queries(Commands.literal("cs2lobby"))
                 .executes(ctx -> open(ctx.getSource().getPlayerOrException()))
+                .then(Commands.literal("pve")
+                        .executes(ctx -> page(ctx.getSource().getPlayerOrException(), PveCatalog.ROOT, ""))
+                        .then(Commands.literal("extraction").executes(ctx ->
+                                page(ctx.getSource().getPlayerOrException(), PveCatalog.EXTRACTION, ""))))
                 .then(Commands.literal("click").then(Commands.argument("action", StringArgumentType.greedyString()).executes(ctx -> {
                     var player = ctx.getSource().getPlayerOrException();
                     if (!(player.containerMenu instanceof ShopMenu shop) || !shop.displays(PAGE)) return 0;
@@ -1023,6 +1013,11 @@ final class LobbyMenu {
                 .then(Commands.literal("consume_ready").requires(src -> src.hasPermission(2)).executes(ctx -> {
                     resetReady(ctx.getSource().getServer());
                     return 1;
+                }))
+                .then(Commands.literal("can_hunt").requires(src -> src.hasPermission(2)).executes(ctx -> {
+                    var p = ctx.getSource().getPlayerOrException();
+                    return idle(p.server) && seat(p) == null && side(p) == 0
+                            && PveCatalog.blocked(p, HuntLobby.MODE) == null ? 1 : 0;
                 }))
                 .then(Commands.literal("clear_seat").requires(src -> src.hasPermission(2)).executes(ctx -> {
                     var player = ctx.getSource().getPlayerOrException();
@@ -1077,13 +1072,21 @@ final class LobbyMenu {
             }
             case "page" -> page(player, arg, more);
             case "picker" -> openPicker(player, arg);
-            case RAID_ACTION -> {
-                // Opening the new menu synchronously fires PlayerContainerEvent.Close for this one.
-                // Leave the old menu, draft and seat untouched when the dependency is unavailable.
+            case "pve_map" -> choosePveMap(player, arg, more);
+            case PveCatalog.TERMINAL, PveCatalog.ICE -> {
+                var reason = PveCatalog.blocked(player, args[0]);
+                if (reason != null) yield LobbyMaps.reply(source, reason, 0);
+                // Replacing the current menu synchronously closes it. A preview must
+                // neither apply a pending mode nor queue a member on its own.
                 if (!OPENING_RAID.add(player)) yield 0;
                 try {
-                    int result = openRaidLobby(server.getCommands().getDispatcher(), source, player::sendSystemMessage);
-                    if (result != 0) LobbyPickerAccess.forget(player);
+                    int result = PveCatalog.TERMINAL.equals(args[0])
+                            ? openTerminalLobby(server.getCommands().getDispatcher(), source, player::sendSystemMessage)
+                            : openRaidLobby(server.getCommands().getDispatcher(), source, player::sendSystemMessage);
+                    if (result != 0) {
+                    discardSelection(player);
+                    LobbyPickerAccess.forget(player);
+                }
                     yield result;
                 } finally {
                     OPENING_RAID.remove(player);
@@ -1100,7 +1103,8 @@ final class LobbyMenu {
                     seats(server).put(player.getUUID(), new Seat(current.side, false));
                     yield open(player);
                 }
-                if (RaidSeat.active(player)) yield LobbyMaps.reply(source, "请先用 /cs2raid leave 退出破冰船", 0);
+                var blocked = PveCatalog.blocked(player, "lobby");
+                if (blocked != null) yield LobbyMaps.reply(source, blocked, 0);
                 int side = side(player);
                 if (side == 0) yield LobbyMaps.reply(source, "你没有队伍", 0);
                 String reason = rejection(player, mode(server));
@@ -1133,8 +1137,22 @@ final class LobbyMenu {
             feedback.accept(Component.literal(unavailable));
             return 0;
         }
+        return openCampaignLobby(dispatcher, source, feedback, "cs2raid lobby");
+    }
+
+    static <S> int openTerminalLobby(CommandDispatcher<S> dispatcher, S source, Consumer<Component> feedback) {
+        var root = dispatcher.getRoot().getChild("cs2terminal");
+        if (root == null || root.getChild("lobby") == null || root.getChild("lobby").getCommand() == null) {
+            feedback.accept(Component.literal("终点站暂未开放"));
+            return 0;
+        }
+        return openCampaignLobby(dispatcher, source, feedback, "cs2terminal lobby");
+    }
+
+    private static <S> int openCampaignLobby(CommandDispatcher<S> dispatcher, S source,
+                                            Consumer<Component> feedback, String command) {
         try {
-            return dispatcher.execute("cs2raid lobby", source);
+            return dispatcher.execute(command, source);
         } catch (CommandSyntaxException error) {
             feedback.accept(Component.literal(error.getRawMessage().getString()));
             return 0;
@@ -1143,14 +1161,19 @@ final class LobbyMenu {
 
     private static int openPicker(ServerPlayer player, String page) {
         var server = player.server;
-        if (!page.equals("modes") && !idle(server)) return LobbyMaps.reply(player.createCommandSourceStack(), "比赛已开始，无法更换选择", 0);
+        if (!page.equals("modes") && !PveCatalog.catalog(page) && !idle(server)) return LobbyMaps.reply(player.createCommandSourceStack(), "比赛已开始，无法更换选择", 0);
         var selection = displayedSelection(player);
         var options = new ArrayList<LobbyPickerAccess.Option>();
         String title;
+        if (PveCatalog.catalog(page) || !PveCatalog.listMode(page).isEmpty()
+                || selection.mode() == Mode.PVE && (page.equals("submodes") || page.equals("maps"))) {
+            return LobbyPickerAccess.open(player, "合作 PvE", PveCatalog.search(player));
+        }
         switch (page) {
             case "modes" -> {
                 title = "选择模式";
                 options.addAll(modeOptions(selection.mode(), liveModes(player)));
+                options.addAll(PveCatalog.search(player));
             }
             case "submodes" -> {
                 title = "选择子模式";
@@ -1254,8 +1277,9 @@ final class LobbyMenu {
     private static int selectDifficulty(ServerPlayer player, String raw) {
         var server = player.server;
         var source = player.createCommandSourceStack();
-        if (RaidSeat.active(player)) return LobbyMaps.reply(source, "请先用 /cs2raid leave 退出破冰船", 0);
-        if (!idle(server)) return LobbyMaps.reply(source, "比赛已开始，无法更换难度", 0);
+        var conflict = PveCatalog.blocked(player, submode(server));
+        if (conflict != null) return LobbyMaps.reply(source, conflict, 0);
+        if (!idle(server) || RainportLobby.active(server)) return LobbyMaps.reply(source, "比赛已开始，无法更换难度", 0);
         if (mode(server) != Mode.PVE || "expedition".equals(submode(server))) return page(player, "home", "");
         if ("weekly".equals(submode(server))) {
             LobbyMaps.reply(source, "每周挑战固定锁定为困难难度。", 0);
@@ -1274,10 +1298,42 @@ final class LobbyMenu {
         return page(player, "difficulty", "");
     }
 
+    private static int choosePveMap(ServerPlayer player, String sub, String key) {
+        var source = player.createCommandSourceStack();
+        var server = player.server;
+        if (!Mode.PVE.submodes.contains(sub) || key.isBlank()) return 0;
+        var reason = PveCatalog.blocked(player, sub);
+        if (reason != null) return LobbyMaps.reply(source, reason, 0);
+        if (!idle(server) || RainportLobby.active(server)) return LobbyMaps.reply(source, "对局进行中，暂时不能换图", 0);
+        var before = currentSelection(server);
+        var pending = SELECTIONS.get(player);
+        if (pending != null && !pending.before().equals(before)) {
+            discardSelection(player);
+            return LobbyMaps.reply(source, "大厅选择已变化，请重新选图", 0);
+        }
+        var map = HuntLobby.choices(server).get(key);
+        if (map == null || !mapMatches(map, Mode.PVE, sub))
+            return LobbyMaps.reply(source, "地图暂不可用，请重新选择", 0);
+        var choice = new Selection(Mode.PVE, sub, key);
+        discardSelection(player);
+        if (!choice.equals(before)) {
+            SELECTIONS.put(player, new PendingSelection(before, choice));
+            commitSelection(player);
+            if (!currentSelection(server).equals(choice)) return 0;
+        }
+        return page(player, "home", "");
+    }
+
     private static int select(ServerPlayer player, String action, String arg, String pageIndex) {
         var server = player.server;
         var source = player.createCommandSourceStack();
-        if (RaidSeat.active(player)) return LobbyMaps.reply(source, "请先用 /cs2raid leave 退出破冰船", 0);
+        if ("mode".equals(action) && Mode.PVE.id.equals(arg)) return page(player, PveCatalog.ROOT, "");
+        if ("submode".equals(action) && displayedMode(player) == Mode.PVE && Mode.PVE.submodes.contains(arg))
+            return page(player, PveCatalog.pageFor(arg, ""), "");
+        if ("map".equals(action) && displayedMode(player) == Mode.PVE)
+            return choosePveMap(player, displayedSelection(player).submode(), arg);
+        var reason = PveCatalog.blocked(player, "lobby");
+        if (reason != null) return LobbyMaps.reply(source, reason, 0);
         if (!idle(server)) return LobbyMaps.reply(source, "比赛已开始，无法更换选择", 0);
         var before = currentSelection(server);
         var pending = SELECTIONS.get(player);
@@ -1324,10 +1380,15 @@ final class LobbyMenu {
     static void commitSelection(ServerPlayer player) {
         if (OPENING_RAID.contains(player)) return;
         var pending = SELECTIONS.remove(player);
-        if (pending == null || RaidSeat.active(player)) return;
+        if (pending == null) return;
+        var blocked = PveCatalog.blocked(player, pending.choice().submode());
+        if (blocked != null) {
+            LobbyMaps.reply(player.createCommandSourceStack(), blocked, 0);
+            return;
+        }
         var server = player.server;
         var source = player.createCommandSourceStack();
-        if (!idle(server) || !pending.before().equals(currentSelection(server))) {
+        if (!idle(server) || RainportLobby.active(server) || !pending.before().equals(currentSelection(server))) {
             LobbyMaps.reply(source, "大厅状态已变化，本次选择未应用", 0);
             return;
         }
@@ -1398,7 +1459,9 @@ final class LobbyMenu {
 
     private static int chooseTeam(ServerPlayer player, int side) {
         var source = player.createCommandSourceStack();
-        if (RaidSeat.active(player)) return LobbyMaps.reply(source, "请先用 /cs2raid leave 退出破冰船", 0);
+        var blocked = PveCatalog.blocked(player, "lobby");
+        if (blocked != null && side != 0) return LobbyMaps.reply(source, blocked, 0);
+        if (RaidSeat.active(player)) return LobbyMaps.reply(source, raidLeaveHint(player), 0);
         var server = player.server;
         var mode = mode(server);
         boolean inLobby = idle(server);
@@ -1558,7 +1621,7 @@ final class LobbyMenu {
     }
 
     private static String rejection(ServerPlayer player, Mode mode) {
-        if (RaidSeat.active(player)) return "请先用 /cs2raid leave 退出破冰船";
+        if (RaidSeat.active(player)) return raidLeaveHint(player);
         if (RainportLobby.ownsInventory(player)) return "请先退出雨港战役";
         if (mode == Mode.PVE && RainportLobby.selected(player.server)) {
             String error = RainportLobby.rejection(player);
@@ -1656,7 +1719,7 @@ final class LobbyMenu {
         if (source.getEntity() instanceof ServerPlayer owner && RainportLobby.ownsInventory(owner))
             return LobbyMaps.reply(source, "请先退出雨港战役。", 0);
         if (source.getEntity() instanceof ServerPlayer actor && RaidSeat.active(actor))
-            return LobbyMaps.reply(source, "请先用 /cs2raid leave 退出破冰船", 0);
+            return LobbyMaps.reply(source, raidLeaveHint(actor), 0);
         var server = source.getServer();
         var mode = mode(server);
         if (HuntLobby.selected(server)) return HuntLobby.startHunt(source);

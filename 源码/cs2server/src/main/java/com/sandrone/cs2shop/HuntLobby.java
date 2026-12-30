@@ -51,6 +51,21 @@ final class HuntLobby {
         }
     }
 
+    static boolean occupied(ServerPlayer player) {
+        if (player.getTags().contains("cs2_hunt_member") || player.getPersistentData().contains("cs2hunt:entry_inventory"))
+            return true;
+        var dispatcher = player.server.getCommands().getDispatcher();
+        var root = dispatcher.getRoot().getChild("cs2hunt");
+        if (root == null) return false;
+        if (root.getChild("seat_free") == null) return view(player.server).member(player.getUUID()) != null;
+        try {
+            return dispatcher.execute("cs2hunt seat_free",
+                    player.createCommandSourceStack().withPermission(2).withSuppressedOutput()) != 1;
+        } catch (com.mojang.brigadier.exceptions.CommandSyntaxException unavailable) {
+            return true;
+        }
+    }
+
     static View view(MinecraftServer server) {
         if (server.getCommands().getDispatcher().getRoot().getChild("cs2hunt") != null && Bridge.VIEW != null) {
             try {
@@ -127,11 +142,12 @@ final class HuntLobby {
             entries.add(icon(40, Items.BOOK, "出发流程", "", "回到首页选择狂热专精并准备", "全员准备后由队员或管理员出发"));
             return;
         }
-        if (me == null) entries.add(raidShortcut());
-        entries.add(icon(10, Items.WRITABLE_BOOK, "猎场指南", "", "1–4 人 · 五幕 · 双首领", "选图 → 组队 → 专精 → 准备 → 出发",
+        entries.add(head(10, viewer, "我的战绩", "history", "查看个人战绩"));
+        entries.add(icon(49, Items.ARROW, "返回推进战役", "page " + PveCatalog.STORY));
+        entries.add(icon(22, Items.WRITABLE_BOOK, "猎场指南", "", "1–4 人 · 五幕 · 双首领", "选图 → 组队 → 专精 → 准备 → 出发",
                 "首人入队后锁定难度，清空小队可重选", "进图后按集结提示确认 · /cs2hunt ready"));
         entries.add(icon(12, Mode.PVE.icon(), "合作 PvE", "page modes", "僵尸猎场"));
-        entries.add(icon(14, Items.RAIL, mapped ? NAME : "选择地图", "page maps", "点击选择地图"));
+        entries.add(icon(14, Items.RAIL, mapped ? NAME : "选择地图", "page " + PveCatalog.STORY, "点击选择地图"));
         entries.add(icon(16, Items.PLAYER_HEAD, "队伍 · " + party.size() + "/4 人", "page team", "查看队员、专精和准备状态"));
         entries.add(icon(28, difficultyIcon(diff), "猎场难度 · " + difficultyName(diff), "page difficulty",
                 v.locked() ? "组队期间已锁定" : "普通 / 困难 / 地狱"));
@@ -173,7 +189,9 @@ final class HuntLobby {
             return result;
         }
         if (!mapped(server)) return LobbyMaps.reply(src, "请先选择 0号封锁线。", 0);
-        if (!idle(server) || RainportLobby.active(server) || RaidSeat.active(p))
+        String conflict = PveCatalog.blocked(p, MODE);
+        if (conflict != null) return LobbyMaps.reply(src, conflict, 0);
+        if (!idle(server) || RainportLobby.active(server))
             return LobbyMaps.reply(src, "请先退出其他对局或小队。", 0);
         if (!v.problem().isEmpty()) return LobbyMaps.reply(src, v.problem(), 0);
         if ("start".equals(action)) return startHunt(src);

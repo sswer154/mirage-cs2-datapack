@@ -81,6 +81,11 @@ final class MatchHistory extends SavedData {
                         .then(Commands.argument("page", IntegerArgumentType.integer(0, 99))
                                 .executes(ctx -> HistoryPage.raid(ctx.getSource().getPlayerOrException(),
                                         IntegerArgumentType.getInteger(ctx, "page")))))
+                .then(Commands.literal("raid_exchange")
+                        .executes(ctx -> exchangeRaidTicket(ctx.getSource().getPlayerOrException(), 0))
+                        .then(Commands.argument("page", IntegerArgumentType.integer(0, 99))
+                                .executes(ctx -> exchangeRaidTicket(ctx.getSource().getPlayerOrException(),
+                                        IntegerArgumentType.getInteger(ctx, "page")))))
                 .then(record)
                 .then(Commands.literal("player").requires(source -> source.hasPermission(2))
                         .then(Commands.argument("name", StringArgumentType.greedyString())
@@ -172,6 +177,19 @@ final class MatchHistory extends SavedData {
         } catch (ReflectiveOperationException | LinkageError unavailable) {
             return null;
         }
+    }
+
+    private static int exchangeRaidTicket(ServerPlayer player, int page) {
+        var result = TerminalBridge.exchangeTicket(player.server, player.getUUID());
+        if (result == null) {
+            player.sendSystemMessage(net.minecraft.network.chat.Component.literal("§c[终点站] 兑换暂不可用，请稍后重试"));
+        } else {
+            String color = result.getBoolean("Success") ? "§a" : "§c";
+            player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+                    color + "[终点站] " + result.getString("Message")));
+        }
+        int opened = HistoryPage.raid(player, page);
+        return result != null && result.getBoolean("Success") ? opened : 0;
     }
 
     private static int openPlayer(ServerPlayer player, String name) {

@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.gradle.userdev' version '7.1.39'
 }
 
-version = '0.8.8'
+version = '0.8.11'
 group = 'com.sandrone.cs2fairplay'
 
 apply from: '../cs2-config-layout.gradle'
@@ -79,9 +79,14 @@ def deathmatchProtectionRegression = tasks.register('deathmatchProtectionRegress
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'com.sandrone.cs2fairplay.DeathmatchProtectionRegression'
 }
+def terminalClearBridgeRegression = tasks.register('terminalClearBridgeRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2fairplay.TerminalClearBridgeRegression'
+}
 def radarRegression = tasks.register('radarRegression', JavaExec) {
     dependsOn testClasses
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'local.cs2radar.RadarRegression'
 }
-tasks.named('check') { dependsOn radarRegression, challengeRegression, admissionRegression, syncAndJamRegression, observerRegistryRegression, spectatorTimelineRegression, pveHuntHookRegression, deathmatchProtectionRegression }
+tasks.named('check') { dependsOn radarRegression, challengeRegression, admissionRegression, syncAndJamRegression, observerRegistryRegression, spectatorTimelineRegression, pveHuntHookRegression, terminalClearBridgeRegression, deathmatchProtectionRegression }

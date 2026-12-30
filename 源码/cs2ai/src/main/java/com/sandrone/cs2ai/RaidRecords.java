@@ -16,16 +16,24 @@ final class RaidRecords extends SavedData {
     private static final int RECENT = 20;
     private final Map<UUID, CompoundTag> profiles = new HashMap<>();
 
+    static final String STORAGE_KEY = "cs2_raid_history";
+    TerminalLedger ledger;
+
     static RaidRecords get(MinecraftServer server) {
-        return server.overworld().getDataStorage().computeIfAbsent(
-                new SavedData.Factory<>(RaidRecords::new, (root, provider) -> load(root)), "cs2_raid_history");
+        return TerminalLedger.get(server).records;
+    }
+
+    @Override public void save(java.io.File file, HolderLookup.Provider registries) {
+        if (isDirty() && ledger != null) ledger.retry();
     }
 
     static RaidRecords load(CompoundTag root) {
         var data = new RaidRecords();
+        TerminalProgression.requireList(root, "Players", Tag.TAG_COMPOUND);
         for (var tag : root.getList("Players", Tag.TAG_COMPOUND)) {
             var row = (CompoundTag) tag;
-            if (row.hasUUID("Player")) data.profiles.put(row.getUUID("Player"), row);
+            if (!row.hasUUID("Player") || data.profiles.put(row.getUUID("Player"), row.copy()) != null)
+                throw new IllegalArgumentException("Invalid raid history");
         }
         return data;
     }

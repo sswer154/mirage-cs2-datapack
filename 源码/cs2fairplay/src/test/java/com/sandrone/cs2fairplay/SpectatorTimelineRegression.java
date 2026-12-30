@@ -12,6 +12,7 @@ public final class SpectatorTimelineRegression {
         testWireCodecAndValidation();
         testSenderBatchingAndEdges();
         testReceiverSmoothnessAndJitter();
+        testBurstyCamera();
         testReceiverStopAndSilenceAnchor();
         testReceiverYawWrapAround();
         testReceiverLagCap();
@@ -315,6 +316,49 @@ public final class SpectatorTimelineRegression {
             float yaw = receiver.sampleAt(3, t0 + ms * 1_000_000L).yaw();
             check(yaw >= 174.9f || yaw <= -176.9f, "yaw wrap crossed wrong side: " + yaw);
         }
+    }
+
+    private static void testBurstyCamera() {
+        for (int rate : new int[]{60, 120, 144}) for (int lag : new int[]{0, 50, 100}) {
+            var sender = new SpectatorViewTimeline.Sender();
+            var receiver = new SpectatorViewTimeline.Receiver();
+            int batch = 0;
+            float previous = 0;
+            int stalls = 0;
+            for (int frame = 0; frame < rate * 22; frame++) {
+                long now = Math.round(frame * 1.e9 / rate);
+                while (true) {
+                    int late = lag == 100 ? (batch % 10 == 5 ? 100 : 0) : batch % 2 * lag;
+                    long arrival = (100L + 100L * batch + late) * 1_000_000;
+                    if (arrival > now) break;
+                    int tick = batch * 2;
+                    if (tick > 0) check(sender.sample(tick - 1, 70, 70, 1.5f, 3 * (tick - 1), 0, 0, false) == null,
+                            "preserve two-sample batching");
+                    var pair = sender.sample(tick, 70, 70, 1.5f, 3 * tick, 0, 0, false);
+                    check(receiver.accept(5, 1, pair, arrival), "ordered arrival");
+                    batch++;
+                }
+                var s = receiver.sampleAt(5, now);
+                if (s == null) continue;
+                float step = SpectatorViewTimeline.degreesDifference(previous, s.yaw());
+                if (frame >= rate * 2) {
+                    if (Math.abs(step) < .0001) stalls++;
+                    check(step >= 0 && step < 1.3 * 60 / rate, "no jitter jump " + step);
+                }
+                previous = s.yaw();
+            }
+            check(stalls == 0, "stalled on late batch " + lag + " ms, " + rate + " fps: " + stalls);
+            receiver.cameraJump(5);
+            check(receiver.currentLagNanos() == 0 && receiver.current(5, 1), "teleport retains only head");
+        }
+        var track = new SpectatorCamera.EyeTrack();
+        var a = net.minecraft.world.phys.Vec3.ZERO;
+        var b = a.add(.3, 0, 0);
+        track.step(1, a, 0);
+        var next = track.step(1, b, 10_000_000);
+        check(next.x > 0 && next.x < b.x && next == track.step(1, b, 10_000_000), "smooth and frame stable");
+        check(track.step(2, b, 20_000_000).equals(b), "target switch");
+        check(track.step(2, b.add(5, 0, 0), 30_000_000).x == 5.3, "no teleport sweep");
     }
 
     private static void testReceiverLagCap() {

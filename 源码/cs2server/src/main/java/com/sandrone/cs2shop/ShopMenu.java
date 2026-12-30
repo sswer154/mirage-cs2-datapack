@@ -362,9 +362,18 @@ public class ShopMenu extends AbstractContainerMenu {
                 }
             }
         }
-        if (LobbyMenu.isPage(def.id()) && (owner.tickCount + owner.getId()) % 20 == 0 && shown.containsKey(31)
-                && shown.get(31).commands().contains("cs2lobby click icebreaker")) {
-            var cards = LobbyMenu.liveModes(owner);
+        if (LobbyMenu.isPage(def.id()) && (owner.tickCount + owner.getId()) % 20 == 0) {
+            boolean modes = shown.containsKey(19) && shown.get(19).commands().equals(List.of("cs2lobby click mode bomb"));
+            List<ShopDefinition.ShopEntry> cards = modes ? LobbyMenu.liveModes(owner) : List.of();
+            if (!modes && shown.containsKey(4)) {
+                var commands = shown.get(4).commands();
+                String prefix = "cs2lobby click page ";
+                if (commands.size() == 1 && commands.getFirst().startsWith(prefix)) {
+                    String page = commands.getFirst().substring(prefix.length());
+                    if (PveCatalog.catalog(page)) cards = PveCatalog.entries(owner, page).stream()
+                            .map(PveCatalog.Entry::card).toList();
+                }
+            }
             for (var entry : cards) {
                 var current = display(entry);
                 if (!ItemStack.matches(container.getItem(entry.slot()), current)) {
@@ -372,7 +381,7 @@ public class ShopMenu extends AbstractContainerMenu {
                     shown.put(entry.slot(), entry);
                 }
             }
-            LobbyPickerAccess.refreshModes(owner, cards, LobbyMenu.displayedMode(owner));
+            LobbyPickerAccess.refreshCatalog(owner, modes ? cards : List.of());
         }
         if (challenge != null && owner.tickCount % 10 == 0) {
             challenge.render(container, false);
@@ -437,6 +446,7 @@ public class ShopMenu extends AbstractContainerMenu {
         if (clickType != ClickType.PICKUP) {
             return;
         }
+        if (!HistoryPage.acceptsRaidClick(def.id(), slotId, button)) return;
         if (slotId >= 0 && slotId < shopSlots) {
             if (slotId == prevPageSlot && page > 0) {
                 page--;

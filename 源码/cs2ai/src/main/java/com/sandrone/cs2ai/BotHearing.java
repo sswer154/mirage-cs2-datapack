@@ -27,7 +27,7 @@ final class BotHearing {
 
     private static int priority(NoiseKind kind) {
         return switch (kind) {
-            case SHOT, EXPLOSION, VANILLA_EXPLOSION -> 2;
+            case SHOT, QUIET_SHOT, EXPLOSION, VANILLA_EXPLOSION -> 2;
             case RELOAD, GRENADE_IMPACT -> 1;
             default -> 0;
         };
@@ -49,7 +49,7 @@ final class BotHearing {
             if (bot.raid != null && !bot.raid.hearsFight(source, origin, kind)) continue;
             Vec3 eye = bot.getEyePosition();
             Vec3 listener = switch (kind) {
-                case SHOT, RELOAD, VANILLA_EXPLOSION, DOOR -> bot.position();
+                case SHOT, QUIET_SHOT, RELOAD, VANILLA_EXPLOSION, DOOR -> bot.position();
                 default -> eye;
             };
             double distance = listener.distanceTo(origin);

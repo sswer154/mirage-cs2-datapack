@@ -11,6 +11,11 @@ import net.minecraft.server.level.ServerPlayer;
 public final class RaidStatus {
     private RaidStatus() {}
 
+    public static String terminal(ServerPlayer p) {
+        var provider = TerminalAccess.campaignProvider();
+        return provider == null ? "终点站尚未部署" : provider.lobbyStatus(p);
+    }
+
     public static String status(ServerPlayer p) { return RaidLoop.lobbyStatus(p); }
 
     private static boolean hasData(ServerLevel level) {

@@ -86,6 +86,12 @@ public final class MatchFairPlay {
                     stopCast(viewer);
                     return 1;
                 }))
+                .then(Commands.literal("terminal_watch").executes(context -> {
+                    var viewer = context.getSource().getPlayerOrException();
+                    var seat = pveSeat(viewer);
+                    if (!seat.watching() || seat.arena() != SpectatorRules.Arena.TERMINAL) return 0;
+                    return watch(viewer, viewer.getCamera() == viewer ? 0 : 1) ? 1 : 0;
+                }))
                 .then(Commands.literal("watch").executes(context ->
                         watch(context.getSource().getPlayerOrException(), 0) ? 1 : 0));
         InputAuditServer.commands(root);
@@ -105,6 +111,8 @@ public final class MatchFairPlay {
         var seat = ChallengeMode.spectatorSeat(player);
         if (seat.member()) return seat;
         var tags = player.getTags();
+        var terminal = SpectatorRules.terminal(tags.contains("cs2_terminal_member"), tags.contains("cs2_terminal"), player.isSpectator());
+        if (terminal.member()) return terminal;
         var raid = SpectatorRules.raid(tags.contains("cs2_raid_member"), tags.contains("cs2_icebreaker"),
                 tags.contains("cs2_raid_down"), player.isSpectator());
         if (raid.member()) return raid;
@@ -747,6 +755,11 @@ public final class MatchFairPlay {
                 }
             }
             session = OBSERVERS.get(player.getUUID());
+            if (session != null && session.cameraPingDue(
+                    player.isSpectator() && player.getCamera() != player, net.minecraft.Util.getMillis())) {
+                player.connection.send(new net.minecraft.network.protocol.common.ClientboundPingPacket(
+                        server.getTickCount()));
+            }
             boolean casting = session != null && session.isFollowingCast();
             boolean pveCast = pveActive && watchingPve(server, player);
             if (pveCast) player.addTag(PVE_CAST_TAG);

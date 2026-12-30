@@ -171,8 +171,12 @@ public record HuntMapDef(
         return null;
     }
 
+    public static boolean isMetroZero(String mapId) {
+        return HuntDeployment.METRO.equals(mapId);
+    }
+
     static boolean canSelect(String mapId, boolean operator) {
-        return HuntDeployment.METRO.equals(mapId) || operator;
+        return isMetroZero(mapId) || operator;
     }
 
     public static HuntMapDef fromJson(String json) {

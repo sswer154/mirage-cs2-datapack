@@ -144,6 +144,7 @@ final class BotBrain {
     private static final int SUPPRESSION_TICKS = 120;
     private static final int MAX_SUPPRESSION_SHOTS = 6;
     private net.minecraft.world.phys.AABB expeditionBounds;
+    private RaidCrewStairs crewRoute;
     private List<net.minecraft.world.phys.AABB> roamExcluded = List.of();
     private boolean avoidRoamExcluded;
     private net.minecraft.world.phys.AABB raidApproachLimit;
@@ -418,8 +419,17 @@ final class BotBrain {
         }
     }
 
+    void crewRoute(RaidCrewStairs route) {
+        if (crewRoute == route) return;
+        // Discard any cached path into the lower deck when a lead expires or roles change.
+        if (crewRoute != null && !bot.getNavigation().isDone()) stop();
+        crewRoute = route;
+        raidRoute.reset();
+    }
+
     boolean insideRaidNode(int x, int y, int z) {
-        if (expeditionBounds != null && !expeditionBounds.contains(x + .5, y, z + .5)) return false;
+        if (expeditionBounds != null && !expeditionBounds.contains(x + .5, y, z + .5)
+                && (crewRoute == null || !crewRoute.contains(x + .5, y, z + .5))) return false;
         // A pushed unit must be able to path back out. Destinations inside are always forbidden.
         if (raidApproachLimit != null && raidApproachLimit.contains(x + .5, y, z + .5)
                 && !raidApproachLimit.contains(bot.position())) return false;
@@ -429,7 +439,8 @@ final class BotBrain {
     boolean inArea(Vec3 point) {
         if (blocksRaidApproach(point)) return false;
         if (state == State.FIRE_ESCAPE && point.distanceToSqr(bot.position()) <= 12 * 12) return true;
-        if (expeditionBounds != null) return expeditionBounds.contains(point);
+        if (expeditionBounds != null) return expeditionBounds.contains(point)
+                || crewRoute != null && crewRoute.contains(point);
         if (bot.mode == TrainingBot.Mode.DEATHMATCH
                 && (state == State.SPAWN_SEARCH && spawnGoal != null && point.distanceToSqr(spawnGoal) <= 8 * 8
                 || point.distanceToSqr(bot.position()) <= 26 * 26)) return true;
@@ -590,7 +601,7 @@ final class BotBrain {
             return;
         }
         if (alreadySeen(source, emitted)) return;
-        boolean gunshot = kind == Cs2Ai.NoiseKind.SHOT;
+        boolean gunshot = kind == Cs2Ai.NoiseKind.SHOT || kind == Cs2Ai.NoiseKind.QUIET_SHOT;
         boolean quiet = kind == Cs2Ai.NoiseKind.DOOR || kind == Cs2Ai.NoiseKind.RELOAD;
         boolean blast = kind == Cs2Ai.NoiseKind.EXPLOSION || kind == Cs2Ai.NoiseKind.VANILLA_EXPLOSION;
         boolean blocked = !blast && (!knownChunks(eye, origin) || !blocksClear(eye, origin));
@@ -1356,7 +1367,7 @@ final class BotBrain {
     private boolean followsSound(int now) {
         return switch (soundKind) {
             case DOOR, RELOAD -> quietAlert - (now - quietTick) * .01 >= .62;
-            case SHOT, STEP, STEP_ACTION, EXPLOSION, VANILLA_EXPLOSION, GRENADE_IMPACT -> true;
+            case SHOT, QUIET_SHOT, STEP, STEP_ACTION, EXPLOSION, VANILLA_EXPLOSION, GRENADE_IMPACT -> true;
         };
     }
 
@@ -2001,6 +2012,7 @@ final class BotBrain {
         // During a detour, partial paths toward the goal often lead back to the same wall.
         if (path == null || path.getEndNode() == null || requireReachable && !path.canReach()
                 || !BotNavigation.fireSafePath(level, origin, path)
+                || raidApproachLimit != null && !BotNavigation.roamSafePath(this::blocksRaidApproach, origin, path, false)
                 || (avoidRoamExcluded && !roamExcluded.isEmpty()
                 && !BotNavigation.roamSafePath(this::inRoamExcluded, origin, path, false))) return null;
         // Even an incomplete path can lead around a wall or up stairs to a useful intermediate node.
@@ -2186,7 +2198,8 @@ final class BotBrain {
         work.path(started);
         if (path == null || !path.canReach()) { actions.path("不可达"); return null; }
         if (!BotNavigation.fireSafePath(level, bot.position(), path)) { actions.path("火区"); return null; }
-        if (avoidRoamExcluded && !roamExcluded.isEmpty()
+        if (raidApproachLimit != null && !BotNavigation.roamSafePath(this::blocksRaidApproach, bot.position(), path, true)
+                || avoidRoamExcluded && !roamExcluded.isEmpty()
                 && !BotNavigation.roamSafePath(this::inRoamExcluded, bot.position(), path, true)) {
             actions.path("禁区");
             return null;
@@ -3055,12 +3068,16 @@ final class BotBrain {
     }
 
     private boolean canSee(Vec3 origin, Vec3 target) {
-        return knownChunks(origin, target)
-                && !com.sandrone.cs2grenade.VisibilityGeometry.solidWallBetween(bot, origin, target, false)
-                && !GrenadeManager.isRayOccludedBySmoke(level, origin, target);
+        return knownChunks(origin, target) && !shielded(origin, target, 0);
     }
 
-    private boolean knownChunks(Vec3 origin, Vec3 target) {
+    // Use the same cover as flash(), including cloud dissipation before the fuse ends.
+    boolean shielded(Vec3 origin, Vec3 target, int fuse) {
+        return com.sandrone.cs2grenade.VisibilityGeometry.solidWallBetween(bot, origin, target, false)
+                || GrenadeManager.smokeOccludesAfter(level, origin, target, true, fuse);
+    }
+
+    boolean knownChunks(Vec3 origin, Vec3 target) {
         int minX = Mth.floor(Math.min(origin.x, target.x)) >> 4;
         int minZ = Mth.floor(Math.min(origin.z, target.z)) >> 4;
         int maxX = Mth.floor(Math.max(origin.x, target.x)) >> 4;
@@ -3084,6 +3101,10 @@ final class BotBrain {
     }
 
     void moveRaid(Vec3 goal, int now, boolean roaming) {
+        if (crewRoute != null && !roaming) {
+            var post = crewRoute.waypoint(bot.position(), goal);
+            if (post != goal && !wasRejected(post, now) && !bot.raid.dangerous(post, now)) goal = post;
+        }
         if (roaming != avoidRoamExcluded) {
             avoidRoamExcluded = roaming;
             raidRoute.reset();
@@ -3401,7 +3422,7 @@ final class BotBrain {
             // Gap impulses bypass the ordinary node evaluator. Never use one across a gate or a zone boundary.
             for (var cell : List.of(gap, landing)) {
                 Vec3 feet = Vec3.atBottomCenterOf(cell);
-                if (!withinExpeditionBounds(feet) || (strictRoamExclusion() && inRoamExcluded(feet))
+                if (!withinExpeditionBounds(feet) || blocksRaidApproach(feet) || (strictRoamExclusion() && inRoamExcluded(feet))
                         || BotNavigation.fireDanger(level, feet)
                         || !BotNavigation.clears(bot, bot.getPose(), feet)
                         || !BotNavigation.clears(bot, bot.getPose(), feet.add(0, 1, 0))) return;

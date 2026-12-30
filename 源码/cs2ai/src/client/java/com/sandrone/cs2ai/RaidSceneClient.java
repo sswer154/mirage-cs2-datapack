@@ -62,6 +62,7 @@ final class RaidSceneClient {
         var mc = Minecraft.getInstance();
         float shade = scene.shade(participant(mc), mc.options.hideLightningFlash().get(),
                 event.getPartialTick().getGameTimeDeltaPartialTick(false));
+        shade = RaidVision.shade(shade, RaidVisionClient.enabled());
         int alpha = Math.round(255 * Math.abs(shade));
         if (alpha == 0) return;
         var gui = event.getGuiGraphics();

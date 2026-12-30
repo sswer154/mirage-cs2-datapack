@@ -203,9 +203,15 @@ public final class HuntSession {
         p.clearFire();
         HuntShop.applyHealthAttribute(p, ps, false);
         p.setHealth(p.getMaxHealth());
-        p.getFoodData().setFoodLevel(20);
-        p.getFoodData().setSaturation(5);
+        refillFood(p.getFoodData());
         HuntFairPlayBridge.syncGunModifier(p, ps);
+    }
+
+    // Restore the two vanilla meters directly. No effect survives a leave,
+    // checkpoint retry, or the return of the player's saved world state.
+    static void refillFood(net.minecraft.world.food.FoodData food) {
+        if (food.getFoodLevel() < 20) food.setFoodLevel(20);
+        if (food.getSaturationLevel() < 20) food.setSaturation(20);
     }
 
     private void prepare(boolean restart) {
@@ -238,7 +244,7 @@ public final class HuntSession {
             if (ps.heavyTicks > 0) expireHeavy(p, ps);
             ps.coins += bonus;
             p.setHealth(p.getMaxHealth());
-            p.getFoodData().setFoodLevel(20);
+            refillFood(p.getFoodData());
             HuntTaCZBridge.checkpointAmmo(p, ps);
             savedGear.put(p.getUUID(), HuntLoadout.capture(p));
             HuntLoadout.sync(p);
@@ -355,6 +361,7 @@ public final class HuntSession {
         }
         for (var p : online) {
             var ps = players.get(p.getUUID());
+            if (elapsedTicks % 10 == 0 && isCombatant(p)) refillFood(p.getFoodData());
             if (ps.heavyTicks > 0 && route.active() && --ps.heavyTicks == 0) expireHeavy(p, ps);
             frenzy.tick(level, p, ps, online, bosses.isEmpty() ? null : bosses.getFirst(), this);
             if (ps.downed && !ps.eliminated) {
@@ -640,6 +647,7 @@ public final class HuntSession {
         target.setCamera(target);
         target.setGameMode(GameType.ADVENTURE);
         target.setHealth(Math.max(8f, target.getMaxHealth() * 0.5f));
+        refillFood(target.getFoodData());
         if (rescuer != null) {
             stats.recordRevive(rescuer.getUUID(), rescuer.getScoreboardName());
             broadcast("§a[救援] " + rescuer.getScoreboardName() + " 拉起了 " + target.getScoreboardName());
@@ -663,6 +671,9 @@ public final class HuntSession {
         List<HuntStats.Entry> ranked = stats.ranked();
         String mvpName = ranked.isEmpty() ? "" : ranked.get(0).name;
         if (!debugMode) HuntRecords.recordClear(clearId, map.id(), difficulty, grade, mvpName);
+        if (com.sandrone.cs2pve.TerminalClearBridge.qualifiesHuntHardPlus(map.id(), debugMode, difficulty)) {
+            com.sandrone.cs2pve.TerminalClearBridge.recordClear(level.getServer(), players.keySet(), "hunt");
+        }
         broadcast("§6§l[通关] §f" + map.name() + "（" + difficulty.label + "） 评级：§e§l" + grade.rank().label
                 + " §f| 分数 " + grade.score() + " | 耗时 " + grade.elapsedSeconds() + "s");
         for (int i = 0; i < Math.min(4, ranked.size()); i++) {

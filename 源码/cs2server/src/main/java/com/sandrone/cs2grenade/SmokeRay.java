@@ -51,9 +51,23 @@ final class SmokeRay {
     }
 
     boolean obscured(SmokeVoxelVolume grid, int front, List<Hole> holes, int age) {
-        if (length < .5 || !clip(grid.anchor)) return false;
+        return length >= .5 && traverse(grid, front, holes, age, false);
+    }
+
+    // Measure one bank, including short segments of slow rounds. Shot channels
+    // affect vision, but a burst through its own pinhole still crossed the bank.
+    // A grenade-cleared passage is a real opening for both purposes.
+    double passage(SmokeVoxelVolume grid, int front, List<Hole> holes, int age) {
+        if (smoke != null) smoke.clear();
+        if (traverse(grid, front, holes, age, true)) return .5;
+        return smoke == null ? 0 : smoke.length;
+    }
+
+    private boolean traverse(SmokeVoxelVolume grid, int front, List<Hole> holes, int age, boolean passage) {
+        if (!clip(grid.anchor)) return false;
         if (cuts != null) cuts.clear();
         for (var hole : holes) {
+            if (passage && hole.bullet()) continue;
             double radius = hole.radiusAt(age);
             if (radius > 0) cut(hole, radius);
         }

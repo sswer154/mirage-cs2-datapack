@@ -7,6 +7,9 @@ import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
 
 public final class SmokeRegression {
     private static final Vec3 LEFT = new Vec3(-3, .5, .5), RIGHT = new Vec3(3, .5, .5);
@@ -22,6 +25,32 @@ public final class SmokeRegression {
         if (!ok) throw new AssertionError(message);
     }
 
+    private static void obstacles() {
+        if (net.neoforged.fml.loading.LoadingModList.get() == null)
+            net.neoforged.fml.loading.LoadingModList.of(List.of(), List.of(), List.of(), new ArrayList<>(), java.util.Map.of());
+        net.minecraft.SharedConstants.tryDetectVersion();
+        net.minecraft.server.Bootstrap.bootStrap();
+        var level = EmptyBlockGetter.INSTANCE;
+        for (var b : List.of(Blocks.CHAIN, Blocks.OAK_FENCE, Blocks.GLASS_PANE, Blocks.IRON_BARS,
+                Blocks.WHITE_CARPET, Blocks.SPRUCE_SLAB, Blocks.OAK_STAIRS, Blocks.COBBLESTONE_WALL,
+                Blocks.OAK_TRAPDOOR)) {
+            int free = SmokeVoxelVolume.openMask(b.defaultBlockState(), level, BlockPos.ZERO);
+            check(free == 255, "partial cell fills completely " + b);
+            var surrounded = grid((x,y,z) -> Math.abs(x) + Math.abs(y) + Math.abs(z) == 1 ? free : 255);
+            check(surrounded.cells.length == grid((x,y,z) -> 255).cells.length, "six open neighbours " + b);
+            check(new SmokeRay(new Vec3(.02,.02,.5), new Vec3(2.7,.02,.5))
+                    .obscured(surrounded, 15, List.of(), 20), "no floor seam");
+        }
+        var door = Blocks.OAK_DOOR.defaultBlockState();
+        check(SmokeVoxelVolume.openMask(door, level, BlockPos.ZERO) == 0
+                && SmokeVoxelVolume.openMask(door.setValue(DoorBlock.OPEN, true), level, BlockPos.ZERO) == 255,
+                "door boundary");
+        check(SmokeVoxelVolume.openMask(Blocks.GLASS.defaultBlockState(), level, BlockPos.ZERO) == 0
+                && SmokeVoxelVolume.openMask(Blocks.STONE.defaultBlockState(), level, BlockPos.ZERO) == 0, "solid walls");
+        check(GrenadeManager.smokeBlastRadius(6) == 9 && GrenadeManager.smokeBlastRadius(4) == 7
+                && GrenadeManager.smokeBlastRadius(0) == 0, "blast radius only");
+    }
+
     private static void propagation() {
         var room = grid((x,y,z) -> x == 1 || y == -1 || y == 2 ? 0 : 255);
         for (int cell : room.cells) {
@@ -33,6 +62,7 @@ public final class SmokeRegression {
         check(!door.contains(new Vec3(2.5, .5, .5), 3), "distance propagation");
         var corner = grid((x,y,z) -> x == 0 && z == 0 || x == 1 && z == 1 ? 255 : 0);
         check(!corner.contains(new Vec3(1.1, .1, 1.1), 15), "diagonal leak");
+        // Older encoded masks still need to respect disconnected partial cells.
         var slab = grid((x,y,z) -> y == -1 ? 0xcc : 255);
         check(slab.contains(new Vec3(.2, -.25, .2), 1) && !slab.contains(new Vec3(.2, -.75, .2), 15)
                 && !slab.contains(new Vec3(.2, -1.25, .2), 15), "half slab is not a vertical passage");
@@ -92,6 +122,12 @@ public final class SmokeRegression {
                 "perpendicular tunnel");
         var shortShot = new Hole(true, LEFT, new Vec3(-.8,.5,.5), .52f, 4, 9, 11);
         check(new SmokeRay(LEFT, RIGHT).obscured(ONE, 0, List.of(shortShot), 10), "finite tunnel");
+        check(new SmokeRay(LEFT, RIGHT).passage(ONE, 0, List.of(shot), 13) >= .5
+                && new SmokeRay(LEFT, RIGHT).passage(ONE, 0, List.of(he), 24) == 0,
+                "repeat shot through a bullet channel vs clear blast opening");
+        check(SmokeProjectiles.track(.04, true) && !SmokeProjectiles.track(.04, false)
+                && !SmokeProjectiles.track(Double.NaN, true) && !SmokeProjectiles.track(0, true),
+                "slow rounds, stationary and invalid projectiles");
         var layered = new SmokeRay(LEFT, RIGHT);
         check(!layered.obscured(ONE, 0, List.of(he), 5) && layered.obscured(ONE, 0, List.of(), 5),
                 "hole cannot remove another volume");
@@ -154,6 +190,7 @@ public final class SmokeRegression {
     }
 
     public static void main(String[] args) {
+        obstacles();
         propagation();
         smallShots();
         rays();

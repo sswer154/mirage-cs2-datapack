@@ -65,7 +65,8 @@ final class RaidGateLayout {
                 var axis = state.getValue(DoorBlock.FACING).getAxis();
                 if (box.min().get(axis) != box.max().get(axis) || state.getValue(DoorBlock.POWERED))
                     throw new Mismatch(face, state, "门朝向与门面不符或受红石供电");
-                if (face.ordinary() && state.is(Blocks.IRON_DOOR))
+                if ((face.ordinary() || face.gate().equals("code_1") && RaidRules.archivePair(box))
+                        && !RaidDoors.handOpenable(state))
                     state = Blocks.WAXED_COPPER_DOOR.withPropertiesOf(state);
                 result.put(pos, state.setValue(DoorBlock.OPEN, false));
             } else if (!face.state().equals(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString())) {
@@ -89,7 +90,8 @@ final class RaidGateLayout {
             var along = facing.getClockWise().getAxis();
             if (b.max().get(along) - b.min().get(along) != 1) continue;
             boolean left = b.has(pos.relative(facing.getClockWise()));
-            var material = face.use() == RaidWorldPlan.Use.GATE ? Blocks.IRON_DOOR : Blocks.WAXED_COPPER_DOOR;
+            var material = face.use() == RaidWorldPlan.Use.GATE && !face.gate().equals("code_1")
+                    ? Blocks.IRON_DOOR : Blocks.WAXED_COPPER_DOOR;
             var lower = material.defaultBlockState().setValue(DoorBlock.FACING, facing)
                     .setValue(DoorBlock.HINGE, left ? DoorHingeSide.LEFT : DoorHingeSide.RIGHT);
             result.put(pos, lower);

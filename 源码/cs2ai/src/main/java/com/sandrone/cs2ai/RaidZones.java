@@ -34,7 +34,7 @@ final class RaidZones {
     final RaidEvents events;
     private final List<Zone> zones;
     private final List<AABB> wedgeRoamExcluded;
-    private final AABB chainApproach;
+    private final AABB chainApproach, bendToolRoom;
     private static final String CHAIN = "BotZoneChain";
     private final java.util.Map<java.util.UUID, Integer> bendProgress = new java.util.HashMap<>();
     private boolean bendPassed;
@@ -43,7 +43,27 @@ final class RaidZones {
 
     void provoke(String zone) { hostileGarrisons.add(zone); }
     boolean provoked(String zone) { return hostileGarrisons.contains(zone); }
+
+    void incident(String zone, RaidFaction victim, net.minecraft.world.damagesource.DamageSource damage) {
+        if (victim != RaidFaction.RUAF && victim != RaidFaction.CIVILIAN) return;
+        provoke(zone);
+        if (terminal && victim == RaidFaction.RUAF && guard.record(victim, TerminalGuard.attack(damage))) {
+            var run = TerminalCampaign.match();
+            if (run != null && run.encounters.zones == this)
+                run.broadcast("§c" + guard.response().notice);
+        }
+    }
     private final List<TrainingBot> units = new ArrayList<>();
+    final RaidSmokeCounter counter = new RaidSmokeCounter();
+
+    void nearMiss(ServerPlayer player, net.minecraft.world.entity.projectile.Projectile shot,
+                  Vec3 from, Vec3 to, int volume, boolean prior, int now) {
+        if (paused() || player.level() != level || shot.level() != level || !participating(player)) return;
+        for (var bot : units) {
+            if (bot.raid != null && bot.isAlive() && bot.raidMatch == this)
+                bot.raid.nearMiss(player, from, to, volume, prior, now);
+        }
+    }
     private final Set<ServerPlayer> players = new HashSet<>();
     final RaidPairs pairs = new RaidPairs();
     private final java.util.Map<String, RaidOrders> orders = new java.util.HashMap<>();
@@ -51,6 +71,7 @@ final class RaidZones {
     private final java.util.Map<String, RaidOrders> patrolOrders = new java.util.HashMap<>();
     private final java.util.Map<java.util.UUID, Integer> flashes = new java.util.HashMap<>();
     private final BlockPos origin;
+    boolean archiveOpened;
 
     RaidOrders sightings(String zone, BotRole role, RaidFaction faction) {
         if (role.blackFox()) return orders(zone);
@@ -102,7 +123,56 @@ final class RaidZones {
     }
     record Zone(String id, int stage, AABB bounds, List<Placement> placements, List<Vec3> patrolPoints) {}
 
+    final boolean terminal;
+    final TerminalGuard guard;
+    private boolean allAway;
+
+    RaidZones(ServerLevel level, int party) {
+        this.level = level;
+        this.partySize = party;
+        this.terminal = true;
+        guard = new TerminalGuard();
+        origin = null;
+        throwables = null;
+        zones = List.of();
+        wedgeRoamExcluded = List.of();
+        chainApproach = null;
+        bendToolRoom = null;
+        deployment = null;
+        events = null;
+    }
+
+    boolean paused() { return terminal ? allAway : RaidLoop.paused(); }
+
+    void terminalMember(ServerPlayer player, String zone) {
+        if (!terminal) throw new IllegalStateException();
+        if (!standing(player)) { disconnect(player); return; }
+        players.add(player);
+        allAway = false;
+        String next = RaidCombat.PREFIX + zone;
+        if (!player.getTags().contains(next)) {
+            player.getTags().removeIf(tag -> tag.startsWith(RaidCombat.PREFIX));
+            player.addTag(next);
+            RaidCombat.enterZone(units, player);
+        }
+    }
+
+    void deployTerminal(String zone, List<TrainingBot> added) {
+        units.addAll(added);
+        var line = added.stream().filter(b -> RaidPairs.eligible(b.raid.role)).toList();
+        if (!line.isEmpty()) {
+            pairs.form(zone, line.stream().map(b -> new RaidPairs.Member(b.getUUID(), b.raid.role, b.position())).toList());
+        }
+    }
+
+    void retireTerminal(TrainingBot bot) {
+        units.remove(bot);
+        pairs.leave(bot.getUUID());
+    }
+
     RaidZones(ServerLevel level, JsonObject map, int partySize, RaidThrowables throwables) {
+        terminal = false;
+        guard = null;
         var ship = RaidShipDoors.read(map);
         origin = ship == null ? null : ship.offset();
         this.throwables = throwables;
@@ -111,6 +181,7 @@ final class RaidZones {
         zones = read(map, partySize);
         wedgeRoamExcluded = wedgeRoamExcluded(map);
         chainApproach = ship == null ? null : ship.chainApproach();
+        bendToolRoom = ship == null ? null : ship.bendToolRoom();
         deployment = RaidDeployment.load(level, map, zones, RaidWorld.get(level).lootRun());
         events = new RaidEvents(level, deployment.signals());
         com.mojang.logging.LogUtils.getLogger().info("[cs2raid] {}", deployment.describe());
@@ -239,8 +310,14 @@ final class RaidZones {
                     bot.raidMatch = this;
                     bot.brain.setExpeditionBounds(zone.bounds);
                     bot.configureRaid(config, partySize);
+                    if (ROOMS.equals(zone.id) && point.role.blackFox()) {
+                        bot.raid.crew = RaidCrewStairs.at(origin, zone.bounds, index);
+                    }
                     if ("BotZoneWedge".equals(zone.id) && point.role.blackFox()) {
                         bot.brain.setRaidApproachLimit(chainApproach);
+                    } else if ("BotZoneKorr_t2".equals(zone.id) && point.role.blackFox() && bendToolRoom != null) {
+                        bot.brain.setRaidApproachLimit(bendToolRoom);
+                        bot.raid.bendExit = Vec3.atBottomCenterOf(origin.offset(1 + index % 2, 68, -114));
                     }
                     if (point.role == BotRole.WEDGE && !wedgeRoamExcluded.isEmpty()) {
                         bot.brain.setRoamExcluded(wedgeRoamExcluded);
@@ -395,6 +472,7 @@ final class RaidZones {
 
     private void clearContact(ServerPlayer player, boolean downed) {
         flashes.remove(player.getUUID());
+        counter.forget(player.getUUID());
         environments.remove(player.getUUID());
         for (var board : orders.values()) board.forget(player.getUUID());
         for (var board : patrolOrders.values()) board.forget(player.getUUID());
@@ -404,6 +482,7 @@ final class RaidZones {
     void disconnect(ServerPlayer player) {
         clearContact(player, false);
         players.remove(player);
+        if (terminal && players.isEmpty()) allAway = true;
     }
 
     void update(ServerPlayer player, int stage) {
@@ -446,8 +525,9 @@ final class RaidZones {
     }
 
     boolean roomsClear() {
-        return spawned.contains(6) && units.stream()
-                .filter(bot -> ROOMS.equals(bot.raid.zoneId)).allMatch(TrainingBot::confirmedDeath);
+        if (!spawned.contains(6)) return false;
+        for (var bot : units) if (ROOMS.equals(bot.raid.zoneId) && !bot.confirmedDeath()) return false;
+        return true;
     }
 
     void clear() {
@@ -462,6 +542,7 @@ final class RaidZones {
         flashes.clear();
         environments.clear();
         spawned.clear();
+        if (terminal) return;
         for (var zone : zones) CorpseLoot.clear(level, zone.id);
         recover(level);
     }
@@ -472,6 +553,7 @@ final class RaidZones {
         var remnants = new ArrayList<Entity>();
         for (var entity : level.getAllEntities()) {
             var tags = entity.getTags();
+            if (tags.contains(TerminalCampaign.PLAYING)) continue;
             if (entity instanceof TrainingBot && tags.contains(BOT)
                     || entity instanceof Projectile && tags.contains(SHOT)) remnants.add(entity);
         }

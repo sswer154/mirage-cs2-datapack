@@ -78,7 +78,44 @@ final class RaidLightingRegression {
         System.out.println("Raid lighting: 260 blackout, 188 additional, 3 circuits, translation, recovery and scene OK");
     }
 
+    private static void vision() {
+        for (int key : new int[]{49, 50, 51, 65, 66, 67, 68, 71, 72, 73, 76, 78, 80, 81, 83, 84, 256, 293})
+            check(RaidVision.debugChord(key), "vanilla debug chord " + key);
+        check(!RaidVision.debugChord(74) && !RaidVision.debugChord(87), "separate J and W bindings");
+        var view = new RaidVision();
+        view.permit(true);
+        view.toggle(true);
+        check(!view.playing() && !view.enabled(true), "spectator never inherits goggles");
+        view.playing(true);
+        view.toggle(true);
+        check(view.playing() && !view.enabled(true), "participant debug restriction does not grant goggles");
+        view.permit(true);
+        check(!view.enabled(true), "off on purchase");
+        view.toggle(true);
+        check(view.enabled(true) && !view.enabled(false), "only own view");
+        view.perspective(false);
+        check(!view.enabled(true), "camera changes reset goggles");
+        view.toggle(true);
+        view.permit(false);
+        view.permit(true);
+        check(view.playing() && !view.enabled(true), "revive starts off");
+        view.toggle(true);
+        view.playing(false);
+        check(!view.playing() && !view.enabled(true), "leave restores debug and vision");
+        view.playing(true);
+        view.permit(true);
+        check(!view.enabled(true), "reconnect and second round start off");
+        var dark = RaidVision.lift(new org.joml.Vector3f(.05f));
+        var lit = RaidVision.lift(new org.joml.Vector3f(.8f));
+        check(dark.x > .05f && dark.y > dark.x && dark.y < .30f && lit.x == .8f && lit.y == .8f, "lift shadows only");
+        near(RaidVision.shade(.35f, false), .35f);
+        near(RaidVision.shade(-.08f, true), -.08f);
+        check(RaidVision.shade(.35f, true) > RaidVision.shade(.15f, true) && RaidVision.shade(.15f, true) > 0,
+                "blackout still has contrast");
+    }
+
     private static void scene(RaidLighting lights) {
+        vision();
         var p = lights.offset.offset(5, 68, -20);
         var deck = lights.offset.offset(0, 76, -98);
         var bend = lights.offset.offset(0, 68, -98);

@@ -81,7 +81,7 @@ final class RaidThrowablesRegression {
         route(RaidWorldPlan.parse(moved, loot).withCabin(moved, pos -> true), limits.getLast(), 128);
 
         var zero = new RaidThrowables(new RaidThrowables.Limit(0, 0));
-        var early = new RaidWorldPlan.Cache(BlockPos.ZERO, List.of("impact"), false, false);
+        var early = new RaidWorldPlan.Cache(BlockPos.ZERO, List.of("impact"), false, false, "test");
         var slots = new java.util.HashMap<Integer, String>();
         slots.put(3, "impact");
         slots.put(12, "flash");

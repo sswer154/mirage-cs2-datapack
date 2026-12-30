@@ -5,6 +5,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.llamalad7.mixinextras.sugar.Share;
 import com.llamalad7.mixinextras.sugar.ref.LocalRef;
+import com.sandrone.cs2coopmodels.CoopEnemyTracker;
 import com.sandrone.cs2coopmodels.CoopHitboxResolver;
 import com.sandrone.cs2pve.hunt.HuntBossActor;
 import com.sandrone.cs2pve.hunt.HuntMob;
@@ -48,22 +49,24 @@ abstract class TaCZHitboxMixin {
         var hit = CoopHitboxResolver.clip(parts.body(), head, start, end);
         if (hit.isPresent() || !hunt) return hit;
 
-        // TaCZ 1.1.8 moves a walking mob's box back by 4.5 ticks. Only on a miss
-        // try the last nearby pose, with its own head box and the same bullet segment.
-        var back = CoopHitboxResolver.huntBackstep(entity.getX() - entity.xOld,
-                entity.getY() - entity.yOld, entity.getZ() - entity.zOld);
-        if (back == Vec3.ZERO) return Optional.empty();
-        var previous = CoopHitboxResolver.clip(parts.body().move(back), head.move(back), start, end);
-        if (previous.isEmpty()) return Optional.empty();
+        var mob = (HuntMob) entity;
+        var profile = CoopEnemyTracker.profileOf(mob);
+        if (profile == null) return Optional.empty();
+        var previous = mob.trail().clip(mob.level().getGameTime(), mob.position(), profile,
+                mob.getScale(), parts.body(), start, end);
+        if (previous == null) return Optional.empty();
 
-        // Do not let a trailing pose stick out around a solid corner.
-        Vec3 present = previous.get().subtract(back);
+        // The same part must be exposed both at the recorded hit and now. Never trade cover
+        // for latency correction, even if the shot started on a previous tick.
+        Vec3 present = previous.point().subtract(previous.shift());
         var owner = projectile.getOwner();
         Vec3 from = owner != null && owner.level() == entity.level() ? owner.getEyePosition() : start;
         if (entity.level().clip(new ClipContext(from, present, ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE, projectile)).getType() != HitResult.Type.MISS
+                || entity.level().clip(new ClipContext(from, previous.point(), ClipContext.Block.COLLIDER,
                 ClipContext.Fluid.NONE, projectile)).getType() != HitResult.Type.MISS) return Optional.empty();
-        coopHead.set(parts.headLocal().move(back));
-        return previous;
+        coopHead.set(previous.headLocal());
+        return Optional.of(previous.point());
     }
 
     @WrapOperation(

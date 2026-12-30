@@ -11,9 +11,12 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 /** Exercise the shipped files and their production validation without bootstrapping a game server. */
@@ -224,6 +227,73 @@ public final class RaidWorldRegression {
         }
     }
 
+    private static void missingFurniture() {
+        var state = Blocks.BARREL.defaultBlockState().setValue(net.minecraft.world.level.block.BarrelBlock.FACING,
+                net.minecraft.core.Direction.NORTH);
+        var air = Blocks.AIR.defaultBlockState();
+        var saved = new CompoundTag();
+        saved.putLong("pos", new BlockPos(12, 69, 99).asLong());
+        saved.put("state", NbtUtils.writeBlockState(state));
+        var contents = new CompoundTag();
+        contents.putString("CustomName", "\"Supplies\"");
+        saved.put("barrel", contents);
+        RaidCache.journal(saved, state, java.util.UUID.randomUUID());
+        var ordinary = new ListTag();
+        ordinary.add(saved);
+        RaidCache.markMissingCrates(ordinary, () -> { throw new AssertionError("unexpected vanilla checkpoint"); });
+        check(!RaidCache.missingCrate(saved), "vanilla fallback keeps normal ownership checks");
+        saved.putString(RaidStageLayout.TARGET, RaidCache.CRATE.toString());
+        check(RaidCache.validOriginal(saved, state), "recover old crate snapshots");
+        check(!RaidCache.validOriginal(saved, air)
+                && !RaidCache.validOriginal(saved, state.cycle(net.minecraft.world.level.block.BarrelBlock.FACING)),
+                "verify original facing");
+        var corrupt = saved.copy();
+        corrupt.remove(RaidStageLayout.OWNER);
+        check(!RaidCache.validOriginal(corrupt, state), "missing owner");
+        corrupt = saved.copy();
+        corrupt.remove("barrel");
+        check(!RaidCache.validOriginal(corrupt, state), "missing barrel data");
+        var temporary = corrupt.copy();
+        temporary.putLong("pos", new BlockPos(-18, 104, 69).asLong());
+        temporary.put("state", NbtUtils.writeBlockState(air));
+        check(RaidCache.validOriginal(temporary, air), "relocated cache leaves original air");
+
+        var cells = new ListTag();
+        cells.add(saved);
+        cells.add(temporary);
+        var root = new CompoundTag();
+        root.put("blocks", cells);
+        var world = new RaidWorld(root);
+        var original = cells.copy();
+        try {
+            RaidCache.markMissingCrates(cells, () -> { throw new IllegalStateException("write failed"); });
+            throw new AssertionError("must not mutate the world before saving the missing registry marker");
+        } catch (IllegalStateException expected) {
+            check(cells.equals(original), "roll back markers so checkpoint can retry");
+        }
+        var snapshot = new CompoundTag();
+        RaidCache.markMissingCrates(cells, () -> world.save(snapshot, null));
+        var during = RaidWorld.loadJournal(snapshot);
+        var replay = during.save(new CompoundTag(), null).getList("blocks", net.minecraft.nbt.Tag.TAG_COMPOUND);
+        check(replay.size() == 2 && RaidCache.missingCrate(replay.getCompound(0))
+                && RaidCache.missingCrate(replay.getCompound(1)), "mark both before the first chunk save");
+        RaidCache.markMissingCrates(replay, () -> { throw new AssertionError("must not rewrite markers"); });
+        var pending = new ListTag();
+        pending.add(replay.getCompound(0));
+        try {
+            world.finishReset(pending, () -> {}, () -> { throw new IllegalStateException("checkpoint"); });
+            throw new AssertionError("partial reset accepted a failed checkpoint");
+        } catch (IllegalStateException expected) {
+            check(world.save(new CompoundTag(), null).get("blocks").equals(cells), "preserve original journal");
+        }
+        world.finishReset(pending, () -> {}, () -> {});
+        var retry = RaidWorld.loadJournal(world.save(new CompoundTag(), null));
+        check(retry.active() && pending.equals(retry.save(new CompoundTag(), null).get("blocks")),
+                "only the occupied site and original data survive for retry");
+        retry.finishReset(() -> {}, () -> {});
+        check(!retry.active(), "verified repair can release the next game");
+    }
+
     public static void main(String[] args) throws Exception {
         var map = read("raid_v3.json");
         repairBench(map);
@@ -269,6 +339,24 @@ public final class RaidWorldRegression {
         invalid.getAsJsonObject("collectibles").getAsJsonObject("captain").addProperty("high", 90);
         reject(map, invalid, "collectible rates exceed 100 percent");
         RaidDoorRegression.bootstrap();
+        missingFurniture();
+        var original = Blocks.BARREL.defaultBlockState().setValue(net.minecraft.world.level.block.BarrelBlock.FACING,
+                net.minecraft.core.Direction.WEST);
+        check(RaidCache.target(original) == original && RaidCache.type(original)
+                && !RaidCache.type(Blocks.CHEST.defaultBlockState()), "missing furniture retains barrel state only");
+        check(RaidCache.CRATE.toString().equals("refurbished_furniture:acacia_crate"), "supported single-block crate");
+        try {
+            RaidCache.target(Blocks.CHEST.defaultBlockState());
+            throw new AssertionError("never promote a regular chest");
+        } catch (IllegalArgumentException expected) {
+            // Other container types are not declared loot points.
+        }
+        var journal = new CompoundTag();
+        var owner = java.util.UUID.randomUUID();
+        RaidCache.journal(journal, original, owner);
+        check(owner.equals(journal.getUUID(RaidStageLayout.OWNER))
+                && RaidStageLayout.matches(journal, original)
+                && !RaidStageLayout.matches(journal, Blocks.CHEST.defaultBlockState()), "rollback guards ownership and type");
         RaidLightingRegression.verify(plan, read("lighting.json"), read("encounters.json"));
         RaidCollectiblesRegression.verify(map, loot);
         RaidThrowablesRegression.verify(map, loot, read("loadout.json"));

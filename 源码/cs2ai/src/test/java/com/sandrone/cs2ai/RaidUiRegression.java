@@ -146,6 +146,7 @@ final class RaidUiRegression {
         check(RaidSupplies.direction(start, target).equals("东北5格 ↑4格")
                 && RaidSupplies.direction(start.offset(118, -9, -761), target.offset(118, -9, -761))
                 .equals(RaidSupplies.direction(start, target)), "translated heading");
+        check(rules.objective(false).equals("绞车室取绿棒 · 医务室取更衣室门卡"), "only actionable first-stage prompts");
         check(RaidSupplies.state(rules, card, Map.of(), "").contains("待领取"), "missing stock");
         rules.taken.add(card.id());
         check(RaidSupplies.state(rules, card, Map.of(card.item(), "B"), "").contains("已领取"), "taken");

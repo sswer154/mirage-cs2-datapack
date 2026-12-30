@@ -2,6 +2,7 @@ package com.sandrone.cs2ai;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.mojang.logging.LogUtils;
 import com.tacz.guns.api.item.builder.AmmoItemBuilder;
 import java.io.File;
 import java.io.IOException;
@@ -9,6 +10,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -39,7 +41,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.ResourceProvider;
-import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
@@ -71,9 +72,11 @@ final class RaidWorld extends SavedData {
     private RaidWorldPlan.ChunkTickets chunkTickets;
     private static final String TEMP_BARREL = "cs2ai_cabin_barrel";
     private UUID lootRun;
+    private UUID ticketSerial;
     JsonObject map;
 
     UUID lootRun() { return lootRun; }
+    UUID ticketSerial() { return ticketSerial; }
 
     record Time(long dayTime, boolean daylight) {
         static final Time MIDNIGHT = new Time(18000L, false);
@@ -125,18 +128,30 @@ final class RaidWorld extends SavedData {
                 range.getInt("minChunkX"), range.getInt("maxChunkX"), range.getInt("minChunkZ"), range.getInt("maxChunkZ"));
     }
 
+    private boolean terminal;
+
     static RaidWorld get(ServerLevel level) {
+        return journal(level, NAME);
+    }
+
+    static RaidWorld terminal(ServerLevel level) {
+        var result = journal(level, "cs2ai_terminal_raid");
+        result.terminal = true;
+        return result;
+    }
+
+    private static RaidWorld journal(ServerLevel level, String file) {
         var storage = level.getServer().overworld().getDataStorage();
         var current = storage.get(new SavedData.Factory<>(() -> new RaidWorld(new CompoundTag()),
-                (root, provider) -> loadJournal(root)), NAME);
+                (root, provider) -> loadJournal(root)), file);
         if (current != null) return current;
         // DimensionDataStorage also returns null for unreadable files. Only
         // start an empty journal when it is positively absent.
-        var path = level.getServer().getWorldPath(LevelResource.ROOT).resolve("data").resolve(NAME + ".dat");
+        var path = level.getServer().getWorldPath(LevelResource.ROOT).resolve("data").resolve(file + ".dat");
         if (!Files.notExists(path, LinkOption.NOFOLLOW_LINKS))
-            throw new IllegalStateException("无法读取破冰船恢复记录");
+            throw new IllegalStateException("无法读取战役恢复记录");
         var empty = new RaidWorld(new CompoundTag());
-        storage.set(NAME, empty);
+        storage.set(file, empty);
         return empty;
     }
 
@@ -254,26 +269,18 @@ final class RaidWorld extends SavedData {
         for (var pos : foyerDoors) result.add(cell(level, pos));
         for (var cache : plan.caches()) {
             var pos = cache.pos();
+            var state = Blocks.BARREL.defaultBlockState();
             if (cache.temporary()) {
                 if (!vacant(level, pos)) throw new IllegalStateException("Captain cache occupied " + pos);
-                var temporary = cell(level, pos);
-                temporary.putUUID(TEMP_BARREL, lootRun);
-                result.add(temporary);
-                continue;
-            }
-            var barrel = barrel(level, pos);
-            if (barrel.getLootTable() != null || !barrel.isEmpty()) {
-                throw new IllegalStateException("Raid barrel already occupied " + pos);
-            }
-            // A menu opened before the raid never fires the in-match right-click check.
-            // Close only this cache before taking its snapshot and stocking it.
-            for (var viewer : level.players()) {
-                if (viewer.containerMenu instanceof ChestMenu menu && menu.getContainer() == barrel) {
-                    viewer.closeContainer();
-                }
+            } else {
+                var barrel = barrel(level, pos);
+                RaidCache.vacant(level, barrel);
+                RaidCache.close(level, barrel);
+                state = level.getBlockState(pos);
             }
             var data = cell(level, pos);
-            data.put("barrel", barrel.saveWithoutMetadata(level.registryAccess()));
+            RaidCache.journal(data, RaidCache.target(state), lootRun);
+            if (!cache.temporary()) data.put("barrel", barrel(level, pos).saveWithoutMetadata(level.registryAccess()));
             result.add(data);
         }
         return result;
@@ -300,27 +307,43 @@ final class RaidWorld extends SavedData {
 
     private void stock(ServerLevel level, RaidWorldPlan plan, RaidThrowables supply, boolean placed) {
         var random = new Random(level.getRandom().nextLong());
+        var ticketRandom = new Random(lootRun.getMostSignificantBits() ^ 0x5445524DL);
         var collectibles = new RaidCollectibles.Stock(lootRun);
         for (var entry : plan.stock(random, supply).entrySet()) {
             var cache = entry.getKey();
-            if (cache.temporary() && !placed) {
-                if (!vacant(level, cache.pos())) throw new IllegalStateException("Captain cache occupied " + cache.pos());
-                write(level, cache.pos(), Blocks.BARREL.defaultBlockState());
-                barrel(level, cache.pos()).getPersistentData().putUUID(TEMP_BARREL, lootRun);
+            if (!placed) {
+                if (cache.temporary() && !vacant(level, cache.pos()))
+                    throw new IllegalStateException("Captain cache occupied " + cache.pos());
+                var fallback = cache.temporary() ? Blocks.BARREL.defaultBlockState() : level.getBlockState(cache.pos());
+                RaidCache.place(level, cache.pos(), RaidCache.target(fallback), lootRun);
             }
-            var barrel = barrel(level, cache.pos());
+            var barrel = RaidCache.owned(level, cache.pos(), lootRun);
+            if (barrel == null || !barrel.isEmpty()) throw RaidStagePlan.problem(cache.pos(), "补给箱归属或内容异常");
             for (var slot : entry.getValue().entrySet()) {
                 var id = slot.getValue();
                 var item = supply(id, collectibles);
                 if (item.isEmpty()) throw new IllegalStateException("Missing raid supply " + id);
                 barrel.setItem(slot.getKey(), item);
             }
+            if (cache.captainSite()) {
+                if (ticketSerial != null) throw new IllegalStateException("船长室通行证重复发放");
+                int ticketSlot = TerminalItems.captainTicketSlot(entry.getValue(), ticketRandom);
+                if (!barrel.getItem(ticketSlot).isEmpty()) throw RaidStagePlan.problem(cache.pos(), "通行证格已占用");
+                var ticket = TerminalItems.createRaidTicket(lootRun);
+                ticketSerial = TerminalItems.serial(ticket, TerminalItems.TICKET_SERIAL);
+                barrel.setItem(ticketSlot, ticket);
+                if (!TerminalItems.matchesRaidTicket(barrel.getItem(ticketSlot), lootRun, ticketSerial))
+                    throw RaidStagePlan.problem(cache.pos(), "船长室通行证写入失败");
+            }
             barrel.setChanged();
         }
+        if (ticketSerial == null) throw new IllegalStateException("缺少船长室通行证");
     }
 
     // Transient, raid-specific tickets cover the ship without changing any persistent /forceload ownership.
     private void tickets(ServerLevel level, boolean add) {
+        // Terminal follows player view distances. It never takes ship tickets or pins the whole port.
+        if (terminal) return;
         var chunks = level.getChunkSource();
         for (int x = chunkTickets.minChunkX(); x <= chunkTickets.maxChunkX(); ++x) {
             for (int z = chunkTickets.minChunkZ(); z <= chunkTickets.maxChunkZ(); ++z) {
@@ -354,6 +377,7 @@ final class RaidWorld extends SavedData {
         var stage = config == null ? null : new RaidStagePlan(original, config);
         if (stage != null) RaidStageLayout.landmarks(level, stage);
         var plan = original.withCabin(manifest, pos -> vacant(level, pos));
+        plan.requireCaptainCache();
         var stairs = RaidGateLayout.oldStairs(plan, level::getBlockState, p -> level.getBlockEntity(p) != null);
         if (stage != null) {
             var fileEvents = key("encounters");
@@ -373,21 +397,19 @@ final class RaidWorld extends SavedData {
         for (var cache : ready.plan.caches()) {
             if (cache.temporary()) continue;
             var barrel = barrel(level, cache.pos());
-            if (barrel.getLootTable() != null || !barrel.isEmpty()) throw RaidStagePlan.problem(cache.pos(), "桶已占用");
+            RaidCache.vacant(level, barrel);
         }
-        return ready.lighting.report(level, List.of("未启用配置布置，沿用原图校验流程"));
+        var cacheId = BuiltInRegistries.BLOCK.getKey(RaidCache.target(Blocks.BARREL.defaultBlockState()).getBlock());
+        return ready.lighting.report(level, List.of("原图校验 · 补给箱 " + cacheId));
     }
 
-    void begin(ServerLevel level, List<ServerPlayer> party, RaidThrowables supply) {
-        var match = UUID.randomUUID();
-        var ready = prepare(level, match);
-        var plan = ready.plan;
-        map = ready.manifest;
-        lootRun = match;
-        var snapshots = ready.layout != null ? ready.layout.snapshot(level, match)
-                : snapshot(level, plan, ready.leaves, ready.stairs, ready.foyer.keySet());
-        lighting = ready.lighting;
-        lighting.snapshot(level, snapshots);
+    void beginTerminal(ServerLevel level, List<ServerPlayer> party, ListTag snapshots) {
+        if (!terminal || active() || snapshots.isEmpty() || level.dimension() != Level.OVERWORLD)
+            throw new IllegalStateException("终点站地图尚未就绪");
+        checkpointParty(level, party, snapshots);
+    }
+
+    private void checkpointParty(ServerLevel level, List<ServerPlayer> party, ListTag snapshots) {
         Map<String, CompoundTag> roster = new LinkedHashMap<>();
         for (var player : party) {
             if (pending(player.getUUID()) || roster.containsKey(player.getStringUUID())) {
@@ -398,7 +420,6 @@ final class RaidWorld extends SavedData {
             roster.put(player.getStringUUID(), snapshot);
         }
         blocks = snapshots;
-        chunkTickets = plan.chunkTickets();
         roster.forEach(players::put);
         try {
             checkpoint(level);
@@ -407,6 +428,21 @@ final class RaidWorld extends SavedData {
             roster.keySet().forEach(players::remove);
             throw failure;
         }
+    }
+
+    void begin(ServerLevel level, List<ServerPlayer> party, RaidThrowables supply) {
+        var match = UUID.randomUUID();
+        var ready = prepare(level, match);
+        var plan = ready.plan;
+        map = ready.manifest;
+        lootRun = match;
+        ticketSerial = null;
+        var snapshots = ready.layout != null ? ready.layout.snapshot(level, match)
+                : snapshot(level, plan, ready.leaves, ready.stairs, ready.foyer.keySet());
+        lighting = ready.lighting;
+        lighting.snapshot(level, snapshots);
+        chunkTickets = plan.chunkTickets();
+        checkpointParty(level, party, snapshots);
         for (var face : plan.faces()) if (!face.ordinary()) gateBlocks.add(face.pos());
         tickets(level, true);
         if (ready.layout != null) {
@@ -444,6 +480,10 @@ final class RaidWorld extends SavedData {
         if (level.getBlockState(pos) != state && !level.setBlock(pos, state, FLAGS)) {
             throw new IllegalStateException("Could not set raid block " + pos);
         }
+    }
+
+    void releaseArchive(RaidRules.Gate archive) {
+        gateBlocks.removeIf(archive::onFace);
     }
 
     void open(ServerLevel level, String gateId) {
@@ -591,13 +631,22 @@ final class RaidWorld extends SavedData {
     void reset(ServerLevel level) {
         if (!active()) return;
         try {
+            RaidCache.markMissingCrates(blocks, () -> checkpoint(level));
             restoreTime(time -> time.apply(level));
             var lightChunks = new HashSet<net.minecraft.world.level.ChunkPos>();
+            var missing = new ArrayList<CompoundTag>();
             for (int i = 0; i < blocks.size(); i++) {
                 var cell = blocks.getCompound(i);
                 var pos = BlockPos.of(cell.getLong("pos"));
                 var state = NbtUtils.readBlockState(BuiltInRegistries.BLOCK.asLookup(), cell.getCompound("state"));
-                if (!RaidStageLayout.beforeRestore(level, cell, pos)) continue;
+                if (RaidCache.missingCrate(cell)) {
+                    missing.add(cell);
+                    if (!RaidCache.validOriginal(cell, state)) continue;
+                    // A reinstall may bring back a still-owned crate in an untouched chunk.
+                    // For anything other than empty air, require normal ownership checks.
+                    boolean empty = level.getBlockState(pos).isAir() && level.getBlockEntity(pos) == null;
+                    if (!empty && !RaidStageLayout.beforeRestore(level, cell, pos)) continue;
+                } else if (!RaidStageLayout.beforeRestore(level, cell, pos)) continue;
                 if (RaidLighting.journaled(cell)) {
                     lightChunks.add(new net.minecraft.world.level.ChunkPos(pos));
                     if (!RaidLighting.mayRestore(cell, level.getBlockState(pos))) continue;
@@ -607,18 +656,35 @@ final class RaidWorld extends SavedData {
                     // replacement. Only clear and remove the barrel created by this run.
                     if (!(level.getBlockEntity(pos) instanceof BarrelBlockEntity temporary)
                             || !ownsCabin(cell, temporary.getPersistentData())) continue;
+                    RaidCache.close(level, temporary);
                     temporary.clearContent();
                 }
                 write(level, pos, state);
                 if (cell.contains("barrel")) {
                     var barrel = barrel(level, pos);
+                    RaidCache.close(level, barrel);
                     barrel.clearContent();
-                    barrel.loadWithComponents(cell.getCompound("barrel"), level.registryAccess());
+                    // The barrel fallback can reuse the live block entity. Loading a tag
+                    // without NeoForgeData into it would retain run-only data.
+                    if (cell.hasUUID(RaidStageLayout.OWNER) && "minecraft:barrel".equals(cell.getString(RaidStageLayout.TARGET))) {
+                        barrel = new BarrelBlockEntity(pos, state);
+                        level.setBlockEntity(barrel);
+                    }
+                    barrel.loadWithComponents(cell.getCompound("barrel").copy(), level.registryAccess());
                     barrel.setChanged();
                 }
             }
             restoreDoors(level::getBlockState, (pos, state) -> write(level, pos, state));
-            finishReset(() -> {
+            // Retire a missing crate only after the original state and block data
+            // are back. Keep just the conflicts, including across a mod reinstall.
+            var pending = new ListTag();
+            for (var cell : missing) {
+                if (RaidCache.restored(level, cell)) continue;
+                pending.add(cell);
+                LogUtils.getLogger().error("[cs2raid] Cannot restore missing crate at {}. Original saved, raids disabled",
+                        BlockPos.of(cell.getLong("pos")));
+            }
+            finishReset(pending, () -> {
                 RaidLighting.beforeSave(level, lightChunks);
                 level.getChunkSource().save(true);
                 if (originalTime != null) {
@@ -633,12 +699,16 @@ final class RaidWorld extends SavedData {
     }
 
     void finishReset(Runnable flushChunks, Runnable checkpoint) {
+        finishReset(new ListTag(), flushChunks, checkpoint);
+    }
+
+    void finishReset(ListTag pending, Runnable flushChunks, Runnable checkpoint) {
         // A second crash during rollback must replay the same snapshot until chunk files are durable.
         flushChunks.run();
         var oldBlocks = blocks;
         var oldDoors = doors;
         var oldTime = originalTime;
-        blocks = new ListTag();
+        blocks = pending;
         doors = new ListTag();
         originalTime = null;
         try {
@@ -648,6 +718,7 @@ final class RaidWorld extends SavedData {
             lighting = null;
             map = null;
             lootRun = null;
+            ticketSerial = null;
         } catch (RuntimeException failure) {
             blocks = oldBlocks;
             doors = oldDoors;

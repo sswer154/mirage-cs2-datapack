@@ -33,11 +33,11 @@ final class RaidKit {
     private record Catalog(Offer[] slots, int baseGroups, List<RaidThrowables.Limit> limits) {}
     private static Catalog catalog;
     private static final int[] PACKS = {9, 12, 18, 27};
-    static final int C4_SLOT = 28, REPAIR_SLOT = 38, SLOT_COUNT = REPAIR_SLOT + 1;
+    static final int MASK_SLOT = 27, C4_SLOT = 28, REPAIR_SLOT = 38, VISION_SLOT = 39, SLOT_COUNT = VISION_SLOT + 1;
     private static final List<String> TOOLS = List.of("armor_0", "armor_4", "armor_5", "armor_6", "",
             "pack_9", "pack_12", "pack_18", "pack_27", "mask", "c4", "cs2:he", "cs2:impact",
             "cs2:flash", "cs2:smoke", "cs2:teargas", "medkit", "bandage", "primary_ammo", "secondary_ammo",
-            "repair_kit");
+            "repair_kit", "night_vision");
 
     private RaidKit() {}
 
@@ -78,6 +78,14 @@ final class RaidKit {
                 throw new IllegalArgumentException("禁止上架 " + id);
             }
             slots[slot] = new Offer(id, obj.get("name").getAsString(), price, data);
+        }
+        // Relocated packs sometimes override the entire older loadout. Migrate only
+        // the complete legacy table and its stock mask price. Preserve custom prices.
+        if (slots[VISION_SLOT] == null && unique.size() == slots.length - 2) {
+            var old = slots[MASK_SLOT];
+            if (old.price == 350) slots[MASK_SLOT] = new Offer(old.id, old.name, 300, null);
+            slots[VISION_SLOT] = new Offer("night_vision", "夜视仪", 300, null);
+            unique.add("night_vision");
         }
         if (unique.size() != slots.length - 1) throw new IllegalArgumentException("配装表不完整");
         catalog = new Catalog(slots, groups, RaidThrowables.limits(json));
@@ -122,10 +130,13 @@ final class RaidKit {
                 if (!add) quantities[slot < 16 ? 36 : 37] = 0;
             } else if (slot <= 21) choose(18, 21, add ? slot : 18);
             else if (slot <= 26) choose(23, 26, add ? slot : 23);
-            else {
+            else if (slot == MASK_SLOT || slot == VISION_SLOT) {
+                quantities[slot] = add ? 1 : 0;
+                if (add) quantities[slot == MASK_SLOT ? VISION_SLOT : MASK_SLOT] = 0;
+            } else {
                 if (slot == 36 && selected(0, 15) < 0 || slot == 37 && selected(16, 17) < 0) return;
                 int limit = switch (slot) {
-                    case 27, C4_SLOT -> 1;
+                    case C4_SLOT -> 1;
                     case 36, 37 -> Math.max(0, maxGroups - baseGroups());
                     case REPAIR_SLOT -> 4;
                     default -> 36;
@@ -154,7 +165,8 @@ final class RaidKit {
         return slots;
     }
 
-    static boolean mask(Cart cart) { return cart.count(27) > 0; }
+    static boolean mask(Cart cart) { return cart.count(MASK_SLOT) > 0; }
+    static boolean nightVision(Cart cart) { return cart.count(VISION_SLOT) > 0 && !mask(cart); }
     static boolean c4(Cart cart) { return cart.count(C4_SLOT) > 0; }
     static int unlocked(ServerPlayer player) { return RaidKitSlots.unlocked(player); }
     static int available(ServerPlayer player) { return RaidKitSlots.available(player); }
