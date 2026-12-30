@@ -1,5 +1,6 @@
 package com.sandrone.cs2pve.hunt;
 
+import com.sandrone.cs2coopmodels.HuntTrail;
 import java.util.List;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -13,6 +14,7 @@ import net.minecraft.world.entity.monster.Zombie;
 public final class HuntMob extends Zombie {
     private final HuntConfig.EnemyDef def;
     private final float damage;
+    private final HuntTrail trail = new HuntTrail();
     private HuntTelegraph warning;
     private int nextAttack;
     private int impact;
@@ -25,6 +27,20 @@ public final class HuntMob extends Zombie {
         setPersistenceRequired();
         setCanPickUpLoot(false);
         setCanBreakDoors(false);
+    }
+
+    public HuntTrail trail() { return trail; }
+
+    @Override public void moveTo(double x, double y, double z, float yaw, float pitch) {
+        if (trail != null) trail.clear(); // Also drop a short teleport or a round trip between ticks.
+        super.moveTo(x, y, z, yaw, pitch);
+    }
+
+    @Override public void tick() {
+        var from = position();
+        float yaw = yBodyRot;
+        super.tick();
+        if (!isRemoved()) trail.record(level().getGameTime(), from, position(), yaw);
     }
 
     @Override public boolean shouldBeSaved() { return false; }

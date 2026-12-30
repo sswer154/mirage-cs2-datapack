@@ -115,33 +115,66 @@ public final class CoopModelsRegression {
     }
 
     private static void verifyHuntMotion() {
-        var body = new AABB(-.3, 0, -.3, .3, 2, .3);
-        var head = new AABB(-.25, 1.5, -.25, .25, 2, .25);
+        var profile = CoopProfile.get(CoopVariant.HUNT_RUNNER);
+        float scale = profile.scale();
+        var feet = new Vec3(-40, 64, 3);
+        var body = CoopHitboxResolver.buildBodyBox(feet, profile.bodyWidth(), profile.bodyHeight(), scale);
         for (int dir : new int[]{-1, 1}) {
-            var step = CoopHitboxResolver.huntBackstep(0, 0, .2 * dir);
-            checkNear(step.z, -.2 * dir, 1e-9, "only one tick of hunt motion");
-            for (double y : new double[]{.75, 1.75}) {
-                var start = new Vec3(-3, y, 0);
-                var end = new Vec3(2, y, 0);
-                check(CoopHitboxResolver.clip(body, head, start, end).isPresent(), "current hunt pose");
-                var side = new Vec3(0, 0, -.38 * dir);
-                check(CoopHitboxResolver.clip(body, head, start.add(side), end.add(side)).isEmpty(), "off center");
-                var hit = CoopHitboxResolver.clip(body.move(step), head.move(step),
-                        start.add(side), end.add(side)).orElseThrow();
-                check(CoopHitboxResolver.contactBounds(head.move(step)).contains(hit) == (y > 1.5),
-                        "matching historic head and torso");
-                var old = new Vec3(0, 0, -.9 * dir);
-                check(CoopHitboxResolver.clip(body.move(step), head.move(step), start.add(old), end.add(old)).isEmpty(),
-                        "no hit at 4.5 ticks");
+            var trail = new HuntTrail();
+            double step = dir * .30;
+            for (int i = 0; i < 5; i++) {
+                trail.record(i, feet.add((i - 5) * step, 0, 0), feet.add((i - 4) * step, 0, 0), 0);
             }
+            for (double height : new double[]{.8, 1.75 * scale}) {
+                var start = feet.add(-4.5 * step, height, -4);
+                var end = start.add(0, 0, 8);
+                check(CoopHitboxResolver.clip(body, CoopHitboxResolver.headAt(profile, scale, 0).move(feet),
+                        start, end).isEmpty(), "trailing shot misses present pose");
+                var old = trail.clip(4, feet, profile, scale, body, start, end);
+                check(old != null, "recorded pose covers interpolated runner");
+                check(CoopHitboxResolver.contactBounds(old.headLocal()).contains(old.point().subtract(feet))
+                        == (height > 1), "head test uses the same pose as contact");
+                check(trail.clip(6, feet, profile, scale, body, start, end) == null, "stale server tick");
+                check(trail.clip(5, feet.add(8, 0, 0), profile, scale, body, start, end) == null, "teleport before tick");
+                check(trail.clip(4, feet, profile, scale, body, start.add(-dir, 0, 0),
+                        end.add(-dir, 0, 0)) == null, "no extrapolated hit");
+            }
+            var s = feet.add(-4 * step, .8, -4);
+            var e = s.add(0, 0, 8);
+            Vec3 reverse = feet.add(-step, 0, 0);
+            trail.record(5, feet, reverse, 180);
+            check(trail.clip(5, reverse, profile, scale, body.move(-step, 0, 0), s, e) == null, "old leg after reversal");
+            for (int i = 6; i <= 10; ++i) trail.record(i, reverse, reverse, 180);
+            check(trail.clip(10, reverse, profile, scale, body, s, e) == null, "idle trail expires");
         }
-        checkNear(CoopHitboxResolver.huntBackstep(.3, 0, .3).length(), .2, 1e-9, "diagonal cap");
-        checkNear(CoopHitboxResolver.huntBackstep(.04, .1, 0).x, -.04, 1e-9, "slow motion");
-        checkNear(CoopHitboxResolver.huntBackstep(.04, .1, 0).y, 0, 1e-9, "no vertical backstep");
-        check(CoopHitboxResolver.huntBackstep(0, 0, 0).equals(Vec3.ZERO), "stationary");
-        check(CoopHitboxResolver.huntBackstep(4, 0, 0).equals(Vec3.ZERO), "teleport");
-        check(CoopHitboxResolver.huntBackstep(.1, 1, 0).equals(Vec3.ZERO), "jump");
-        check(CoopHitboxResolver.huntBackstep(Double.NaN, 0, 0).equals(Vec3.ZERO), "invalid position");
+        var trail = new HuntTrail();
+        for (double speed : new double[]{.55, .60}) {
+            for (int i = 0; i < 5; ++i) {
+                trail.record(i, feet.add((i - 5) * speed, 0, 0), feet.add((i - 4) * speed, 0, 0), 0);
+            }
+            for (int x = 25; x <= 165; ++x) {
+                var from = feet.add(-x / 100., 1.75 * scale, -4);
+                check(trail.clip(4, feet, profile, scale, body, from, from.add(0, 0, 8)) != null,
+                        "no gaps between fast head samples " + speed + "/" + x);
+            }
+            trail.record(5, feet, feet, 0);
+            var reverse = feet.add(-.1, 0, 0);
+            trail.record(6, feet, reverse, 180);
+            check(trail.clip(6, reverse, profile, scale, body.move(-.1, 0, 0), feet.add(-1, .8, -4),
+                    feet.add(-1, .8, 4)) == null, "reversal after a pause clears the trail");
+        }
+        for (Vec3 motion : new Vec3[]{new Vec3(.7, 0, 0), new Vec3(.41, .4, 0),
+                new Vec3(4, 0, 0), new Vec3(Double.NaN, 0, 0)}) {
+            var from = feet.subtract(motion);
+            trail.record(30, from, feet, 0);
+            check(trail.clip(30, feet, profile, scale, body, from.add(0, .8, -3),
+                    from.add(0, .8, 3)) == null, "reject jump, teleport and nonfinite position");
+        }
+        for (int i = 0; i < 5; i++) {
+            trail.record(i, feet.add((i-5)*.3, 0, (i-5)*.3), feet.add((i-4)*.3, 0, (i-4)*.3), 0);
+        }
+        check(trail.clip(4, feet, profile, scale, body, feet.add(-1.2, .8, -.25),
+                feet.add(-1.2, .8, .25)) == null, "diagonal trail does not fill the enclosing rectangle");
     }
 
     private static void verifyMovingHitboxes() {
