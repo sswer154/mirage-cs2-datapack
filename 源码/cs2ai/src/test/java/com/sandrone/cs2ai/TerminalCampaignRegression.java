@@ -56,6 +56,23 @@ public final class TerminalCampaignRegression {
                 check(port.approach(key).equals(original.approach(key).offset(delta)), "interaction " + key);
                 check(port.zone(port.approach(key)) > 0, "unreachable " + key);
             }
+            check(port.perimeter(new BlockPos(727, 65, 480).offset(delta))
+                    && port.perimeter(new BlockPos(257, 65, 540).offset(delta))
+                    && !port.perimeter(origin) && !port.perimeter(port.point("exit"))
+                    && !port.perimeter(new BlockPos(257, 65, 505).offset(delta)), "shore warning exclusions");
+            check(port.groups.size() == 38, "squad count");
+            var groups = port.groups.stream().collect(java.util.stream.Collectors.toMap(TerminalSite.Group::id, g -> g));
+            for (String name : List.of("garrison1", "scav1", "scav1b")) {
+                var g = groups.get(name);
+                check(g.phase() == TerminalMission.Step.KEY && g.center().distSqr(origin) <= g.radius() * g.radius(),
+                        "missed opening " + name);
+            }
+            check(groups.get("scav1b").delay() > groups.get("scav1").delay(), "unstaggered entry");
+            var boss = groups.get("command");
+            check(boss.spawn().stream().allMatch(p -> p.distSqr(port.approach("fork")) >= 16),
+                    "fork blocks command deployment");
+            check(port.groups.stream().noneMatch(g -> g.side().equals("civilian") && g.index() == 10),
+                    "no ship civilian");
             var used = new HashSet<BlockPos>();
             var count = new java.util.HashMap<String, Integer>();
             for (int i = 0; i < port.groups.size(); i++) {
@@ -63,15 +80,17 @@ public final class TerminalCampaignRegression {
                 var source = original.groups.get(i);
                 for (int j = 0; j < wave.spawn().size(); j++) {
                     var feet = wave.spawn().get(j);
+                    check(wave.paths().get(j).equals(source.paths().get(j).stream()
+                            .map(v -> v.offset(delta)).toList()), "patrol drift");
                     check(used.add(feet) && feet.equals(source.spawn().get(j).offset(delta)), "spawn collision");
                     check(port.zone(feet) == wave.index() && feet.distSqr(wave.center()) < 62 * 62, "spawn sector");
                 }
                 count.merge(wave.side(), wave.spawn().size(), Integer::sum);
             }
-            check(count.equals(Map.of("fox", 36, "scav", 9, "garrison", 7, "civilian", 3, "boss", 7)), "roster " + count);
+            check(count.equals(Map.of("fox", 36, "scav", 42, "garrison", 11, "civilian", 2, "boss", 7)), "roster " + count);
             check(port.groups.stream().filter(g -> "garrison".equals(g.side())
-                    && TerminalGuard.assigned(g.id(), g.zone(), RaidFaction.RUAF)).mapToInt(g -> g.spawn().size()).sum() == 1,
-                    "one Zubr guard after relocation");
+                    && TerminalGuard.assigned(g.id(), g.zone(), RaidFaction.RUAF)).mapToInt(g -> g.spawn().size()).sum() == 3,
+                    "Zubr guard team after relocation");
             check(port.bosses.size() == 5 && port.bosses.containsAll(TerminalBossSquad.Z08_POOL), "single commander roll");
         }
         var site = anchor(3982, 65, -2697);
@@ -79,6 +98,12 @@ public final class TerminalCampaignRegression {
         invalid(plan, anchor(3982, -52, -2697));
         invalid(plan, anchor(30000000, 65, -2697));
         var broken = plan.deepCopy();
+        broken.getAsJsonArray("groups").get(0).getAsJsonObject().getAsJsonArray("paths").remove(0);
+        invalid(broken, site);
+        broken = plan.deepCopy();
+        broken.getAsJsonObject("fixtures").remove("seal");
+        invalid(broken, site);
+        broken = plan.deepCopy();
         broken.getAsJsonObject("gates").remove("heavy");
         invalid(broken, site);
         broken = plan.deepCopy();
@@ -151,6 +176,11 @@ public final class TerminalCampaignRegression {
         check(!guard.record(RaidFaction.RUAF, new Object()) && !guard.refused(), "six hits");
         check(guard.record(RaidFaction.RUAF, new Object())
                 && guard.response() == TerminalGuard.Response.WARN, "seven hits");
+        check(guard.canSignal(100), "first warning");
+        guard.signalled(100);
+        check(!guard.canSignal(100) && !guard.canSignal(109) && guard.canSignal(110), "shared warning interval");
+        guard.signalled(110);
+        check(!guard.canSignal(130), "no repeated warning from a second sentry");
         for (int i = 8; i <= 9; i++) check(!guard.record(RaidFaction.RUAF, new Object()) && !guard.refused()
                 && guard.response() == TerminalGuard.Response.WARN, "may still leave at " + i);
         check(guard.record(RaidFaction.RUAF, new Object()) && guard.refused(), "ten hits");
@@ -189,6 +219,6 @@ public final class TerminalCampaignRegression {
         guardRules();
         supplies();
         assets();
-        System.out.println("TerminalCampaignRegression PASS (placement, 62 slots, 5 bosses, guard thresholds, consumables, 40 textures)");
+        System.out.println("TerminalCampaignRegression PASS (placement, 98 slots, 5 bosses, guard thresholds, consumables, 40 textures)");
     }
 }

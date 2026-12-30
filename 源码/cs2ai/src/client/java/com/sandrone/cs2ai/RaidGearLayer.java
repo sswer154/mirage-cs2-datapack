@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.PartPose;
@@ -30,12 +31,14 @@ final class RaidGearLayer extends RenderLayer<Vindicator, PlayerModel<Vindicator
     private record GearRig(ModelPart headGear, ModelPart bodyGear) {}
 
     private final Function<Vindicator, BotRole> roleLookup;
+    private final Predicate<Vindicator> bareHead;
     private final Map<BotRole, GearRig> rigs = new EnumMap<>(BotRole.class);
 
     RaidGearLayer(RenderLayerParent<Vindicator, PlayerModel<Vindicator>> parent,
-                  Function<Vindicator, BotRole> roleLookup) {
+                  Function<Vindicator, BotRole> roleLookup, Predicate<Vindicator> bareHead) {
         super(parent);
         this.roleLookup = roleLookup;
+        this.bareHead = bareHead;
         rigs.put(BotRole.ROGUE, buildRogue());
         rigs.put(BotRole.KNIGHT, buildKnight());
         rigs.put(BotRole.BLACK_DIV, buildBlackDiv());
@@ -66,8 +69,10 @@ final class RaidGearLayer extends RenderLayer<Vindicator, PlayerModel<Vindicator
         var vc = buffers.getBuffer(RenderType.entityCutoutNoCull(ATLAS));
         int overlay = LivingEntityRenderer.getOverlayCoords(bot, 0.0f);
 
-        rig.headGear.copyFrom(model.head);
-        rig.headGear.render(pose, vc, packedLight, overlay);
+        if (role != BotRole.BLACK_DIV || !bareHead.test(bot)) {
+            rig.headGear.copyFrom(model.head);
+            rig.headGear.render(pose, vc, packedLight, overlay);
+        }
 
         rig.bodyGear.copyFrom(model.body);
         rig.bodyGear.render(pose, vc, packedLight, overlay);

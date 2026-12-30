@@ -313,6 +313,10 @@ public final class Cs2AiClient {
                 var a = appearances.get(bot.getUUID());
                 if (a == null || a.skin() != null && a.skin().getPath().endsWith("/civilian.png")) return null;
                 return a.role();
+            }, bot -> {
+                var a = appearances.get(bot.getUUID());
+                return a != null && a.skin() != null && a.skin().getPath().endsWith("/terminal/fox.png")
+                        && bot.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD).isEmpty();
             }));
         }
 

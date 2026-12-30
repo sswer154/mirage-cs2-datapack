@@ -47,8 +47,9 @@ final class TerminalRun {
 
     void begin() {
         com.sandrone.cs2grenade.GrenadeManager.terminalListener(encounters.zones::nearMiss);
+        site.dress(level);
         mission.begin();
-        broadcast("§b终点站 · 进入军械库后领取个人装备");
+        broadcast("§b搜查军械库门外的俄军遗体");
     }
 
     void broadcast(String text) {
@@ -200,7 +201,12 @@ final class TerminalRun {
         int sector = site.zone(p.blockPosition());
         if (p.level() != level || sector == 0 || sector == 10 && !mission.boarding()) {
             int elapsed = beyond.merge(s.id, 1, Integer::sum);
-            if (elapsed == 1) p.sendSystemMessage(Component.literal("§c禁区 · 立即返回战区"));
+            boolean minefield = p.level() == level && site.perimeter(p.blockPosition());
+            if (elapsed == 1) p.sendSystemMessage(Component.literal(minefield ? "§c雷区 · 立即返回" : "§c禁区 · 立即返回战区"));
+            if (elapsed == 40 && minefield) {
+                level.sendParticles(p, ParticleTypes.EXPLOSION, false, p.getX(), p.getY(), p.getZ(), 1, 0, 0, 0, 0);
+                p.playNotifySound(SoundEvents.GENERIC_EXPLODE.value(), SoundSource.HOSTILE, 1, 1);
+            }
             if (elapsed >= 40 || p.level() != level || p.getY() < site.point("spawn").getY() - 7
                     || sector == 10 && !mission.boarding()) {
                 var back = safe.getOrDefault(s.id, site.feet("spawn"));
@@ -283,7 +289,19 @@ final class TerminalRun {
                 p.displayClientMessage(Component.literal(label), true);
             }
         }
-        if (live.isEmpty()) return;
+        if (live.isEmpty()) {
+            if (mission.boarding()) mission.tick();
+            return;
+        }
+        if (ticks == 20) {
+            var breach = site.point("key1").north(4);
+            for (var s : live) {
+                var p = s.player;
+                level.sendParticles(p, ParticleTypes.EXPLOSION, false, breach.getX() + .5,
+                        breach.getY() + .6, breach.getZ() + .5, 5, .8, .35, 1, 0);
+                p.playNotifySound(SoundEvents.GENERIC_EXPLODE.value(), SoundSource.HOSTILE, 1, .8f);
+            }
+        }
         encounters.tick(live);
         artillery(live);
         mission.tick();
