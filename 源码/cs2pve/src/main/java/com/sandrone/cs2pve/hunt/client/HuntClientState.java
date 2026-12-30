@@ -14,6 +14,7 @@ public final class HuntClientState {
 
     public static void updateHud(HuntWire.HudPayload next) {
         hud = next == null ? HuntWire.HudPayload.CLEAR : next;
+        if (!hud.active()) HuntHudClient.clearHit();
     }
 
     public static void updateTelegraphs(List<HuntTelegraph> next) {
@@ -21,7 +22,7 @@ public final class HuntClientState {
     }
 
     public static void clear() {
-        hud = HuntWire.HudPayload.CLEAR;
+        updateHud(HuntWire.HudPayload.CLEAR);
         telegraphs = List.of();
     }
 

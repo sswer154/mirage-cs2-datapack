@@ -29,6 +29,8 @@ public final class HuntBossActor extends Husk {
     private final Set<ServerPlayer> viewers = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Map<Projectile, HuntBossPart.Hit> impacts = new WeakHashMap<>();
     private final HuntBossPart.Rig rig;
+    private int feedbackTick = Integer.MIN_VALUE;
+    private final Map<java.util.UUID, HuntWire.HitType> feedback = new java.util.HashMap<>();
     private HuntBossPose pose;
 
     HuntBossActor(ServerLevel level, HuntBossPose.Kind kind, HuntBossPart.Rig rig,
@@ -123,7 +125,9 @@ public final class HuntBossActor extends Husk {
         if (session == null || session.level != level() || !(projectile.getOwner() instanceof ServerPlayer player)
                 || !session.isCombatant(player)) return Optional.empty();
         if (rig == null || rig.parts().isEmpty()) {
-            return getBoundingBox().contains(from) ? Optional.of(from) : getBoundingBox().clip(from, to);
+            var point = getBoundingBox().contains(from) ? Optional.of(from) : getBoundingBox().clip(from, to);
+            point.ifPresent(pos -> impacts.put(projectile, new HuntBossPart.Hit(null, pos)));
+            return point;
         }
         HuntBossPart.Hit hit = rig.trace(position(), getYRot(), from, to);
         if (hit == null) return Optional.empty();
@@ -142,6 +146,37 @@ public final class HuntBossActor extends Husk {
         hit = rig.trace(position(), getYRot(), projectile.position().subtract(step), projectile.position().add(step));
         if (hit != null) impacts.put(projectile, hit);
         return hit == null ? null : hit.part();
+    }
+
+    // The physical shot may deliver both normal and AP channels or several pellets.
+    // Keep their damage, but coalesce the cosmetic packets per actor and per shooter.
+    void confirm(HuntSession session, ServerPlayer shooter, Projectile projectile, HuntWire.HitType hit) {
+        int now = session.level.getServer().getTickCount();
+        if (feedbackTick != now) {
+            feedbackTick = now;
+            feedback.clear();
+            var hurt = new net.minecraft.network.protocol.game.ClientboundHurtAnimationPacket(this);
+            for (var viewer : viewers) {
+                if (HuntBossWire.connected(viewer) && broadcastToPlayer(viewer)) viewer.connection.send(hurt);
+            }
+            var impact = projectile == null ? null : impacts.get(projectile);
+            var eye = shooter.getEyePosition();
+            var point = impact != null ? impact.point() : getBoundingBox().clip(eye,
+                    eye.add(shooter.getLookAngle().scale(96))).orElse(getBoundingBox().getCenter());
+            var particles = switch (pose.kind()) {
+                case NEST -> net.minecraft.core.particles.ParticleTypes.ITEM_SLIME;
+                case BARRICADE -> net.minecraft.core.particles.ParticleTypes.CRIT;
+                case PILLAR, BARREL, CRYO -> net.minecraft.core.particles.ParticleTypes.ELECTRIC_SPARK;
+                default -> hit == HuntWire.HitType.SHIELD ? net.minecraft.core.particles.ParticleTypes.ELECTRIC_SPARK
+                        : net.minecraft.core.particles.ParticleTypes.DAMAGE_INDICATOR;
+            };
+            HuntEffects.particles(session, particles, point.x, point.y, point.z, 4, .09, .09, .09, .09);
+        }
+        var previous = feedback.get(shooter.getUUID());
+        if (previous == null || hit.ordinal() > previous.ordinal()) {
+            feedback.put(shooter.getUUID(), hit);
+            HuntWire.sendHit(shooter, new HuntWire.HitFeedbackPayload(hit, pose.kind()));
+        }
     }
 
     @Override public boolean hurt(DamageSource source, float amount) {

@@ -18,6 +18,11 @@ public final class HuntWire {
     private static java.util.function.Consumer<ServerPlayer> serverActivateHandler;
     private static java.util.function.Consumer<HudPayload> clientHudHandler;
     private static java.util.function.Consumer<TelegraphBatchPayload> clientTelegraphHandler;
+    private static java.util.function.Consumer<HitFeedbackPayload> clientHitHandler;
+
+    public static void setClientHitHandler(java.util.function.Consumer<HitFeedbackPayload> handler) {
+        clientHitHandler = handler;
+    }
 
     public static void setServerActivateHandler(java.util.function.Consumer<ServerPlayer> handler) {
         serverActivateHandler = handler;
@@ -34,6 +39,9 @@ public final class HuntWire {
     public static void register(RegisterPayloadHandlersEvent event) {
         PayloadRegistrar reg = event.registrar("1").optional();
         HuntBossWire.register(reg);
+        reg.playToClient(HitFeedbackPayload.TYPE, HitFeedbackPayload.CODEC, (payload, ctx) -> {
+            if (ctx.player().level().isClientSide() && clientHitHandler != null) clientHitHandler.accept(payload);
+        });
         reg.playToClient(HudPayload.TYPE, HudPayload.CODEC, (payload, ctx) -> {
             if (ctx.player().level().isClientSide() && clientHudHandler != null) {
                 clientHudHandler.accept(payload);
@@ -49,6 +57,34 @@ public final class HuntWire {
                 serverActivateHandler.accept(sp);
             }
         });
+    }
+
+    public enum HitType {
+        NORMAL, SHIELD, WEAK, BREAK;
+
+        static HitType classify(float partMultiplier, boolean broken) {
+            if (broken) return BREAK;
+            return partMultiplier < 1f ? SHIELD : partMultiplier > 1f ? WEAK : NORMAL;
+        }
+    }
+
+    /** The target material and result are all the shooter needs. Do not send hidden coordinates. */
+    public record HitFeedbackPayload(HitType hit, HuntBossPose.Kind target) implements CustomPacketPayload {
+        public static final Type<HitFeedbackPayload> TYPE = new Type<>(
+                ResourceLocation.fromNamespaceAndPath(Cs2CoopModels.MOD_ID, "hunt_hit_v1"));
+        public static final StreamCodec<ByteBuf, HitFeedbackPayload> CODEC = StreamCodec.of(
+                (out, p) -> out.writeByte(p.hit.ordinal()).writeByte(p.target.ordinal()), in -> {
+                    int type = in.readUnsignedByte(), kind = in.readUnsignedByte();
+                    if (type >= HitType.values().length || kind >= HuntBossPose.Kind.values().length)
+                        throw new io.netty.handler.codec.DecoderException("Invalid hunt hit");
+                    return new HitFeedbackPayload(HitType.values()[type], HuntBossPose.Kind.values()[kind]);
+                });
+        @Override public Type<HitFeedbackPayload> type() { return TYPE; }
+    }
+
+    static void sendHit(ServerPlayer shooter, HitFeedbackPayload feedback) {
+        if (HuntBossWire.connected(shooter) && shooter.connection.hasChannel(HitFeedbackPayload.TYPE))
+            PacketDistributor.sendToPlayer(shooter, feedback);
     }
 
     public static void sendHud(ServerPlayer player, HudPayload payload) {

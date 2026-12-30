@@ -17,6 +17,34 @@ public final class HuntFoundationRegression {
         if (!ok) throw new AssertionError(msg);
     }
 
+    private static void verifyFeedback() {
+        for (var hit : HuntWire.HitType.values()) for (var kind : HuntBossPose.Kind.values()) {
+            var expected = new HuntWire.HitFeedbackPayload(hit, kind);
+            var bytes = Unpooled.buffer();
+            try {
+                HuntWire.HitFeedbackPayload.CODEC.encode(bytes, expected);
+                check(bytes.readableBytes() == 2 && HuntWire.HitFeedbackPayload.CODEC.decode(bytes).equals(expected)
+                        && !bytes.isReadable(), "compact feedback payload");
+            } finally {
+                bytes.release();
+            }
+        }
+        check(HuntWire.HitType.classify(1, false) == HuntWire.HitType.NORMAL
+                && HuntWire.HitType.classify(1.7f, false) == HuntWire.HitType.WEAK
+                && HuntWire.HitType.classify(.15f, false) == HuntWire.HitType.SHIELD
+                && HuntWire.HitType.classify(.15f, true) == HuntWire.HitType.BREAK,
+                "classify by surface before temporary buffs");
+        var nest = new HuntDestructible.DamageState("nest", HuntDestructible.Kind.NEST, 4000, false);
+        var round = new Object();
+        check(!nest.applyDamage(round, "normal", 100, HuntConfig.WeaponCategory.RIFLE, false).accepted()
+                && nest.ratio() == 1, "shielded objective has no hit feedback");
+        nest.setVulnerable(true);
+        var result = nest.applyDamage(round, "normal", 100, HuntConfig.WeaponCategory.RIFLE, false);
+        check(result.accepted() && nest.ratio() == result.remainingHp() / 4000f
+                && !nest.applyDamage(round, "normal", 100, HuntConfig.WeaponCategory.RIFLE, false).accepted(),
+                "nest health and bar share one fraction, no duplicate channel");
+    }
+
     private static void verifyHorde() {
         double previous = 0;
         for (double d = 3.5; d <= 40; d += .125) {
@@ -134,6 +162,7 @@ public final class HuntFoundationRegression {
         verifyStageTickets();
         verifySpit();
         verifyHorde();
+        verifyFeedback();
         // Ordinary players must not claim the shared lobby through a test map.
         check(HuntMapDef.canSelect("metro_zero", false), "public Metro lobby");
         check(!HuntMapDef.canSelect("whitebox_test", false), "whitebox hidden before joining");

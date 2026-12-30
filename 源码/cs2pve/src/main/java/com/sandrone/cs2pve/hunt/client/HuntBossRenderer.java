@@ -90,11 +90,46 @@ final class HuntBossRenderer {
         try {
             stack.mulPose(Axis.YP.rotationDegrees(-yaw));
             stack.scale(1f / 16, 1f / 16, 1f / 16);
-            HuntBossModel.draw(new Mesh(stack, buffer, event.getPackedLight()), pose, pose.progress(time, partial),
+            HuntBossModel.draw(new Mesh(stack, buffer, event.getPackedLight(), actor.hurtTime > 5), pose, pose.progress(time, partial),
                     time % 24000 + partial, actor.walkAnimation.position(partial), actor.walkAnimation.speed(partial));
         } finally {
             stack.popPose();
         }
+        objectiveBar(event, actor, pose);
+    }
+
+    private static void objectiveBar(RenderLivingEvent.Pre<?, ?> event, Husk actor, HuntBossPose pose) {
+        var mc = Minecraft.getInstance();
+        if (!pose.has(HuntBossPose.EXPOSED) || mc.options.hideGui || !actor.isAlive()
+                || mc.getEntityRenderDispatcher().distanceToSqr(actor) > 48 * 48) return;
+        int color = switch (pose.kind()) {
+            case NEST -> 0xFF99DB53;
+            case BARRICADE -> 0xFFFF6950;
+            case PILLAR -> 0xFFD690FF;
+            default -> 0;
+        };
+        if (color == 0) return;
+        float fraction = Mth.clamp(actor.getHealth() / actor.getMaxHealth(), 0f, 1f);
+        var stack = event.getPoseStack();
+        stack.pushPose();
+        try {
+            stack.translate(0, pose.height() + .24, 0);
+            stack.mulPose(mc.getEntityRenderDispatcher().cameraOrientation());
+            var buffer = event.getMultiBufferSource().getBuffer(RenderType.debugQuads());
+            bar(stack, buffer, -.82f, .82f, .074f, 0, 0xEF101820);
+            bar(stack, buffer, -.78f, -.78f + fraction * 1.56f, .043f, .006f, color);
+        } finally {
+            stack.popPose();
+        }
+    }
+
+    private static void bar(PoseStack stack, VertexConsumer buffer, float left, float right,
+                            float halfHeight, float z, int color) {
+        var matrix = stack.last().pose();
+        buffer.addVertex(matrix, left, -halfHeight, z).setColor(color);
+        buffer.addVertex(matrix, right, -halfHeight, z).setColor(color);
+        buffer.addVertex(matrix, right, halfHeight, z).setColor(color);
+        buffer.addVertex(matrix, left, halfHeight, z).setColor(color);
     }
 
     private static final class Mesh implements HuntBossModel.Sink {
@@ -104,7 +139,10 @@ final class HuntBossRenderer {
         private float u0, v0, u1, v1;
         private int light;
 
-        Mesh(PoseStack stack, VertexConsumer vertices, int ambient) {
+        private final int overlay;
+
+        Mesh(PoseStack stack, VertexConsumer vertices, int ambient, boolean hurt) {
+            this.overlay = hurt ? OverlayTexture.pack(0, true) : OverlayTexture.NO_OVERLAY;
             this.stack = stack;
             this.vertices = vertices;
             this.ambient = ambient;
@@ -149,7 +187,7 @@ final class HuntBossRenderer {
         private void vertex(double x, double y, double z, float u, float v, int nx, int ny, int nz) {
             PoseStack.Pose p = stack.last();
             vertices.addVertex(p, (float) x, (float) y, (float) z).setColor(0xFFFFFFFF)
-                    .setUv(u, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(p, nx, ny, nz);
+                    .setUv(u, v).setOverlay(overlay).setLight(light).setNormal(p, nx, ny, nz);
         }
     }
 

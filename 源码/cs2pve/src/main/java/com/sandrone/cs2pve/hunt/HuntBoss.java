@@ -133,12 +133,14 @@ public final class HuntBoss {
             var melee = rig.trace(entity.position(), entity.getYRot(), eye, eye.add(shooter.getLookAngle().scale(6)));
             if (melee != null) part = melee.part();
         }
+        float surface = part == null || part.isBroken() ? 1f : part.def.damageMultiplier();
         var result = rig.applyContact(projectile, source.typeHolder().getRegisteredName(), part,
                 rawAmount, vulnerableMarkTicks > 0 || stunTicks > 0,
                 HuntTaCZBridge.classifyHit(source, shooter).bonusAgainstBossWeakpoint());
-        if (!result.accepted()) return true;
+        if (!result.accepted() || result.appliedDamage() <= 0) return true;
         float applied = Math.min(hp, result.appliedDamage());
         hp -= applied;
+        entity.confirm(session, shooter, projectile, HuntWire.HitType.classify(surface, result.partBroken() || hp <= .001f));
         // The proxy's vanilla health has an attribute cap. Never derive real HP from it.
         entity.setHealth(Math.max(1f, entity.getMaxHealth() * hp / maxHp));
         session.stats.recordDamage(shooter.getUUID(), shooter.getScoreboardName(), applied, true, false);

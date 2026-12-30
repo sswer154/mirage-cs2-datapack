@@ -50,6 +50,12 @@ public final class HuntDestructibleManager {
             this.worldPos = worldPos;
             this.anchor = anchor;
         }
+
+        void syncHealth() {
+            float fraction = state.ratio();
+            anchor.setHealth(fraction * anchor.getMaxHealth());
+            if (bossBar != null) bossBar.setProgress(fraction);
+        }
     }
 
     private final Map<String, ActiveObjective> byId = new LinkedHashMap<>();
@@ -103,7 +109,11 @@ public final class HuntDestructibleManager {
         } else if (def.kind() == HuntDestructible.Kind.BOSS_PILLAR) {
             obj.bossBar = new ServerBossEvent(Component.literal("§d能量柱 · " + def.name()),
                     BossEvent.BossBarColor.PURPLE, BossEvent.BossBarOverlay.PROGRESS);
+        } else if (def.kind() == HuntDestructible.Kind.NEST) {
+            obj.bossBar = new ServerBossEvent(Component.literal(def.name()),
+                    BossEvent.BossBarColor.GREEN, BossEvent.BossBarOverlay.PROGRESS);
         }
+        obj.syncHealth();
         obj.nextSpawnTick = level.getServer().getTickCount() + def.spawnIntervalTicks();
         return obj;
     }
@@ -149,16 +159,18 @@ public final class HuntDestructibleManager {
         ServerPlayer shooter = HuntBossActor.shooter(source, session);
         if (shooter == null || obj == null || !obj.anchor.isAlive() || obj.anchor.level() != level
                 || byId.get(obj.def.id()) != obj) return HuntDestructible.HitResult.IGNORED;
-        Object projectileKey = source.getDirectEntity() instanceof Projectile proj ? proj : null;
+        Projectile projectileKey = source.getDirectEntity() instanceof Projectile proj ? proj : null;
         String channel = source.typeHolder().getRegisteredName();
         HuntConfig.WeaponCategory cat = HuntTaCZBridge.classifyHit(source, shooter);
         boolean explosive = source.is(net.minecraft.tags.DamageTypeTags.IS_EXPLOSION);
         HuntDestructible.HitResult res = obj.state.applyDamage(projectileKey, channel, rawAmount, cat, explosive);
-        if (!res.accepted()) return res;
+        if (!res.accepted() || res.appliedDamage() <= 0) return res;
         session.stats.recordDamage(shooter.getUUID(), shooter.getScoreboardName(),
                 res.appliedDamage(), obj.def.kind() == HuntDestructible.Kind.BOSS_PILLAR, true);
         session.frenzy.addDamageCharge(session.stateOf(shooter.getUUID()), res.appliedDamage(), obj.state.maxHp);
-        if (obj.bossBar != null) obj.bossBar.setProgress(obj.state.ratio());
+        obj.syncHealth();
+        obj.anchor.confirm(session, shooter, projectileKey,
+                res.destroyed() ? HuntWire.HitType.BREAK : HuntWire.HitType.NORMAL);
         if (res.destroyed()) {
             onDestroyed(level, obj, session, shooter);
         }
@@ -170,7 +182,7 @@ public final class HuntDestructibleManager {
         HuntEffects.particles(session, ParticleTypes.EXPLOSION, c.x, c.y + 0.5, c.z, 6, 0.8, 0.6, 0.8, 0.05);
         HuntEffects.sound(session, obj.worldPos, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.BLOCKS, 1.4f, 0.9f);
         if (obj.bossBar != null) obj.bossBar.removeAllPlayers();
-        if (obj.anchor.isAlive()) obj.anchor.discard();
+        if (!obj.anchor.isRemoved()) obj.anchor.discard();
         byEntity.remove(obj.anchor.getUUID());
 
         switch (obj.def.kind()) {
