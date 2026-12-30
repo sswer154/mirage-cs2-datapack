@@ -73,7 +73,8 @@ public final class HuntTrail {
                 double dx = x - feet.x, dz = z - feet.z, dist = dx * dx + dz * dz;
                 if (Math.abs(y - feet.y) > MAX_RISE + EPS || dist > MAX_REWIND * MAX_REWIND + EPS) return null;
                 if (dist < 1e-10 || x < minX || x > maxX || z < minZ || z > maxZ) continue;
-                Vec3 shift = new Vec3(dx, 0, dz);
+                // The hit boxes and the return projection for the cover check share one pose.
+                Vec3 shift = new Vec3(dx, y - feet.y, dz);
                 float angle = step == 1 ? Mth.rotLerp(.5f, newerYaw, yaw) : yaw;
                 AABB local = CoopHitboxResolver.headAt(profile, scale, angle).move(shift);
                 var point = CoopHitboxResolver.clip(body.move(shift), local.move(feet), start, end);

@@ -114,7 +114,44 @@ public final class CoopModelsRegression {
         checkNear(headEastScaled.maxY, 2.55, 1e-5, "scaled head maxY");
     }
 
+    private static void verifyHuntHeight() {
+        var profile = CoopProfile.get(CoopVariant.HUNT_RUNNER);
+        float scale = profile.scale();
+        var old = new Vec3(5, 222, 5);
+        var body = CoopHitboxResolver.buildBodyBox(old, profile.bodyWidth(), profile.bodyHeight(), scale);
+        var head = CoopHitboxResolver.headAt(profile, scale, 0).move(old);
+        for (int dir : new int[]{-1, 1}) {
+            for (double dy : new double[]{0, -.16, -.24, .30, .35}) {
+                var trail = new HuntTrail();
+                var feet = old.add(dir * .36, dy, 0);
+                var current = body.move(feet.subtract(old));
+                trail.record(1, old, feet, 0);
+                // A trailing ray that can only touch the recorded pose, not its midpoint or current pose.
+                for (int i = 1; i <= 225; ++i) {
+                    var from = old.add(-dir * .13, i / 100., -4);
+                    var to = from.add(0, 0, 8);
+                    var expected = CoopHitboxResolver.clip(body, head, from, to);
+                    var hit = trail.clip(1, feet, profile, scale, current, from, to);
+                    check((hit != null) == expected.isPresent(), "historical hit at height " + i + " dy=" + dy);
+                    if (hit == null) continue;
+                    checkNear(hit.point().distanceTo(expected.get()), 0, 1e-6, "old contact");
+                    check(CoopHitboxResolver.contactBounds(hit.headLocal()).contains(hit.point().subtract(feet))
+                            == CoopHitboxResolver.contactBounds(head).contains(expected.get()), "old head and torso");
+                    checkNear(hit.point().subtract(hit.shift()).y, expected.get().y + dy, 1e-6,
+                            "cover must be checked at the corresponding current height");
+                }
+            }
+        }
+        var trail = new HuntTrail();
+        trail.record(2, old.add(-.52, -.22, 0), old, 0);
+        var from = old.add(-.28, .8, -4);
+        var mid = trail.clip(2, old, profile, scale, body, from, from.add(0, 0, 8));
+        check(mid != null, "intermediate contact");
+        checkNear(mid.shift().y, -.11, 1e-6, "midpoint interpolates vertical motion");
+    }
+
     private static void verifyHuntMotion() {
+        verifyHuntHeight();
         var profile = CoopProfile.get(CoopVariant.HUNT_RUNNER);
         float scale = profile.scale();
         var feet = new Vec3(-40, 64, 3);
