@@ -36,8 +36,11 @@ public final class CoopPoseRegression {
     }
 
     public static void run() throws IOException {
-        if (CoopModelRegistry.customModelCount() != 10) throw new AssertionError("missing model registration");
-        for (var p : CoopProfile.defaultProfiles().values()) {
+        int expectedModels = CoopVariant.BUILT_IN.size() + CoopVariant.HUNT_VARIANTS.size();
+        if (CoopModelRegistry.customModelCount() != expectedModels) throw new AssertionError("missing model registration");
+        var profiles = new java.util.ArrayList<>(CoopProfile.defaultProfiles().values());
+        for (String id : CoopVariant.HUNT_VARIANTS) profiles.add(CoopProfile.defaultBiped(id));
+        for (var p : profiles) {
             if (!CoopModelRegistry.hasCustomModel(p.id())) throw new AssertionError(p.id());
             var model = new VariantCoopModel(VariantCoopModel.createVariantLayer().bakeRoot(), p.id());
             for (int state : new int[]{0, CoopVariant.FLAG_CASTING, CoopVariant.FLAG_CHARGING,

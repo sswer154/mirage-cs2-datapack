@@ -3,7 +3,7 @@
     {
       "id": "walker",
       "name": "感染体",
-      "coopVariant": "normal",
+      "coopVariant": "hunt_walker",
       "baseEntity": "minecraft:zombie",
       "maxHp": 24,
       "speed": 0.25,
@@ -16,7 +16,7 @@
     {
       "id": "runner",
       "name": "疾行感染体",
-      "coopVariant": "quick",
+      "coopVariant": "hunt_runner",
       "baseEntity": "minecraft:zombie",
       "maxHp": 18,
       "speed": 0.36,
@@ -29,7 +29,7 @@
     {
       "id": "brute",
       "name": "重装感染体",
-      "coopVariant": "heavy",
+      "coopVariant": "hunt_brute",
       "baseEntity": "minecraft:husk",
       "maxHp": 65,
       "speed": 0.22,
@@ -42,7 +42,7 @@
     {
       "id": "spitter",
       "name": "毒液吐息者",
-      "coopVariant": "spore",
+      "coopVariant": "hunt_spitter",
       "baseEntity": "minecraft:zombie",
       "maxHp": 32,
       "speed": 0.24,
@@ -55,7 +55,7 @@
     {
       "id": "boomer",
       "name": "自爆感染者",
-      "coopVariant": "splitter",
+      "coopVariant": "hunt_boomer",
       "baseEntity": "minecraft:zombie",
       "maxHp": 28,
       "speed": 0.31,
@@ -68,7 +68,7 @@
     {
       "id": "elite",
       "name": "精英重甲体",
-      "coopVariant": "elite",
+      "coopVariant": "hunt_elite",
       "baseEntity": "minecraft:husk",
       "maxHp": 120,
       "speed": 0.26,

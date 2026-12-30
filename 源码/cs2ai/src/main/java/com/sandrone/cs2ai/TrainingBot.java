@@ -92,6 +92,9 @@ final class TrainingBot extends Vindicator {
     private int lastProneShot = Integer.MIN_VALUE / 2;
     int lastServerShotTick = -1;
     private ItemStack spareGun = ItemStack.EMPTY;
+    private boolean usingSidearm;
+    private int sidearmSwitchAt = -100;
+    private int dmCrouchUntil;
     private ItemStack meleeWeapon = ItemStack.EMPTY;
     private ItemStack stashedGun = ItemStack.EMPTY;
     private int nextMeleeSwing;
@@ -385,7 +388,83 @@ final class TrainingBot extends Vindicator {
         treatment = null;
     }
 
+    boolean usingSidearm() {
+        return usingSidearm;
+    }
+
+    int ticksOnSidearm(int now) {
+        return usingSidearm ? Math.max(0, now - sidearmSwitchAt) : 0;
+    }
+
+    boolean hasLoadedSpare() {
+        var gun = IGun.getIGunOrNull(spareGun);
+        if (gun == null) return false;
+        var data = com.tacz.guns.api.TimelessAPI.getCommonGunIndex(gun.getGunId(spareGun)).orElse(null);
+        if (data == null) return false;
+        var gunData = data.getGunData();
+        return gun.getCurrentAmmoCount(spareGun) > 0
+                || (gunData.getBolt() != Bolt.OPEN_BOLT && gun.hasBulletInBarrel(spareGun));
+    }
+
+    boolean isManualActionSniper() {
+        var index = currentGunIndex();
+        if (index == null) return false;
+        var data = index.getGunData();
+        if (data.getBolt() == Bolt.MANUAL_ACTION) return true;
+        String type = index.getType();
+        return "sniper".equals(type) && data.getFireModeSet().stream().noneMatch(m -> m == FireMode.AUTO);
+    }
+
+    void setDmCrouchUntil(int until) {
+        dmCrouchUntil = until;
+    }
+
+    boolean isDmCrouching(int now) {
+        return mode == Mode.DEATHMATCH && now < dmCrouchUntil && getPose() == Pose.CROUCHING;
+    }
+
+    private int resolvedMagazineSize(ItemStack stack, com.tacz.guns.resource.pojo.data.gun.GunData gunData) {
+        int base = gunData.getAmmoAmount();
+        try {
+            int attached = com.tacz.guns.util.AttachmentDataUtils.getAmmoCountWithAttachment(stack, gunData);
+            if (attached > 0) return attached;
+        } catch (RuntimeException ignored) {
+        }
+        return base;
+    }
+
+    boolean switchToSidearm(int now) {
+        if (usingSidearm || !hasLoadedSpare()) return false;
+        return switchToLoadedSpare(now);
+    }
+
+    boolean switchBackToPrimary(int now) {
+        if (!usingSidearm || spareGun.isEmpty()) return false;
+        var gun = IGun.getIGunOrNull(spareGun);
+        if (gun == null) return false;
+        var data = com.tacz.guns.api.TimelessAPI.getCommonGunIndex(gun.getGunId(spareGun)).orElse(null);
+        if (data == null) return false;
+        var gunData = data.getGunData();
+        var held = getMainHandItem();
+        setItemSlot(EquipmentSlot.MAINHAND, spareGun);
+        spareGun = held;
+        magazineSize = resolvedMagazineSize(getMainHandItem(), gunData);
+        bolt = gunData.getBolt();
+        var cooldown = gunData.getReloadData() == null ? null : gunData.getReloadData().getCooldown();
+        emptyReloadTicks = cooldown == null ? 44 : Math.clamp(Math.round(cooldown.getEmptyTime() * 20), 15, 160);
+        tacticalReloadTicks = cooldown == null ? 36 : Math.clamp(Math.round(cooldown.getTacticalTime() * 20), 15, 160);
+        reloadReady = 0;
+        usingSidearm = false;
+        sidearmSwitchAt = now;
+        IGunOperator.fromLivingEntity(this).draw(this::getMainHandItem);
+        return true;
+    }
+
     private boolean switchToLoadedSpare() {
+        return switchToLoadedSpare(serverLevel.getServer().getTickCount());
+    }
+
+    private boolean switchToLoadedSpare(int now) {
         var gun = IGun.getIGunOrNull(spareGun);
         if (gun == null) return false;
         var data = com.tacz.guns.api.TimelessAPI.getCommonGunIndex(gun.getGunId(spareGun)).orElse(null);
@@ -396,11 +475,14 @@ final class TrainingBot extends Vindicator {
         var held = getMainHandItem();
         setItemSlot(EquipmentSlot.MAINHAND, spareGun);
         spareGun = held;
-        magazineSize = gunData.getAmmoAmount();
+        magazineSize = resolvedMagazineSize(getMainHandItem(), gunData);
         bolt = gunData.getBolt();
         var cooldown = gunData.getReloadData() == null ? null : gunData.getReloadData().getCooldown();
         emptyReloadTicks = cooldown == null ? 44 : Math.clamp(Math.round(cooldown.getEmptyTime() * 20),15,160);
         tacticalReloadTicks = cooldown == null ? 36 : Math.clamp(Math.round(cooldown.getTacticalTime() * 20),15,160);
+        reloadReady = 0;
+        usingSidearm = !usingSidearm;
+        sidearmSwitchAt = now;
         IGunOperator.fromLivingEntity(this).draw(this::getMainHandItem);
         return true;
     }
@@ -479,6 +561,12 @@ final class TrainingBot extends Vindicator {
                     required = ahead;
                 }
             }
+        }
+        if (mode == Mode.DEATHMATCH && required == Pose.STANDING && now < dmCrouchUntil && onGround()) {
+            required = Pose.CROUCHING;
+        } else if (mode == Mode.DEATHMATCH && getPose() == Pose.CROUCHING && now >= dmCrouchUntil
+                && (current == null || current == Pose.STANDING)) {
+            required = Pose.STANDING;
         }
         if (required == getPose() || now < postureReadyAt) return;
         if (required == Pose.SWIMMING) {
@@ -589,7 +677,7 @@ final class TrainingBot extends Vindicator {
         var bound = operator.getDataHolder().currentGunItem;
         if (bound == null || bound.get() != stack) operator.draw(this::getMainHandItem);
         if (roundsLeft(gun, stack) == 0) {
-            switchToLoadedSpare();
+            if (brain.allowsSidearmSwap()) switchToLoadedSpare();
             lastShot = ShootResult.NO_AMMO;
             return false;
         }
@@ -665,7 +753,7 @@ final class TrainingBot extends Vindicator {
         var gun = IGun.getIGunOrNull(stack);
         if (gun == null) return false;
         int rounds = roundsLeft(gun, stack);
-        if (rounds == 0 && switchToLoadedSpare()) return true;
+        if (rounds == 0 && !safe && brain.allowsSidearmSwap() && switchToLoadedSpare()) return true;
         if (!safe || rounds > 0 && !lowAmmo()) return false;
         if (reserve(stack) == 0) return false;
         beginReload(now, gun, stack, rounds == 0);

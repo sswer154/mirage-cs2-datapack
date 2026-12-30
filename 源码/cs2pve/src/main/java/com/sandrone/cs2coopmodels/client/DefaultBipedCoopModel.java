@@ -105,7 +105,7 @@ public class DefaultBipedCoopModel implements CoopEnemyModel {
             leftArm.xRot = -1.95F;
         }
 
-        if (CoopVariant.QUICK.equals(state.variantId()) && !state.isFrozen()) {
+        if ((CoopVariant.QUICK.equals(state.variantId()) || CoopVariant.HUNT_RUNNER.equals(state.variantId())) && !state.isFrozen()) {
             body.xRot = 0.16F + walkAmt * 0.13F;
             body.z = -0.75F;
             float stride = Mth.cos(limbSwing * 0.6662F) * walkAmt;

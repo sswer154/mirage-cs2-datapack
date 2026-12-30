@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.gradle.userdev' version '7.1.39'
 }
 
-version = '0.8.7'
+version = '0.8.8'
 group = 'com.sandrone.cs2fairplay'
 
 apply from: '../cs2-config-layout.gradle'
@@ -74,9 +74,14 @@ def pveHuntHookRegression = tasks.register('pveHuntHookRegression', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'com.sandrone.cs2fairplay.PveHuntHookRegression'
 }
+def deathmatchProtectionRegression = tasks.register('deathmatchProtectionRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2fairplay.DeathmatchProtectionRegression'
+}
 def radarRegression = tasks.register('radarRegression', JavaExec) {
     dependsOn testClasses
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'local.cs2radar.RadarRegression'
 }
-tasks.named('check') { dependsOn radarRegression, challengeRegression, admissionRegression, syncAndJamRegression, observerRegistryRegression, spectatorTimelineRegression, pveHuntHookRegression }
+tasks.named('check') { dependsOn radarRegression, challengeRegression, admissionRegression, syncAndJamRegression, observerRegistryRegression, spectatorTimelineRegression, pveHuntHookRegression, deathmatchProtectionRegression }

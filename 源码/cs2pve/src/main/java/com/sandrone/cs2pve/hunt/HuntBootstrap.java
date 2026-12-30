@@ -16,6 +16,7 @@ import net.neoforged.neoforge.event.AddReloadListenerEvent;
 import net.neoforged.neoforge.event.entity.item.ItemTossEvent;
 import net.neoforged.neoforge.event.entity.living.LivingChangeTargetEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDropsEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.ItemEntityPickupEvent;
@@ -52,6 +53,14 @@ public final class HuntBootstrap {
             if (s != null) s.confirmHordeHit(e.getEntity(), e.getSource(), e.getNewDamage());
         });
         bus.addListener(EventPriority.HIGHEST, HuntBootstrap::onDeath);
+        bus.addListener(EventPriority.HIGHEST, (LivingDropsEvent e) -> {
+            HuntSession s = HuntCommands.active();
+            if (s != null && s.level == e.getEntity().level()
+                    && !(e.getEntity() instanceof ServerPlayer) && actor(s, e.getEntity())) {
+                e.getDrops().clear();
+                e.setCanceled(true);
+            }
+        });
         bus.addListener(HuntBootstrap::onTarget);
         bus.addListener((ServerTickEvent.Post e) -> {
             HuntRecords.retry(e.getServer().getTickCount());
@@ -88,6 +97,16 @@ public final class HuntBootstrap {
                     && e.getContainer() != p.inventoryMenu && !HuntShop.isShop(e.getContainer())) p.closeContainer();
         });
         bus.addListener(HuntBootstrap::interact);
+        bus.addListener((PlayerInteractEvent.RightClickItem e) -> {
+            if (!(e.getEntity() instanceof ServerPlayer p) || !member(p)) return;
+            var s = HuntCommands.active();
+            if (s == null || !s.isCombatant(p)) return;
+            var stack = p.getItemInHand(e.getHand());
+            if (!HuntShop.isMedkit(stack)) return;
+            HuntShop.useMedkit(p, stack, s);
+            e.setCancellationResult(InteractionResult.SUCCESS);
+            e.setCanceled(true);
+        });
         bus.addListener((PlayerInteractEvent.EntityInteract e) -> {
             if (member(e.getEntity())) e.setCanceled(true);
         });
@@ -116,6 +135,13 @@ public final class HuntBootstrap {
         e.setUseBlock(TriState.FALSE);
         var s = HuntCommands.active();
         if (s == null || !s.isCombatant(p) || e.getHand() != InteractionHand.MAIN_HAND) return;
+        var held = p.getItemInHand(e.getHand());
+        if (HuntShop.isMedkit(held)) {
+            HuntShop.useMedkit(p, held, s);
+            e.setCancellationResult(InteractionResult.SUCCESS);
+            e.setCanceled(true);
+            return;
+        }
         // Leave gun use to TaCZ, including ADS aimed at the station, its floor or a nearby locker.
         if (p.level() != s.level || s.currentStage() == null || HuntTaCZBridge.isGun(p.getMainHandItem())) return;
         var pos = e.getPos();

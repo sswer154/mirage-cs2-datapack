@@ -189,6 +189,12 @@ abstract class CampaignTeam {
         }else if(s.hold%5==0)hint(p,"§a救援 "+(s.hold*100/80)+"%");
     }
 
+    static boolean lockBleedIfRescued(Seat patient, boolean beingRescued){
+        if(!patient.down || !beingRescued)return false;
+        patient.bleed++;
+        return true;
+    }
+
     // One tick is a batch: finish already-held rescues, process valid tickets,
     // then expire the remaining casualties. Never expire in player iteration order.
     boolean partyTick(List<ServerPlayer> team){
@@ -206,20 +212,25 @@ abstract class CampaignTeam {
             if(now()%40==0)p.getFoodData().setFoodLevel(20);
             aid(p,team);
         }
+        Set<UUID> rescued=new HashSet<>();
+        for(var s:seats.values())if(s.helping!=null)rescued.add(s.helping);
         for(var p:team){
             var s=seat(p);
-            if(s.down && s.ticket && (players==1?now()-s.downSince>=100:now()>=s.bleed))reviveSelf(p);
+            if(s.down && !rescued.contains(p.getUUID()) && s.ticket && (players==1?now()-s.downSince>=100:now()>=s.bleed))reviveSelf(p);
         }
         boolean canRecover=false;
         for(var p:team){
             var s=seat(p);
             if(!s.down)continue;
+            boolean beingRescued=lockBleedIfRescued(s,rescued.contains(p.getUUID()));
             if(now()>=s.bleed){
                 s.down=false;s.out=true;p.removeTag(DOWN_TAG);applyDownedPose(p,null);
                 p.setGameMode(GameType.SPECTATOR);tell(p.getScoreboardName()+" 阵亡，过幕后归队。");
             }else{
                 canRecover|=s.ticket;
-                if(now()%10==0)hint(p,"§c等待救援 "+((s.bleed-now()+19)/20)+" 秒"+(s.ticket?" · /rainport revive":""));
+                if(now()%10==0)hint(p,beingRescued
+                        ?"§a正在被救援 · 倒计时已锁定（"+((s.bleed-now()+19)/20)+" 秒）"
+                        :"§c等待救援 "+((s.bleed-now()+19)/20)+" 秒"+(s.ticket?" · /rainport revive":""));
             }
         }
         return canRecover||!fighters().isEmpty();

@@ -53,6 +53,11 @@ public final class CoopModelRegistry {
                     ResourceLocation.fromNamespaceAndPath(Cs2CoopModels.MOD_ID, id + "_biped"), "main");
             registerCustomModel(id, layer, VariantCoopModel::createVariantLayer, root -> new VariantCoopModel(root, id));
         }
+        for (String id : CoopVariant.HUNT_VARIANTS) {
+            ModelLayerLocation layer = new ModelLayerLocation(
+                    ResourceLocation.fromNamespaceAndPath(Cs2CoopModels.MOD_ID, id + "_biped"), "main");
+            registerCustomModel(id, layer, VariantCoopModel::createVariantLayer, root -> new VariantCoopModel(root, id));
+        }
     }
 
     public static void registerCustomModel(

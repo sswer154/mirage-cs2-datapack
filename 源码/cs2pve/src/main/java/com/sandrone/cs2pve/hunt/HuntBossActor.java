@@ -75,8 +75,8 @@ public final class HuntBossActor extends Husk {
 
     @Override public boolean broadcastToPlayer(ServerPlayer player) {
         HuntSession session = HuntCommands.active();
-        return session != null && session.level == level() && player.level() == level()
-                && session.hasMember(player.getUUID()) && super.broadcastToPlayer(player);
+        return session != null && session.level == level()
+                && session.canObserve(player) && super.broadcastToPlayer(player);
     }
 
     @Override public void startSeenByPlayer(ServerPlayer player) {
@@ -181,4 +181,5 @@ public final class HuntBossActor extends Husk {
     @Override public void push(double x, double y, double z) {}
     @Override public boolean shouldDropExperience() { return false; }
     @Override protected boolean shouldDropLoot() { return false; }
+    @Override protected void dropAllDeathLoot(ServerLevel level, DamageSource source) {}
 }
