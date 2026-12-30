@@ -108,8 +108,10 @@ final class TerminalMenu extends ChestMenu {
             i = 18;
             for (var key : TerminalKit.SUPPLIES) {
                 picks.put(i, key);
-                put(i++, kit.stack(arsenal, key), "§f" + TerminalKit.LABELS.get(key) + amount(kit, key),
-                        "§7左键加入，右键移除");
+                var stack = kit.stack(arsenal, key);
+                String action = TerminalRations.food(stack)
+                        ? "§7入场领取 · 每份 " + stack.getCount() + " · 左键加入，右键移除" : "§7左键加入，右键移除";
+                put(i++, stack, "§f" + TerminalKit.LABELS.get(key) + amount(kit, key), action);
             }
             for (int tier = 4; tier <= 6; tier++) {
                 put(36 + tier - 4, RaidArmor.create(tier, net.minecraft.world.entity.EquipmentSlot.CHEST, owner.registryAccess()),
@@ -128,6 +130,7 @@ final class TerminalMenu extends ChestMenu {
             }
             put(45, new ItemStack(Items.BARRIER), "右键清空配装");
         }
+        put(48, new ItemStack(Items.ARROW), "返回战术撤离");
         put(47, new ItemStack(Items.OAK_DOOR), seat == null ? "关闭" : "退出小队");
         put(49, new ItemStack(Items.BUNDLE), "§b战备免费 · " + kit.used() + "/36",
                 "§7" + (kit.armor == 0 ? "无护甲" : kit.armor + " 级护甲") + " · " + switch (kit.face) {
@@ -187,7 +190,10 @@ final class TerminalMenu extends ChestMenu {
             tab = slot;
             page = 0;
         } else if (slot == 6 && left) TerminalCommands.exchange(owner);
-        else if (slot == 47 && left) {
+        else if (slot == 48 && left) {
+            RaidOwnership.returnToExtractions(owner);
+            return;
+        } else if (slot == 47 && left) {
             if (seat != null) lobby.leave(owner);
             owner.closeContainer();
             return;

@@ -39,6 +39,7 @@ final class TerminalCampaign implements TerminalAccess.CampaignProvider {
         final UUID id;
         ServerPlayer player;
         final TerminalKit kit = new TerminalKit();
+        final TerminalRations rations = new TerminalRations();
         boolean ready, equipped, fallen;
         int disconnectedUntil;
         TerminalKit.Order order;
@@ -130,7 +131,8 @@ final class TerminalCampaign implements TerminalAccess.CampaignProvider {
         return run != null && run.id.equals(id) && seat != null && seat.standing() && player.level() == level;
     }
     @Override public boolean atExtraction(ServerPlayer player, UUID id) {
-        return isStandingMember(player, id) && run.mission.boarding() && site.aboard(player.position());
+        return isStandingMember(player, id) && run.mission.boarding() && !run.mission.refused()
+                && site.aboard(player.position());
     }
 
     int inspect(net.minecraft.commands.CommandSourceStack source) {
@@ -253,6 +255,7 @@ final class TerminalCampaign implements TerminalAccess.CampaignProvider {
                 p.addTag(PLAYING);
                 RaidKitSlots.set(p, TerminalKit.SIZE);
                 emergency.issue(p);
+                s.rations.enter(p, s.order.provisions());
                 var start = site.feet("spawn").add(index++ - (size() - 1) * .5, 0, 0);
                 p.teleportTo(level, start.x, start.y, start.z, 90, 0);
                 p.setDeltaMovement(0, 0, 0);
@@ -358,6 +361,10 @@ final class TerminalCampaign implements TerminalAccess.CampaignProvider {
         if (closing) return;
         closing = true;
         var active = run;
+        if (active != null && success && active.mission.refused()) {
+            success = false;
+            reason = TerminalGuard.Response.REFUSE.notice;
+        }
         var party = members.values().stream().filter(Seat::online).map(s -> s.player).toList();
         try {
             if (active != null) {

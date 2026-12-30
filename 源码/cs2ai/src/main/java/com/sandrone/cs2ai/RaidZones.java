@@ -43,6 +43,16 @@ final class RaidZones {
 
     void provoke(String zone) { hostileGarrisons.add(zone); }
     boolean provoked(String zone) { return hostileGarrisons.contains(zone); }
+
+    void incident(String zone, RaidFaction victim, net.minecraft.world.damagesource.DamageSource damage) {
+        if (victim != RaidFaction.RUAF && victim != RaidFaction.CIVILIAN) return;
+        provoke(zone);
+        if (terminal && victim == RaidFaction.RUAF && guard.record(victim, TerminalGuard.attack(damage))) {
+            var run = TerminalCampaign.match();
+            if (run != null && run.encounters.zones == this)
+                run.broadcast("§c" + guard.response().notice);
+        }
+    }
     private final List<TrainingBot> units = new ArrayList<>();
     final RaidSmokeCounter counter = new RaidSmokeCounter();
 
@@ -114,12 +124,14 @@ final class RaidZones {
     record Zone(String id, int stage, AABB bounds, List<Placement> placements, List<Vec3> patrolPoints) {}
 
     final boolean terminal;
+    final TerminalGuard guard;
     private boolean allAway;
 
     RaidZones(ServerLevel level, int party) {
         this.level = level;
         this.partySize = party;
         this.terminal = true;
+        guard = new TerminalGuard();
         origin = null;
         throwables = null;
         zones = List.of();
@@ -160,6 +172,7 @@ final class RaidZones {
 
     RaidZones(ServerLevel level, JsonObject map, int partySize, RaidThrowables throwables) {
         terminal = false;
+        guard = null;
         var ship = RaidShipDoors.read(map);
         origin = ship == null ? null : ship.offset();
         this.throwables = throwables;

@@ -35,7 +35,8 @@ public final class TerminalItemModels {
         var models = event.getModels();
         Map<String, BakedModel> sprites = new HashMap<>();
         for (var name : TerminalArt.KEYS) sprites.put(name, models.get(key(name)));
-        for (var item : List.of("paper", "snowball", "iron_ingot", "recovery_compass", "name_tag", "potion")) {
+        for (var item : List.of("paper", "snowball", "iron_ingot", "recovery_compass", "name_tag", "potion",
+                "dried_kelp", "cooked_salmon", "cooked_beef", "golden_carrot", "bread", "baked_potato")) {
             var target = ModelResourceLocation.inventory(ResourceLocation.withDefaultNamespace(item));
             var original = models.get(target);
             if (original == null) continue;

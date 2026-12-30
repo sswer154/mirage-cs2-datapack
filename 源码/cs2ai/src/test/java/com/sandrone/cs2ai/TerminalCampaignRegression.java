@@ -45,6 +45,8 @@ public final class TerminalCampaignRegression {
         for (var origin : List.of(new BlockPos(3982, 65, -2697), new BlockPos(-4721, 70, 3377))) {
             var port = new TerminalSite(plan, anchor(origin.getX(), origin.getY(), origin.getZ()));
             var delta = origin.subtract(original.point("spawn"));
+            check(port.point("rations").equals(origin.north(3)) && port.approach("rations").equals(origin.north(2)),
+                    "translated barracks tabletop");
             check(port.ticks == 54000 && port.boardingTicks == 3600 && port.cap == 26, "clock or active cap");
             check(port.zone(origin) == 1 && port.zone(origin.below(8)) == 0, "spawn floor boundary");
             check(port.zone(port.point("exit")) == 10 && port.aboard(port.feet("exit"))
@@ -67,6 +69,9 @@ public final class TerminalCampaignRegression {
                 count.merge(wave.side(), wave.spawn().size(), Integer::sum);
             }
             check(count.equals(Map.of("fox", 36, "scav", 9, "garrison", 7, "civilian", 3, "boss", 7)), "roster " + count);
+            check(port.groups.stream().filter(g -> "garrison".equals(g.side())
+                    && TerminalGuard.assigned(g.id(), g.zone(), RaidFaction.RUAF)).mapToInt(g -> g.spawn().size()).sum() == 1,
+                    "one Zubr guard after relocation");
             check(port.bosses.size() == 5 && port.bosses.containsAll(TerminalBossSquad.Z08_POOL), "single commander roll");
         }
         var site = anchor(3982, 65, -2697);
@@ -91,18 +96,26 @@ public final class TerminalCampaignRegression {
         var allowed = Map.of("heal", Potions.STRONG_HEALING, "regen", Potions.REGENERATION,
                 "speed", Potions.SWIFTNESS, "strength", Potions.STRENGTH);
         var other = Set.of("he", "impact", "flash", "smoke", "teargas", "medkit", "bandage", "repair_kit");
-        check(TerminalKit.SUPPLIES.size() == allowed.size() + other.size()
+        var meals = Map.of("kelp", 12, "salmon", 4, "steak", 3, "carrot", 3);
+        check(TerminalKit.SUPPLIES.size() == allowed.size() + other.size() + meals.size()
+                && TerminalKit.SUPPLIES.containsAll(meals.keySet())
                 && TerminalKit.SUPPLIES.containsAll(other) && TerminalKit.SUPPLIES.containsAll(allowed.keySet()), "supply pool");
         for (var key : TerminalKit.SUPPLIES) {
             var stack = TerminalKit.supply(key);
-            check(stack.getCount() == 1 && stack.get(DataComponents.CUSTOM_DATA).copyTag()
+            check(stack.getCount() == meals.getOrDefault(key, 1) && stack.get(DataComponents.CUSTOM_DATA).copyTag()
                     .getString(TerminalArt.TAG).equals(key), "supply model " + key);
-            if (allowed.containsKey(key)) {
+            if (meals.containsKey(key)) {
+                check(TerminalRations.food(stack) && stack.getMaxStackSize() >= stack.getCount(), "edible " + key);
+            } else if (allowed.containsKey(key)) {
                 check(stack.is(Items.POTION) && stack.get(DataComponents.POTION_CONTENTS)
                         .potion().orElseThrow().equals(allowed.get(key)), "potion type " + key);
             } else check(stack.get(DataComponents.CUSTOM_DATA).copyTag().getBoolean("cs2_raid"), "inert item " + key);
         }
-        for (var key : List.of("fire", "night_vision", "invisibility", "jump", "c4", "ammo")) {
+        check(TerminalRations.serving("bread").getCount() == 2 && TerminalRations.serving("potato").getCount() == 1,
+                "per-person barracks amounts");
+        check(!TerminalRations.food(new net.minecraft.world.item.ItemStack(Items.BREAD)), "no overworld transfer");
+        for (var key : List.of("fire", "night_vision", "invisibility", "jump", "c4", "ammo", "bread", "potato",
+                "golden_apple", "enchanted_golden_apple", "suspicious_stew")) {
             try {
                 TerminalKit.supply(key);
                 throw new AssertionError("unexpected supply " + key);
@@ -110,10 +123,46 @@ public final class TerminalCampaignRegression {
         }
     }
 
+    private static void guardRules() {
+        var guard = new TerminalGuard();
+        check(TerminalGuard.assigned("garrison7", "Z10", RaidFaction.RUAF)
+                && !TerminalGuard.assigned("garrison6", "Z10", RaidFaction.RUAF)
+                && !TerminalGuard.assigned("garrison7", "Z08", RaidFaction.RUAF)
+                && !TerminalGuard.assigned("garrison7", "Z10", RaidFaction.CIVILIAN), "specific guard post");
+        var a = java.util.UUID.randomUUID();
+        var b = java.util.UUID.randomUUID();
+        guard.fired(a, 10);
+        guard.fired(b, 10);
+        int first = guard.discharge(a, 10), second = guard.discharge(b, 10);
+        check(first > 0 && second > 0 && first != second && guard.discharge(a, 11) == 0, "independent squad fire");
+        guard.fired(a, 10);
+        int third = guard.discharge(a, 10);
+        check(third != first && guard.count() == 0, "miss or rapid fire");
+        check(!guard.record(RaidFaction.CIVILIAN, first) && guard.count() == 0, "civilian not counted");
+        for (int pellet : List.of(first, second, third, first, second, third))
+            check(!guard.record(RaidFaction.RUAF, pellet), "premature reaction to a pellet");
+        check(guard.count() == 3, "each actual discharge counts once");
+        var blast = new Object();
+        guard.record(RaidFaction.RUAF, blast);
+        guard.record(RaidFaction.RUAF, blast);
+        check(guard.count() == 4 && guard.covers(), "one blast, several soldiers");
+        check(guard.record(RaidFaction.RUAF, new Object()) && !guard.covers()
+                && guard.response() == TerminalGuard.Response.STAND_DOWN, "five hits");
+        check(!guard.record(RaidFaction.RUAF, new Object()) && !guard.refused(), "six hits");
+        check(guard.record(RaidFaction.RUAF, new Object())
+                && guard.response() == TerminalGuard.Response.WARN, "seven hits");
+        for (int i = 8; i <= 9; i++) check(!guard.record(RaidFaction.RUAF, new Object()) && !guard.refused()
+                && guard.response() == TerminalGuard.Response.WARN, "may still leave at " + i);
+        check(guard.record(RaidFaction.RUAF, new Object()) && guard.refused(), "ten hits");
+        check(!guard.record(RaidFaction.RUAF, new Object()) && guard.count() == 10 && guard.refused(),
+                "no repeat notices or runaway history");
+        check(new TerminalGuard().covers(), "new run has a fresh ledger");
+    }
+
     private static void assets() throws Exception {
         var base = Path.of("src/main/resources/assets/cs2ai");
         var textures = base.resolve("textures");
-        check(new HashSet<>(TerminalArt.KEYS).size() == 26, "distinct assets");
+        check(new HashSet<>(TerminalArt.KEYS).size() == 33, "distinct assets");
         for (var key : TerminalArt.KEYS) {
             String ref = "item/terminal/" + key;
             var model = JsonParser.parseString(Files.readString(base.resolve("models/" + ref + ".json"))).getAsJsonObject();
@@ -137,8 +186,9 @@ public final class TerminalCampaignRegression {
     public static void main(String[] args) throws Exception {
         RaidDoorRegression.bootstrap();
         placement();
+        guardRules();
         supplies();
         assets();
-        System.out.println("TerminalCampaignRegression PASS (placement, 62 slots, 5 bosses, consumables, 40 textures)");
+        System.out.println("TerminalCampaignRegression PASS (placement, 62 slots, 5 bosses, guard thresholds, consumables, 40 textures)");
     }
 }

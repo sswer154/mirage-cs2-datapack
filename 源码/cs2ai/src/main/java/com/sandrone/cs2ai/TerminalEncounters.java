@@ -153,6 +153,7 @@ final class TerminalEncounters {
             config.putString("zoneId", group.zone());
             config.putString("botRole", role.name());
             config.putString("raidFaction", faction.name());
+            config.putBoolean("terminalGuard", TerminalGuard.assigned(group.id(), group.zone(), faction));
             actor.addTag(TerminalCampaign.PLAYING);
             actor.addTag("cs2_raid_bot");
             actor.addTag("cs2_role." + role.name());

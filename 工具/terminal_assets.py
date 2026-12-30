@@ -53,6 +53,13 @@ ICON_KEYS = [
     "regen",
     "speed",
     "strength",
+    "kelp",
+    "salmon",
+    "steak",
+    "carrot",
+    "bread",
+    "potato",
+    "rations",
 ]
 
 
@@ -298,6 +305,70 @@ def icon(key):
             ln(11, 15, 20, 15, WHITE, 3)
             ln(16, 11, 20, 15, WHITE, 2)
             ln(20, 15, 16, 19, WHITE, 2)
+    elif key == "rations":
+        # Open quartermaster's tin with two loaves and a folded cloth.
+        plate(4, 3, 27, 16, "#51634e")
+        plate(6, 5, 25, 14, "#354239")
+        ln(9, 9, 22, 9, STEEL)
+        ln(9, 11, 19, 11, STEEL)
+        plate(2, 14, 29, 28, "#596b53")
+        ellipse(4, 10, 17, 20, "#d48c46")
+        ellipse(13, 9, 26, 21, "#edaf52")
+        for x in (8, 12, 18, 22):
+            ln(x, 12, x - 2, 15, "#ffe49b", 2)
+        plate(2, 18, 29, 28, "#596b53")
+        for x in (5, 24):
+            box(x, 18, x + 2, 27, STEEL)
+            box(x, 20, x + 2, 22, ALLOY)
+        belt(10, 19, 21, 26, "#ddd6a6")
+        ln(12, 23, 19, 23, "#674b36", 2)
+    elif key in ("kelp", "salmon", "steak", "carrot", "bread", "potato"):
+        # Distinct packed food silhouettes with a common foil tear strip.
+        colorway = {
+            "kelp": "#275e51", "salmon": "#276680", "steak": "#8c3532",
+            "carrot": "#a26923", "bread": "#b9894e", "potato": "#796143",
+        }[key]
+        plate(5, 3, 26, 28, colorway, 3)
+        belt(4, 3, 27, 6, ALLOY)
+        belt(4, 25, 27, 28, STEEL)
+        for x in range(6, 27, 3):
+            ln(x, 4, x, 5, WHITE)
+            ln(x, 26, x, 27, ALLOY)
+        box(7, 8, 24, 23, color(colorway, -19))
+        if key == "kelp":
+            for x, y in [(10, 11), (14, 9), (18, 10)]:
+                d.polygon([(x, 21), (x - 2, y), (x + 2, y - 1), (x + 4, 20)], fill="#548044", outline=INK)
+                ln(x + 1, y + 1, x + 2, 19, "#a6c769")
+        elif key == "salmon":
+            d.polygon([(7, 12), (13, 15), (20, 10), (24, 14), (22, 18), (14, 19), (8, 21), (10, 16)],
+                      fill="#ee8761", outline=INK)
+            for x in (14, 17, 20):
+                ln(x + 1, 13, x - 1, 17, "#ffd3a2")
+            ln(13, 19, 21, 18, ALLOY)
+        elif key == "steak":
+            ellipse(8, 10, 23, 21, "#ffcc93")
+            d.ellipse((10, 11, 21, 19), fill="#c45337")
+            for x in (11, 14, 17):
+                ln(x, 14, x + 2, 17, "#702c26", 2)
+            ellipse(18, 11, 21, 14, WHITE)
+        elif key == "carrot":
+            for x, y in [(20, 9), (23, 10), (23, 13)]:
+                ln(19, 13, x, y, LIME, 2)
+            d.polygon([(8, 22), (15, 10), (20, 12), (21, 16)], fill="#d88a23", outline=INK)
+            ln(11, 19, 16, 12, GOLD, 2)
+            ln(14, 15, 16, 16, "#a45a18")
+            ln(15, 11, 18, 12, WHITE)
+        elif key == "bread":
+            ellipse(7, 10, 24, 21, "#de8b3d")
+            ln(10, 19, 21, 19, "#9c511f", 2)
+            for x in (13, 17, 21):
+                ln(x, 12, x - 3, 15, "#ffe5a4", 2)
+        else:
+            ellipse(8, 10, 23, 21, "#cc8245")
+            d.polygon([(10, 13), (17, 11), (22, 14), (18, 17), (13, 16)], fill="#ffe2a4")
+            box(14, 12, 17, 14, GOLD)
+            for x in (12, 15, 19):
+                box(x, 18, x + 1, 19, "#754630")
     else:
         raise ValueError(key)
     for y in range(32):

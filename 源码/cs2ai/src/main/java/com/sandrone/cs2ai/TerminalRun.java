@@ -77,7 +77,6 @@ final class TerminalRun {
             InventorySnapshot.setMode(p, GameType.SPECTATOR);
             follow(s, false);
         } else {
-            RaidLoop.saturate(p);
             safe.putIfAbsent(s.id, site.feet("spawn"));
             encounters.track(p);
         }
@@ -277,7 +276,7 @@ final class TerminalRun {
                 if (!s.standing()) continue;
                 maintain(s);
                 live.add(s);
-                if (ticks % 10 == 0) RaidLoop.saturate(p);
+                if (ticks % 10 == 0) s.rations.refill(p);
             }
             if (ticks % 10 == 0) {
                 String label = repairing(s) ? "修补护甲中" : mission.status(p);

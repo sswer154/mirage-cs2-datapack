@@ -76,6 +76,13 @@ final class TerminalSite {
         plan.getAsJsonObject("points").entrySet().forEach(e -> points.put(e.getKey(), pos(e.getValue())));
         plan.getAsJsonObject("approaches").entrySet().forEach(e -> approaches.put(e.getKey(), pos(e.getValue())));
         plan.getAsJsonObject("blocks").entrySet().forEach(e -> expected.put(e.getKey(), e.getValue().getAsString()));
+        // Terminal 2.1 has an empty tabletop three blocks north of the entry.
+        // Older placement packs have no ration marker. Never edit the adjacent barrel.
+        if (!points.containsKey("rations")) {
+            points.put("rations", point("spawn").north(3));
+            expected.put("rations", "spruce_planks");
+        }
+        approaches.putIfAbsent("rations", point("rations").south());
         plan.getAsJsonObject("gates").entrySet().forEach(e -> gates.put(e.getKey(), volume(e.getValue(), 45)));
         pool = volume(plan.get("pool"), 1960);
         access = volume(plan.get("access"), 9);

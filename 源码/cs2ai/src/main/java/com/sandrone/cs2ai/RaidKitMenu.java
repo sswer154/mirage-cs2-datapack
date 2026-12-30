@@ -93,7 +93,11 @@ final class RaidKitMenu extends ChestMenu {
             previewStatus = RaidLoop.lobbyStatus(owner);
             put(4, new ItemStack(Items.NETHER_STAR), "§b" + teamTitle(seats), "§f" + previewStatus,
                     "§7高难 · 1–4 人 · 限时 50 分钟", "§7仅查看不占位，加入后开始配装");
-            put(LOBBY, new ItemStack(Items.ARROW), "§b返回大厅", "§7不加入小队");
+            put(LOBBY, new ItemStack(Items.ARROW), "§b返回战术撤离");
+            put(31, new ItemStack(Items.WRITABLE_BOOK), "§b出击指南",
+                    "§7选择装备，余款汇入小队。全员准备后出击。",
+                    "§7靠近倒地队友，右键救援 20 秒。",
+                    "§7第三阶段带绿色信号棒到 H 区撤离。");
             if (owner.server != null) {
                 var info = TerminalAccess.summary(owner.server, owner.getUUID());
                 drawTicket(info);
@@ -209,6 +213,7 @@ final class RaidKitMenu extends ChestMenu {
         warned = cart.warned;
         ready = cart.ready;
         controls();
+        put(50, new ItemStack(Items.ARROW), "§b返回战术撤离", "§7保留配装与小队席位");
         if (roster) {
             drawRoster();
             return;
@@ -335,15 +340,16 @@ final class RaidKitMenu extends ChestMenu {
                 TerminalCommands.exchange(owner);
                 draw();
             } else if (type == ClickType.PICKUP && button == 0 && slot == LOBBY) {
-                owner.closeContainer();
-                var commands = owner.server.getCommands();
-                if (commands.getDispatcher().getRoot().getChild("cs2lobby") != null)
-                    commands.performPrefixedCommand(owner.createCommandSourceStack(), "cs2lobby");
+                RaidOwnership.returnToExtractions(owner);
             }
             if (owner.containerMenu == this) sendAllDataToRemote();
             return;
         }
         if (type == ClickType.PICKUP && (button == 0 || button == 1)) {
+            if (button == 0 && slot == 50) {
+                RaidOwnership.returnToExtractions(owner);
+                return;
+            }
             if (button == 0 && slot == EXIT) {
                 RaidLoop.leaveStaging(owner, cart);
                 return;

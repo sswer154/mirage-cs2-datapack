@@ -55,6 +55,12 @@ final class TerminalEvents {
             var s = seat(run, event.getShooter());
             if (s != null && (s.fallen || run.repairing(s))) event.setCanceled(true);
         });
+        bus.addListener(EventPriority.LOWEST, (GunFireEvent event) -> {
+            if (event.isCanceled() || event.getLogicalSide() != net.neoforged.fml.LogicalSide.SERVER) return;
+            var run = TerminalCampaign.match();
+            var s = seat(run, event.getShooter());
+            if (s != null && s.standing()) run.encounters.zones.guard.fired(s.id, s.player.server.getTickCount());
+        });
         bus.addListener(EventPriority.HIGHEST, (PlayerInteractEvent.RightClickBlock event) -> {
             var run = TerminalCampaign.match();
             var s = seat(run, event.getEntity());
@@ -111,7 +117,7 @@ final class TerminalEvents {
                 run.remember(event.getEntity());
             }
         });
-        bus.addListener((EntityJoinLevelEvent event) -> {
+        bus.addListener(EventPriority.HIGHEST, (EntityJoinLevelEvent event) -> {
             var e = event.getEntity();
             if (event.loadedFromDisk() && (e instanceof ItemEntity && e.getTags().contains(DROP)
                     || e instanceof Projectile && e.getTags().contains(TerminalCampaign.PLAYING))) {
@@ -119,9 +125,16 @@ final class TerminalEvents {
                 return;
             }
             var run = TerminalCampaign.match();
-            if (run != null && e instanceof Projectile round
-                    && (seat(run, round.getOwner()) != null
-                    || round.getOwner() instanceof TrainingBot bot && bot.raidMatch == run.encounters.zones)) run.remember(e);
+            if (run == null || !(e instanceof Projectile round)) return;
+            var owner = round.getOwner();
+            var s = seat(run, owner);
+            if (s != null) {
+                run.encounters.zones.guard.launched(s.id, round, s.player.server.getTickCount());
+                run.remember(round);
+            } else if (owner instanceof TrainingBot bot && bot.raidMatch == run.encounters.zones) {
+                if (bot.raid != null && bot.raid.firingBlank()) event.setCanceled(true);
+                else run.remember(round);
+            }
         });
         bus.addListener((ItemEntityPickupEvent.Pre event) -> {
             var run = TerminalCampaign.match();

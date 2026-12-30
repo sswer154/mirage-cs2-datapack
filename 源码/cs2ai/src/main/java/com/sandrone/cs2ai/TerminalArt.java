@@ -11,7 +11,8 @@ import net.minecraft.world.item.component.CustomData;
 final class TerminalArt {
     static final List<String> KEYS = List.of("armory_key", "card", "charge", "toolset", "pier_key", "alpha1",
             "locker", "panel", "pump", "gate", "evac", "mask", "vision", "repair_kit", "medkit", "bandage",
-            "he", "impact", "flash", "smoke", "teargas", "pass", "heal", "regen", "speed", "strength");
+            "he", "impact", "flash", "smoke", "teargas", "pass", "heal", "regen", "speed", "strength",
+            "kelp", "salmon", "steak", "carrot", "bread", "potato", "rations");
     static final String TAG = "cs2_terminal_model";
     private TerminalArt() {}
 

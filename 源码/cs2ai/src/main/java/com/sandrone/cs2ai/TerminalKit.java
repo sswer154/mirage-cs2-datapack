@@ -18,13 +18,15 @@ final class TerminalKit {
     static final int SIZE = Inventory.INVENTORY_SIZE;
     static final String AMMO = "ammo/";
     static final List<String> SUPPLIES = List.of("he", "impact", "flash", "smoke", "teargas",
-            "medkit", "bandage", "repair_kit", "heal", "regen", "speed", "strength");
+            "medkit", "bandage", "repair_kit", "heal", "regen", "speed", "strength",
+            "kelp", "salmon", "steak", "carrot");
     static final Map<String, String> LABELS = Map.ofEntries(
             Map.entry("he", "破片手雷"), Map.entry("impact", "碰炸手雷"), Map.entry("flash", "闪光弹"),
             Map.entry("smoke", "烟雾弹"), Map.entry("teargas", "催泪弹"), Map.entry("medkit", "医疗包"),
             Map.entry("bandage", "绷带"), Map.entry("repair_kit", "护甲维修套件"),
             Map.entry("heal", "治疗 II"), Map.entry("regen", "再生"), Map.entry("speed", "迅捷"),
-            Map.entry("strength", "力量 · 单人推开油库重门"));
+            Map.entry("strength", "力量 · 单人推开油库重门"), Map.entry("kelp", "干海带"),
+            Map.entry("salmon", "熟鲑鱼"), Map.entry("steak", "牛排"), Map.entry("carrot", "金胡萝卜"));
     enum Face { NONE, MASK, VISION }
 
     private final List<String> items = new ArrayList<>();
@@ -112,6 +114,7 @@ final class TerminalKit {
     static ItemStack supply(String key) {
         if (!SUPPLIES.contains(key)) throw new IllegalArgumentException(key);
         ItemStack supplied = switch (key) {
+            case "kelp", "salmon", "steak", "carrot" -> TerminalRations.serving(key);
             case "heal" -> PotionContents.createItemStack(Items.POTION, Potions.STRONG_HEALING);
             case "regen" -> PotionContents.createItemStack(Items.POTION, Potions.REGENERATION);
             case "strength" -> PotionContents.createItemStack(Items.POTION, Potions.STRENGTH);
@@ -122,10 +125,10 @@ final class TerminalKit {
                 yield item;
             }
         };
-        return TerminalArt.mark(supplied, key);
+        return TerminalRations.food(supplied) ? supplied : TerminalArt.mark(supplied, key);
     }
 
-    record Order(List<ItemStack> items, int armor, Face face) {
+    record Order(List<ItemStack> items, int armor, Face face, List<ItemStack> provisions) {
         void issue(ServerPlayer player) {
             var inv = player.getInventory();
             if (items.size() > SIZE || RaidKit.available(player) != SIZE) throw new IllegalStateException("终点站背包未开放");
@@ -152,7 +155,7 @@ final class TerminalKit {
     static Order emergency(TerminalArsenal catalog) {
         var ak = catalog.get(TerminalArsenal.AK);
         if (ak == null) throw new IllegalStateException("应急 AK-47 缺少兼容配件");
-        return new Order(List.of(ak.weapon(), ak.reserve(), ak.reserve()), 0, Face.NONE);
+        return new Order(List.of(ak.weapon(), ak.reserve(), ak.reserve()), 0, Face.NONE, List.of());
     }
 
     Order pack(TerminalArsenal catalog) {
@@ -160,17 +163,19 @@ final class TerminalKit {
         if (!error.isEmpty()) throw new IllegalStateException(error);
         var primary = new ArrayList<ItemStack>();
         var rest = new ArrayList<ItemStack>();
+        var provisions = new ArrayList<ItemStack>();
         var pistol = ItemStack.EMPTY;
         for (var key : items) {
             var item = stack(catalog, key);
             if (item.isEmpty() || item.getCount() > item.getMaxStackSize()) throw new IllegalStateException(key);
             var gun = catalog.get(key);
-            if (gun == null) rest.add(item);
+            if (TerminalRations.food(item)) provisions.add(item);
+            else if (gun == null) rest.add(item);
             else if (gun.pistol()) pistol = item;
             else primary.add(item);
         }
         if (!pistol.isEmpty()) primary.add(Math.min(1, primary.size()), pistol);
         primary.addAll(rest);
-        return new Order(List.copyOf(primary), armor, face);
+        return new Order(List.copyOf(primary), armor, face, List.copyOf(provisions));
     }
 }

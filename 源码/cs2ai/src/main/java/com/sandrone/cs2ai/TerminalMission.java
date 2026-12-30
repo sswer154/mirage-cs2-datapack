@@ -73,6 +73,7 @@ final class TerminalMission {
     Step step() { return step; }
     boolean reached(Step target) { return step.ordinal() >= target.ordinal(); }
     boolean boarding() { return depart >= 0; }
+    boolean refused() { return run.encounters.zones.guard.refused(); }
     int timeLeft() { return boarding() ? depart - run.ticks : site.ticks - run.ticks; }
 
     private void next(Step target) {
@@ -104,10 +105,15 @@ final class TerminalMission {
     }
 
     private String personal(TerminalCampaign.Seat member) {
+        if (canCollect(member) && near(member.player, "rations", 3)) return "rations";
         if (reached(Step.LOADOUT) && !member.equipped) return "gear";
         if (!issued && member.kit.alpha && member.equipped && step == Step.CARD
                 && near(member.player, "alpha1", 9)) return "alpha1";
         return goal();
+    }
+
+    private boolean canCollect(TerminalCampaign.Seat seat) {
+        return !seat.fallen && !seat.equipped && !seat.rations.claimed();
     }
 
     private static boolean auto(Step step) {
@@ -118,11 +124,13 @@ final class TerminalMission {
         var s = run.campaign.seat(player);
         if (s == null) return "";
         if (s.fallen) return "已阵亡 · /cs2terminal watch 切换观战 · /cs2terminal leave 离队";
+        if (boarding() && refused()) return "§c守军拒绝登船 · /cs2terminal leave 离队";
         var k = personal(s);
         int left = Math.max(0, (timeLeft() + 19) / 20);
         String clock = "%02d:%02d".formatted(left / 60, left % 60);
         if (s.equipped && step == Step.CHARGE && (player.hasEffect(net.minecraft.world.effect.MobEffects.DAMAGE_BOOST) || assistant != null && assistedUntil >= run.ticks)) k = "heavy";
         String label = switch (k) {
+            case "rations" -> "领取桌上口粮";
             case "heavy" -> Step.HEAVY.label;
             case "alpha1" -> "携带 Alpha-1";
             case "gear" -> s.equipped ? "等待队友领装" : Step.LOADOUT.label;
@@ -138,6 +146,7 @@ final class TerminalMission {
         String dir = "↑↗→↘↓↙←↖".substring(angle, angle + 1);
         String tip = d <= 3 && (!auto(step) || !k.equals(goal())) && drainStart < 0 ? "右键或潜行" : dir + " " + d + "m";
         if (s.equipped && step == Step.LOADOUT || d <= 1 && auto(step)) tip = "";
+        if (s.rations.pending()) tip += " · 口粮待入包";
         if (!pendingCase.isEmpty() && s.equipped) tip = "腾出一格接收证据箱";
         return (boarding() ? "§c" : "§e") + clock + "  §f" + label + "  §b" + tip;
     }
@@ -172,6 +181,7 @@ final class TerminalMission {
         if (step == Step.CHARGE) targets.put("heavy", "gate");
         if (step == Step.POWER) panels.forEach(k -> targets.put(k, "panel"));
         for (var member : run.campaign.roster()) {
+            if (canCollect(member)) targets.put("rations", "rations");
             if (member.fallen || !reached(Step.LOADOUT)) continue;
             if (!member.equipped) targets.put("gear", "locker");
             if (!issued && member.kit.alpha && member.equipped) targets.put("alpha1", "alpha1");
@@ -203,7 +213,7 @@ final class TerminalMission {
             if (sprite != null) {
                 sprite.setYRot((run.ticks * 2) % 360);
                 for (var s : run.campaign.roster()) {
-                    if (s.standing() && near(s.player, k, 16))
+                    if (s.standing() && (!k.equals("rations") || canCollect(s)) && near(s.player, k, 16))
                         level.sendParticles(s.player, ParticleTypes.END_ROD, false, sprite.getX(), sprite.getY() + .48,
                                 sprite.getZ(), 1, .04, .02, .04, .005);
                 }
@@ -272,10 +282,16 @@ final class TerminalMission {
         if (!s.standing() || p.containerMenu != p.inventoryMenu || !run.campaign.active()) return false;
         if (run.ticks < lastUse.getOrDefault(s.id, -1)) return false;
         String k = goal();
+        if (canCollect(s) && touches(p, "rations", clicked)) {
+            if (!s.rations.collect(p)) return false;
+            lastUse.put(s.id, run.ticks + 6);
+            updateModels();
+            return true;
+        }
         if (reached(Step.LOADOUT) && !s.equipped && touches(p, "gear", clicked)) {
             lastUse.put(s.id, run.ticks + 6);
             p.stopUsingItem();
-            s.order.issue(p);
+            s.rations.exchange(p, s.order);
             s.equipped = true;
             run.vision(s);
             if (s.kit.alpha) TerminalCampaign.tell(p, "在左侧木桌领取 Alpha-1，需一格背包");
@@ -383,7 +399,12 @@ final class TerminalMission {
             if (!site.aboard(p.position())) allAboard = false;
             if (step == Step.SAFE && near(p, "second", 4)) next(Step.CHARGE);
             if (step == Step.YARD && near(p, "fork", 12)) next(Step.EVAC);
-            if (step == Step.RAMP && (near(p, "ramp", 6) || site.aboard(p.position()))) next(Step.BOARD);
+            boolean atRamp = step == Step.RAMP && (near(p, "ramp", 6) || site.aboard(p.position()));
+            if ((atRamp || step == Step.BOARD) && refused()) {
+                run.campaign.finish(false, false, TerminalGuard.Response.REFUSE.notice);
+                return;
+            }
+            if (atRamp) next(Step.BOARD);
             boolean personalPickup = !s.equipped && reached(Step.LOADOUT)
                     || !issued && s.kit.alpha && s.equipped && near(p, "alpha1", 3.25);
             if (p.isShiftKeyDown() && !p.isUsingItem() && (personalPickup || !auto(step) && !boarding())) {

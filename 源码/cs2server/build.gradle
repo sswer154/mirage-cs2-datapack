@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.gradle.userdev' version '7.1.39'
 }
 
-version = '1.0.10'
+version = '1.0.11'
 group = 'com.sandrone.cs2server'
 
 ext.cs2ConfigPackages = ['com.sandrone.cs2shop', 'com.sandrone.cs2grenade', 'com.sandrone.cs2taczcompat']
