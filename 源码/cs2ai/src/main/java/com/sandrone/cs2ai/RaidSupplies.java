@@ -198,8 +198,8 @@ final class RaidSupplies {
         }
     }
 
-    static String objective(RaidRules run, ServerPlayer p, Collection<RaidLoop.Member> squad) {
-        if (run.paid) return run.objective();
+    static String objective(RaidRules run, ServerPlayer p, Collection<RaidLoop.Member> squad, boolean roomsClear) {
+        if (run.paid) return run.objective(roomsClear);
         var held = holders(squad);
         String guide = "";
         double best = Double.POSITIVE_INFINITY;
@@ -247,6 +247,6 @@ final class RaidSupplies {
             }
             return run.gates.containsKey("locker") ? "前往轮机舱" : "刷卡开启轮机舱";
         }
-        return run.objective();
+        return run.objective(roomsClear);
     }
 }

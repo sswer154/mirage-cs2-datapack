@@ -680,7 +680,7 @@ public final class RaidLoop {
     }
 
     private static RaidRules.Gate gateAt(BlockPos pos) {
-        for (var gate : run.gates.values()) if (gate.matches(pos)) return gate;
+        for (var gate : run.gates.values()) if (!run.manual(gate) && gate.matches(pos)) return gate;
         return null;
     }
 
@@ -802,7 +802,7 @@ public final class RaidLoop {
             }
         }
         for (var g : run.gates.values()) {
-            if (run.opened.contains(g.id())) continue;
+            if (run.manual(g) || run.opened.contains(g.id())) continue;
             double d = g.distanceToSqr(p.position());
             if (d < best) { best = d; gate = g; }
         }
@@ -930,7 +930,7 @@ public final class RaidLoop {
                 if (viewer != null && viewer.level() == level) syncRaidAtmosphere(viewer, true, true);
             }
         }
-        announce("阶段 " + n + " · " + run.objective());
+        announce("阶段 " + n + " · " + run.objective(crewCleared()));
         zones.enterStage(n, world);
     }
 
@@ -941,8 +941,7 @@ public final class RaidLoop {
         switch (id) {
             case "engine" -> { if (run.stage == 1) stage(2); }
             case "chain" -> stage(5);
-            // Predeploy once. The second gate still owns progression and its stage events.
-            case "code_1" -> zones.spawn(6);
+            case "code_1" -> zones.archiveOpened = true;
             case "code_2" -> stage(6);
             case "return" -> stage(7);
         }
@@ -1058,6 +1057,13 @@ public final class RaidLoop {
             if (action != null) {
                 RaidDoors.setOpen(level, action.pos(), action.targetOpen(),
                         (pos, initial) -> world.recordDoor(level, pos, initial));
+                // Until a player successfully opens either side, bots cannot open the way for them.
+                var state = level.getBlockState(action.pos());
+                if (action.targetOpen() && RaidDoors.handOpenable(state) && state.getValue(DoorBlock.OPEN)
+                        && run.archiveOpened(action.pos())) {
+                    world.releaseArchive(run.gates.get("code_1"));
+                    zones.archiveOpened = true;
+                }
                 Cs2Ai.raidDoor(m.player, action.pos());
             } else if (m.door == null) m.tell("交互中断，进度已清零");
             return;
@@ -1281,9 +1287,10 @@ public final class RaidLoop {
         zones.events.tick();
         if (run.left % 20 == 0) for (var box : fallen.values()) box.show(level);
         if (run.blast > 0) countdown();
-        if (!run.reward && zones.wedgeDead()) {
-            run.award(true);
-            if (run.reward) announce("Wedge 已击败，全队 +2000 积分");
+        if (!run.reward && run.award(zones.wedgeDead())) {
+            // Predeploy once. Only the second gate advances the stage and starts stage events.
+            zones.spawn(6);
+            announce("Wedge 已击败，全队 +2000 积分");
         }
         int stageAtStart = run.stage;
         for (var m : squad.values()) {
@@ -1393,9 +1400,13 @@ public final class RaidLoop {
         return "%02d:%02d · 共享 %d 分 · %s".formatted(sec / 60, sec % 60, run.points, goal);
     }
 
+    private static boolean crewCleared() {
+        return run.stage == 6 && !run.opened.contains("frozen") && zones.roomsClear();
+    }
+
     private static String casterStatus() {
         int sec = (run.left + 19) / 20;
-        String goal = run.blast > 0 ? "§cC4 倒计时 " + Math.ceilDiv(run.blast, 20) + "s" : run.objective();
+        String goal = run.blast > 0 ? "§cC4 倒计时 " + Math.ceilDiv(run.blast, 20) + "s" : run.objective(crewCleared());
         return "%02d:%02d · 阶段 %d/7 · 共享 %d 分 · %s".formatted(sec / 60, sec % 60, run.stage, run.points, goal);
     }
 
@@ -1468,7 +1479,7 @@ public final class RaidLoop {
         var eye = p.getEyePosition();
         var look = p.getLookAngle();
         for (var gate : run.gates.values()) {
-            if (run.opened.contains(gate.id())) continue;
+            if (run.manual(gate) || run.opened.contains(gate.id())) continue;
             for (var button : gate.buttons()) {
                 var delta = Vec3.atCenterOf(button).subtract(eye);
                 if (delta.lengthSqr() > run.interactReach * run.interactReach || delta.dot(look) <= 0) continue;
@@ -1499,7 +1510,7 @@ public final class RaidLoop {
                     ? "§a✓ 舱门已开 · 右键关闭" : "§e▶ 普通舱门 · 右键开启";
             if (RaidDoors.lockedMessage(state) != null) return "§c× 刷卡门 · 暂未开放";
         }
-        return RaidSupplies.objective(run, p, squad.values());
+        return RaidSupplies.objective(run, p, squad.values(), crewCleared());
     }
 
     private static void checkTeam() {

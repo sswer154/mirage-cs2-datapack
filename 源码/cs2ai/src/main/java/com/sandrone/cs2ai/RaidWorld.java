@@ -446,6 +446,10 @@ final class RaidWorld extends SavedData {
         }
     }
 
+    void releaseArchive(RaidRules.Gate archive) {
+        gateBlocks.removeIf(archive::onFace);
+    }
+
     void open(ServerLevel level, String gateId) {
         boolean found = false;
         for (int i = 0; i < blocks.size(); i++) {

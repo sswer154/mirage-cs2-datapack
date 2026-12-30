@@ -51,6 +51,7 @@ final class RaidZones {
     private final java.util.Map<String, RaidOrders> patrolOrders = new java.util.HashMap<>();
     private final java.util.Map<java.util.UUID, Integer> flashes = new java.util.HashMap<>();
     private final BlockPos origin;
+    boolean archiveOpened;
 
     RaidOrders sightings(String zone, BotRole role, RaidFaction faction) {
         if (role.blackFox()) return orders(zone);
@@ -446,8 +447,9 @@ final class RaidZones {
     }
 
     boolean roomsClear() {
-        return spawned.contains(6) && units.stream()
-                .filter(bot -> ROOMS.equals(bot.raid.zoneId)).allMatch(TrainingBot::confirmedDeath);
+        if (!spawned.contains(6)) return false;
+        for (var bot : units) if (ROOMS.equals(bot.raid.zoneId) && !bot.confirmedDeath()) return false;
+        return true;
     }
 
     void clear() {

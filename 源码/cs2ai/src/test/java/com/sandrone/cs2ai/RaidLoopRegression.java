@@ -370,7 +370,7 @@ public final class RaidLoopRegression {
         var r = new RaidRules(map, 1499);
         check(r.normalDoorOpenTicks == 16 && r.normalDoorCloseTicks == 12 && r.interactReach == 5, "door defaults");
         check(r.gates.values().stream().map(RaidRules.Gate::ticks).toList()
-                .equals(List.of(16,160,80,80,100,60,80,60)), "gate durations");
+                .equals(List.of(16,160,16,80,100,60,80,60)), "gate durations");
         var p = new BlockPos(0,104,65);
         var ret = r.gates.get("return");
         check(r.denied(ret,p,true,true,true,true) != null, "sequence");
@@ -415,9 +415,23 @@ public final class RaidLoopRegression {
         r.stage = 5;
         r.award(false);
         check(r.points == 1499, "no award");
-        r.award(true);
-        r.award(true);
-        check(r.points == 3499, "single award");
+        var archive = r.gates.get("code_1");
+        check(!r.manual(archive) && r.denied(archive, p, true, true, true, true) != null, "archive locked");
+        check(r.award(true) && !r.award(true) && r.points == 3499, "single award");
+        check(r.manual(archive) && r.stage == 5 && !r.opened.contains("code_1")
+                && !r.objective(false).contains("一号") && r.denied(r.gates.get("code_2"), p, true, true, true, true) != null,
+                "reward makes both archive doors manual, does not advance the stage");
+        check(!r.archiveOpened(p) && r.archiveOpened(archive.faces().getFirst().min())
+                && !r.archiveOpened(archive.faces().getLast().min())
+                && r.denied(r.gates.get("code_2"), p, true, true, true, true) == null, "first actual opening is sticky");
+        var deck = new RaidRules(map, 0);
+        deck.stage = 6;
+        deck.opened.addAll(List.of("code_1", "code_2"));
+        check(deck.objective(false).contains("船员区黑狐") && !deck.objective(true).contains("黑狐")
+                && deck.objective(true).contains("喷灯"), "no stale clear objective after early kills");
+        deck.opened.add("frozen");
+        check(!deck.objective(true).contains("喷灯") && deck.objective(true).contains("船长室"),
+                "open hatch leads to the cabin");
         check(!r.signal(false,true) && !r.signal(true,false) && r.signal(true,true)
                 && !r.signal(true,true) && r.points==1999 && r.extractTicks==300, "single payment");
         check(RaidRules.blastDamage(2)>=20 && RaidRules.blastDamage(3)>RaidRules.blastDamage(5)

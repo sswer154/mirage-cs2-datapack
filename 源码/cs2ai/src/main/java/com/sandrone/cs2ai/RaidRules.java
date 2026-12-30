@@ -18,7 +18,7 @@ final class RaidRules {
     static final int MAX_DOWNS = 1;
     static final int LIMIT = 60000, BLEED = 2400, RESCUE = 400, REPAIR_TICKS = 200;
     static final Map<String, Integer> GATE_TICKS = Map.of("engine", 16, "locker", 60, "chain", 160,
-            "code_1", 80, "code_2", 80, "frozen", 100, "captain", 60, "return", 80);
+            "code_1", 16, "code_2", 80, "frozen", 100, "captain", 60, "return", 80);
 
     static int budget(int n) {
         return switch (n) {
@@ -122,6 +122,7 @@ final class RaidRules {
     int stage = 1, left = LIMIT, points, blast;
     final String mapVersion;
     boolean paid, reward;
+    private final boolean archiveDoors;
 
     RaidRules(JsonObject data, int reserve) {
         mapVersion = data.has("mapVersion") ? data.get("mapVersion").getAsString() : "unknown";
@@ -134,6 +135,11 @@ final class RaidRules {
         var ship = RaidShipDoors.read(data);
         for (var e : data.getAsJsonArray("gates")) {
             var gate = Gate.read(e.getAsJsonObject());
+            // Older translated packs still supply the old label and 80-tick password timer.
+            if (gate.id.equals("code_1")) {
+                gate = new Gate(gate.id, "档案层舱门", gate.faces, gate.buttons, normalDoorOpenTicks,
+                        gate.insideOnly, gate.approachBox);
+            }
             // Keep the outer panels in the rollback plan, never in the linked service switch.
             if (ship != null && gate.id.equals("engine")) gate = ship.serviceGate(gate);
             if (gates.putIfAbsent(gate.id, gate) != null) throw new IllegalArgumentException("Duplicate gate " + gate.id);
@@ -141,6 +147,7 @@ final class RaidRules {
         var required = new HashSet<>(GATE_TICKS.keySet());
         if (!lockerRequired(data)) required.remove("locker");
         if (!gates.keySet().containsAll(required)) throw new IllegalArgumentException("Incomplete gate set");
+        archiveDoors = gates.get("code_1").faces.stream().allMatch(RaidRules::archivePair);
         data.getAsJsonObject("interactions").entrySet().forEach(entry -> {
             var o = entry.getValue().getAsJsonObject();
             String id = entry.getKey();
@@ -226,28 +233,44 @@ final class RaidRules {
         return stage;
     }
 
+    // Only the standard two-leaf geometry is guaranteed to have hinged doors. Keep a
+    // timed switch for custom solid panels that cannot be opened by hand.
+    static boolean archivePair(Box face) {
+        int dx = face.max.getX() - face.min.getX(), dz = face.max.getZ() - face.min.getZ();
+        return face.max.getY() > face.min.getY() && dx + dz == 1;
+    }
+
+    boolean manual(Gate gate) {
+        return reward && archiveDoors && gate.id.equals("code_1");
+    }
+
+    boolean archiveOpened(BlockPos lower) {
+        Gate archive = gates.get("code_1");
+        return manual(archive) && archive.onFace(lower) && opened.add(archive.id);
+    }
+
     String denied(Gate gate, BlockPos from, boolean key, boolean c4, boolean torch, boolean clear) {
         if (opened.contains(gate.id)) return "已开启";
         if (!gate.allowedSide(from)) return gate.id.equals("return") ? "只能从舰桥内侧开启" : "请从指定的一侧开启";
         return switch (gate.id) {
             case "engine" -> gates.containsKey("locker") || key ? null : "需要轮机舱钥匙卡";
             case "locker" -> key ? null : "需要更衣室门卡 · 医务室领取";
-            case "chain" -> stage < 3 ? objective() : stage < 4 ? "先前往外舷或 B1 U 形弯"
+            case "chain" -> stage < 3 ? objective(clear) : stage < 4 ? "先前往外舷或 B1 U 形弯"
                     : blast > 0 ? "倒计时中，请后退" : c4 ? null : "需要 C4";
             case "code_1" -> reward ? null : "先击败 Wedge";
-            case "code_2" -> opened.contains("code_1") ? null : "先开启第一道密码门";
-            case "frozen" -> !opened.contains("code_2") ? "先开启二道密码门"
-                    : !clear ? "先清空顶层黑狐" : torch ? null : "需要酒精喷灯";
+            case "code_2" -> opened.contains("code_1") ? null : "先打开档案层舱门";
+            case "frozen" -> !opened.contains("code_2") ? "先开启二号密码门"
+                    : !clear ? "先清空船员区黑狐" : torch ? null : "需要酒精喷灯";
             case "captain", "return" -> opened.contains("frozen") ? null : "先融化冻结舱口";
             default -> "无效门禁";
         };
     }
 
-    void award(boolean dead) {
-        if (stage >= 5 && dead && !reward) {
-            reward = true;
-            points += 2000;
-        }
+    boolean award(boolean dead) {
+        if (stage < 5 || !dead || reward) return false;
+        reward = true;
+        points += 2000;
+        return true;
     }
     boolean signal(boolean inPad, boolean flare) {
         if (stage < 3 || paid || !inPad || !flare || points < fee) return false;
@@ -257,7 +280,7 @@ final class RaidRules {
     static float blastDamage(double d) {
         return d > 5 ? 0 : d <= 2 ? 40 : (float) (20 - (d - 2) * 2);
     }
-    String objective() {
+    String objective(boolean roomsClear) {
         if (paid) return "停留在 H 区 " + Math.ceilDiv(extractTicks, 20) + " 秒";
         return switch (stage) {
             case 1 -> gates.containsKey("locker") ? "绞车室取绿棒 · 医务室取更衣室门卡"
@@ -265,9 +288,9 @@ final class RaidRules {
             case 2 -> engineExits.isEmpty() ? "穿过轮机舱，前往停机坪" : "从轮机舱楼梯上到 2F";
             case 3 -> "H 区撤离 · 探索 B1 U 形弯 · 沿外舷前往锁链门";
             case 4 -> "开启锁链门或返回 H 区";
-            case 5 -> reward ? (opened.contains("code_1") ? "穿过船员舱，开启二道密码门" : "开启第一道密码门") : "击败 Wedge";
-            case 6 -> !opened.contains("frozen") ? "清空顶层黑狐，用喷灯融化船顶舱口"
-                    : "探索船长室，从舰桥开启返程门";
+            case 5 -> reward ? "穿过船员舱，开启二号密码门" : "击败 Wedge";
+            case 6 -> opened.contains("frozen") ? "探索船长室，从舰桥开启返程门"
+                    : roomsClear ? "用喷灯融化船顶舱口" : "清空船员区黑狐，用喷灯融化船顶舱口";
             default -> "沿捷径返回 H 区撤离";
         };
     }
