@@ -146,8 +146,12 @@ final class RaidCombat {
         return standaloneBoss;
     }
 
+    private TerminalEscape escape;
+
     void opening(List<Vec3> path) {
-        roam.opening(path);
+        if (faction == RaidFaction.CIVILIAN && bot.raidMatch != null && bot.raidMatch.terminal)
+            escape = new TerminalEscape(path);
+        else roam.opening(path);
     }
 
     void setPatrolPoints(List<Vec3> points) {
@@ -848,6 +852,10 @@ final class RaidCombat {
     }
 
     void tick(int now, List<TrainingBot> peers) {
+        if (escape != null) {
+            escape.tick(bot, now);
+            return;
+        }
         fight(now, peers);
         if (bot.raidMatch != null && bossAi == null) tactics.travelPace(bot, now);
     }

@@ -9,7 +9,6 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
@@ -56,7 +55,9 @@ final class TerminalEncounters {
         for (var s : live) {
             var p = s.player.blockPosition();
             if (Math.abs(run.site.zone(p) - group.index()) > 1) continue;
-            if (group.center().distSqr(p) <= group.radius() * group.radius()) return true;
+            if (group.side().equals("civilian")) {
+                if (group.spawn().stream().anyMatch(at -> at.distSqr(p) <= group.radius() * group.radius())) return true;
+            } else if (group.center().distSqr(p) <= group.radius() * group.radius()) return true;
         }
         return false;
     }
@@ -89,7 +90,8 @@ final class TerminalEncounters {
         void retire(int slot, TrainingBot bot) {
             // Only a living non-boss leaving the simulation can return, once, with
             // its old health. A slain slot never enters the deployment queue again.
-            if (faction != RaidFaction.BOSS && remaining[slot] == 0 && bot.getHealth() > 0
+            // A civilian who left the sector must not run the same escape twice.
+            if (faction != RaidFaction.CIVILIAN && faction != RaidFaction.BOSS && remaining[slot] == 0 && bot.getHealth() > 0
                     && (!bot.isRemoved() || bot.getRemovalReason() == net.minecraft.world.entity.Entity.RemovalReason.UNLOADED_TO_CHUNK)) {
                 remaining[slot] = bot.getHealth();
                 eligible[slot] = run.ticks + 100;
@@ -167,31 +169,39 @@ final class TerminalEncounters {
         return faction == RaidFaction.RUAF && group.id().equals("garrison1") && group.zone().equals("Z01");
     }
 
-    private TrainingBot spawn(TerminalSite.Group group, int index, RaidFaction faction, BotRole role) {
-        var at = group.spawn().get(index);
-        boolean sniper = group.id().equals("sniper");
-        boolean guard = TerminalGuard.assigned(group.id(), group.zone(), faction);
+    private TerminalArsenal.Gun weapon(TerminalSite.Group group, int index, RaidFaction faction, BotRole role) {
+        if (faction == RaidFaction.CIVILIAN) return null;
         boolean support = barracks(group, faction);
         var spec = support ? null : RaidWeapons.resolve(role, level.random);
         String gun = spec == null ? TerminalArsenal.AK : spec.gun().toString();
         if (support && index == 3) gun = "tacz:rpk";
         if (faction == RaidFaction.FOX) gun = List.of("tacz:m4a1", "tacz:hk416d", "tacz:scar_l").get(level.random.nextInt(3));
-        if (sniper) gun = "tacz:m700";
+        if (group.id().equals("sniper")) gun = "tacz:m700";
         var variant = run.campaign.arsenal().get(gun);
-        if (variant == null) variant = run.campaign.arsenal().get(TerminalArsenal.AK);
+        return variant != null ? variant : run.campaign.arsenal().get(TerminalArsenal.AK);
+    }
+
+    private TrainingBot spawn(TerminalSite.Group group, int index, RaidFaction faction, BotRole role) {
+        var at = group.spawn().get(index);
+        boolean sniper = group.id().equals("sniper");
+        boolean guard = TerminalGuard.assigned(group.id(), group.zone(), faction);
+        boolean support = barracks(group, faction);
+        var variant = weapon(group, index, faction, role);
         var setup = new BotAuthoring.Setup(role.name(), role.terminalUnit() ? BotProfile.BOSS : BotProfile.HARD,
-                role.health(party), 0, net.minecraft.resources.ResourceLocation.parse(variant.id()));
+                role.health(party), 0, variant == null ? null : net.minecraft.resources.ResourceLocation.parse(variant.id()));
         int range = Math.max(68, group.radius());
         var bounds = new AABB(group.center()).inflate(range, 13, range);
         var path = group.paths().get(index).stream().map(Vec3::atBottomCenterOf).toList();
-        var patrol = List.of(path.getLast(), Vec3.atBottomCenterOf(at));
-        var direction = path.getFirst().subtract(patrol.getLast());
+        var origin = Vec3.atBottomCenterOf(at);
+        List<Vec3> patrol = faction == RaidFaction.CIVILIAN ? List.of() : List.of(path.getLast(), origin);
+        var direction = path.getFirst().subtract(origin);
         float yaw = (float) Math.toDegrees(Math.atan2(-direction.x, direction.z));
         var zone = new RaidZones.Zone(group.zone(), group.index(), bounds, List.of(), patrol);
         var source = level.getServer().createCommandSourceStack().withLevel(level)
                 .withRotation(new Vec2(0, yaw)).withSuppressedOutput();
         level.getChunkAt(at);
-        var actor = Cs2Ai.spawnRaid(source, Vec3.atBottomCenterOf(at), setup, zone, variant.parts());
+        var actor = Cs2Ai.spawnRaid(source, origin, setup, zone,
+                variant == null ? Map.of() : variant.parts(), faction);
         try {
             var config = new CompoundTag();
             config.putString("zoneId", group.zone());
@@ -205,12 +215,10 @@ final class TerminalEncounters {
             actor.raidMatch = zones;
             actor.brain.setExpeditionBounds(bounds);
             actor.configureRaid(config, party);
-            actor.raid.setPatrolPoints(patrol);
             actor.raid.wake();
             actor.raid.opening(path);
-            if (faction == RaidFaction.CIVILIAN) {
-                actor.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
-            } else {
+            if (faction != RaidFaction.CIVILIAN) {
+                actor.raid.setPatrolPoints(patrol);
                 RaidWeapons.equipMeleeIfNeeded(actor, role);
                 int plate = !support && level.random.nextInt(6) == 0 ? 6 : 5;
                 for (var slot : RaidArmor.SLOTS) {

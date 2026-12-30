@@ -77,6 +77,28 @@ public final class TerminalCampaignRegression {
             check(port.point("aid").equals(origin.offset(-6, 0, -6))
                     && port.approach("aid").equals(port.point("aid").south()), "aid desk");
             check(groups.get("scav1b").delay() > groups.get("scav1").delay(), "unstaggered entry");
+            for (String name : List.of("civilian1", "civilian2")) {
+                var civilian = groups.get(name);
+                var spawn = civilian.spawn().getFirst();
+                var route = civilian.paths().getFirst().stream()
+                        .map(net.minecraft.world.phys.Vec3::atBottomCenterOf).toList();
+                check(civilian.side().equals("civilian") && civilian.spawn().size() == 1
+                        && route.size() >= 3 && spawn.distSqr(civilian.center()) >= 400, "short escape " + name);
+                var escape = new TerminalEscape(route);
+                escape.advance(spawn.getBottomCenter());
+                for (var point : route) {
+                    check(!escape.finished(), "skipped a civilian waypoint");
+                    escape.advance(point);
+                }
+                escape.advance(spawn.getBottomCenter());
+                check(escape.finished(), "civilian returned to patrol");
+                var blocked = new TerminalEscape(route);
+                for (int t = 0; t < 500; t++) blocked.advance(spawn.getBottomCenter());
+                check(blocked.finished(), "stalled civilian keeps requesting paths");
+                var pushed = new TerminalEscape(route);
+                for (int t = 0; t < 500; t++) pushed.advance(spawn.getBottomCenter().add(t % 2, 0, 0));
+                check(pushed.finished(), "civilian bouncing against a crowd keeps requesting paths");
+            }
             var boss = groups.get("command");
             check(boss.spawn().stream().allMatch(p -> p.distSqr(port.approach("fork")) >= 16),
                     "fork blocks command deployment");

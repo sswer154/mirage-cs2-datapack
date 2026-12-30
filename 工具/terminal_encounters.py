@@ -109,7 +109,9 @@ def encounters(blocks, palette, zones, points, edits):
     wave("sniper", "scav", "OFFICE", 4, 1, (760, 346), (757, 344), 76, y=77)
     wave("scav6", "scav", "OFFICE", 4, 3, (681, 348), (672, 352), delay=80)
     wave("admin", "fox", "OFFICE", 4, 2, (662, 358), (651, 361))
-    wave("civilian1", "civilian", "OFFICE", 4, 1, (626, 355), (637, 357))
+    # Civilians flee once. Their radius is measured from the spawn, not the
+    # shelter at the far end, so the run is visible as players reach the area.
+    wave("civilian1", "civilian", "OFFICE", 4, 1, (626, 357), (610, 336), 16)
     wave("scav7", "scav", "CHARGE", 5, 3, (576, 302), (561, 314))
     wave("depots", "fox", "CHARGE", 5, 2, (556, 245), (541, 257))
     wave("scav8", "scav", "CHARGE", 5, 3, (524, 231), (539, 226))
@@ -119,7 +121,7 @@ def encounters(blocks, palette, zones, points, edits):
     wave("fuel", "fox", "TOOLS", 6, 2, (350, 211), (364, 223))
     wave("scav11", "scav", "TOOLS", 6, 3, (332, 212), (319, 210), delay=65)
     wave("garrison5", "garrison", "TOOLS", 7, 2, (264, 168), (275, 173))
-    wave("civilian2", "civilian", "TOOLS", 7, 1, (265, 165), (271, 163))
+    wave("civilian2", "civilian", "TOOLS", 7, 1, (271, 168), (266, 191), 22)
     wave("scav12", "scav", "YARD", 8, 3, (315, 334), (313, 315))
     wave("scav13", "scav", "YARD", 8, 3, (323, 464), (305, 477))
     wave("fork", "fox", "YARD", 8, 3, (278, 423), (267, 418), 38)
