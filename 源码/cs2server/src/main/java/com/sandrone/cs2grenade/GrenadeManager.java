@@ -1725,10 +1725,14 @@ public final class GrenadeManager {
         return false;
     }
 
+    static double smokeBlastRadius(double shockRadius) {
+        return shockRadius > 0 ? shockRadius + 3.0 : 0;
+    }
+
     private static void disperseSmoke(ServerLevel level, Vec3 blast, double shockRadius) {
         if (shockRadius <= 0.0) return;
         int now = level.getServer().getTickCount();
-        for (SmokeZone zone : SMOKE_ZONES) if (zone.level == level) zone.blast(blast, shockRadius + 1.0, now);
+        for (SmokeZone zone : SMOKE_ZONES) if (zone.level == level) zone.blast(blast, smokeBlastRadius(shockRadius), now);
     }
 
     static boolean trackingSmoke() { return !SMOKE_ZONES.isEmpty(); }
