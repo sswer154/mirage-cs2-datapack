@@ -196,6 +196,18 @@ public final class BotNavigationRegression {
         doorNavigation();
         elevation();
         roamPathSafety();
+        for (var offset : List.of(BlockPos.ZERO, new BlockPos(1028, -19, -2912))) {
+            var room = new RaidShipDoors(offset, List.of(), List.of()).bendToolRoom();
+            var outside = offset.offset(1, 68, -113);
+            var inside = offset.offset(2, 68, -108);
+            var door = offset.offset(2, 68, -111);
+            var path = new Path(List.of(new Node(door.getX(), door.getY(), door.getZ()),
+                    new Node(outside.getX(), outside.getY(), outside.getZ())), outside, true);
+            check(!BotNavigation.roamSafePath(room::contains, Vec3.atBottomCenterOf(outside), path, true),
+                    "no shortcut via the open tool room");
+            check(BotNavigation.roamSafePath(room::contains, Vec3.atBottomCenterOf(inside), path, true),
+                    "allow outward path for a displaced guard");
+        }
         trajectory("straight", t -> new Vec3(t * .2, 0, 0), 160, null);
         trajectory("long wall", t -> new Vec3(0, 0, t * .2), 160, null);
         trajectory("backtrack", t -> new Vec3(-t * .16, 0, 0), 160, null);

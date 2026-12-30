@@ -68,6 +68,7 @@ final class RaidCombat {
     private final FoxShelter shelter = new FoxShelter();
     private boolean awake;
     RaidCrewStairs crew;
+    Vec3 bendExit;
 
     boolean descending(Vec3 observation) {
         return crew != null && crew.pursue(bot.raidMatch.archiveOpened, awake, duty(), observation)
@@ -892,6 +893,16 @@ final class RaidCombat {
             interrupt();
             bot.brain.clearRoamAvoidance();
             roam.reset();
+            bot.aimWeapon(false, now);
+            return;
+        }
+        // The door is never opened by the bend guards. If displaced through an open
+        // doorway, use an outward-only path and resume normal orders on the outside.
+        if (bendExit != null && bot.brain.blocksRaidApproach(bot.position())) {
+            stopRoaming();
+            tactics.endStealth();
+            suppression.cancel();
+            bot.brain.moveRaid(bendExit, now);
             bot.aimWeapon(false, now);
             return;
         }

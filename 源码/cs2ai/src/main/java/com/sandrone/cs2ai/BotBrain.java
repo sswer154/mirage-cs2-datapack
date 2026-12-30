@@ -2012,6 +2012,7 @@ final class BotBrain {
         // During a detour, partial paths toward the goal often lead back to the same wall.
         if (path == null || path.getEndNode() == null || requireReachable && !path.canReach()
                 || !BotNavigation.fireSafePath(level, origin, path)
+                || raidApproachLimit != null && !BotNavigation.roamSafePath(this::blocksRaidApproach, origin, path, false)
                 || (avoidRoamExcluded && !roamExcluded.isEmpty()
                 && !BotNavigation.roamSafePath(this::inRoamExcluded, origin, path, false))) return null;
         // Even an incomplete path can lead around a wall or up stairs to a useful intermediate node.
@@ -2197,7 +2198,8 @@ final class BotBrain {
         work.path(started);
         if (path == null || !path.canReach()) { actions.path("不可达"); return null; }
         if (!BotNavigation.fireSafePath(level, bot.position(), path)) { actions.path("火区"); return null; }
-        if (avoidRoamExcluded && !roamExcluded.isEmpty()
+        if (raidApproachLimit != null && !BotNavigation.roamSafePath(this::blocksRaidApproach, bot.position(), path, true)
+                || avoidRoamExcluded && !roamExcluded.isEmpty()
                 && !BotNavigation.roamSafePath(this::inRoamExcluded, bot.position(), path, true)) {
             actions.path("禁区");
             return null;
@@ -3416,7 +3418,7 @@ final class BotBrain {
             // Gap impulses bypass the ordinary node evaluator. Never use one across a gate or a zone boundary.
             for (var cell : List.of(gap, landing)) {
                 Vec3 feet = Vec3.atBottomCenterOf(cell);
-                if (!withinExpeditionBounds(feet) || (strictRoamExclusion() && inRoamExcluded(feet))
+                if (!withinExpeditionBounds(feet) || blocksRaidApproach(feet) || (strictRoamExclusion() && inRoamExcluded(feet))
                         || BotNavigation.fireDanger(level, feet)
                         || !BotNavigation.clears(bot, bot.getPose(), feet)
                         || !BotNavigation.clears(bot, bot.getPose(), feet.add(0, 1, 0))) return;

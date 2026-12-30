@@ -63,6 +63,10 @@ record RaidShipDoors(BlockPos offset, List<RaidRules.Box> entrances, List<RaidRu
         return List.of(offset.offset(10, 80, 36), offset.offset(11, 80, 36));
     }
 
+    AABB bendToolRoom() {
+        return AABB.encapsulatingFullBlocks(offset.offset(-14, 68, -111), offset.offset(4, 71, -82));
+    }
+
     // D116 opens into the foyer. Leave the D117 threshold and its straight approach
     // clear, while the rest of the east passage remains usable during a fight.
     AABB chainApproach() {

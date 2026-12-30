@@ -34,7 +34,7 @@ final class RaidZones {
     final RaidEvents events;
     private final List<Zone> zones;
     private final List<AABB> wedgeRoamExcluded;
-    private final AABB chainApproach;
+    private final AABB chainApproach, bendToolRoom;
     private static final String CHAIN = "BotZoneChain";
     private final java.util.Map<java.util.UUID, Integer> bendProgress = new java.util.HashMap<>();
     private boolean bendPassed;
@@ -112,6 +112,7 @@ final class RaidZones {
         zones = read(map, partySize);
         wedgeRoamExcluded = wedgeRoamExcluded(map);
         chainApproach = ship == null ? null : ship.chainApproach();
+        bendToolRoom = ship == null ? null : ship.bendToolRoom();
         deployment = RaidDeployment.load(level, map, zones, RaidWorld.get(level).lootRun());
         events = new RaidEvents(level, deployment.signals());
         com.mojang.logging.LogUtils.getLogger().info("[cs2raid] {}", deployment.describe());
@@ -245,6 +246,9 @@ final class RaidZones {
                     }
                     if ("BotZoneWedge".equals(zone.id) && point.role.blackFox()) {
                         bot.brain.setRaidApproachLimit(chainApproach);
+                    } else if ("BotZoneKorr_t2".equals(zone.id) && point.role.blackFox() && bendToolRoom != null) {
+                        bot.brain.setRaidApproachLimit(bendToolRoom);
+                        bot.raid.bendExit = Vec3.atBottomCenterOf(origin.offset(1 + index % 2, 68, -114));
                     }
                     if (point.role == BotRole.WEDGE && !wedgeRoamExcluded.isEmpty()) {
                         bot.brain.setRoamExcluded(wedgeRoamExcluded);
