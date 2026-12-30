@@ -786,6 +786,11 @@ final class RaidCombat {
     }
 
     void tick(int now, List<TrainingBot> peers) {
+        fight(now, peers);
+        if (bot.raidMatch != null && bossAi == null) tactics.travelPace(bot, now);
+    }
+
+    private void fight(int now, List<TrainingBot> peers) {
         authorizedAt = -1;
         if (dormant()) return;
         if (role.painkiller()) {
@@ -889,6 +894,8 @@ final class RaidCombat {
             }
             bossSquad.setAliveGuards(aliveGuards);
         }
+        if (bot.raidMatch != null && (contact || blind || suppression.active() || incomingDirection(now) != null))
+            tactics.readyWeapon(bot, now);
         if (tactics.emergency(bot, role, zoneId, lastSeen, now)) {
             interrupt();
             bot.brain.clearRoamAvoidance();
@@ -977,6 +984,7 @@ final class RaidCombat {
         // Arrival clears the waypoint before the patrol dwell ends. Release patrol-only
         // restrictions even then, before tactics can issue a combat or evasion order.
         if (!idle) stopRoaming();
+        if (bot.raidMatch != null && (early != null || watching)) tactics.readyWeapon(bot, now);
         boolean permit = tactics.tick(bot, role, zoneId, blind || clue != null ? null : target,
                 lastSeen, visible, now, duty, exit, early != null, patrolShot);
         if (blind || tactics.evading()) {

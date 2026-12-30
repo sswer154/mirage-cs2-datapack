@@ -49,6 +49,34 @@ final class RaidTactics {
     private FoxPosition.Door door;
     private TrainingBot quietMover;
 
+    private int readyWeaponUntil;
+
+    // Start only on a committed long leg. The shorter stop distance and the
+    // contact latch keep navigation replans from rearming the gun sprint delay.
+    static boolean runLeg(double distanceSqr, boolean running, boolean readyWeapon) {
+        return !readyWeapon && distanceSqr >= (running ? 3.5 * 3.5 : 6 * 6);
+    }
+
+    void readyWeapon(TrainingBot bot, int now) {
+        readyWeaponUntil = now + 12;
+        bot.sprint(false, now);
+    }
+
+    void travelPace(TrainingBot bot, int now) {
+        if (evading()) return; // GrenadeEvade controls sprint even when it has no path.
+        var nav = bot.getNavigation();
+        var path = nav.getPath();
+        boolean walk = bot.raid.crew != null && bot.raid.crew.slowApproach(bot.position())
+                || quietMover != null || now < readyWeaponUntil || bot.isReloading()
+                || bot.treating() || bot.emptyMagazine() || now < holdDoorUntil
+                || state == Phase.PEEK || state == Phase.SLIDE || state == Phase.HIDE || state == Phase.HEAL;
+        boolean run = !nav.isDone() && path != null && path.getEndNode() != null
+                && runLeg(bot.distanceToSqr(Vec3.atBottomCenterOf(path.getEndNode().asBlockPos())),
+                        bot.isSprinting(), walk);
+        bot.sprint(run, now);
+        if (bot.isSprinting()) bot.aimWeapon(false, now);
+    }
+
     void endStealth() {
         if (quietMover != null) BotSteps.flank(quietMover, false);
         quietMover = null;
@@ -230,7 +258,7 @@ final class RaidTactics {
             state = Phase.EVADE;
             return true;
         }
-        bot.sprint(false, now);
+        if (!ice || state == Phase.EVADE) bot.sprint(false, now);
         if (ice && bot.hasEffect(net.minecraft.world.effect.MobEffects.BLINDNESS)) {
             if (state != Phase.EVADE) {
                 bot.cancelMedical(now);

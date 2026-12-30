@@ -196,6 +196,9 @@ public final class BotNavigationRegression {
         doorNavigation();
         elevation();
         roamPathSafety();
+        check(RaidTactics.runLeg(36, false, false) && !RaidTactics.runLeg(25, false, false), "long route sprint");
+        check(RaidTactics.runLeg(25, true, false) && !RaidTactics.runLeg(9, true, false), "brake before arrival");
+        check(!RaidTactics.runLeg(400, true, true), "break sprint on contact, reload or silent flank");
         for (var offset : List.of(BlockPos.ZERO, new BlockPos(1028, -19, -2912))) {
             var room = new RaidShipDoors(offset, List.of(), List.of()).bendToolRoom();
             var outside = offset.offset(1, 68, -113);

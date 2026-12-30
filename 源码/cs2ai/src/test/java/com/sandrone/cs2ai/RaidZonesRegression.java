@@ -77,6 +77,8 @@ public final class RaidZonesRegression {
                         check(stairs.contains(offset.add(-2.5, 95.5, lane + .5))
                                 && stairs.contains(offset.add(-2.5, 95, lane + .5)), "slab and path node");
                     }
+                    check(stairs.slowApproach(bottom) && stairs.slowApproach(offset.add(-5.5, 96, 66))
+                            && !stairs.slowApproach(offset.add(-13, 96, 66)), "brake at stair lip only");
                     var search = RaidPairs.Duty.SEARCH;
                     check(stairs.pursue(true, true, search, bottom) && !stairs.pursue(false, true, search, bottom)
                             && !stairs.pursue(true, false, search, bottom) && !stairs.pursue(true, true, search, null)
