@@ -9,7 +9,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.inventory.ChestMenu;
-import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.common.util.TriState;
 import net.neoforged.neoforge.event.entity.player.ItemEntityPickupEvent;
@@ -54,9 +54,11 @@ final class RaidRecap {
             var run = current;
             if (run == null || !(event.getEntity() instanceof ServerPlayer player) || player.level() != run.level
                     || !run.players.containsKey(player.getUUID()) || !(event.getContainer() instanceof ChestMenu menu)
-                    || !(menu.getContainer() instanceof BarrelBlockEntity barrel)) return;
-            var pos = barrel.getBlockPos();
-            if (run.rules.caches.contains(pos)) run.searched.add(pos.immutable());
+                    || !(menu.getContainer() instanceof RandomizableContainerBlockEntity box)) return;
+            var pos = box.getBlockPos();
+            var member = run.players.get(player.getUUID());
+            if (member.player == player && member.up() && run.rules.caches.contains(pos)
+                    && RaidCache.owned(run.level, pos, run.match) == box) run.searched.add(pos.immutable());
         });
     }
 

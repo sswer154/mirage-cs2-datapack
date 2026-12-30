@@ -96,7 +96,8 @@ final class BotSupply {
         if (!level.hasChunkAt(pos) || !(level.getBlockEntity(pos)
                 instanceof net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity container)) return null;
         if (!(container instanceof net.minecraft.world.level.block.entity.ChestBlockEntity
-                || container instanceof net.minecraft.world.level.block.entity.BarrelBlockEntity)
+                || container instanceof net.minecraft.world.level.block.entity.BarrelBlockEntity
+                || RaidLoop.managedSupply(bot, pos))
                 || container.getLootTable() != null || container.saveWithoutMetadata(level.registryAccess()).contains("Lock")) return null;
         return container;
     }

@@ -165,12 +165,10 @@ final class RaidStagePlan {
 
         // The captain relocation changes the coordinates in both plan and manifest, not the roll count.
         var ids = new HashSet<String>();
-        for (int i = 0; i < plan.caches().size(); ++i) {
-            var cache = plan.caches().get(i);
-            var row = map.getAsJsonArray("loot").get(i).getAsJsonObject();
-            String id = row.get("id").getAsString();
+        for (var cache : plan.caches()) {
+            String id = cache.id();
             String facing = cache.temporary() ? "up" : config.barrelFacing.getOrDefault(id, "up");
-            if (!ids.add(id) || facing == null || Direction.byName(facing) == null) throw problem(cache.pos(), "物资点重复或朝向无效 " + id);
+            if (id.isBlank() || !ids.add(id) || facing == null || Direction.byName(facing) == null) throw problem(cache.pos(), "物资点重复或朝向无效 " + id);
             put(cache.pos(), new Cell(id, "barrel[facing=" + facing + ",open=false]", null, false, true));
         }
         if (config.eventFixtures && events != null && events.has("enabled") && events.get("enabled").getAsBoolean()

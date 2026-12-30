@@ -328,6 +328,16 @@ public final class RaidLoop {
             }
         });
         bus.addListener(EventPriority.HIGHEST, RaidLoop::block);
+        // Carry On also fires BreakEvent before moving a block entity.
+        bus.addListener(EventPriority.HIGHEST, (net.neoforged.neoforge.event.level.BlockEvent.BreakEvent event) -> {
+            if (run != null && event.getLevel() == level && run.caches.contains(event.getPos())
+                    && RaidCache.owned(level, event.getPos(), world.lootRun()) != null) event.setCanceled(true);
+        });
+        bus.addListener((net.neoforged.neoforge.event.level.ExplosionEvent.Detonate event) -> {
+            if (run != null && event.getLevel() == level)
+                event.getAffectedBlocks().removeIf(pos -> run.caches.contains(pos)
+                        && RaidCache.owned(level, pos, world.lootRun()) != null);
+        });
         // Iron ingots have no built-in use timer. Keep vanilla's use/release packets
         // and stop using explicitly on completion, before the item timer can expire.
         bus.addListener((LivingEntityUseItemEvent.Start e) -> {
@@ -688,6 +698,11 @@ public final class RaidLoop {
         return ItemStack.EMPTY;
     }
 
+    static boolean managedSupply(TrainingBot bot, BlockPos pos) {
+        return run != null && bot.raidMatch == zones && bot.level() == level && run.caches.contains(pos)
+                && !zones.throwables.locked(pos, run.stage) && RaidCache.owned(level, pos, world.lootRun()) != null;
+    }
+
     static boolean isGateBlock(Level source, BlockPos pos) {
         return run != null && source == level && world.isGateBlock(pos);
     }
@@ -727,7 +742,8 @@ public final class RaidLoop {
     private static void block(PlayerInteractEvent.RightClickBlock e) {
         Member m = member(e.getEntity());
         if (m == null && run != null && e.getLevel() == level
-                && (gateAt(e.getPos()) != null || world.isStageBlock(e.getPos()))) {
+                && (world.isStageBlock(e.getPos()) || run.caches.contains(e.getPos())
+                || run.gates.values().stream().anyMatch(g -> g.matches(e.getPos())))) {
             e.setCanceled(true);
             e.setCancellationResult(InteractionResult.SUCCESS);
             return;
@@ -764,13 +780,20 @@ public final class RaidLoop {
         boolean flare = "green_flare".equals(token(e.getItemStack()));
         if (m.up() && station == null && gate == null && lower == null && !flare) {
             if (run.caches.contains(pos)) {
+                // Consume the click before item-on-block and carrying handlers, then open
+                // exactly this run's native container. Never refill on a second interaction.
+                e.setCanceled(true);
+                e.setCancellationResult(InteractionResult.SUCCESS);
+                if (e.getHand() != InteractionHand.MAIN_HAND) return;
                 if (zones.throwables.locked(pos, run.stage)) {
-                    e.setCanceled(true);
-                    e.setCancellationResult(InteractionResult.SUCCESS);
-                    if (e.getHand() == InteractionHand.MAIN_HAND) m.notice("炸开锁链门后才能搜刮此处");
+                    m.notice("炸开锁链门后才能搜刮此处");
                     return;
                 }
-                if (m.target != null || m.door != null || m.repair != null || m.signal != null) m.cancel();
+                var box = RaidCache.owned(level, pos, world.lootRun());
+                if (box == null || !RaidZones.standing(m.player)
+                        || !box.stillValid(m.player) || !m.player.canInteractWithBlock(pos, 1)) return;
+                m.cancel();
+                m.player.openMenu(box);
                 return;
             }
             if (level.getBlockEntity(pos) == null && token(e.getItemStack()).isEmpty()) return;

@@ -14,6 +14,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 /** Exercise the shipped files and their production validation without bootstrapping a game server. */
@@ -269,6 +270,23 @@ public final class RaidWorldRegression {
         invalid.getAsJsonObject("collectibles").getAsJsonObject("captain").addProperty("high", 90);
         reject(map, invalid, "collectible rates exceed 100 percent");
         RaidDoorRegression.bootstrap();
+        var original = Blocks.BARREL.defaultBlockState().setValue(net.minecraft.world.level.block.BarrelBlock.FACING,
+                net.minecraft.core.Direction.WEST);
+        check(RaidCache.target(original) == original && RaidCache.type(original)
+                && !RaidCache.type(Blocks.CHEST.defaultBlockState()), "missing furniture retains barrel state only");
+        check(RaidCache.CRATE.toString().equals("refurbished_furniture:acacia_crate"), "supported single-block crate");
+        try {
+            RaidCache.target(Blocks.CHEST.defaultBlockState());
+            throw new AssertionError("never promote a regular chest");
+        } catch (IllegalArgumentException expected) {
+            // Other container types are not declared loot points.
+        }
+        var journal = new CompoundTag();
+        var owner = java.util.UUID.randomUUID();
+        RaidCache.journal(journal, original, owner);
+        check(owner.equals(journal.getUUID(RaidStageLayout.OWNER))
+                && RaidStageLayout.matches(journal, original)
+                && !RaidStageLayout.matches(journal, Blocks.CHEST.defaultBlockState()), "rollback guards ownership and type");
         RaidLightingRegression.verify(plan, read("lighting.json"), read("encounters.json"));
         RaidCollectiblesRegression.verify(map, loot);
         RaidThrowablesRegression.verify(map, loot, read("loadout.json"));

@@ -14,7 +14,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
-import net.minecraft.world.inventory.ChestMenu;
+import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
@@ -24,7 +24,7 @@ import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 
 /** Same read-only validation for the admin command and the actual start, before any world writes. */
 final class RaidStageLayout {
-    private static final String TARGET = "stageTarget", OWNER = "cs2ai_stage_owner";
+    static final String TARGET = "stageTarget", OWNER = "cs2ai_stage_owner";
     private static final Set<String> SOLIDS = Set.of("blue_concrete", "blue_ice", "chiseled_tuff_bricks",
             "gold_block", "iron_block", "packed_ice", "polished_blackstone", "sea_lantern",
             "waxed_chiseled_copper", "waxed_cut_copper", "waxed_oxidized_cut_copper", "yellow_concrete",
@@ -43,8 +43,8 @@ final class RaidStageLayout {
         try {
             var state = BlockStateParser.parseForBlock(BuiltInRegistries.BLOCK.asLookup(), text, false).blockState();
             String key = name(state);
-            if (cell.cache() ? state.is(Blocks.BARREL)
-                    : (key.startsWith("minecraft:") && SOLIDS.contains(key.substring(10)))
+            if (cell.cache()) return RaidCache.target(state);
+            if ((key.startsWith("minecraft:") && SOLIDS.contains(key.substring(10)))
                     || (state.is(Blocks.AIR) && cell.label().equals("旧楼梯门"))
                     || (state.is(Blocks.BLAST_FURNACE) && !cell.label().equals("scene") && cell.gate() == null)
                     || (state.getBlock() instanceof DoorBlock && text.contains("half=")
@@ -83,11 +83,10 @@ final class RaidStageLayout {
             throw RaidStagePlan.problem(p, "受保护方块 " + name(actual));
         var entity = level.getBlockEntity(p);
         if (entity != null || actual.hasBlockEntity()) {
-            if (entity instanceof BarrelBlockEntity barrel && target.is(Blocks.BARREL)) {
-                if (barrel.getLootTable() != null || !barrel.isEmpty() || barrel.getPersistentData().hasUUID(OWNER))
-                    throw RaidStagePlan.problem(p, "补给桶已有物品、战利品表或待恢复标记");
+            if (entity instanceof BarrelBlockEntity barrel && plan.cells.get(p).cache()) {
+                RaidCache.vacant(level, barrel);
             } else if (entity instanceof BlastFurnaceBlockEntity stove && target.is(Blocks.BLAST_FURNACE)
-                    && stove.isEmpty() && !stove.getPersistentData().hasUUID(OWNER)) {
+                    && stove.isEmpty() && !stove.saveWithoutMetadata(level.registryAccess()).getCompound("NeoForgeData").contains(OWNER)) {
                 // A matching existing task furnace stays exactly as built, including orientation and NBT.
             } else throw RaidStagePlan.problem(p, "不可覆盖方块实体 " + name(actual));
         }
@@ -113,8 +112,10 @@ final class RaidStageLayout {
             var p = e.getKey();
             var current = level.getBlockState(p);
             var target = e.getValue();
-            return plan.cells.get(p).label() + " " + p.toShortString() + " · " + name(current)
-                    + (existingStove(current, target) ? "（保留）" : current == target ? "（就位）" : " → " + plan.cells.get(p).state());
+            var cell = plan.cells.get(p);
+            String intended = cell.cache() && !target.is(Blocks.BARREL) ? name(target) : cell.state();
+            return cell.label() + " " + p.toShortString() + " · " + name(current)
+                    + (existingStove(current, target) ? "（保留）" : current == target ? "（就位）" : " → " + intended);
         }).toList();
     }
 
@@ -127,6 +128,7 @@ final class RaidStageLayout {
         targets.forEach((p, state) -> {
             if (existingStove(level.getBlockState(p), state)) return;
             var cell = plan.cells.get(p);
+            if (cell.cache() && level.getBlockEntity(p) instanceof BarrelBlockEntity box) RaidCache.close(level, box);
             var data = RaidWorld.cell(level, p);
             if (cell.gate() != null) data.putString("gate", cell.gate());
             if (cell.lintel()) data.putBoolean("lintel", true);
@@ -140,16 +142,13 @@ final class RaidStageLayout {
         return entries;
     }
 
-    private static void close(ServerLevel level, BarrelBlockEntity barrel) {
-        for (var viewer : level.players()) {
-            if (viewer.containerMenu instanceof ChestMenu menu && menu.getContainer() == barrel) viewer.closeContainer();
-        }
-    }
-
     void apply(ServerLevel level, UUID match) {
         targets.forEach((p, target) -> {
             if (existingStove(level.getBlockState(p), target)) return;
-            if (level.getBlockEntity(p) instanceof BarrelBlockEntity barrel) close(level, barrel);
+            if (plan.cells.get(p).cache()) {
+                RaidCache.place(level, p, target, match);
+                return;
+            }
             RaidWorld.write(level, p, target);
             if (target.hasBlockEntity()) {
                 var owner = level.getBlockEntity(p);
@@ -172,9 +171,10 @@ final class RaidStageLayout {
         if (!matches(data, level.getBlockState(pos))) return false;
         if (!data.hasUUID(OWNER)) return level.getBlockEntity(pos) == null;
         var entity = level.getBlockEntity(pos);
-        if (!(entity instanceof Container container) || !entity.getPersistentData().hasUUID(OWNER)
-                || !data.getUUID(OWNER).equals(entity.getPersistentData().getUUID(OWNER))) return false;
-        if (entity instanceof BarrelBlockEntity barrel) close(level, barrel);
+        if (!(entity instanceof Container container)) return false;
+        var owner = entity.saveWithoutMetadata(level.registryAccess()).getCompound("NeoForgeData");
+        if (!owner.hasUUID(OWNER) || !data.getUUID(OWNER).equals(owner.getUUID(OWNER))) return false;
+        if (entity instanceof RandomizableContainerBlockEntity box) RaidCache.close(level, box);
         container.clearContent();
         entity.getPersistentData().remove(OWNER);
         entity.setChanged();

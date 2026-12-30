@@ -40,7 +40,11 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
     record Face(String gate, BlockPos pos, String state, RaidRules.Box box, Use use) {
         boolean ordinary() { return use == Use.ORDINARY; }
     }
-    record Cache(BlockPos pos, List<String> pool, boolean temporary, boolean behindChain) {}
+    // Coordinates (and whether an extra container is needed) can change each round.
+    // Keep the configured identity through relocation, layout generation and stock.
+    record Cache(BlockPos pos, List<String> pool, boolean temporary, boolean behindChain, String id) {
+        boolean captainSite() { return "cache_33".equals(id); }
+    }
 
     record Odds(int low, int medium, int high) {
         static final Odds NONE = new Odds(0, 0, 0);
@@ -130,7 +134,8 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
             }
             // Legacy maps without stage metadata use the limited early pool.
             int stage = cache.has("stage") ? RaidRules.integer(cache.get("stage")) : 1;
-            caches.add(new Cache(point, List.copyOf(pool), false, stage >= RaidThrowables.WEDGE_STAGE));
+            String id = cache.has("id") ? text(cache, "id") : "";
+            caches.add(new Cache(point, List.copyOf(pool), false, stage >= RaidThrowables.WEDGE_STAGE, id));
         }
         if (caches.isEmpty()) throw new IllegalArgumentException("Missing loot caches");
         if (loot.has("collectibles") && !loot.get("collectibles").isJsonObject())
@@ -154,13 +159,13 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
             var cache = caches.get(i);
             if (!cache.pos.equals(source)) continue;
             var row = map.getAsJsonArray("loot").get(i).getAsJsonObject();
-            if (!row.has("id") || !"cache_33".equals(row.get("id").getAsString()) || !vacant.test(target))
-                return this;
+            if (!cache.captainSite() || !row.has("id") || !cache.id.equals(row.get("id").getAsString())
+                    || !vacant.test(target)) return this;
             // RaidRules reads this fresh, per-match manifest after the world checkpoint.
             row.add("block", coords(target));
             row.add("feet", coords(target.north()));
             var moved = new ArrayList<>(caches);
-            moved.set(i, new Cache(target, cache.pool, true, cache.behindChain));
+            moved.set(i, new Cache(target, cache.pool, true, cache.behindChain, cache.id));
             return new RaidWorldPlan(faces, List.copyOf(moved), minRolls, maxRolls, chunkTickets, ship, ordinary, captain);
         }
         return this;

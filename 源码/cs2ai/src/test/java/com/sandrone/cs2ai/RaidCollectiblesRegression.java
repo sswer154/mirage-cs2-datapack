@@ -67,9 +67,14 @@ final class RaidCollectiblesRegression {
     private static void cabin(JsonObject map, JsonObject loot, BlockPos target) {
         var start = RaidWorldPlan.parse(map, loot);
         var original = start.caches().getLast();
-        check(start.withCabin(map, p -> false) == start, "occupied site retained");
+        check(start.withCabin(map, p -> false) == start && original.captainSite()
+                && start.caches().stream().filter(RaidWorldPlan.Cache::captainSite).count() == 1,
+                "occupied site retains exactly one original captain cache");
         var moved = start.withCabin(map, target::equals);
         var cabin = moved.caches().getLast();
+        check(cabin.captainSite() && cabin.id().equals(original.id())
+                && moved.caches().stream().filter(RaidWorldPlan.Cache::captainSite).count() == 1,
+                "same captain cache after relocation");
         check(cabin.temporary() && cabin.pos().equals(target) && cabin.pool().equals(original.pool())
                 && moved.caches().size() == 33 && moved.caches().stream().filter(RaidWorldPlan.Cache::temporary).count() == 1,
                 "move one intact cache into captain's room");

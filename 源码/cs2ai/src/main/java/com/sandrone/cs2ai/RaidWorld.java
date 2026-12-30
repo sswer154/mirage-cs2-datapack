@@ -39,7 +39,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.ResourceProvider;
-import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
@@ -254,26 +253,18 @@ final class RaidWorld extends SavedData {
         for (var pos : foyerDoors) result.add(cell(level, pos));
         for (var cache : plan.caches()) {
             var pos = cache.pos();
+            var state = Blocks.BARREL.defaultBlockState();
             if (cache.temporary()) {
                 if (!vacant(level, pos)) throw new IllegalStateException("Captain cache occupied " + pos);
-                var temporary = cell(level, pos);
-                temporary.putUUID(TEMP_BARREL, lootRun);
-                result.add(temporary);
-                continue;
-            }
-            var barrel = barrel(level, pos);
-            if (barrel.getLootTable() != null || !barrel.isEmpty()) {
-                throw new IllegalStateException("Raid barrel already occupied " + pos);
-            }
-            // A menu opened before the raid never fires the in-match right-click check.
-            // Close only this cache before taking its snapshot and stocking it.
-            for (var viewer : level.players()) {
-                if (viewer.containerMenu instanceof ChestMenu menu && menu.getContainer() == barrel) {
-                    viewer.closeContainer();
-                }
+            } else {
+                var barrel = barrel(level, pos);
+                RaidCache.vacant(level, barrel);
+                RaidCache.close(level, barrel);
+                state = level.getBlockState(pos);
             }
             var data = cell(level, pos);
-            data.put("barrel", barrel.saveWithoutMetadata(level.registryAccess()));
+            RaidCache.journal(data, RaidCache.target(state), lootRun);
+            if (!cache.temporary()) data.put("barrel", barrel(level, pos).saveWithoutMetadata(level.registryAccess()));
             result.add(data);
         }
         return result;
@@ -303,12 +294,14 @@ final class RaidWorld extends SavedData {
         var collectibles = new RaidCollectibles.Stock(lootRun);
         for (var entry : plan.stock(random, supply).entrySet()) {
             var cache = entry.getKey();
-            if (cache.temporary() && !placed) {
-                if (!vacant(level, cache.pos())) throw new IllegalStateException("Captain cache occupied " + cache.pos());
-                write(level, cache.pos(), Blocks.BARREL.defaultBlockState());
-                barrel(level, cache.pos()).getPersistentData().putUUID(TEMP_BARREL, lootRun);
+            if (!placed) {
+                if (cache.temporary() && !vacant(level, cache.pos()))
+                    throw new IllegalStateException("Captain cache occupied " + cache.pos());
+                var fallback = cache.temporary() ? Blocks.BARREL.defaultBlockState() : level.getBlockState(cache.pos());
+                RaidCache.place(level, cache.pos(), RaidCache.target(fallback), lootRun);
             }
-            var barrel = barrel(level, cache.pos());
+            var barrel = RaidCache.owned(level, cache.pos(), lootRun);
+            if (barrel == null || !barrel.isEmpty()) throw RaidStagePlan.problem(cache.pos(), "补给箱归属或内容异常");
             for (var slot : entry.getValue().entrySet()) {
                 var id = slot.getValue();
                 var item = supply(id, collectibles);
@@ -373,9 +366,10 @@ final class RaidWorld extends SavedData {
         for (var cache : ready.plan.caches()) {
             if (cache.temporary()) continue;
             var barrel = barrel(level, cache.pos());
-            if (barrel.getLootTable() != null || !barrel.isEmpty()) throw RaidStagePlan.problem(cache.pos(), "桶已占用");
+            RaidCache.vacant(level, barrel);
         }
-        return ready.lighting.report(level, List.of("未启用配置布置，沿用原图校验流程"));
+        var cacheId = BuiltInRegistries.BLOCK.getKey(RaidCache.target(Blocks.BARREL.defaultBlockState()).getBlock());
+        return ready.lighting.report(level, List.of("原图校验 · 补给箱 " + cacheId));
     }
 
     void begin(ServerLevel level, List<ServerPlayer> party, RaidThrowables supply) {
@@ -611,13 +605,21 @@ final class RaidWorld extends SavedData {
                     // replacement. Only clear and remove the barrel created by this run.
                     if (!(level.getBlockEntity(pos) instanceof BarrelBlockEntity temporary)
                             || !ownsCabin(cell, temporary.getPersistentData())) continue;
+                    RaidCache.close(level, temporary);
                     temporary.clearContent();
                 }
                 write(level, pos, state);
                 if (cell.contains("barrel")) {
                     var barrel = barrel(level, pos);
+                    RaidCache.close(level, barrel);
                     barrel.clearContent();
-                    barrel.loadWithComponents(cell.getCompound("barrel"), level.registryAccess());
+                    // The barrel fallback can reuse the live block entity. Loading a tag
+                    // without NeoForgeData into it would retain run-only data.
+                    if (cell.hasUUID(RaidStageLayout.OWNER) && "minecraft:barrel".equals(cell.getString(RaidStageLayout.TARGET))) {
+                        barrel = new BarrelBlockEntity(pos, state);
+                        level.setBlockEntity(barrel);
+                    }
+                    barrel.loadWithComponents(cell.getCompound("barrel").copy(), level.registryAccess());
                     barrel.setChanged();
                 }
             }
