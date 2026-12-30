@@ -97,6 +97,7 @@ final class RaidInvestigation {
     boolean searching(int now) { return event == Event.SEARCH && origin != null && now < expiresAt; }
     boolean dwelling(int now) { return origin != null && now < expiresAt && now < dwellUntil; }
     Vec3 activeGoal() { return point; }
+    Vec3 evidence(int now) { return now < expiresAt ? origin : null; }
 
     String label() {
         if (event == null) return "调查";

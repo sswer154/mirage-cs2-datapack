@@ -56,6 +56,43 @@ public final class RaidZonesRegression {
         }
     }
 
+    private static void crewStairs(JsonObject base) {
+        for (int n = 1; n <= 4; n++) {
+            var zone = RaidZones.read(base, n).stream().filter(z -> z.id().equals("BotZoneRooms")).findFirst().orElseThrow();
+            check(zone.placements().size() == 5 && zone.placements().stream().allMatch(p -> p.pos().y == 96), "crew top only");
+            for (var delta : List.of(BlockPos.ZERO, new BlockPos(1028, -19, -2912))) {
+                var offset = Vec3.atLowerCornerOf(delta);
+                var bounds = zone.bounds().move(offset);
+                var bottom = offset.add(3.5, 92, 66.5);
+                var posts = new java.util.HashSet<Vec3>();
+                check(!bounds.contains(bottom) && RaidCrewStairs.at(delta, bounds.inflate(1), 0) == null, "no wider activation");
+                for (int i = 0; i < 5; i++) {
+                    var stairs = RaidCrewStairs.at(delta, bounds, i);
+                    check(posts.add(stairs.post()) && bounds.contains(stairs.post()), "separate upper posts");
+                    check(stairs.post().x <= offset.x - 5.5 && stairs.post().x >= offset.x - 7.5,
+                            "return target clears final slab and stops before upper wall");
+                    check(!stairs.contains(offset.add(3, 91.5, 66)) && !stairs.contains(offset.add(2, 92, 70))
+                            && !stairs.contains(offset.add(-6, 92, 65)), "only flight and landing");
+                    for (int lane = 65; lane <= 67; lane++) {
+                        check(stairs.contains(offset.add(-2.5, 95.5, lane + .5))
+                                && stairs.contains(offset.add(-2.5, 95, lane + .5)), "slab and path node");
+                    }
+                    var search = RaidPairs.Duty.SEARCH;
+                    check(stairs.pursue(true, true, search, bottom) && !stairs.pursue(false, true, search, bottom)
+                            && !stairs.pursue(true, false, search, bottom) && !stairs.pursue(true, true, search, null)
+                            && !stairs.pursue(true, true, RaidPairs.Duty.HOLD, bottom), "crew pursuit permissions");
+                    check(stairs.waypoint(offset.add(7, 96, 64), bottom).equals(stairs.post())
+                            && stairs.waypoint(stairs.post(), bottom).equals(bottom)
+                            && stairs.waypoint(bottom, stairs.post()).equals(stairs.post()), "approach and return");
+                    for (double x = stairs.post().x; x <= offset.x - 2; x += .25) {
+                        var committed = new Vec3(x, stairs.post().y, stairs.post().z);
+                        check(stairs.waypoint(committed, bottom).equals(bottom), "do not turn back for a rear post");
+                    }
+                }
+            }
+        }
+    }
+
     private static void legacyTopDeck(JsonObject base) {
         var offset = new BlockPos(1028, -19, -2912);
         var old = JsonParser.parseString("""
@@ -219,6 +256,7 @@ public final class RaidZonesRegression {
         var names = List.of("BotZoneMash_t1", "BotZoneEngineCenter", "BotZoneStern", "BotZoneKorr_t2",
                 "BotZoneChain", "BotZoneWedge", "BotZoneRooms");
         legacyTopDeck(data);
+        crewStairs(data);
         legacyPatrol(data);
         legacyWedge(data);
         int[][] sizes = {{10, 4, 3, 5, 3, 4, 5}, {11, 6, 4, 6, 3, 5, 5},

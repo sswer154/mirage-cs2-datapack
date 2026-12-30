@@ -144,6 +144,7 @@ final class BotBrain {
     private static final int SUPPRESSION_TICKS = 120;
     private static final int MAX_SUPPRESSION_SHOTS = 6;
     private net.minecraft.world.phys.AABB expeditionBounds;
+    private RaidCrewStairs crewRoute;
     private List<net.minecraft.world.phys.AABB> roamExcluded = List.of();
     private boolean avoidRoamExcluded;
     private net.minecraft.world.phys.AABB raidApproachLimit;
@@ -418,8 +419,17 @@ final class BotBrain {
         }
     }
 
+    void crewRoute(RaidCrewStairs route) {
+        if (crewRoute == route) return;
+        // Discard any cached path into the lower deck when a lead expires or roles change.
+        if (crewRoute != null && !bot.getNavigation().isDone()) stop();
+        crewRoute = route;
+        raidRoute.reset();
+    }
+
     boolean insideRaidNode(int x, int y, int z) {
-        if (expeditionBounds != null && !expeditionBounds.contains(x + .5, y, z + .5)) return false;
+        if (expeditionBounds != null && !expeditionBounds.contains(x + .5, y, z + .5)
+                && (crewRoute == null || !crewRoute.contains(x + .5, y, z + .5))) return false;
         // A pushed unit must be able to path back out. Destinations inside are always forbidden.
         if (raidApproachLimit != null && raidApproachLimit.contains(x + .5, y, z + .5)
                 && !raidApproachLimit.contains(bot.position())) return false;
@@ -429,7 +439,8 @@ final class BotBrain {
     boolean inArea(Vec3 point) {
         if (blocksRaidApproach(point)) return false;
         if (state == State.FIRE_ESCAPE && point.distanceToSqr(bot.position()) <= 12 * 12) return true;
-        if (expeditionBounds != null) return expeditionBounds.contains(point);
+        if (expeditionBounds != null) return expeditionBounds.contains(point)
+                || crewRoute != null && crewRoute.contains(point);
         if (bot.mode == TrainingBot.Mode.DEATHMATCH
                 && (state == State.SPAWN_SEARCH && spawnGoal != null && point.distanceToSqr(spawnGoal) <= 8 * 8
                 || point.distanceToSqr(bot.position()) <= 26 * 26)) return true;
@@ -3084,6 +3095,10 @@ final class BotBrain {
     }
 
     void moveRaid(Vec3 goal, int now, boolean roaming) {
+        if (crewRoute != null && !roaming) {
+            var post = crewRoute.waypoint(bot.position(), goal);
+            if (post != goal && !wasRejected(post, now) && !bot.raid.dangerous(post, now)) goal = post;
+        }
         if (roaming != avoidRoamExcluded) {
             avoidRoamExcluded = roaming;
             raidRoute.reset();

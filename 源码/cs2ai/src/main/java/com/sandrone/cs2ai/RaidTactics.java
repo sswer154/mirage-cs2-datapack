@@ -342,7 +342,8 @@ final class RaidTactics {
                 directive = orders.directive(lane, targetId, duty, now);
             boolean pursuing = duty == RaidPairs.Duty.SEARCH && orders.fox.assault(targetId, now)
                     && !orders.covering(now) && canAdvance(bot);
-            boolean cover = directive == RaidOrders.Directive.PIN && !pursuing;
+            boolean descending = bot.raid.descending(lastSeen);
+            boolean cover = directive == RaidOrders.Directive.PIN && !pursuing && !descending;
             boolean block = directive == RaidOrders.Directive.BLOCK;
             enemyReload = duty == RaidPairs.Duty.SEARCH && orders.reloading(targetId, now)
                     && orders.recentIntel(targetId, now).point().distanceToSqr(lastSeen) <= 4
@@ -364,7 +365,7 @@ final class RaidTactics {
             }
             if (state == Phase.FLANK && duty == RaidPairs.Duty.SEARCH) {
                 boolean stealth = quietRoute(bot, lastSeen, now);
-                if (!enemyReload && !pursuing && squad.ownsFlank(member, now) && canAdvance(bot)
+                if (!descending && !enemyReload && !pursuing && squad.ownsFlank(member, now) && canAdvance(bot)
                         && !bot.raid.dangerous(flank, now) && movingToFlank(bot, now)) {
                     if (stealth) return false;
                     gap = 3 + bot.getRandom().nextInt(5);
@@ -499,11 +500,12 @@ final class RaidTactics {
                         && !guard.isReloading() && !guard.emptyMagazine() && !guard.treating());
         if (pressure && !wasPressing) bot.brain.trace(now, "raid_press", zone, observation);
         if (!pressure && wasPressing) orders.fox.release(member);
-        boolean push = assault || pressure || RaidManeuver.canPush(armed, bot.distanceToSqr(observation), enemyReload,
+        boolean descending = bot.raid.descending(observation);
+        boolean push = descending || assault || pressure || RaidManeuver.canPush(armed, bot.distanceToSqr(observation), enemyReload,
                 guard == null ? -1 : guard.raid.tactics.lastFired, now);
         // The searcher can tick before the guard acquires the shared contact.
         // Allow one tick for its firing position without delaying the first shot.
-        if (!pressure && !assault && now >= nextFlankProbe && armed && !enemyReload
+        if (!descending && !pressure && !assault && now >= nextFlankProbe && armed && !enemyReload
                 && (guard != null || partner == null || now > advanceStarted)) {
             nextFlankProbe = now + 15;
             if (visible && entrenched && toss(bot, observation, false, now)) return false;

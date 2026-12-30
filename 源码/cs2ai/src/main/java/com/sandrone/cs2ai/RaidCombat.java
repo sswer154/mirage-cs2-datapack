@@ -67,6 +67,12 @@ final class RaidCombat {
     private final RaidPatrol patrol = new RaidPatrol();
     private final FoxShelter shelter = new FoxShelter();
     private boolean awake;
+    RaidCrewStairs crew;
+
+    boolean descending(Vec3 observation) {
+        return crew != null && crew.pursue(bot.raidMatch.archiveOpened, awake, duty(), observation)
+                && !RaidMovement.sameFloor(bot.position(), observation);
+    }
     private int lastVisualAt = Integer.MIN_VALUE;
     private final Map<UUID, Integer> retaliation = new HashMap<>();
     private int nextEscort, watchUntil;
@@ -234,6 +240,9 @@ final class RaidCombat {
     Vec3 pursuit(Vec3 point) {
         var area = bot.brain.expeditionBounds();
         if (point == null || area == null || area.contains(point)) return point;
+        if (crew != null && crew.contains(point)) {
+            return crew.pursue(bot.raidMatch.archiveOpened, awake, duty(), point) ? point : crew.post();
+        }
         return edge(area, bot.position(), point);
     }
 
@@ -273,7 +282,10 @@ final class RaidCombat {
         return (bot.raidMatch == null ? ExpeditionRun.inPhase(level.getServer()) && ExpeditionRun.participating(player)
                         : bot.raidMatch.participating(player))
                 && (player.getTags().contains("cs2_icebreaker") || player.getTags().contains("cs2_exploration"))
-                && (inside(player) || acceptsOutside(player));
+                // Already alerted guards may see down the stairwell. Do not add an entry
+                // tag, relay proximity through the floor, or wake anyone just by walking below.
+                && (inside(player) || crew != null && awake && bot.raidMatch.archiveOpened
+                        && crew.contains(player.position()) || acceptsOutside(player));
     }
 
     private boolean acceptsOutside(ServerPlayer player) {
@@ -422,6 +434,7 @@ final class RaidCombat {
     }
 
     void suspend() {
+        if (crew != null) bot.brain.crewRoute(null);
         interrupt();
         patrol.reset();
         stopRoaming();
@@ -698,8 +711,18 @@ final class RaidCombat {
             boolean partner = bot.raidMatch != null && bot.raidMatch.pairs.partners(bot.getUUID(), peer.getUUID());
             peer.raid.alert(target, fix, partner);
             if (peer.raid.target == null)
-                peer.raid.investigate(RaidInvestigation.Event.REPORT, peer.raid.pursuit(fix.point()), now, fix.player());
+                peer.raid.receiveLead(RaidInvestigation.Event.REPORT, fix.point(), now, fix.player());
         }
+    }
+
+    private boolean receiveLead(RaidInvestigation.Event event, Vec3 point, int now, UUID id) {
+        // A first radio call can be the very event that wakes a searcher. Projecting
+        // the fix while still asleep would irreversibly move the clue upstairs.
+        boolean stairs = crew != null && bot.raidMatch.archiveOpened && crew.contains(point);
+        Vec3 clue = stairs && duty() == RaidPairs.Duty.SEARCH ? point : pursuit(point);
+        if (!investigate(event, clue, now, id)) return false;
+        if (event == RaidInvestigation.Event.FIGHT || stairs) wake();
+        return true;
     }
 
     private void stopRoaming() {
@@ -754,8 +777,7 @@ final class RaidCombat {
             for (var peer : bot.raidMatch.allies(bot)) {
                 if (!sameZone(peer) || !peer.raid.role.blackFox() || peer.raid.target != null || peer.raid.dormant()) continue;
                 if (peer.raid.memory.receive(sound, now)
-                        && peer.raid.investigate(RaidInvestigation.Event.FIGHT, peer.raid.pursuit(point), now, source.getUUID())) {
-                    peer.raid.wake();
+                        && peer.raid.receiveLead(RaidInvestigation.Event.FIGHT, point, now, source.getUUID())) {
                     peer.raid.stopRoaming();
                 }
             }
@@ -842,6 +864,13 @@ final class RaidCombat {
                     && investigation.offerSearch(searchOrigin, dir, now, remaining, duty)) {
                 investigating = id;
             }
+        }
+        if (crew != null) {
+            // A report, sound or sight has a finite lifetime. Never read a hidden target's position.
+            Vec3 evidence = target == null ? investigation.evidence(now) : lastSeen;
+            boolean press = crew.pursue(bot.raidMatch.archiveOpened, awake, duty, evidence);
+            // Also admit the return path after a role change or loss of contact downstairs.
+            bot.brain.crewRoute(press || crew.contains(bot.position()) ? crew : null);
         }
         // Always let emergency movement take precedence. The reaction never samples
         // a hidden target, advances normal aim or borrows an exit-prediction shot.
@@ -980,7 +1009,8 @@ final class RaidCombat {
             if (tactics.canPatrol(now) && (idle || clue != null || searchPause)) {
                 boolean hadGoal = roam.goal() != null;
                 boolean roamingMove = clue == null && !searchPause;
-                var waypoint = clue != null ? clue : searchPause ? null : roam.next(bot, now);
+                boolean returning = roamingMove && crew != null && crew.contains(bot.position());
+                var waypoint = clue != null ? clue : searchPause ? null : returning ? crew.post() : roam.next(bot, now);
                 if (waypoint != null) {
                     bot.brain.moveRaid(waypoint, now, roamingMove);
                     walking = true;
