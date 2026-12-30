@@ -201,7 +201,7 @@
       "slot": 27,
       "id": "mask",
       "name": "防毒面具",
-      "price": 350
+      "price": 300
     },
     {
       "slot": 28,
@@ -268,6 +268,12 @@
       "id": "repair_kit",
       "name": "护甲维修套件",
       "price": 350
+    },
+    {
+      "slot": 39,
+      "id": "night_vision",
+      "name": "夜视仪",
+      "price": 300
     }
   ]
 }

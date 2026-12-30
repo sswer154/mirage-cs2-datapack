@@ -2188,7 +2188,7 @@
     },
     {
       "id": "code_1",
-      "name": "档案层 · 一号密码门",
+      "name": "档案层舱门",
       "face": {
         "min": [
           17,
@@ -2207,7 +2207,7 @@
         32
       ],
       "openOnlyFromApproach": false,
-      "ticks": 80,
+      "ticks": 16,
       "blocks": [
         {
           "block": [
