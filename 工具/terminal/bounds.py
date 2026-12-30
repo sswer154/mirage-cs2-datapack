@@ -1,9 +1,10 @@
 """Single-source boundaries, including the thin strips which a drawing's room boxes omit."""
 
+import itertools
 from collections import defaultdict
 
 import numpy as np
-from plan import PERIMETER, SALLY_Z, ZONES
+from plan import PERIMETER, SALLY, ZONES, fuel_line
 from world import HIGH, LOW, D, W, polygon
 
 # The shoal around T9 isn't playable. Cut it back to the ramp and actual hull instead.
@@ -11,12 +12,12 @@ X, Z = np.meshgrid(np.arange(W), np.arange(D))
 
 
 def land():
-    return polygon(PERIMETER) & (Z < 575)
+    return polygon(PERIMETER)
 
 
 def navigable():
-    ramp = (Z >= 574) & (Z <= 579) & (X >= 275) & (X <= 289)
-    deck = (Z >= 578) & (Z <= 594) & (X >= 261) & (X <= 299)
+    ramp = (Z >= 658) & (Z <= 670) & (X >= 320) & (X <= 326)
+    deck = (Z >= 669) & (Z <= 684) & (X >= 299) & (X <= 341)
     return land() | ramp | deck
 
 
@@ -30,27 +31,26 @@ def edge(mask):
 
 
 def depot_line(x):
-    return 284 + (x - 434) // 3
+    return 312 + ((x - 494) * 4 + 7) // 15
 
 
 def assignments():
-    """Exclusive ownership, including common door sills and the two sides of the rail line."""
+    """Exclusive ownership, including door reveals, rail crossings and the sump."""
     area = navigable()
-    fuel = ((X <= 406) | ((X <= 434) & (Z > 190))) & (Z <= SALLY_Z)
-    admin = X >= 564
-    intake = ((X >= 704) & (Z >= 242) & (Z < 344)) | ((X >= 716) & (Z >= 216) & (Z < 242))
+    oil = ((X <= 462) | ((X <= 494) & (Z >= 216))) & (Z <= fuel_line(X))
+    east = (X >= 649) | ((Z >= 361) & (X >= 621))
     priority = [
-        (10, Z > 477),
-        (7, (X <= 248) & (Z <= 178)),
-        (4, (X >= 539) & (X < 564) & (Z >= 261) & (Z <= 330)),
-        (5, (X == 434) & (Z >= 190) & (Z <= 284)),
-        (6, fuel),
-        (5, ~admin & (X >= 406) & (depot_line(X) >= Z)),
-        (3, admin & (Z <= 202) & (X < 733)),
-        (1, intake),
-        (2, admin & (Z < 265) & (X >= 591) & (X < 708)),
-        (4, admin),
-        (9, (X < 112) | ((Z >= 390) & (X <= 160))),
+        (10, Z > 551),
+        (7, (X <= 278) & (Z <= 201)),
+        (4, (X >= 607) & (X <= 649) & (Z >= 266) & (Z <= 361)),
+        (5, (X == 494) & (Z >= 216) & (Z <= 312)),
+        (6, oil),
+        (5, ~east & (X >= 462) & (Z <= depot_line(X))),
+        (3, east & (Z <= 231) & (X <= 842)),
+        (1, (X >= 800) & (Z >= 244) & (Z <= 397)),
+        (2, east & (Z < 299) & (X >= 674) & (X <= 799)),
+        (4, east),
+        (9, (X < 128) | ((Z >= 434) & (X <= 192))),
     ]
     zones = np.zeros_like(area, dtype=np.int8)
     zones[area] = 8
@@ -67,7 +67,7 @@ def zone_records():
     for z, row in enumerate(zones):
         new = {}
         boundaries = np.r_[0, 1 + np.where(row[1:] != row[:-1])[0], W]
-        for a, c in zip(boundaries, boundaries[1:]):
+        for a, c in itertools.pairwise(boundaries):
             q = int(row[a])
             if not q:
                 continue
@@ -86,40 +86,82 @@ def zone_records():
     ]
 
 
+def seams():
+    """All locks span a real threshold. The closed contours follow the sloping fence lines."""
+    admin = ((X == 649) & (Z <= 361)) | ((Z == 361) & (X >= 621) & (X <= 649)) | ((X == 621) & (Z >= 361))
+    heavy = (
+        ((X == 462) & (Z <= 216))
+        | ((Z == 216) & (X >= 462) & (X <= 494))
+        | ((X == 494) & (Z >= 216) & (Z <= 312))
+    )
+    rack = (X >= 344) & (X <= 494) & ((Z == fuel_line(X)) | (Z == fuel_line(X - 1)))
+    depot = (X >= 494) & (X <= 607) & ((Z == depot_line(X)) | (Z == depot_line(X - 1)))
+    depot |= ((X == 607) & (Z >= depot_line(607)) & (Z <= 361)) | ((X >= 607) & (X <= 621) & (Z == 361))
+    evac = (Z == 551) & (X <= 103)
+    return admin, heavy, rack, depot, evac
+
+
+def partition(b):
+    """Visible fences before cutting gates. Rail security grilles are solid below the beam."""
+    from world import FRAME, GOLD, PALE, TEAL, state
+
+    m = navigable()
+    for j, region in enumerate(seams()):
+        region = region & m
+        for zz, xx in zip(*np.where(region)):
+            x, z = int(xx), int(zz)
+            upright = (j == 0 and z != 361) or (j == 1 and z != 216)
+            t = z if upright else x
+            if upright:
+                bars = state("iron_bars", north=True, south=True)
+            else:
+                bars = state("iron_bars", east=True, west=True)
+            post = t % 6 == 0
+            material = FRAME if post else PALE if j == 3 else bars
+            for y in range(65, 70):
+                if b.at(x, y, z) in ("air", "chain", "moss_block") or b.at(x, y, z).startswith("rail["):
+                    b.put(x, y, z, material)
+            if post:
+                b.put(x, 66, z, GOLD)
+            if b.at(x, 69, z) == bars or j == 3:
+                b.put(x, 69, z, TEAL)
+            if b.at(x, 64, z) in ("water[level=0]", "air"):
+                b.fill(x, 59, z, x, 64, z, FRAME)
+    # Guard the alternate berth-side opening where the quay meets the T9 ramp.
+    for x in (320, 326):
+        b.lattice(x, 65, 660, x, 66, 668)
+
+
 def seal(b):
-    """The contour is continuous at the sea, not a square world border.
-    Fill only gaps. Actual walls, closed door frames and a ship's deck remain visible.
-    """
-    m = b.playable = navigable()
+    """Close only the remaining holes above the visible wall and pier edges."""
+    m = navigable()
     perimeter = edge(m)
-    # Include the corner voxels where a diagonal stride could graze an outer stair.
     for dz in (-1, 1):
         for dx in (-1, 1):
             perimeter |= m & ~np.roll(m, (dz, dx), axis=(0, 1))
-    # A vertical extension above tall loads prevents crossing from crane decks.
     solid = b.code("barrier")
 
     def plug(mask, low, high):
         stacks = b.blocks[low - LOW : high + 1 - LOW]
-        area = stacks[:, mask]
-        area[area == 0] = solid
-        stacks[:, mask] = area
+        section = stacks[:, mask]
+        section[section == 0] = solid
+        stacks[:, mask] = section
 
-    plug(perimeter, 62, HIGH)
-    # All actual passageways cross a single mechanically controlled line. Their masonry
-    # and bars are visible at eye height. The high caps close the route from the roof.
-    admin = (X == 564) & m
-    heavy = (
-        ((X == 406) & (Z <= 190))
-        | ((Z == 190) & (X >= 406) & (X <= 434))
-        | ((X == 434) & (Z >= 190) & (Z <= 284))
-    ) & m
-    south = ((Z == SALLY_Z) & (X <= 434) & (X > 300)) | ((X >= 434) & (X <= 564) & (depot_line(X) == Z))
-    evac = (Z == 477) & (X >= 46) & (X <= 86)
-    plug((admin | heavy | south | evac) & m, 65, HIGH)
-    # Short water curtains beyond both breakwaters are retracted with the EVAC door.
+    # The top of the perimeter bulkhead is flush with the sea that is
+    # generated outside the save. A dry barrier here would leave a dark seam.
+    rim = (X == 0) | (X == W - 1) | (Z == 0) | (Z == D - 1)
+    surface = b.blocks[59 - LOW]
+    surface[rim & (surface == solid)] = b.code("barrier[waterlogged=true]")
+    plug(perimeter, 60, HIGH)
+    # A plate on the inner half of a staircase in the angled fence needs
+    # two clear blocks. Above the lintel the diagonal must stay continuous.
+    partitions = np.logical_or.reduce(seams()) & m
+    plug(partitions, 67, HIGH)
+    for x, _, z in SALLY:
+        partitions[z - 1, x] = False
+    plug(partitions, 65, 66)
     for a, c in CURTAINS:
         b.fill(*a, *c, "barrier")
 
 
-CURTAINS = (((43, 60, 477), (45, 74, 477)), ((86, 60, 477), (88, 74, 477)))
+CURTAINS = (((49, 57, 551), (51, 74, 551)), ((103, 57, 551), (105, 74, 551)))

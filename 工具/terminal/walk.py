@@ -11,11 +11,13 @@ from plan import (
     GATES,
     POINTS,
     QUAY_CRANES,
+    RELAYS,
     ROUTE,
-    SALLY_X,
-    SALLY_Z,
+    SALLY,
     SHAFT,
+    VIA,
 )
+from support import detached
 from world import ANCHOR, DIRECTIONS, HIGH, LOW, D, W
 
 SKIP = {
@@ -24,6 +26,7 @@ SKIP = {
     "short_grass",
     "white_carpet",
     "stone_pressure_plate",
+    "birch_wall_sign",
     "heavy_weighted_pressure_plate",
 }
 NON_FLOOR = {
@@ -44,24 +47,24 @@ NON_FLOOR = {
 }
 TOUCH = {
     "spawn": ANCHOR,
-    "armory_lock": (666, 65, 236),
-    "gear": (641, 65, 232),
-    "alpha1": (644, 65, 234),
-    "card": (671, 65, 165),
-    "d3": (565, 65, 315),
+    "armory_lock": (762, 65, 266),
+    "gear": (753, 65, 263),
+    "alpha1": (755, 65, 268),
+    "card": (790, 65, 189),
+    "d3": (640, 65, 362),
     "second": POINTS["second"],
-    "heavy": (435, 65, 236),
-    "kit": (420, 65, 227),
-    "drain": (239, 65, 133),
-    "pier_key": (226, 60, 168),
-    "fork": (222, 65, 368),
-    "evac": (69, 65, 476),
+    "heavy": (495, 65, 268),
+    "kit": (477, 65, 259),
+    "drain": (268, 65, 152),
+    "pier_key": (253, 60, 187),
+    "fork": (263, 65, 416),
+    "evac": (76, 65, 550),
     "ramp": POINTS["ramp"],
     "exit": POINTS["exit"],
 }
-for k, (x, y, z) in POINTS.items():
-    if k.startswith(("key", "ep", "sz")):
-        TOUCH[k] = (x, y, z + (-1 if k in ("sz1", "ep5", "ep9") else 1))
+for key, (x, y, z) in POINTS.items():
+    if key.startswith(("key", "ep", "sz")):
+        TOUCH[key] = (x, y, z + (-1 if key in ("sz1", "ep5", "ep9", "ep10", "ep1") else 1))
 
 
 class Walking:
@@ -162,11 +165,11 @@ class Walking:
             basin = self.blocks[60 - LOW : v - LOW + 1, z : w + 1, x : u + 1]
             basin[basin == self.water] = 0
             clear(*ACCESS)
-        elif key == FAILURE:
-            clear(*GATES["pump_gate"])
+        elif key in RELAYS:
+            clear(*GATES[RELAYS[key]])
         elif key == "pier_key":
-            for x in SALLY_X:
-                clear((x, 65, SALLY_Z - 2), (x, 66, SALLY_Z - 2))
+            for x, y, z in SALLY:
+                clear((x, y, z - 2), (x, y + 1, z - 2))
         elif key in GATES:
             clear(*GATES[key])
         else:
@@ -191,26 +194,10 @@ def check_structure(blocks, palette):
                 block,
             )
 
-    # Require a six-face path from every above-sea part to land, piles or a hull.
-    start = 63 - LOW
-    solid = ~(water | air | (blocks == palette.index("minecraft:barrier")))
-    parts = solid[start:]
-    attached = np.zeros_like(parts)
-    attached[0] = parts[0] & solid[start - 1]
-    previous = np.empty_like(attached)
-    while True:
-        previous[:] = attached
-        for axis in range(3):
-            a = attached.swapaxes(0, axis)
-            p = previous.swapaxes(0, axis)
-            a[1:] |= p[:-1]
-            a[:-1] |= p[1:]
-        attached &= parts
-        if np.array_equal(attached, previous):
-            break
-    if not np.array_equal(attached, parts):
-        y, z, x = np.argwhere(parts & ~attached)[0]
-        raise ValueError(("detached structure", int(x), int(y) + 63, int(z)))
+    parts, _ = detached(blocks, palette)
+    if len(parts):
+        y, z, x = np.unravel_index(parts[0], blocks[59 - LOW :].shape)
+        raise ValueError(("detached structure", int(x), int(y) + 59, int(z)))
 
 
 def check_stairs(geometry, s):
@@ -233,8 +220,8 @@ def audit(blocks, palette, data, *, detail=None):
         for h, half in enumerate(("lower", "upper")):
             assert f"half={half}" in palette[blocks[y + h - LOW, z, x]], ("door", x, y, z)
     for x in QUAY_CRANES:
-        for i in (-2, 2):
-            assert blocks[HIGH - LOW, 437, x + i] == palette.index("minecraft:ochre_froglight")
+        for i in (-3, 3):
+            assert blocks[144 - LOW, 526, x + i] == palette.index("minecraft:ochre_froglight")
     assert not geometry.can(TOUCH["pier_key"])
     for i in range(1, 4):
         assert geometry.route(ANCHOR, TOUCH[f"key{i}"]), ("key", i)
@@ -248,7 +235,7 @@ def audit(blocks, palette, data, *, detail=None):
         meters = 0
         for key in keys:
             goal = TOUCH[key]
-            via = [POINTS["t5"], POINTS["t7"]] if key == "ramp" else []
+            via = VIA.get(key, [])
             path = [current]
             for destination in [*via, goal]:
                 segment = geometry.route(path[-1], destination)

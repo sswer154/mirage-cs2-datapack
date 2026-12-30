@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
+import json
 import zlib
 from pathlib import Path
 from struct import pack
@@ -16,7 +17,7 @@ from walk import audit
 from world import ANCHOR, HIGH, LOW, D, W
 
 VERSION = 3955
-NAME = "Terminal-1.21.1-v2"
+NAME = "Terminal-1.21.1-v2.1"
 WORLD = "Terminal-1.21.1-world.zip"
 PACK = "Terminal-Trial.zip"
 
@@ -65,16 +66,25 @@ def long(n):
 
 def level_dat():
     x, y, z = ANCHOR
-    void = compound(
-        biome=text("minecraft:the_void"),
-        layers=structs([]),
+    # Beyond the edge of the authored chunks keep the horizon at the port
+    # waterline, including the view back to the mainland from the hovercraft.
+    sea = compound(
+        biome=text("minecraft:plains"),
+        layers=structs(
+            [
+                fields(block=text("minecraft:air"), height=number(LOW + 64)),
+                fields(block=text("minecraft:deepslate"), height=number(1)),
+                fields(block=text("minecraft:water"), height=number(59 - LOW)),
+            ]
+        ),
         structure_overrides=strings(),
         features=byte(0),
         lakes=byte(0),
     )
     dims = {
         "minecraft:overworld": compound(
-            type=text("minecraft:overworld"), generator=compound(type=text("minecraft:flat"), settings=void)
+            type=text("minecraft:overworld"),
+            generator=compound(type=text("minecraft:flat"), settings=sea),
         )
     }
     for key, kind, setting in (("the_nether", "multi_noise", "nether"), ("the_end", "the_end", "end")):
@@ -92,7 +102,7 @@ def level_dat():
         DataVersion=number(VERSION),
         version=number(19133),
         Version=compound(Name=text("1.21.1"), Id=number(VERSION), Snapshot=byte(0), Series=text("main")),
-        LevelName=text("终点站 2.0 · 雨夜港区"),
+        LevelName=text("终点站 · 雨夜港区"),
         GameType=number(2),
         allowCommands=byte(1),
         DragonFight=compound(NeedsStateScanning=byte(1), DragonKilled=byte(0), PreviouslyKilled=byte(0)),
@@ -150,14 +160,33 @@ def block_states(section, nbt):
     return compound(palette=palette, data=(12, pack(">i", words.size) + words.astype(">u8").tobytes()))
 
 
-def chunk(cx, cz, blocks, nbt, barrel):
+def sign_data(x, y, z, lines):
+    def side(rows):
+        return compound(
+            messages=strings(*(json.dumps({"text": line}, ensure_ascii=False) for line in rows)),
+            color=text("black"),
+            has_glowing_text=byte(0),
+        )
+
+    return fields(
+        id=text("minecraft:sign"),
+        x=number(x),
+        y=number(y),
+        z=number(z),
+        front_text=side(lines),
+        back_text=side([""] * 4),
+        is_waxed=byte(1),
+    )
+
+
+def chunk(cx, cz, blocks, nbt, barrel, signs):
     top = HIGH // 16
     first = LOW // 16
     x, z = 16 * cx, 16 * cz
     stack = np.zeros(((top - first + 1) * 16, 16, 16), dtype=np.uint16)
     stack[LOW % 16 : LOW % 16 + len(blocks)] = blocks[:, z : z + 16, x : x + 16]
     sections = []
-    containers = []
+    entities = list(signs)
     for i in range(first, top + 1):
         part = stack[(i - first) * 16 : (i - first + 1) * 16]
         sections.append(
@@ -168,7 +197,7 @@ def chunk(cx, cz, blocks, nbt, barrel):
             )
         )
         for yy, zz, xx in np.argwhere(barrel[part]):
-            containers.append(
+            entities.append(
                 fields(
                     id=text("minecraft:barrel"),
                     x=number(x + xx),
@@ -190,7 +219,7 @@ def chunk(cx, cz, blocks, nbt, barrel):
             InhabitedTime=long(0),
             isLightOn=byte(0),
             sections=structs(sections),
-            block_entities=structs(containers),
+            block_entities=structs(entities),
             block_ticks=structs([]),
             fluid_ticks=structs([]),
             structures=compound(starts=compound(), References=compound()),
@@ -199,7 +228,10 @@ def chunk(cx, cz, blocks, nbt, barrel):
     return zlib.compress(raw, 6)
 
 
-def regions(blocks, palette):
+def regions(blocks, palette, placards):
+    signs = {}
+    for (x, y, z), lines in placards.items():
+        signs.setdefault((x // 16, z // 16), []).append(sign_data(x, y, z, lines))
     nbt = [block_tag(s) for s in palette]
     barrel = np.array([s.partition("[")[0] == "minecraft:barrel" for s in palette])
     files = {}
@@ -209,7 +241,7 @@ def regions(blocks, palette):
             if key not in files:
                 files[key] = bytearray(8192)
             region = files[key]
-            data = chunk(cx, cz, blocks, nbt, barrel)
+            data = chunk(cx, cz, blocks, nbt, barrel, signs.get((cx, cz), ()))
             used = (len(data) + 5 + 4095) // 4096
             offset = len(region) // 4096
             index = (cx % 32 + (cz % 32) * 32) * 4
@@ -228,7 +260,7 @@ def export(source):
     routes = []
     audit(vol, palette, make_plan(b, meta, hashlib.sha256(path.read_bytes()).hexdigest()), detail=routes)
     paths = {r["id"]: r["cells"] for r in routes}
-    files = regions(vol, palette)
+    files = regions(vol, palette, b.placards)
     files["level.dat"] = level_dat()
     files["datapacks/" + PACK] = trial(b, paths)
     return packed({NAME + "/" + name: body for name, body in files.items()})

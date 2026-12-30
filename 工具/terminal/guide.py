@@ -13,21 +13,21 @@ GUIDE = "Terminal-导览.png"
 # Datum, label landing in X,Z and short human-facing text. The marked positions are
 # taken directly from the playtest path; adjusting the drawing changes the chart too.
 LABELS = [
-    ("spawn", 855, 305, "整备屋"),
-    ("key1", 788, 213, "检查站钥匙"),
-    ("armory_lock", 620, 197, "军械库"),
-    ("card", 712, 115, "海运楼门卡"),
-    ("d3", 618, 366, "D3 安全室"),
-    ("sz3", 523, 138, "SZ-1 炸药"),
-    ("heavy", 433, 280, "油库重门"),
-    ("kit", 371, 249, "工具包"),
-    ("ep2", 389, 147, "蓝色电箱 EP02"),
-    ("drain", 253, 80, "泵站排水"),
-    ("pier_key", 155, 196, "下层保险箱"),
-    ("fork", 264, 415, "黄色叉车"),
-    ("evac", 112, 449, "蓝色检票口"),
-    ("ramp", 346, 540, "T9 坡道"),
-    ("exit", 346, 600, "全队登船"),
+    ("spawn", 963, 329, "整备屋"),
+    ("key1", 887, 238, "检查站钥匙"),
+    ("armory_lock", 687, 241, "军械库"),
+    ("card", 762, 126, "海运楼门卡"),
+    ("d3", 709, 412, "D3 安全室"),
+    ("sz3", 570, 149, "SZ-1 炸药"),
+    ("heavy", 471, 310, "油库重门"),
+    ("kit", 397, 233, "工具包"),
+    ("ep2", 435, 159, "蓝色电箱 EP02"),
+    ("drain", 247, 90, "泵站排水"),
+    ("pier_key", 169, 207, "下层保险箱"),
+    ("fork", 215, 474, "黄色叉车"),
+    ("evac", 111, 608, "集装箱检票口"),
+    ("ramp", 410, 629, "T9 坡道"),
+    ("exit", 424, 699, "全队登船"),
 ]
 INK = "#0c2830"
 PAPER = "#f7f4e9"
@@ -40,11 +40,52 @@ X, Y = 66, 152
 def base_map(vol, palette):
     def material(name):
         name = name.partition("[")[0].removeprefix("minecraft:")
+        paints = {
+            "red_terracotta": "a5523d",
+            "orange_terracotta": "b65f32",
+            "yellow_terracotta": "bb8828",
+            "green_terracotta": "52612e",
+            "brown_terracotta": "684839",
+            "terracotta": "966751",
+            "light_blue_terracotta": "777995",
+            "cyan_terracotta": "566569",
+            "blue_terracotta": "43436c",
+            "white_terracotta": "dbc0aa",
+            "light_gray_terracotta": "92827b",
+            "gray_terracotta": "524542",
+            "moss_block": "627544",
+            "coarse_dirt": "79604d",
+            "dirt": "937458",
+            "packed_mud": "917461",
+            "yellow_concrete": "f1b627",
+            "blue_concrete": "3a4d92",
+            "light_blue_concrete": "2389c7",
+            "clay": "a0a6b3",
+            "dark_prismarine": "345b50",
+            "flowering_azalea_leaves": "77934e",
+            "gray_concrete": "4c5054",
+            "light_gray_concrete": "939385",
+            "brown_wool": "765039",
+            "iron_block": "d7d7ce",
+            "waxed_cut_copper": "b86548",
+            "tuff": "70746e",
+            "polished_tuff": "747c77",
+            "spruce_planks": "896539",
+            "smooth_sandstone": "d8c592",
+            "shroomlight": "ffd78a",
+            "stone": "868786",
+            "cobblestone": "84817d",
+            "chain": "38384b",
+            "lapis_block": "365791",
+            "cyan_concrete": "1a7084",
+            "gray_stained_glass": "495259",
+        }
+        if name in paints:
+            return list(bytes.fromhex(paints[name]))
         for word, color in [
             ("lantern", "fff7c4"),
             ("froglight", "fff7c4"),
             ("lime", "92cb93"),
-            ("terracotta", "b9795f" if "red" in name or "orange" in name else "597880"),
             ("red", "bb6152"),
             ("grass", "849465"),
             ("leaves", "5d7556"),
@@ -73,7 +114,11 @@ def base_map(vol, palette):
     height = len(vol) - 1 - np.argmax(visible, axis=0)
     z, x = np.indices(height.shape)
     surface = vol[height, z, x]
-    sea = surface == water
+    sea = (
+        (surface == water)
+        | (height == 0)
+        | (surface == palette.index("minecraft:barrier[waterlogged=true]"))
+    )
     color = np.asarray([material(k) for k in palette], np.float32)[surface]
     # Hillshade from this map's actual rooflines, cranes, lamp standards and quay walls.
     light = np.ones_like(height, dtype=float)
@@ -93,6 +138,7 @@ def draw(folder, fontfile, out):
     audit(vol, palette, make_plan(harbor(), meta, ""), detail=routes)
     ids = {r["id"]: r["step"] for r in routes}
     field = Image.fromarray(base_map(vol, palette))
+    field.save(out.with_name("Terminal-俯视.png"), optimize=True)
     width, height = W * S, D * S
     paper = Image.new("RGB", (width + 2 * X, Y + height + 114), INK)
     paper.paste(field.resize((width, height), Image.Resampling.NEAREST), (X, Y))
@@ -106,11 +152,11 @@ def draw(folder, fontfile, out):
         pen.text(point, s, font=f, fill=fill, anchor=anchor)
 
     pen.rectangle((X, 40, X + 10, 101), fill=OCHRE)
-    label((X + 32, 69), "终点站  2.0    /    雨夜港区", 45)
+    label((X + 32, 69), "终点站  2.1    /    雨夜港区", 45)
     label((X + 680, 72), "TERMINAL    /    11 步战役演练", 25, "#a5caca")
     label(
         (X + width, 72),
-        "928 × 640 格        海面 Y 62        码头 Y 64        网格 64 格",
+        f"{W} × {D} 格        海面 Y 59        主港 Y 64        长码头 Y 63        网格 64 格",
         25,
         "#c2dede",
         "rm",
@@ -192,7 +238,7 @@ def draw(folder, fontfile, out):
         label((a + (32 if i == 2 else 68), yy), text, 23)
     label(
         (X + width, yy),
-        "出生点  794  65  323        图示为 1 号钥匙点、3 号炸药点与故障电箱 EP02",
+        "出生点  910  65  375        图示为 1 号钥匙点、3 号炸药点与故障电箱 EP02",
         22,
         "#b1cfcf",
         "rm",

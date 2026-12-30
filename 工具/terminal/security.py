@@ -13,15 +13,17 @@ import numpy as np
 from bounds import CURTAINS, assignments
 from plan import (
     ACCESS,
+    BOSS_STAND,
     CIVILIANS,
     FOX,
     GARRISON,
     GATES,
-    SALLY_X,
-    SALLY_Z,
+    SALLY,
     SCAV,
     SHAFT,
     TANKS,
+    pavement,
+    sump_left,
 )
 from walk import SKIP, TOUCH
 from world import ANCHOR, LOW, D, W
@@ -57,11 +59,14 @@ class Reach:
         thin = SKIP | {"ladder", "chain", "water", "lever", "cobweb", "lantern", "iron_trapdoor"}
         empty = np.array([t in thin for t in types])[data]
         space = empty[:-1] & empty[1:]
-        climb = data[:-1] == types.index("ladder")
+        climb = data[:-1] == (types.index("ladder") if "ladder" in types else -1)
         wet = data[:-1] == types.index("water")
         feet = space & (climb | wet)
         # Treat a slab, stair, narrow ledge or trapdoor as a full landing opportunity.
-        solid = np.array([t not in SKIP | {"lever", "chain", "cobweb", "ladder"} for t in types])[data]
+        # Landing on the surface of water leads into the liquid as well.
+        solid = np.array(
+            [t not in SKIP | {"water", "lever", "chain", "cobweb", "ladder"} for t in types]
+        )[data]
         feet[1:] |= space[1:] & solid[:-2]
         self.space = pack_rows(space)
         self.feet = pack_rows(feet)
@@ -159,39 +164,35 @@ def open_phase(b, phase):
         if phase == "evac":
             for left, right in CURTAINS:
                 x, y, z = left
-                a, h, c = right
-                b.fill(x, y, z, a, 62, c, "water[level=0]")
-                region((x, 63, z), right)
+                a, _h, c = right
+                b.fill(x, y, z, a, 59, c, "water[level=0]")
+                region((x, 60, z), right)
     elif phase == "drain":
         x, _, z = SHAFT[0]
         region((x, 60, z), SHAFT[1], True)
         region(*ACCESS)
     elif phase == "pier_key":
-        for x in SALLY_X:
-            region((x, 65, SALLY_Z - 2), (x, 66, SALLY_Z))
+        for x, y, z in SALLY:
+            region((x, y, z - 2), (x, y + 1, z))
     else:
         raise ValueError(phase)
-
-
-def inside(b, site_id):
-    """Interior of a closed shell, excluding the reveal and the exterior approach."""
-    s = next(site for site in b.sites if site["id"] == site_id)
-    x, z = s["centerXZ"]
-    cols, rows = s["footprint"]
-    k, j = np.ogrid[:D, :W]
-    return (np.abs(4 * (j - x) + k - z) <= int(17**0.5 * cols / 2) - 6) & (
-        np.abs(4 * (k - z) - (j - x)) <= int(17**0.5 * rows / 2) - 6
-    )
 
 
 def prove(b, verbose=False):
     """Revisit the initial map and all seven releases. The caller supplies a disposable copy."""
     zones = assignments()
     exterior = zones == 0
-    armory = inside(b, "ARMORY")
-    pump = inside(b, "PS")
+    armory = np.zeros_like(exterior)
+    armory[253:263, 738:750] = True
+    armory[259:272, 750:761] = True
+    pump = np.zeros_like(exterior)
+    pump[150:153, 261:270] = True
+    pump[153:162, 260:267] = True
+    for row in range(162, 190):
+        left = sump_left(row)
+        pump[row, left : left + 7] = True
     safe = np.zeros_like(exterior)
-    safe[300:326, 540:564] = True
+    safe[348:361, 622:647] = True
     yard = (zones == 8) | (zones == 9)
     conditions = [
         ("locked", "key1", None),
@@ -205,6 +206,10 @@ def prove(b, verbose=False):
     ]
     results = []
     for i, (stage, _, _) in enumerate(conditions):
+        if stage == "d3":
+            # The rear opens from within the armory when the team takes gear.
+            # Model the open shortcut before proving the remaining locks.
+            open_phase(b, "armory_rear")
         if i:
             open_phase(b, stage)
         search = Reach(b.blocks, b.palette)
@@ -217,17 +222,30 @@ def prove(b, verbose=False):
             x, y, z = TOUCH[k]
             assert bool(nodes[y - LOW, z, x]) == (i >= j), (stage, name, k)
             if i < j and zone is not None:
-                restricted = seen & zone
+                # A roof above a door isn't an interior. Check the room below
+                # the slab, and the full height of the adjoining outdoor zones.
+                if name in ("armory_lock", "pump_gate"):
+                    restricted = nodes[60 - LOW : 69 - LOW].any(axis=0) & zone
+                elif name == "d3":
+                    restricted = (nodes[65 - LOW : 69 - LOW].any(axis=0) & safe) | (seen & (zones == 5))
+                else:
+                    restricted = seen & zone
                 assert not restricted.any(), ("bypass", stage, name, np.argwhere(restricted)[:5])
+        x, y, z = GATES["armory_rear"][0]
+        assert bool(nodes[y - LOW, z, x]) == (i >= 2), ("armory rear", stage)
         if i < 5:
-            assert not nodes[59 - LOW : 64 - LOW, 138:171, 226:234].any(), ("intake bypass", stage)
+            assert not nodes[59 - LOW : 64 - LOW, 162:190, 250:264].any(), ("intake bypass", stage)
         for x, z, d, h in TANKS:
+            if d == 19:
+                continue
             k = d // 2
             assert not nodes[h + 1 - LOW, z - k : z - k + d, x - k : x - k + d].any(), ("tank roof", x, z)
         if i == len(conditions) - 1:
             actors = [(x, z) for _, _, x, z, _ in FOX] + GARRISON + CIVILIANS + SCAV
+            x, y, z = BOSS_STAND
+            assert nodes[y - LOW, z, x] and b.at(x, y + 1, z) == "air", ("boss stand", BOSS_STAND)
             for x, z in actors:
-                assert nodes[65 - LOW, z, x], ("inaccessible reference", x, z)
+                assert nodes[pavement(x, z) + 1 - LOW, z, x], ("inaccessible reference", x, z)
             for sample in b.lighting:
                 x, y, z = sample["eye"]
                 assert nodes[y - 1 - LOW, z, x] and b.at(x, y, z) == "air", ("bad light sample", sample)

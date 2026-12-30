@@ -6,7 +6,7 @@ import json
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from bounds import CURTAINS
-from plan import ACCESS, FAILURE, GATES, POINTS, SALLY_X, SALLY_Z, SHAFT
+from plan import ACCESS, FAILURE, GATES, POINTS, RELAYS, SALLY, SHAFT
 from walk import TOUCH
 from world import ANCHOR, HIGH, D, W
 
@@ -15,21 +15,21 @@ TAG = "port_visitor"
 # The blank save has one shared route. The name and coordinate are integrated into the
 # navigation hint so that the tour is playable without an external map or a command list.
 ACTIONS = [
-    ("key1", 1, "检查站仓库 · 取军械库钥匙"),
+    ("key1", 1, "检查站 · 白色货车旁找军械库钥匙"),
     ("armory_lock", 2, "军械库 · 开锁"),
-    ("gear", 2, "左侧储物柜 · 检查装备"),
+    ("gear", 2, "军械库储物柜 · 检查装备"),
     ("alpha1", 2, "木桌 · 取 Alpha-1 证据箱"),
-    ("card", 3, "海运楼 · 在倒地取款机旁取门卡"),
+    ("card", 3, "穿过后门去海运楼 · 在倒地取款机旁取门卡"),
     ("d3", 4, "行政楼 D3 · 刷卡"),
     ("second", 4, "进入 D3 安全室"),
     ("sz3", 5, "双仓库 · 取 SZ-1"),
     ("heavy", 5, "油库重门 · 使用 SZ-1"),
-    ("kit", 6, "重门南侧 · 取工具包"),
+    ("kit", 6, "穿过重门 · 到工作台取工具包"),
     (FAILURE, 7, "油库重门外 · 检修蓝色电箱 EP02"),
     ("drain", 8, "泵站 · 启动排水"),
     ("pier_key", 9, "下层保险箱 · 取码头钥匙"),
-    ("fork", 10, "穿过铁路货场 · 抵达黄色叉车"),
-    ("evac", 10, "蓝色检票口 · 开撤离门"),
+    ("fork", 10, "过铁梯与货场 · 抵达黄色叉车"),
+    ("evac", 10, "集装箱下的检票口 · 开撤离门"),
     ("ramp", 11, "沿长码头抵达 T9 登船坡道"),
     ("exit", 11, "全队登船 · 抵达绿色撤离区"),
 ]
@@ -63,7 +63,7 @@ def trial(b, paths):
     obj = OBJECTIVE
     members = f"@a[tag={TAG},gamemode=!spectator]"
     guided = f"@a[tag={TAG},gamemode=!spectator,scores={{port_guide=1}}]"
-    pack = {"pack.mcmeta": dump({"pack": {"pack_format": 48, "description": "终点站 2.0 · 雨夜港区"}})}
+    pack = {"pack.mcmeta": dump({"pack": {"pack_format": 48, "description": "终点站 · 雨夜港区"}})}
 
     def fn(key, lines):
         pack[FOLDER + key + ".mcfunction"] = "\n".join(lines) + "\n"
@@ -81,8 +81,10 @@ def trial(b, paths):
         return f"setblock {x} {y} {z} minecraft:{b.at(x, y, z)}"
 
     def block_gate(k):
-        x, y, z = POINTS[k]
-        return f"setblock {x} {y - 1} {z} minecraft:redstone_block"
+        (x, y, z), (u, _, w) = GATES[k]
+        if (x, z) == (u, w):
+            return f"setblock {x} {y - 1} {z} minecraft:redstone_block"
+        return f"fill {x} {y - 1} {z} {u} {y - 1} {w} minecraft:redstone_block"
 
     pack["data/minecraft/tags/function/tick.json"] = dump({"values": ["terminal_walk:tick"]})
     pack["data/terminal_walk/predicate/using.json"] = dump(
@@ -102,7 +104,7 @@ def trial(b, paths):
         "safety",
         [
             f"execute unless entity @s[x=1,y=58,z=1,dx={W - 3},dy={HIGH - 53},dz={D - 3}] run {safe}",
-            f"execute if entity @s[y=-64,dy=126] unless entity @s[x=223,y=58,z=135,dx=17,dy=7,dz=37] run {safe}",
+            f"execute if entity @s[y=-64,dy=126] unless entity @s[x=247,y=58,z=145,dx=26,dy=7,dz=51] run {safe}",
         ],
     )
     join = "execute as @a[tag=!port_visitor,gamemode=!spectator] at @s if dimension minecraft:overworld "
@@ -113,22 +115,33 @@ def trial(b, paths):
         [
             join
             + "title @s actionbar "
-            + dump({"text": "终点站  ·  在石英标记上蹲下进入港区演练", "color": "yellow"}),
+            + dump({"text": "在石英标记上蹲下，进入港区", "color": "yellow"}),
             join + "execute if predicate terminal_walk:using run function terminal_walk:join",
             f"execute if entity {members} in minecraft:overworld run function terminal_walk:play",
         ],
     )
+    # A visitor can be offline when the party restarts. Persist one round
+    # number per player and move only stale visitors back to the new start.
+    fn(
+        "register",
+        [
+            f"scoreboard players operation @s {obj} = #round {obj}",
+            "scoreboard players reset @s port_return",
+        ],
+    )
+    fn("regroup", ["function terminal_walk:register", safe])
     fn(
         "join",
         [
             "execute unless data storage terminal_walk:state installed run function terminal_walk:init",
             f"tag @s add {TAG}",
+            "function terminal_walk:register",
             "scoreboard players set @s port_guide 0",
             "scoreboard players enable @s port_guide",
             "tellraw @s "
             + dump(
                 {
-                    "text": "按下方坐标找到目标，靠近后蹲下操作。全队共享进度，检票后有 180 秒登船。输入 /trigger port_guide 可开关个人引路光点。",
+                    "text": "全队共享进度，检票后须在 180 秒内全员登船。输入 /trigger port_guide 开关个人引路光点。",
                     "color": "gold",
                 }
             ),
@@ -143,20 +156,28 @@ def trial(b, paths):
             "scoreboard objectives add port_return trigger",
             "data modify storage terminal_walk:state installed set value 1b",
             number("twenty", 20),
+            number("round", 1),
             number("step", 0),
             number("pulse", 0),
             number("water", 0),
             number("time", 0),
         ],
     )
+    # The angled basin crosses four chunks. A diagonal pair alone may load before
+    # the other corners. Never advance the level counter after a skipped fill.
+    p, q = SHAFT
+    basin_ready = " ".join(f"if loaded {x} 60 {z}" for x in (p[0], q[0]) for z in (p[2], q[2]))
+    basin_ready += f" if loaded {pos(ACCESS[0])}"
     fn(
         "play",
         [
+            f"execute unless score #round {obj} matches 1.. run {number('round', 1)}",
+            f"execute as {members} unless score @s {obj} = #round {obj} run function terminal_walk:regroup",
             rescue + "run function terminal_walk:safety",
             f"scoreboard players add #pulse {obj} 1",
             f"execute if score #pulse {obj} matches 10.. run function terminal_walk:display",
             score(f"16..{DONE - 1}", "function terminal_walk:countdown"),
-            f"execute if score #water {obj} matches 1.. if loaded {pos(SHAFT[0])} if loaded {pos(SHAFT[1])} if loaded {pos(ACCESS[0])} run function terminal_walk:pump",
+            f"execute if score #water {obj} matches 1.. {basin_ready} run function terminal_walk:pump",
             score(f"{DONE}..", "function terminal_walk:rejoin"),
             f"execute as {members} at @s if dimension minecraft:overworld run function terminal_walk:nearby",
         ],
@@ -179,15 +200,23 @@ def trial(b, paths):
             f"scoreboard players set @a[tag={TAG},scores={{port_return=1..}}] port_return 0",
         ],
     )
-    fn("timeout", [number("step", DONE + 1), say("登船时间已过。输入 /trigger port_return 回到整备屋。")])
+    fn("timeout", [number("step", DONE + 1)])
+    # A distance selector only sees the current dimension. Count the
+    # global party separately, then count visitors on deck from its centre.
+    fn(
+        "boarding",
+        [
+            f"execute store result score #party {obj} if entity {members}",
+            f"execute store result score #aboard {obj} if entity @a[tag={TAG},gamemode=!spectator,distance=..3.2]",
+            f"execute if score #party {obj} = #aboard {obj} run function terminal_walk:take/exit",
+        ],
+    )
     fn(
         "finish",
         [
             "title " + members + " title " + dump({"text": "撤离成功", "color": "green"}),
-            say("人员与证据箱已登船。输入 /trigger port_return 回到整备屋。"),
         ],
     )
-    p, q = SHAFT
     fn("night", ["time set midnight", "weather rain 1d"])
     fn("day", ["time set 3500", "weather clear 1d"])
     pump = [f"scoreboard players add #water {obj} 1"]
@@ -210,14 +239,14 @@ def trial(b, paths):
     px, py, pz = POINTS["drain"]
     lever = (px, py + 2, pz)
     indicator = (px + 1, py + 1, pz)
-    gate_low, gate_high = GATES["pump_gate"]
-    fn(
-        "open_pump_gate",
-        [
-            f"execute if loaded {pos(gate_low)} if block {pos(gate_low)} iron_block run fill {pos(gate_low)} {pos(gate_high)} air"
-        ],
-    )
-    grilles = [((x, 65, SALLY_Z - 2), (x, 66, SALLY_Z - 2)) for x in SALLY_X]
+    for target in RELAYS.values():
+        x, y, z = POINTS[target]
+        ground = pos((x, y - 1, z))
+        fn(
+            "open_" + target,
+            [f"execute if loaded {ground} unless block {ground} redstone_block run {block_gate(target)}"],
+        )
+    grilles = [((x, y, z - 2), (x, y + 1, z - 2)) for x, y, z in SALLY]
     for flag, mat, old in (("open", "air", "iron_block"), ("shut", "iron_block", "air")):
         fn(
             flag + "_grilles",
@@ -234,8 +263,8 @@ def trial(b, paths):
         prefix = f"execute if loaded {pos(a)}"
         unlock.extend(
             [
-                prefix + f" if block {pos(a)} barrier run fill {pos(a)} {u} 62 {w} water",
-                prefix + f" if block {x} 63 {z} barrier run fill {x} 63 {z} {pos(c)} air",
+                prefix + f" if block {pos(a)} barrier run fill {pos(a)} {u} 59 {w} water",
+                prefix + f" if block {x} 60 {z} barrier run fill {x} 60 {z} {pos(c)} air",
             ]
         )
         lock.append(prefix + f" unless block {pos(a)} barrier run fill {pos(a)} {pos(c)} barrier")
@@ -243,6 +272,7 @@ def trial(b, paths):
     fn("raise_curtains", lock)
     op = {
         "armory_lock": [block_gate("armory_lock")],
+        "gear": ["function terminal_walk:open_armory_rear"],
         "d3": [block_gate("d3")],
         "heavy": [f"fill {pos(GATES['heavy'][0])} {pos(GATES['heavy'][1])} air"],
         FAILURE: [f"setblock {pos(panel)} lime_concrete", "function terminal_walk:open_pump_gate"],
@@ -287,11 +317,10 @@ def trial(b, paths):
                     test
                     + f" if block {pos(lever)} lever[powered=true] run function terminal_walk:take/drain"
                 )
-            if key == "exit":
-                test += f" unless entity @a[tag={TAG},gamemode=!spectator,distance=3.2..]"
             if key not in AUTO:
                 test += " if predicate terminal_walk:using"
-            near.append(test + f" run function terminal_walk:take/{key}")
+            action_fn = "boarding" if key == "exit" else "take/" + key
+            near.append(test + f" run function terminal_walk:{action_fn}")
             hints.append(
                 score(
                     i,
@@ -323,7 +352,7 @@ def trial(b, paths):
                 "title "
                 + members
                 + " actionbar "
-                + dump({"text": "11/11  ·  登船完毕   /trigger port_return 返回整备屋", "color": "green"}),
+                + dump({"text": "11/11  ·  输入 /trigger port_return 返回整备屋", "color": "green"}),
             ),
             score(
                 DONE + 1,
@@ -335,34 +364,42 @@ def trial(b, paths):
         ]
     )
     # Restore only rehearsal changes, once an affected area is loaded again after a restart.
-    for key in ("armory_lock", "d3", "evac"):
+    for key in ("armory_lock", "d3", "evac", *RELAYS):
         i = next(i for i, a in enumerate(ACTIONS, 1) if a[0] == key)
-        x, y, z = POINTS[key]
-        ground = pos((x, y - 1, z))
-        hints.append(
-            score(
-                f"..{i}",
-                f"execute if loaded {ground} if block {ground} redstone_block run {restore(x, y - 1, z)}",
-            )
-        )
-    heavy = []
-    lo, hi = GATES["heavy"]
-    heavy.append(f"fill {pos(lo)} {pos(hi)} iron_block")
-    for y in (lo[1], hi[1]):
-        heavy.extend(restore(lo[0], y, z) for z in range(lo[2], hi[2] + 1))
-    fn("restore_heavy", heavy)
+        target = RELAYS.get(key, key)
+        (x, y, z), (u, _, w) = GATES[target]
+        if key in RELAYS:
+            hints.append(score(f"{i + 1}..", "function terminal_walk:open_" + target))
+        for a in range(x, u + 1):
+            for c in range(z, w + 1):
+                ground = pos((a, y - 1, c))
+                hints.append(
+                    score(
+                        f"..{i}",
+                        f"execute if loaded {ground} if block {ground} redstone_block run {restore(a, y - 1, c)}",
+                    )
+                )
 
     def retry(steps, where, condition, command):
         hints.append(
-            score(steps, f"execute if loaded {pos(where)} if block {pos(where)} {condition} run {command}")
+            score(
+                steps, f"execute if loaded {pos(where)} if block {pos(where)} {condition} run {command}"
+            )
         )
 
-    retry("..9", lo, "air", "function terminal_walk:restore_heavy")
+    # Restore each loaded part separately. Z=272 can lag a whole load cycle
+    # behind the eight other posts, even when its blocks are already readable.
+    (x, y, z), (u, v, w) = GATES["heavy"]
+    assert x == u
+    for chunk in range(z // 16, w // 16 + 1):
+        start, end = max(z, chunk * 16), min(w, chunk * 16 + 15)
+        name = f"restore_heavy/{chunk}"
+        assert b.at(x, y, start) != "air"
+        fn(name, [restore(x, h, c) for h in range(y, v + 1) for c in range(start, end + 1)])
+        retry("..9", (x, y, start), "air", "function terminal_walk:" + name)
     retry("..11", panel, "lime_concrete", restore(*panel))
-    retry("..11", gate_low, "air", f"fill {pos(gate_low)} {pos(gate_high)} iron_block")
     hints.extend(
         [
-            score("12..", "function terminal_walk:open_pump_gate"),
             score("..13", "function terminal_walk:shut_grilles"),
             score("14..", "function terminal_walk:open_grilles"),
             score("..15", "function terminal_walk:raise_curtains"),
@@ -381,7 +418,7 @@ def trial(b, paths):
     hints.append(
         score(
             "..12",
-            f"execute if score #water {obj} matches 0 if loaded {pos(indicator)} if block {pos(indicator)} lime_concrete if loaded {pos(p)} if loaded {pos(q)} run function terminal_walk:refill",
+            f"execute if score #water {obj} matches 0 if loaded {pos(indicator)} if block {pos(indicator)} lime_concrete {basin_ready} run function terminal_walk:refill",
         )
     )
     retry("..11", lever, "lever[powered=true]", restore(*lever))
@@ -407,7 +444,9 @@ def trial(b, paths):
             )
         if trace:
             fn("path/" + key, trace)
-            hints.append(score(step, f"execute if entity {guided} run function terminal_walk:path/" + key))
+            hints.append(
+                score(step, f"execute if entity {guided} run function terminal_walk:path/" + key)
+            )
     fn("display", hints)
     fn(
         "restart",
@@ -418,8 +457,9 @@ def trial(b, paths):
             number("time", 0),
             number("pulse", 9),
             f"tag @s add {TAG}",
-            f"execute in minecraft:overworld run tp {members} {spawn} 90 0",
-            say("通路已重置。按坐标前进，可用 /trigger port_guide 开关个人引路光点。"),
+            f"scoreboard players add #round {obj} 1",
+            f"execute in minecraft:overworld as {members} run function terminal_walk:regroup",
+            say("全队已返回整备屋，任务已重置。"),
         ],
     )
     return packed(pack)

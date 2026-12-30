@@ -3,30 +3,27 @@
 from __future__ import annotations
 
 import math
-import random
 
 import numpy as np
 
-W, D, LOW, HIGH = 928, 640, 52, 96
+W, D, LOW, HIGH = 1056, 736, 52, 145
 DECK = 64
-ANCHOR = (794, DECK + 1, 323)
+ANCHOR = (910, DECK + 1, 375)
 
 AIR, WATER = "air", "water[level=0]"
 PAVE, TRIM, ROAD = "polished_andesite", "smooth_stone", "gray_concrete"
 DARK, FRAME = "polished_deepslate", "deepslate_tiles"
 PALE, WHITE, INK = "light_gray_concrete", "white_concrete", "black_concrete"
 MIST, GLASS = "light_gray_stained_glass", "cyan_stained_glass"
-BLUE, TEAL, RUST = "blue_concrete", "cyan_terracotta", "terracotta"
+BLUE, TEAL = "blue_concrete", "cyan_terracotta"
 GOLD, RED, GREEN = "yellow_concrete", "red_concrete", "lime_concrete"
 IRON, COPPER = "iron_block", "waxed_weathered_cut_copper"
 WOOD, CRATE, TEAK = "spruce_planks", "stripped_spruce_log", "dark_oak_planks"
 LAMP, WARM = "sea_lantern", "ochre_froglight"
 UNLIT = "redstone_lamp[lit=false]"
 NET, BOX = "iron_bars", "barrel[facing=up]"
-POST = "polished_blackstone_wall"
 HATCH = "iron_trapdoor[half=top]"
 DIRECTIONS = {"east": (1, 0), "west": (-1, 0), "north": (0, -1), "south": (0, 1)}
-BACK = {"east": "west", "west": "east", "north": "south", "south": "north"}
 
 
 def state(name, **props):
@@ -40,23 +37,6 @@ def stair(name="polished_andesite", facing="east", top=False):
 
 def slab(name="smooth_stone", top=False):
     return state(name + "_slab", type="top" if top else "bottom")
-
-
-def axis(a, b):
-    return range(a, b + (1 if b >= a else -1), 1 if b >= a else -1)
-
-
-def between(a, b):
-    """Supercover straight lines preserve the joins of thin trusses and diagonal decks."""
-    steps = max(abs(i - j) for i, j in zip(a, b)) or 1
-    p = list(a)
-    yield tuple(p)
-    for t in range(1, steps + 1):
-        for k, (i, j) in enumerate(zip(a, b)):
-            v = i + round((j - i) * t / steps)
-            if v != p[k]:
-                p[k] = v
-                yield tuple(p)
 
 
 def polygon(points):
@@ -74,9 +54,9 @@ class Port:
         self.blocks = np.zeros((HIGH - LOW + 1, D, W), np.uint16)
         self.palette = ["minecraft:air"]
         self.ids = {AIR: 0}
-        self.rng = random.Random(1339)
         self.sites = []
         self.sign_pixels = []
+        self.placards = {}
         self.steps = []
         self.doors = []
         self.lighting = []
@@ -86,8 +66,7 @@ class Port:
         self.gates = []
         self.containers = []
         self.wagons = []
-        self.playable = None
-        self.ship_mask = np.zeros((D, W), bool)
+        self.loaders = []
 
     def code(self, block):
         if block not in self.ids:
@@ -108,9 +87,17 @@ class Port:
             raise ValueError((x, y, z, u, v, w, block))
         self.blocks[y - LOW : v - LOW + 1, z : w + 1, x : u + 1] = self.code(block)
 
-    def line(self, a, b, block):
-        for p in between(a, b):
-            self.put(*p, block)
+    def recolor(self, start, end, replacements):
+        """Remap the specified materials together, without repainting other parts of the port."""
+        x, y, z = start
+        u, v, w = end
+        if not (0 <= x <= u < W and LOW <= y <= v <= HIGH and 0 <= z <= w < D):
+            raise ValueError((start, end))
+        view = self.blocks[y - LOW : v - LOW + 1, z : w + 1, x : u + 1]
+        lut = np.arange(len(self.palette), dtype=self.blocks.dtype)
+        for source, target in replacements.items():
+            lut[self.ids[source]] = self.code(target)
+        view[:] = lut[view]
 
     def posts(self, xz, low, high, block):
         for x, z in xz:
@@ -156,19 +143,6 @@ class Port:
             self.put(end[0] + abs(b) * j, end[1], end[2] + abs(a) * j, PAVE)
         return end
 
-    def mezzanine(self, x, y, z, u, w, material):
-        """Fit existing ceiling fixtures to the new floor and keep the gallery clear."""
-        for a in range(x, u + 1):
-            for c in range(z, w + 1):
-                if self.at(a, 71, c) in (LAMP, WARM):
-                    k = 72
-                    while k <= HIGH and self.at(a, k, c) == "chain":
-                        self.put(a, k, c, AIR)
-                        k += 1
-                    if y == 71:
-                        self.ceiling(a, 70, c)
-        self.fill(x, y, z, u, y, w, material)
-
     def ceiling(self, x, y, z, warm=False, chain=0):
         if chain:
             self.fill(x, y + 1, z, x, y + chain, z, "chain")
@@ -185,7 +159,9 @@ class Port:
         """Horizontal connections are intentional, including for a static WorldEdit paste."""
         if x != u and z != w:
             raise ValueError("not a straight railing")
-        block = state(material, east=True, west=True) if x != u else state(material, north=True, south=True)
+        block = (
+            state(material, east=True, west=True) if x != u else state(material, north=True, south=True)
+        )
         self.fill(x, y, z, u, v, w, block)
 
     def letters(self, text, x, y, z, face, ink=WHITE):
