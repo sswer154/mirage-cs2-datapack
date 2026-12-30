@@ -747,6 +747,11 @@ public final class MatchFairPlay {
                 }
             }
             session = OBSERVERS.get(player.getUUID());
+            if (session != null && session.cameraPingDue(
+                    player.isSpectator() && player.getCamera() != player, net.minecraft.Util.getMillis())) {
+                player.connection.send(new net.minecraft.network.protocol.common.ClientboundPingPacket(
+                        server.getTickCount()));
+            }
             boolean casting = session != null && session.isFollowingCast();
             boolean pveCast = pveActive && watchingPve(server, player);
             if (pveCast) player.addTag(PVE_CAST_TAG);
