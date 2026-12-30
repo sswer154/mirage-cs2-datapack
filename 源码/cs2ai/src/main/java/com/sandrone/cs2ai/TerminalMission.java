@@ -118,6 +118,7 @@ final class TerminalMission {
     }
 
     private String personal(TerminalCampaign.Seat member) {
+        if (canCollectAid(member) && near(member.player, "aid", 3)) return "aid";
         if (canCollect(member) && near(member.player, "rations", 3)) return "rations";
         if (reached(Step.LOADOUT) && !member.equipped) return locker(member);
         if (step == Step.TOOLS) return List.of("kit", "kit2", "kit3").stream().min(
@@ -129,6 +130,10 @@ final class TerminalMission {
 
     private boolean canCollect(TerminalCampaign.Seat seat) {
         return !seat.fallen && !seat.equipped && !seat.rations.claimed();
+    }
+
+    private boolean canCollectAid(TerminalCampaign.Seat seat) {
+        return !seat.fallen && !seat.equipped && !seat.rations.aidClaimed();
     }
 
     private static boolean auto(Step step) {
@@ -144,9 +149,14 @@ final class TerminalMission {
         int left = Math.max(0, (timeLeft() + 19) / 20);
         String clock = "%02d:%02d".formatted(left / 60, left % 60);
         if (s.equipped && step == Step.CHARGE && (player.hasEffect(net.minecraft.world.effect.MobEffects.DAMAGE_BOOST) || assistant != null && assistedUntil >= run.ticks)) k = "heavy";
-        if (step == Step.KEY && !k.equals("rations"))
+        if (s.rations.nextFullNotice > run.ticks && !player.canEat(false)) return "§e" + clock + "  §f饥饿值已满";
+        if (step == Step.KEY && !k.equals("rations") && !k.equals("aid"))
             return "§e" + clock + "  §f" + step.label + " · 右键或潜行";
-        if (k.startsWith("locker")) return "§e" + clock + "  §f搜查个人装备柜 · 右键或潜行";
+        if (k.startsWith("locker")) return "§e" + clock + "  §f搜查两排铁柜 · 右键或潜行";
+        if (step == Step.LOADOUT && s.equipped && k.equals("gear")) {
+            String label = waitingForGear() ? "等待队友领装" : "装备已领取";
+            return "§e" + clock + "  §f" + label + (s.rations.pending() ? " · 补给待入包" : "");
+        }
         if (step == Step.CHARGE && !meshOpen && near(player, "mesh", 3))
             return "§e" + clock + "  §f拆开铁网 · 右键或潜行";
         if ((step == Step.POWER || step == Step.TOOLS) && near(player, "diagram", 2)
@@ -158,7 +168,7 @@ final class TerminalMission {
             case "rations" -> "领取桌上口粮";
             case "heavy" -> Step.HEAVY.label;
             case "alpha1" -> "携带 Alpha-1";
-            case "gear" -> s.equipped ? "等待队友领装" : Step.LOADOUT.label;
+            case "aid" -> "领取急救物资";
             default -> step.label;
         };
         if (s.equipped && step == Step.POWER) label += " " + (totalPanels - panels.size()) + "/" + totalPanels;
@@ -170,8 +180,8 @@ final class TerminalMission {
                 - player.getYRot()) / 45), 8);
         String dir = "↑↗→↘↓↙←↖".substring(angle, angle + 1);
         String tip = d <= 3 && (!auto(step) || !k.equals(goal())) && drainStart < 0 ? "右键或潜行" : dir + " " + d + "m";
-        if (s.equipped && step == Step.LOADOUT || d <= 1 && auto(step)) tip = "";
-        if (s.rations.pending()) tip += " · 口粮待入包";
+        if (d <= 1 && auto(step)) tip = "";
+        if (s.rations.pending()) tip += " · 补给待入包";
         if (!pendingCase.isEmpty() && s.equipped) tip = "腾出一格接收证据箱";
         return (boarding() ? "§c" : "§e") + clock + "  §f" + label + "  §b" + tip;
     }
@@ -225,6 +235,7 @@ final class TerminalMission {
         if (step == Step.CHARGE) targets.put("heavy", "gate");
         if (step == Step.POWER) panels.forEach(k -> targets.put(k, "panel"));
         for (var member : run.campaign.roster()) {
+            if (canCollectAid(member)) targets.put("aid", "medkit");
             if (canCollect(member)) targets.put("rations", "rations");
             if (member.fallen || !reached(Step.LOADOUT)) continue;
 
@@ -257,7 +268,8 @@ final class TerminalMission {
             if (sprite != null) {
                 sprite.setYRot((run.ticks * 2) % 360);
                 for (var s : run.campaign.roster()) {
-                    if (s.standing() && (!k.equals("rations") || canCollect(s)) && near(s.player, k, 16))
+                    if (s.standing() && (!k.equals("rations") || canCollect(s))
+                            && (!k.equals("aid") || canCollectAid(s)) && near(s.player, k, 16))
                         level.sendParticles(s.player, ParticleTypes.END_ROD, false, sprite.getX(), sprite.getY() + .48,
                                 sprite.getZ(), 1, .04, .02, .04, .005);
                 }
@@ -342,6 +354,12 @@ final class TerminalMission {
         if (!s.standing() || p.containerMenu != p.inventoryMenu || !run.campaign.active()) return false;
         if (run.ticks < lastUse.getOrDefault(s.id, -1)) return false;
         String k = goal();
+        if (canCollectAid(s) && touches(p, "aid", clicked)) {
+            if (!s.rations.collectAid(p)) return false;
+            lastUse.put(s.id, run.ticks + 6);
+            updateModels();
+            return true;
+        }
         if (canCollect(s) && touches(p, "rations", clicked)) {
             if (!s.rations.collect(p)) return false;
             lastUse.put(s.id, run.ticks + 6);
@@ -389,7 +407,9 @@ final class TerminalMission {
                 return true;
             }
         }
-        if (auto(step) || !touches(p, k, clicked)) return false;
+        // "gear" anchors the display only. Searching the wrong spot must not
+        // consume the next locker interaction or report nonexistent teammates.
+        if (step == Step.LOADOUT || auto(step) || !touches(p, k, clicked)) return false;
         lastUse.put(s.id, run.ticks + 8);
         if (k.startsWith("ep")) {
             if (step == Step.TOOLS && level.random.nextInt(10) != 0) {
@@ -414,7 +434,6 @@ final class TerminalMission {
                 level.playSound(null, site.point(k), SoundEvents.IRON_DOOR_OPEN, SoundSource.BLOCKS, 1, 1);
                 next(Step.LOADOUT);
             }
-            case LOADOUT -> { return notice(p, "等待队友领取装备"); }
             case CARD -> next(Step.OFFICE);
             case OFFICE -> {
                 site.open(level, k);

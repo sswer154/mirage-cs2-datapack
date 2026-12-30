@@ -198,6 +198,13 @@ public final class Cs2AiClient {
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.CustomizeGuiOverlayEvent.DebugText event) -> {
             if (!debugText.isEmpty()) event.getRight().addAll(debugText.lines().toList());
         });
+        // A server correction to full hunger can arrive after local prediction
+        // started the eating animation. Do not interrupt other items or modes.
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientTickEvent.Post event) -> {
+            var player = Minecraft.getInstance().player;
+            if (player != null && player.isUsingItem() && !player.canEat(false)
+                    && TerminalRations.food(player.getUseItem())) player.stopUsingItem();
+        });
         // MultiPlayerGameMode still sends the use-on packet when prediction returns SUCCESS.
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, (PlayerInteractEvent.RightClickBlock event) -> {
             if (!raidDoors || event.getEntity() != Minecraft.getInstance().player) return;

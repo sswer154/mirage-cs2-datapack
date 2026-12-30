@@ -66,6 +66,10 @@ final class TerminalEvents {
             var s = seat(run, event.getEntity());
             if (s == null) return;
             event.setUseBlock(TriState.FALSE);
+            // Only the main hand may operate a mission point. Let an off-hand
+            // ration fall through to item use when the main hand passed.
+            if (event.getHand() == InteractionHand.OFF_HAND && s.standing()
+                    && TerminalRations.food(event.getItemStack())) return;
             if (s.fallen || event.getHand() != InteractionHand.MAIN_HAND
                     || run.mission.use(s, event.getPos())) {
                 event.setCancellationResult(InteractionResult.SUCCESS);
@@ -76,6 +80,19 @@ final class TerminalEvents {
             var run = TerminalCampaign.match();
             var s = seat(run, event.getEntity());
             if (s == null) return;
+            if (s.standing() && TerminalRations.food(event.getItemStack())) {
+                if (!s.player.canEat(false)) {
+                    event.setCancellationResult(InteractionResult.FAIL);
+                    event.setCanceled(true);
+                    if (run.ticks >= s.rations.nextFullNotice) {
+                        s.rations.nextFullNotice = run.ticks + 30;
+                        var food = s.player.getFoodData();
+                        s.player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetHealthPacket(
+                                s.player.getHealth(), food.getFoodLevel(), food.getSaturationLevel()));
+                    }
+                }
+                return;
+            }
             if (s.fallen || event.getHand() != InteractionHand.MAIN_HAND || RaidKit.isRepairKit(event.getItemStack())) {
                 if (!s.fallen && event.getHand() == InteractionHand.MAIN_HAND) run.repair(s, event.getItemStack());
                 event.setCancellationResult(InteractionResult.SUCCESS);

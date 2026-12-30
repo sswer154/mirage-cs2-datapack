@@ -93,7 +93,7 @@ def encounters(blocks, palette, zones, points, edits):
 
     # Mission phase is a lower bound. The squad clock starts at first proximity.
     wave("command", "boss", "YARD", 8, 7, (256, 432), (266, 418), 36)
-    wave("garrison1", "garrison", "KEY", 1, 2, (887, 366), (876, 368))
+    wave("garrison1", "garrison", "KEY", 1, 4, (887, 366), (876, 368))
     wave("scav1", "scav", "KEY", 1, 3, (866, 356), (876, 368))
     wave("scav1b", "scav", "KEY", 1, 3, (857, 342), (870, 361), delay=100)
     wave("scav2", "scav", "KEY", 1, 2, (835, 299), (848, 307))

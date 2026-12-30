@@ -67,6 +67,15 @@ public final class TerminalCampaignRegression {
                 check(g.phase() == TerminalMission.Step.KEY && g.center().distSqr(origin) <= g.radius() * g.radius(),
                         "missed opening " + name);
             }
+            var support = groups.get("garrison1");
+            check(support.spawn().size() == 4 && groups.get("scav1").spawn().size() == 3
+                    && groups.get("scav1b").spawn().size() == 3, "barracks deployment budget");
+            check(TerminalEncounters.barracks(support, RaidFaction.RUAF)
+                    && !TerminalEncounters.barracks(support, RaidFaction.FOX)
+                    && port.groups.stream().filter(g -> TerminalEncounters.barracks(g, RaidFaction.RUAF)).count() == 1,
+                    "support is local to Z01");
+            check(port.point("aid").equals(origin.offset(-6, 0, -6))
+                    && port.approach("aid").equals(port.point("aid").south()), "aid desk");
             check(groups.get("scav1b").delay() > groups.get("scav1").delay(), "unstaggered entry");
             var boss = groups.get("command");
             check(boss.spawn().stream().allMatch(p -> p.distSqr(port.approach("fork")) >= 16),
@@ -87,7 +96,7 @@ public final class TerminalCampaignRegression {
                 }
                 count.merge(wave.side(), wave.spawn().size(), Integer::sum);
             }
-            check(count.equals(Map.of("fox", 36, "scav", 42, "garrison", 11, "civilian", 2, "boss", 7)), "roster " + count);
+            check(count.equals(Map.of("fox", 36, "scav", 42, "garrison", 13, "civilian", 2, "boss", 7)), "roster " + count);
             check(port.groups.stream().filter(g -> "garrison".equals(g.side())
                     && TerminalGuard.assigned(g.id(), g.zone(), RaidFaction.RUAF)).mapToInt(g -> g.spawn().size()).sum() == 3,
                     "Zubr guard team after relocation");
@@ -138,6 +147,13 @@ public final class TerminalCampaignRegression {
         }
         check(TerminalRations.serving("bread").getCount() == 2 && TerminalRations.serving("potato").getCount() == 1,
                 "per-person barracks amounts");
+        var aid = TerminalRations.firstAid();
+        check(aid.stream().allMatch(TerminalRations::isFirstAid) && aid.stream().map(item ->
+                item.get(DataComponents.CUSTOM_DATA).copyTag().getString(TerminalArt.TAG)).toList()
+                .equals(List.of("heal", "medkit", "bandage", "bandage")), "barracks kit");
+        check(aid.get(1).get(DataComponents.CUSTOM_DATA).copyTag().getInt("cs2_uses") == 3
+                && aid.get(2) != aid.get(3) && !TerminalRations.isFirstAid(TerminalKit.supply("medkit")),
+                "independent first aid, no normal kit carryover");
         check(!TerminalRations.food(new net.minecraft.world.item.ItemStack(Items.BREAD)), "no overworld transfer");
         for (var key : List.of("fire", "night_vision", "invisibility", "jump", "c4", "ammo", "bread", "potato",
                 "golden_apple", "enchanted_golden_apple", "suspicious_stew")) {
@@ -219,6 +235,6 @@ public final class TerminalCampaignRegression {
         guardRules();
         supplies();
         assets();
-        System.out.println("TerminalCampaignRegression PASS (placement, 98 slots, 5 bosses, guard thresholds, consumables, 40 textures)");
+        System.out.println("TerminalCampaignRegression PASS (placement, 100 slots, 5 bosses, guard thresholds, consumables, 40 textures)");
     }
 }

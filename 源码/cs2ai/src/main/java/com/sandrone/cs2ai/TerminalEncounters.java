@@ -163,12 +163,18 @@ final class TerminalEncounters {
         for (var wave : waves) budget -= wave.deploy(live, budget);
     }
 
+    static boolean barracks(TerminalSite.Group group, RaidFaction faction) {
+        return faction == RaidFaction.RUAF && group.id().equals("garrison1") && group.zone().equals("Z01");
+    }
+
     private TrainingBot spawn(TerminalSite.Group group, int index, RaidFaction faction, BotRole role) {
         var at = group.spawn().get(index);
         boolean sniper = group.id().equals("sniper");
         boolean guard = TerminalGuard.assigned(group.id(), group.zone(), faction);
-        var spec = RaidWeapons.resolve(role, level.random);
+        boolean support = barracks(group, faction);
+        var spec = support ? null : RaidWeapons.resolve(role, level.random);
         String gun = spec == null ? TerminalArsenal.AK : spec.gun().toString();
+        if (support && index == 3) gun = "tacz:rpk";
         if (faction == RaidFaction.FOX) gun = List.of("tacz:m4a1", "tacz:hk416d", "tacz:scar_l").get(level.random.nextInt(3));
         if (sniper) gun = "tacz:m700";
         var variant = run.campaign.arsenal().get(gun);
@@ -206,10 +212,10 @@ final class TerminalEncounters {
                 actor.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
             } else {
                 RaidWeapons.equipMeleeIfNeeded(actor, role);
-                int plate = level.random.nextInt(6) == 0 ? 6 : 5;
+                int plate = !support && level.random.nextInt(6) == 0 ? 6 : 5;
                 for (var slot : RaidArmor.SLOTS) {
                     if (faction == RaidFaction.FOX && group.index() == 10 && slot == EquipmentSlot.HEAD) continue;
-                    var piece = faction == RaidFaction.FOX
+                    var piece = support || faction == RaidFaction.FOX
                             ? RaidArmor.create(slot == EquipmentSlot.HEAD ? 4 : plate, slot, level.registryAccess())
                             : RaidZones.spawnArmor(role, slot, level.registryAccess());
                     if (!piece.isEmpty()) actor.setItemSlot(slot, piece);

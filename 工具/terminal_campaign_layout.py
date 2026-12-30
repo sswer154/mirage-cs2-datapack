@@ -18,6 +18,7 @@ def fixtures(points, approaches, cell):
 
     # The fixed search belongs on the street side of the hedge. The mesh below
     # separates the cage from the outer office, including its one-block side gap.
+    point("aid", 904, 369, dz=1)
     point("key1", 893, 373)
     point("key2", 843, 305)
     point("key3", 754, 260, dz=-1)
@@ -95,7 +96,7 @@ def verify_routes(plan, walk, cell):
     open_fixture("window")
     open_gate("armory_lock")
     street = flood(walk)
-    require(street, ["body", "key1", "key2", "key3", "cage", "cage_side"])
+    require(street, ["aid", "body", "key1", "key2", "key3", "cage", "cage_side"])
     lockers = [f"locker{i}" for i in range(1, 11)]
     if any(foot(k) in street for k in lockers):
         raise ValueError("armory lock bypass")

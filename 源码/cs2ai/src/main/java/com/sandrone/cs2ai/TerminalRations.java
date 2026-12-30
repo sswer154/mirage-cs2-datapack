@@ -8,8 +8,10 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.alchemy.Potions;
+import net.minecraft.world.item.component.CustomData;
 
-/** Personal, run-scoped food. Only unconsumed tagged stacks may survive the armory swap. */
+/** Personal, run-scoped supplies. Only unconsumed tagged stacks may survive the armory swap. */
 final class TerminalRations {
     private record Portion(Item item, int count) {}
     private static final Map<String, Portion> MENU = Map.of(
@@ -21,7 +23,11 @@ final class TerminalRations {
             "potato", new Portion(Items.BAKED_POTATO, 1));
 
     private final List<ItemStack> reserve = new ArrayList<>();
-    private boolean claimed;
+    private static final String AID = "cs2_terminal_first_aid";
+    private boolean claimed, aidClaimed;
+    int nextFullNotice;
+
+    boolean aidClaimed() { return aidClaimed; }
 
     boolean claimed() { return claimed; }
     boolean pending() { return !reserve.isEmpty(); }
@@ -59,8 +65,40 @@ final class TerminalRations {
         return true;
     }
 
+    static List<ItemStack> firstAid() {
+        var items = new ArrayList<ItemStack>(4);
+        for (var key : List.of("heal", "medkit", "bandage", "bandage")) {
+            var item = TerminalKit.supply(key);
+            CustomData.update(DataComponents.CUSTOM_DATA, item, tag -> tag.putBoolean(AID, true));
+            items.add(item);
+        }
+        return items;
+    }
+
+    boolean collectAid(ServerPlayer player) {
+        if (aidClaimed) return false;
+        aidClaimed = true;
+        reserve.addAll(firstAid());
+        refill(player);
+        return true;
+    }
+
+    static boolean isFirstAid(ItemStack stack) {
+        var data = stack.get(DataComponents.CUSTOM_DATA);
+        if (stack.isEmpty() || data == null || !data.contains(AID)) return false;
+        var tag = data.copyTag();
+        if (!tag.getBoolean(AID)) return false;
+        return switch (tag.getString(TerminalArt.TAG)) {
+            case "heal" -> stack.is(Items.POTION) && stack.has(DataComponents.POTION_CONTENTS)
+                    && stack.get(DataComponents.POTION_CONTENTS).potion().filter(Potions.STRONG_HEALING::equals).isPresent();
+            case "medkit", "bandage" -> stack.is(Items.PAPER) && tag.getInt("cs2_uses") > 0
+                    && "medical".equals(tag.getString("cs2_type"));
+            default -> false;
+        };
+    }
+
     private void keep(ItemStack stack) {
-        if (food(stack)) reserve.add(stack.copy());
+        if (food(stack) || aidClaimed && isFirstAid(stack)) reserve.add(stack.copy());
     }
 
     void exchange(ServerPlayer player, TerminalKit.Order order) {

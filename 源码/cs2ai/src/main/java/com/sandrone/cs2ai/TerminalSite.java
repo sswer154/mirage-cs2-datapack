@@ -158,7 +158,7 @@ final class TerminalSite {
         if (!fixtures.keySet().equals(java.util.Set.of("seal", "cage", "mesh", "window", "crate", "table"))
                 || fixtures.get("cage").size() != 4 || fixtures.get("mesh").size() != 9)
             throw new IllegalArgumentException("终点站临时机关不完整");
-        for (var name : List.of("body", "cage", "cage_side", "mesh", "kit2", "kit3", "diagram")) point(name);
+        for (var name : List.of("aid", "body", "cage", "cage_side", "mesh", "kit2", "kit3", "diagram")) point(name);
         for (int i = 1; i <= 10; i++) point("locker" + i);
         for (int i = 1; i <= 6; i++) point("sz" + i);
         for (int i = 1; i <= 10; i++) point("ep" + i);
