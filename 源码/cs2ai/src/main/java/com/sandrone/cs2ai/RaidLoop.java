@@ -601,6 +601,7 @@ public final class RaidLoop {
             world.begin(level, party, supply);
             run = new RaidRules(world.map, reserve);
             zones = new RaidZones(level, world.map, party.size(), supply);
+            com.sandrone.cs2grenade.GrenadeManager.smokeListener(zones::nearMiss);
             var spawn = world.map.getAsJsonObject("spawn");
             int i = 0;
             for (var t : squad.values()) {
@@ -1821,6 +1822,7 @@ public final class RaidLoop {
         ballot = new RaidBallot();
         reconnect.clear();
         run = null;
+        com.sandrone.cs2grenade.GrenadeManager.smokeListener(null);
         zones = null;
         closing = false;
     }

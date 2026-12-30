@@ -122,6 +122,12 @@ public final class SmokeRegression {
                 "perpendicular tunnel");
         var shortShot = new Hole(true, LEFT, new Vec3(-.8,.5,.5), .52f, 4, 9, 11);
         check(new SmokeRay(LEFT, RIGHT).obscured(ONE, 0, List.of(shortShot), 10), "finite tunnel");
+        check(new SmokeRay(LEFT, RIGHT).passage(ONE, 0, List.of(shot), 13) >= .5
+                && new SmokeRay(LEFT, RIGHT).passage(ONE, 0, List.of(he), 24) == 0,
+                "repeat shot through a bullet channel vs clear blast opening");
+        check(SmokeProjectiles.track(.04, true) && !SmokeProjectiles.track(.04, false)
+                && !SmokeProjectiles.track(Double.NaN, true) && !SmokeProjectiles.track(0, true),
+                "slow rounds, stationary and invalid projectiles");
         var layered = new SmokeRay(LEFT, RIGHT);
         check(!layered.obscured(ONE, 0, List.of(he), 5) && layered.obscured(ONE, 0, List.of(), 5),
                 "hole cannot remove another volume");

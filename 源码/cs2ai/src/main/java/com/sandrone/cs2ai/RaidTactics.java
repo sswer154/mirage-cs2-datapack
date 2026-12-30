@@ -732,6 +732,10 @@ final class RaidTactics {
         return false;
     }
 
+    boolean utilityReady(int now) { return now >= nextThrow && canRespond(now); }
+
+    void utilitySpent(int now) { nextThrow = now + 85; }
+
     private boolean toss(TrainingBot bot, Vec3 threat, boolean boss, int now) {
         if (now < nextThrow || !squad.mayThrow(now)
                 || orders != null && (!orders.maySolve(now) || !bot.raid.throwing.fresh(targetId, now))
@@ -776,7 +780,7 @@ final class RaidTactics {
         if (!BotGrenades.release(bot, grenade, 0)) return false;
         if (orders != null) orders.solved(now, true);
         squad.threw(now);
-        nextThrow = now + 85;
+        utilitySpent(now);
         bot.swing(InteractionHand.MAIN_HAND, true);
         if (bot.raid != null) BotVoice.emit(bot, zone, BotVoice.grenadeThrowCue(bot.raid.role, grenade.kind().equals("teargas")));
         bot.brain.trace(now, "raid_throw", grenade.kind(), threat);

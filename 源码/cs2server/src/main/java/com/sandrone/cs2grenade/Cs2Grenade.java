@@ -125,6 +125,7 @@ public class Cs2Grenade {
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStoppingEvent event) -> {
             DoorRecovery.finish(event.getServer());
             for (var level : event.getServer().getAllLevels()) GrenadeManager.clearRaid(level);
+            GrenadeManager.smokeListener(null);
             GrenadeManager.purgeTransientVisuals(event.getServer());
             SmokeProjectiles.clear();
             GrenadeManager.resetOrphanSweepState();

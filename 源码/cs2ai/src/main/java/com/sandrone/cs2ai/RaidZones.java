@@ -44,6 +44,16 @@ final class RaidZones {
     void provoke(String zone) { hostileGarrisons.add(zone); }
     boolean provoked(String zone) { return hostileGarrisons.contains(zone); }
     private final List<TrainingBot> units = new ArrayList<>();
+    final RaidSmokeCounter counter = new RaidSmokeCounter();
+
+    void nearMiss(ServerPlayer player, net.minecraft.world.entity.projectile.Projectile shot,
+                  Vec3 from, Vec3 to, int volume, boolean prior, int now) {
+        if (RaidLoop.paused() || player.level() != level || shot.level() != level || !participating(player)) return;
+        for (var bot : units) {
+            if (bot.raid != null && bot.isAlive() && bot.raidMatch == this)
+                bot.raid.nearMiss(player, from, to, volume, prior, now);
+        }
+    }
     private final Set<ServerPlayer> players = new HashSet<>();
     final RaidPairs pairs = new RaidPairs();
     private final java.util.Map<String, RaidOrders> orders = new java.util.HashMap<>();
@@ -403,6 +413,7 @@ final class RaidZones {
 
     private void clearContact(ServerPlayer player, boolean downed) {
         flashes.remove(player.getUUID());
+        counter.forget(player.getUUID());
         environments.remove(player.getUUID());
         for (var board : orders.values()) board.forget(player.getUUID());
         for (var board : patrolOrders.values()) board.forget(player.getUUID());

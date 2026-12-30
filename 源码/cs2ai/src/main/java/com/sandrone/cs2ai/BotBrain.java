@@ -601,7 +601,7 @@ final class BotBrain {
             return;
         }
         if (alreadySeen(source, emitted)) return;
-        boolean gunshot = kind == Cs2Ai.NoiseKind.SHOT;
+        boolean gunshot = kind == Cs2Ai.NoiseKind.SHOT || kind == Cs2Ai.NoiseKind.QUIET_SHOT;
         boolean quiet = kind == Cs2Ai.NoiseKind.DOOR || kind == Cs2Ai.NoiseKind.RELOAD;
         boolean blast = kind == Cs2Ai.NoiseKind.EXPLOSION || kind == Cs2Ai.NoiseKind.VANILLA_EXPLOSION;
         boolean blocked = !blast && (!knownChunks(eye, origin) || !blocksClear(eye, origin));
@@ -1367,7 +1367,7 @@ final class BotBrain {
     private boolean followsSound(int now) {
         return switch (soundKind) {
             case DOOR, RELOAD -> quietAlert - (now - quietTick) * .01 >= .62;
-            case SHOT, STEP, STEP_ACTION, EXPLOSION, VANILLA_EXPLOSION, GRENADE_IMPACT -> true;
+            case SHOT, QUIET_SHOT, STEP, STEP_ACTION, EXPLOSION, VANILLA_EXPLOSION, GRENADE_IMPACT -> true;
         };
     }
 
@@ -3068,12 +3068,16 @@ final class BotBrain {
     }
 
     private boolean canSee(Vec3 origin, Vec3 target) {
-        return knownChunks(origin, target)
-                && !com.sandrone.cs2grenade.VisibilityGeometry.solidWallBetween(bot, origin, target, false)
-                && !GrenadeManager.isRayOccludedBySmoke(level, origin, target);
+        return knownChunks(origin, target) && !shielded(origin, target, 0);
     }
 
-    private boolean knownChunks(Vec3 origin, Vec3 target) {
+    // Use the same cover as flash(), including cloud dissipation before the fuse ends.
+    boolean shielded(Vec3 origin, Vec3 target, int fuse) {
+        return com.sandrone.cs2grenade.VisibilityGeometry.solidWallBetween(bot, origin, target, false)
+                || GrenadeManager.smokeOccludesAfter(level, origin, target, true, fuse);
+    }
+
+    boolean knownChunks(Vec3 origin, Vec3 target) {
         int minX = Mth.floor(Math.min(origin.x, target.x)) >> 4;
         int minZ = Mth.floor(Math.min(origin.z, target.z)) >> 4;
         int maxX = Mth.floor(Math.max(origin.x, target.x)) >> 4;

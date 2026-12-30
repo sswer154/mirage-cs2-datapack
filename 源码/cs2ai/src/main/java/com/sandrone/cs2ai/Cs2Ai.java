@@ -1018,7 +1018,8 @@ public final class Cs2Ai {
                 || !level.getServer().isSameThread() || instance.bots.isEmpty()
                 || !(source instanceof TrainingBot || source instanceof ServerPlayer player && audiblePlayer(player, level))) return;
         NoiseKind kind = switch (sound) {
-            case "shoot", "shoot_3p", "silence", "silence_3p" -> NoiseKind.SHOT;
+            case "shoot", "shoot_3p" -> NoiseKind.SHOT;
+            case "silence", "silence_3p" -> NoiseKind.QUIET_SHOT;
             case "reload_tactical", "reload_empty" -> NoiseKind.RELOAD;
             default -> null;
         };
@@ -1317,7 +1318,7 @@ public final class Cs2Ai {
     }
 
     enum NoiseKind {
-        SHOT, STEP, STEP_ACTION, EXPLOSION, VANILLA_EXPLOSION, DOOR, RELOAD, GRENADE_IMPACT;
+        SHOT, QUIET_SHOT, STEP, STEP_ACTION, EXPLOSION, VANILLA_EXPLOSION, DOOR, RELOAD, GRENADE_IMPACT;
         boolean footstep() { return this == STEP || this == STEP_ACTION; }
     }
 

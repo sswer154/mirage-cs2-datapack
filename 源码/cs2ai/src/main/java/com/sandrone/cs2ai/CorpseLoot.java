@@ -63,9 +63,9 @@ final class CorpseLoot {
     record Kit(int he, int flash, int gas, int charges, int ammoCap) {
         static Kit forRole(BotRole role) {
             return switch (role) {
-                case BLACK_DIV -> new Kit(1, 1, 0, 1, 8);
-                case BLACK_DIV_ELITE -> new Kit(1, 1, 1, 2, 12);
-                case WEDGE -> new Kit(1, 1, 2, 3, 16);
+                case BLACK_DIV -> new Kit(1, 1, 1, 1, 8);
+                case BLACK_DIV_ELITE -> new Kit(1, 1, 2, 2, 12);
+                case WEDGE -> new Kit(1, 1, 3, 3, 16);
                 case BOSS_KILLA -> new Kit(2, 1, 0, 2, 24);
                 case BOSS_TAGILLA -> new Kit(2, 1, 0, 3, 20);
                 case BOSS_RESHALA -> new Kit(1, 1, 0, 2, 16);

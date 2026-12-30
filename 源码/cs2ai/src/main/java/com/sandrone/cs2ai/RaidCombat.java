@@ -75,6 +75,7 @@ final class RaidCombat {
                 && !RaidMovement.sameFloor(bot.position(), observation);
     }
     private int lastVisualAt = Integer.MIN_VALUE;
+    private int lastSmokeLoss = Integer.MIN_VALUE;
     private final Map<UUID, Integer> retaliation = new HashMap<>();
     private int nextEscort, watchUntil;
     private Vec3 watchPost, casualty;
@@ -227,10 +228,44 @@ final class RaidCombat {
     }
 
     private void offerSmoke(UUID source, Vec3 travel, int volume, int now) {
-        if (dormant() || !bot.isAlive() || bot.isRemoved() || bot.isNoAi() || blinded()
-                || bot.isReloading() || bot.emptyMagazine() || bot.treating() || bot.committedTreatment()
-                || !tactics.canRespond(now) || !suppression.available(now)) return;
-        if (suppression.begin(role, source, travel, volume, now, bot.getRandom())) wake();
+        offerSmoke(source, travel, volume, now, RaidSuppression.Trigger.HIT);
+    }
+
+    boolean canCounter(int now) {
+        return role.blackFox() && !dormant() && bot.isAlive() && !bot.isRemoved() && !bot.isNoAi() && !blinded()
+                && !bot.isReloading() && !bot.treating() && !bot.committedTreatment() && tactics.canRespond(now);
+    }
+
+    private void offerSmoke(UUID source, Vec3 travel, int volume, int now, RaidSuppression.Trigger reason) {
+        if (bot.raidMatch == null || !canCounter(now)) return;
+        var axis = RaidSuppression.direction(travel);
+        if (axis == null) return;
+        var eye = bot.getEyePosition();
+        var end = eye.add(axis.scale(96));
+        var near = GrenadeManager.smokeContact(level, volume, eye, end);
+        if (near != null && bot.brain.blocksClear(eye, near)) {
+            var far = GrenadeManager.smokeContact(level, volume, end, eye);
+            if (far != null) bot.raidMatch.counter.signal(volume, zoneId, source, near, far, reason, now);
+        } else if (reason != RaidSuppression.Trigger.HIT) return;
+        if (!bot.emptyMagazine() && suppression.begin(role, source, travel, volume, now, bot.getRandom(), reason))
+            wake();
+    }
+
+    private void blockedBySmoke(UUID source, Vec3 point, int now, RaidSuppression.Trigger reason) {
+        var eye = bot.getEyePosition();
+        if (!smokeOccluded(eye, point) || !bot.brain.blocksClear(eye, point)) return;
+        int volume = GrenadeManager.smokePassage(level, eye, point);
+        if (volume >= 0) offerSmoke(source, eye.subtract(point), volume, now, reason);
+    }
+
+    void nearMiss(ServerPlayer source, Vec3 from, Vec3 to, int volume, boolean prior, int now) {
+        if (!role.blackFox()) return;
+        var body = bot.getBoundingBox();
+        var close = RaidSmokeCounter.closest(from, to, body.getCenter());
+        if (close == null || body.contains(from) || body.clip(from, to).isPresent() || !canCounter(now) || !accepts(source)) return;
+        if (!prior && GrenadeManager.smokePassage(level, from, close) != volume) return;
+        if (bot.brain.blocksClear(bot.getEyePosition(), close))
+            offerSmoke(source.getUUID(), to.subtract(from), volume, now, RaidSuppression.Trigger.GRAZE);
     }
 
     private boolean inside(ServerPlayer player) {
@@ -632,8 +667,17 @@ final class RaidCombat {
                 var frame = perception.observe(bot, player, role, now, inVisionCone(player, now), tracked,
                         player == target, this::scanRay);
                 work.sight(started);
-                if (frame.blocked() && !smokeInScan && role.blackFox())
-                    board.occluded(id, bot.getUUID(), now);
+                if (frame.blocked() && role.blackFox()) {
+                    if (!smokeInScan) board.occluded(id, bot.getUUID(), now);
+                    else if (player == target) {
+                        var prior = memory.sight(id);
+                        if (prior != null && prior.tick() > lastSmokeLoss && now - prior.tick() <= 40) {
+                            // A disappearing silhouette is a single clue, not continuing fire.
+                            lastSmokeLoss = prior.tick();
+                            blockedBySmoke(id, prior.point().add(0, 1.2, 0), now, RaidSuppression.Trigger.LOST);
+                        }
+                    }
+                }
                 if (!frame.confirmed()) continue;
                 parts = frame.mask();
             } else {
@@ -739,7 +783,7 @@ final class RaidCombat {
 
     static int hearingRange(BotRole role, Cs2Ai.NoiseKind kind, boolean sneaking, boolean silentWalk) {
         return switch (kind) {
-            case SHOT -> role.gunshotHear;
+            case SHOT, QUIET_SHOT -> role.gunshotHear;
             case EXPLOSION, VANILLA_EXPLOSION -> role.gunshotHear + 10;
             case STEP -> sneaking || silentWalk ? 0 : role.stepHear;
             case STEP_ACTION -> sneaking ? 0 : role.stepHear;
@@ -766,8 +810,11 @@ final class RaidCombat {
         // The queue already sampled range and stance at emission. Only recheck membership now.
         if (!soundSource(source)) return;
         var sound = RaidContacts.Fix.signal(source.getUUID(), point, emitted, bot.getUUID(), RaidContacts.Source.SOUND);
-        if (kind == Cs2Ai.NoiseKind.SHOT && bot.raidMatch != null && role.blackFox() && accepts(source)) {
+        if ((kind == Cs2Ai.NoiseKind.SHOT || kind == Cs2Ai.NoiseKind.QUIET_SHOT)
+                && bot.raidMatch != null && role.blackFox() && accepts(source)) {
             bot.raidMatch.orders(zoneId).heardShot(source.getUUID(), point, emitted);
+            if (kind == Cs2Ai.NoiseKind.SHOT && now - emitted <= 10)
+                blockedBySmoke(source.getUUID(), point.add(.5, 1.2, .5), now, RaidSuppression.Trigger.SOUND);
         }
         if (!memory.receive(sound, now) || target != null && lastContactAt >= emitted) return;
         wake();
@@ -914,10 +961,16 @@ final class RaidCombat {
             bot.aimWeapon(false, now);
             return;
         }
+        if (fox && !visible && !blind && bot.raidMatch.counter.respond(bot, peers, now)) return;
+        boolean covering = fox && bot.raidMatch.counter.cover(bot, visible ? target.getEyePosition() : null, now);
+        if (covering) {
+            suppression.cancel();
+            if (!visible) return;
+        }
         if (suppression.active()) {
             shelter.clear();
             tactics.endStealth();
-            if (visible || blind || !fox) suppression.cancel();
+            if (blind || !fox || suppression.yieldToSight(visible ? target.getUUID() : null, now)) suppression.cancel();
             else if (suppression.tick(bot, peers, now)) return;
         }
         if (searching) {
@@ -934,7 +987,7 @@ final class RaidCombat {
                 return;
             }
         }
-        boolean patrolShot = fox && patrol.engage(now, bot.position(), bot.holdingAim(now) ? bot.getMainHandItem() : null,
+        boolean patrolShot = covering || fox && patrol.engage(now, bot.position(), bot.holdingAim(now) ? bot.getMainHandItem() : null,
                 visible ? target : null);
         if (patrolShot) aim.preAimed(now);
         Vec3 exit = null, early = null;
