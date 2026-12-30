@@ -260,7 +260,7 @@ final class RaidRules {
     String objective() {
         if (paid) return "停留在 H 区 " + Math.ceilDiv(extractTicks, 20) + " 秒";
         return switch (stage) {
-            case 1 -> gates.containsKey("locker") ? "绞车室取绿棒 · 医务室取更衣室门卡 · 轮机舱自由通行"
+            case 1 -> gates.containsKey("locker") ? "绞车室取绿棒 · 医务室取更衣室门卡"
                     : "取绿棒，医务室取卡，开启轮机舱";
             case 2 -> engineExits.isEmpty() ? "穿过轮机舱，前往停机坪" : "从轮机舱楼梯上到 2F";
             case 3 -> "H 区撤离 · 探索 B1 U 形弯 · 沿外舷前往锁链门";
