@@ -15,7 +15,7 @@ record RaidHitEligibility(boolean standingMember, boolean sameLevel, boolean con
         // Authored expeditions still require the original zone and bounds.
         if (victim.raidMatch == null) return victim.raid.accepts(player);
         return new RaidHitEligibility(victim.raidMatch.participating(player), player.level() == victim.level(),
-                !player.isRemoved() && !player.hasDisconnected(), player.isCreative(), RaidLoop.paused()).allowed();
+                !player.isRemoved() && !player.hasDisconnected(), player.isCreative(), victim.raidMatch.paused()).allowed();
     }
 
     static boolean icebreakerDamage(TrainingBot victim, DamageSource source) {
@@ -24,6 +24,6 @@ record RaidHitEligibility(boolean standingMember, boolean sameLevel, boolean con
         if (source.getDirectEntity() instanceof Projectile projectile && projectile.getOwner() instanceof ServerPlayer player)
             return accepts(victim, player);
         // Environmental damage follows the existing reconnect pause.
-        return !RaidLoop.paused();
+        return !victim.raidMatch.paused();
     }
 }

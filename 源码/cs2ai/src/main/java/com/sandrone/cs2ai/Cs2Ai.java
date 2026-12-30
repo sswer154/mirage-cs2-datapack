@@ -917,7 +917,7 @@ public final class Cs2Ai {
         boolean expeditionPaused = ExpeditionRun.paused(server);
         for (int i = 0; i < bots.size(); i++) {
             TrainingBot bot = bots.get((first + i) % bots.size());
-            if (bot.raidMatch != null ? RaidLoop.paused()
+            if (bot.raidMatch != null ? bot.raidMatch.paused()
                     : expeditionPaused && bot.getTags().contains(ExpeditionRun.BOT)) continue;
             if (bot.mode == TrainingBot.Mode.DEATHMATCH && (pvpPaused || bot.isNoAi())) {
                 if (!bot.getNavigation().isDone()) bot.getNavigation().stop();
@@ -1116,7 +1116,10 @@ public final class Cs2Ai {
             }
             owner.raid.launch(projectile, tick);
         }
-        if (owner.raidMatch != null) projectile.addTag(RaidZones.SHOT);
+        if (owner.raidMatch != null) {
+            projectile.addTag(RaidZones.SHOT);
+            if (owner.raidMatch.terminal) projectile.addTag(TerminalCampaign.PLAYING);
+        }
         if (projectileCapacityReached()) {
             event.setCanceled(true);
             work.cancelProjectile();

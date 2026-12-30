@@ -5,13 +5,11 @@ import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import java.util.ArrayList;
 import java.util.List;
-import net.minecraft.ChatFormatting;
 import net.minecraft.commands.arguments.item.ItemInput;
 import net.minecraft.commands.arguments.item.ItemParser;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.TextColor;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -60,41 +58,34 @@ final class ShopEntryRegression {
         check(TerminalBridge.statusLore(null).equals(List.of("通行证信息暂不可用")),
                 "unavailable bridge has a player-facing message");
         var entries = LobbyMenu.modeEntries(LobbyMenu.Mode.PVE);
-        check(entries.stream().map(ShopDefinition.ShopEntry::slot).toList().equals(List.of(19, 21, 23, 25, 31)),
-                "raid centred below the four modes");
-        var entry = entries.getLast();
-        var star = entry.display().copy();
-        check(star.is(Items.NETHER_STAR) && Boolean.TRUE.equals(star.get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE)),
-                "glowing nether star");
-        var title = star.get(DataComponents.CUSTOM_NAME);
-        var red = TextColor.fromLegacyFormat(ChatFormatting.RED);
-        check(title.getString().equals("【高难】破冰船 · 黑狐突袭") && red.equals(title.getStyle().getColor())
-                && title.getStyle().isBold() && TextColor.fromLegacyFormat(ChatFormatting.WHITE)
-                .equals(title.getSiblings().getFirst().getStyle().getColor()), "red warning, white name");
-        var lore = star.get(DataComponents.LORE).lines();
-        check(red.equals(lore.getFirst().getStyle().getColor()) && lore.getFirst().getString().contains("【高难】")
-                && lore.stream().anyMatch(line -> line.getString().contains("战备配装"))
-                && lore.stream().anyMatch(line -> line.getString().contains("撤离")), "raid instructions");
+        check(entries.stream().map(ShopDefinition.ShopEntry::slot).toList().equals(List.of(19, 21, 23, 25)),
+                "exactly four primary modes");
         var picker = LobbyMenu.modeOptions(LobbyMenu.Mode.PVE);
-        for (var state : List.of("4/4 · 队伍已满", "1/4 · 可加入", "3/4 · 突袭进行中", "暂未开放 · 缺少 cs2ai")) {
-            var live = LobbyMenu.modeEntries(LobbyMenu.Mode.PVE,
-                    java.util.Map.of(LobbyMenu.Mode.PVE, List.of("1–4 人", "标准 10 波", "2/4 人 · 待准备 1 人")), state);
-            var options = LobbyMenu.modeOptions(LobbyMenu.Mode.PVE, live);
-            var detail = live.getLast().display().get(DataComponents.LORE).lines().stream().map(Component::getString).toList();
-            check(options.getLast().status().equals(state) && options.getLast().detail().equals(detail)
-                    && options.getLast().detail().getFirst().contains("50 分钟")
-                    && options.get(3).status().equals("2/4 人 · 待准备 1 人"), "picker mirrors live cards: " + state);
+        check(picker.size() == 4 && picker.getLast().selected() && picker.getLast().action().equals("mode pve"),
+                "one cooperative entry");
+        var live = LobbyMenu.modeEntries(LobbyMenu.Mode.PVE,
+                java.util.Map.of(LobbyMenu.Mode.PVE, List.of("1–4 人", "标准 10 波", "2/4 人 · 待准备 1 人")));
+        var options = LobbyMenu.modeOptions(LobbyMenu.Mode.PVE, live);
+        check(options.getLast().status().equals("2/4 人 · 待准备 1 人"), "live mode status");
+        for (int i = 0; i < entries.size(); i++)
+            check(entries.get(i).commands().equals(List.of("cs2lobby click " + picker.get(i).action())), "top picker parity");
+        check(PveCatalog.categories().stream().map(PveCatalog.Entry::action).toList().equals(List.of(
+                "page pve_extraction", "page pve_story", "page pve_waves", "page pve_maps_expedition")), "PvE branches");
+        for (var row : PveCatalog.categories()) {
+            check(row.card().commands().equals(List.of("cs2lobby click " + row.option().action())), "catalog parity");
+            check(PveCatalog.parent(row.action().substring(5)).equals("pve"), "nested return");
         }
-        var option = picker.getLast();
-        check(option.name().equals(title.getString()) && !option.selected() && picker.get(3).selected()
-                && option.action().equals("icebreaker") && LobbyMenu.Mode.byId(option.action()) == null
-                && entry.commands().equals(List.of("cs2lobby click " + option.action())), "independent picker route");
+        for (var rule : List.of("standard", "campaign", "endless", "weekly")) {
+            var page = PveCatalog.pageFor(rule, "tidal");
+            check(PveCatalog.listMode(page).equals(rule) && PveCatalog.parent(page).equals(PveCatalog.WAVES), "wave list");
+        }
+        check(PveCatalog.pageFor("campaign", RainportLobby.KEY).equals(PveCatalog.STORY)
+                && PveCatalog.pageFor("hunt", HuntLobby.KEY).equals(PveCatalog.STORY)
+                && !PveCatalog.ordinaryMap(HuntLobby.KEY, HuntLobby.MAP, "hunt")
+                && PveCatalog.listMode("pve_maps_hunt").isEmpty(), "no special maps in local wave lists");
 
         var dispatcher = new CommandDispatcher<String>();
         var hints = new ArrayList<Component>();
-        check(LobbyMenu.raidShortcut().slot() == 22 && LobbyMenu.raidShortcut().commands().equals(entry.commands())
-                && lore.stream().anyMatch(line -> line.getString().contains("查看不会入队")),
-                "home, modes and picker route to the same preview");
         check(LobbyMenu.openRaidLobby(dispatcher, "player", hints::add) == 0
                 && hints.getFirst().getString().contains("暂未开放"), "optional mod missing");
         var clicks = new ArrayList<String>();
@@ -113,5 +104,12 @@ final class ShopEntryRegression {
         for (int i = 0; i < 2; i++) check(LobbyMenu.openRaidLobby(dispatcher, "player", hints::add) == 1, "raid preview");
         check(clicks.equals(List.of("lobby:player", "lobby:player")) && hints.size() == 2,
                 "repeated previews never dispatch join");
+        check(LobbyMenu.openTerminalLobby(dispatcher, "player", hints::add) == 0
+                && hints.getLast().getString().contains("终点站暂未开放"), "terminal dependency unavailable");
+        dispatcher.register(LiteralArgumentBuilder.<String>literal("cs2terminal")
+                .then(LiteralArgumentBuilder.<String>literal("lobby").executes(ctx -> ctx.getSource().equals("ready") ? 1 : 0)));
+        check(LobbyMenu.openTerminalLobby(dispatcher, "unbound", hints::add) == 0
+                && LobbyMenu.openTerminalLobby(dispatcher, "ready", hints::add) == 1,
+                "a missing site must not discard the lobby selection");
     }
 }

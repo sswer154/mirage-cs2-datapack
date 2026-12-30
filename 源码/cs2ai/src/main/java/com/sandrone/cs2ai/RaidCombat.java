@@ -20,6 +20,9 @@ final class RaidCombat {
     static final String PREFIX = "cs2_zone.";
     final BotRole role;
     final RaidFaction faction;
+    final boolean pierGuard;
+    private int signals;
+    private boolean firingBlank;
     private final RaidDuel duel = new RaidDuel();
     private boolean duelShot;
     final String zoneId;
@@ -117,6 +120,8 @@ final class RaidCombat {
         role = BotRole.parse(config.getString("botRole"));
         faction = config.contains("raidFaction") ? RaidFaction.valueOf(config.getString("raidFaction")) : RaidFaction.LEGACY;
         zoneId = config.getString("zoneId");
+        pierGuard = bot.raidMatch != null && bot.raidMatch.terminal
+                && faction == RaidFaction.RUAF && config.getBoolean("terminalGuard");
         if (role == null || !validZone(zoneId)) throw new IllegalArgumentException("Invalid raid placement");
         damage = RaidDamage.read(config, role);
         bossAi = role.terminalUnit() ? new TerminalBossAi(role) : null;
@@ -174,8 +179,8 @@ final class RaidCombat {
         if (dormant()) return;
         wake();
         if (bot.raidMatch != null && (faction == RaidFaction.RUAF || faction == RaidFaction.CIVILIAN))
-            bot.raidMatch.provoke(zoneId);
-        if (faction == RaidFaction.CIVILIAN) return;
+            bot.raidMatch.incident(zoneId, faction, damage);
+        if (faction == RaidFaction.CIVILIAN || pierGuard) return;
         // Positive damage was validated at impact. Stepping out afterwards must not cancel the response.
         bossLastHitTick = now;
         if (bossAi != null) {
@@ -302,14 +307,15 @@ final class RaidCombat {
 
     boolean accepts(LivingEntity actor) {
         if (actor instanceof TrainingBot other) {
-            return bot.raidMatch != null && !dormant() && !RaidLoop.paused() && sameEncounter(other)
+            return bot.raidMatch != null && !dormant() && !bot.raidMatch.paused() && sameEncounter(other)
                     && !other.raid.dormant() && other.isAlive() && !other.isRemoved()
+                    && (!pierGuard || bot.raidMatch.guard.covers())
                     && faction.fights(other.raid.faction)
                     && bot.brain.withinExpeditionBounds(other.position());
         }
         if (dormant() || !(actor instanceof ServerPlayer player) || actor.level() != level || actor.isRemoved()
                 || player.isCreative() || player.isSpectator() || player.getTags().contains("cs2_raid_down")) return false;
-        if (!faction.hostilePlayer(bot.raidMatch != null && bot.raidMatch.provoked(zoneId))) return false;
+        if (!hostileToPlayers()) return false;
         if (standaloneBoss) {
             return !player.getTags().contains("cs2_icebreaker")
                     && (bot.brain.withinExpeditionBounds(player.position())
@@ -446,7 +452,7 @@ final class RaidCombat {
     // Use the last observation or report only. An unseen player's live position
     // must never steer door interactions after contact is lost.
     Vec3 doorTarget(int now) {
-        if (blinded() || RaidLoop.paused() || bot.committedTreatment() || tactics.evading() || suppression.active()) return null;
+        if (blinded() || bot.raidMatch != null && bot.raidMatch.paused() || bot.committedTreatment() || tactics.evading() || suppression.active()) return null;
         if (roam.goal() != null) return roam.goal();
         Vec3 clue = investigation.activeGoal();
         if (clue != null) return clue;
@@ -543,6 +549,7 @@ final class RaidCombat {
     }
 
     private boolean smokeInScan;
+    private int terminalExposure = Integer.MIN_VALUE;
 
     private boolean scanRay(Vec3 point) {
         bot.brain.work().raidRay();
@@ -678,6 +685,10 @@ final class RaidCombat {
                         }
                     }
                 }
+                // Wait for the normal visual confirmation before tracking the player.
+                // During that delay a new NPC duel must not turn us away from a
+                // visible silhouette. Smoke, sound and second-hand reports do not count.
+                if (match.terminal && frame.mask() != 0) terminalExposure = now;
                 if (!frame.confirmed()) continue;
                 parts = frame.mask();
             } else {
@@ -791,12 +802,16 @@ final class RaidCombat {
         };
     }
 
+    private boolean hostileToPlayers() {
+        return !pierGuard && faction.hostilePlayer(bot.raidMatch != null && bot.raidMatch.provoked(zoneId));
+    }
+
     private boolean soundSource(LivingEntity source) {
         if (dormant() || !(source instanceof ServerPlayer player) || player.isCreative()
-                || !faction.hostilePlayer(bot.raidMatch != null && bot.raidMatch.provoked(zoneId))
+                || !hostileToPlayers()
                 || player.level() != level || !player.isAlive() || player.isSpectator()) return false;
         if (standaloneBoss) return !player.getTags().contains("cs2_icebreaker");
-        return bot.raidMatch != null ? !RaidLoop.paused() && bot.raidMatch.participating(player)
+        return bot.raidMatch != null ? !bot.raidMatch.paused() && bot.raidMatch.participating(player)
                 : accepts(player);
     }
 
@@ -838,6 +853,60 @@ final class RaidCombat {
         if (bot.raidMatch != null && bossAi == null) tactics.travelPace(bot, now);
     }
 
+    boolean firingBlank() { return firingBlank; }
+
+    private void guardPost(int now, boolean blind) {
+        duel.reset();
+        if (tactics.emergency(bot, role, zoneId, null, now)) {
+            bot.aimWeapon(false, now);
+            return;
+        }
+        stopRoaming();
+        RaidMovement.brake(bot);
+        if (blind || signals >= 2 || bot.raidMatch.guard.response() != TerminalGuard.Response.WARN) {
+            bot.aimWeapon(false, now);
+            return;
+        }
+        // Only warn the arriving squad in person. No aiming through the vessel,
+        // smoke or a wall, and no repeated bursts while the team waits to board.
+        ServerPlayer seen = null;
+        double nearest = rangeSquared;
+        for (var p : level.players()) {
+            double d = bot.distanceToSqr(p);
+            if (d > nearest || !bot.raidMatch.participating(p) || !inside(p) || !clear(p.getEyePosition())) continue;
+            nearest = d;
+            seen = p;
+        }
+        if (seen == null) {
+            bot.aimWeapon(false, now);
+            return;
+        }
+        var above = seen.getEyePosition().add(0, 1.3, 0);
+        // Vanilla can level a mob's pitch between ticks. A close warning often
+        // needs more elevation than one normal turn, even with yaw aligned.
+        var delta = above.subtract(bot.getEyePosition());
+        bot.setXRot((float) -Math.toDegrees(Math.atan2(delta.y, delta.horizontalDistance())));
+        bot.reloadIfNeeded(now, bot.emptyMagazine());
+        bot.aimWeapon(!bot.isReloading(), now);
+        if (!bot.brain.turnToward(above) || !weaponReady(now) || bot.isReloading() || bot.emptyMagazine()
+                || !clear(above)) return;
+        // Keep the real weapon animation, report and ammo use. The server drops
+        // the projectile before insertion, even if someone jumps across the line.
+        firingBlank = true;
+        authorizedAt = now;
+        try {
+            if (bot.shootAt(bot.getXRot(), bot.getYRot(), now) && bot.lastServerShotTick == now) {
+                signals++;
+                nextShot = now + 10;
+                level.sendParticles(net.minecraft.core.particles.ParticleTypes.CRIT,
+                        above.x, above.y, above.z, 4, .10, .05, .10, .02);
+            }
+        } finally {
+            firingBlank = false;
+            authorizedAt = -1;
+        }
+    }
+
     private void fight(int now, List<TrainingBot> peers) {
         authorizedAt = -1;
         if (dormant()) return;
@@ -851,6 +920,10 @@ final class RaidCombat {
         if ((now & 63) == 0) spent.keySet().removeIf(key -> now - key.tick > 200);
         boolean blind = blinded();
         if ((now & 63) == 0) retaliation.values().removeIf(until -> now >= until);
+        if (pierGuard && !bot.raidMatch.guard.covers()) {
+            guardPost(now, blind);
+            return;
+        }
         if (bossAi != null) {
             tickTerminalBoss(now, peers, blind);
             return;
@@ -961,6 +1034,8 @@ final class RaidCombat {
             bot.aimWeapon(false, now);
             return;
         }
+        if (visible && terminalExposure == now && duel.inBurst(now) && !bot.treating()
+                && duel.tick(bot, peers, rangeSquared, now, true)) return;
         if (fox && !visible && !blind && bot.raidMatch.counter.respond(bot, peers, now)) return;
         boolean covering = fox && bot.raidMatch.counter.cover(bot, visible ? target.getEyePosition() : null, now);
         if (covering) {
@@ -1058,7 +1133,7 @@ final class RaidCombat {
         }
         if (faction != RaidFaction.LEGACY && faction != RaidFaction.CIVILIAN && bot.raidMatch != null) {
             if (target == null && !watching && tactics.canPatrol(now) && !bot.treating()) {
-                if (duel.tick(bot, peers, rangeSquared, now)) {
+                if (duel.tick(bot, peers, rangeSquared, now, terminalExposure == now)) {
                     stopRoaming();
                     return;
                 }
@@ -1223,7 +1298,7 @@ final class RaidCombat {
 
     boolean canFire(int now) {
         return now == authorizedAt && bot.isAlive() && !tactics.evading()
-                && (duelShot || suppressing || crossingShot || aim.ready(now)) && !blinded();
+                && (firingBlank || duelShot || suppressing || crossingShot || aim.ready(now)) && !blinded();
     }
 
     void launch(Projectile bullet, int now) {
@@ -1320,6 +1395,13 @@ final class RaidCombat {
             snapshots.add(new TerminalBossAi.EnemySnapshot(player.getUUID(), player.position(),
                     bot.distanceTo(player), player.getY() - bot.getY(),
                     true, true, false, isPlayerVulnerable(player)));
+        }
+        boolean playerInView = bot.raidMatch != null && bot.raidMatch.terminal && !visiblePlayers.isEmpty();
+        if (playerInView) {
+            if (!blind && !bot.treating() && duel.inBurst(now)
+                    && duel.tick(bot, peers, rangeSquared, now, true)) return;
+            // Non-idle decisions bypass the duel tick. Drop any stale NPC warm-up too.
+            duel.reset();
         }
         if (!visiblePlayers.isEmpty() && bossSquad != null) {
             ServerPlayer closest = null;
@@ -1436,7 +1518,7 @@ final class RaidCombat {
                 // Only idle, opt-in raid placements can duel. Standalone practice and
                 // brother support keep their own decisions and never enter this branch.
                 if (faction == RaidFaction.BOSS && bot.raidMatch != null && !blind
-                        && !bot.treating() && duel.tick(bot, peers, rangeSquared, now)) return;
+                        && !bot.treating() && duel.tick(bot, peers, rangeSquared, now, playerInView)) return;
                 bot.reloadIfNeeded(now, true);
                 bot.aimWeapon(!bot.isReloading() && !bot.emptyMagazine(), now);
             }

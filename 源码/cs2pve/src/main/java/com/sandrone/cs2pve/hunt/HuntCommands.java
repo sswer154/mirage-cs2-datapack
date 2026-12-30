@@ -71,6 +71,13 @@ public final class HuntCommands {
                         "§6[猎场] §fjoin <地图> [难度] · spec <firepower|medic|cryo> · prepare 大厅准备 · start 出发\nready 进图集结 · frenzy · shop · trap <id> · vote <retry|quit> · leave · status · records"));
 
         HuntDeployment.register(root);
+        // Staging is held in the queue, not on the player. Include it before
+        // a different inventory owner can claim the same player.
+        root.then(Commands.literal("seat_free").requires(src -> src.hasPermission(2)).executes(ctx -> {
+            UUID id = ctx.getSource().getPlayerOrException().getUUID();
+            var session = active();
+            return lobby.members.contains(id) || session != null && session.hasMember(id) ? 0 : 1;
+        }));
 
         root.then(Commands.literal("join")
                 .then(Commands.argument("map", StringArgumentType.word())
@@ -287,6 +294,11 @@ public final class HuntCommands {
             return fail(src, "现有队伍已选择 " + mapName(lobbyMapId) + "（" + lobbyDiff.label + "），请勿中途切换。");
         }
         if (HuntReturn.pending(p)) return fail(src, "上局返还尚未完成，请先 /cs2hunt leave。");
+        var dispatcher = p.server.getCommands().getDispatcher();
+        var control = dispatcher.getRoot().getChild("cs2lobby");
+        if (control != null && control.getChild("can_hunt") != null
+                && dispatcher.execute("cs2lobby can_hunt", p.createCommandSourceStack().withPermission(2).withSuppressedOutput()) != 1)
+            return fail(src, "请先退出其他队伍，再加入猎场。");
         if (!HuntReturn.canEnter(p)) return fail(src, "请先结束其他对局、关闭外部容器并检查背包。");
         if (fromMenu && !HuntDeployment.bound(src)) return fail(src, "0号封锁线 尚未绑定，请联系管理员。");
         boolean added = !lobby.members.contains(p.getUUID());

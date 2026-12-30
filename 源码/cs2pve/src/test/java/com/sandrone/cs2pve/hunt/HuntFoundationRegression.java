@@ -152,6 +152,15 @@ public final class HuntFoundationRegression {
     }
 
     public static void main(String[] args) throws Exception {
+        var food = new net.minecraft.world.food.FoodData();
+        food.setFoodLevel(3);
+        food.setSaturation(0);
+        HuntSession.refillFood(food);
+        check(food.getFoodLevel() == 20 && food.getSaturationLevel() == 20, "hunter can sprint");
+        food.setSaturation(1);
+        HuntSession.refillFood(food);
+        HuntSession.refillFood(food);
+        check(food.getFoodLevel() == 20 && food.getSaturationLevel() == 20, "full hunger needs saturation too");
         check(HuntSession.effectiveDamage(10, 10, 5) == 0, "fully absorbed hit");
         check(HuntSession.effectiveDamage(10, 6, 9) == 4, "post mitigation");
         check(HuntSession.effectiveDamage(3, 0, 80) == 3, "no overkill charge");

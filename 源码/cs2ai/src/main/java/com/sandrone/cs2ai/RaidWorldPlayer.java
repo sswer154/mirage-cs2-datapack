@@ -18,7 +18,7 @@ final class RaidWorldPlayer {
     private RaidWorldPlayer() {}
 
     private static boolean owned(String tag) {
-        return tag.startsWith("cs2_zone.") || tag.equals("cs2_icebreaker")
+        return tag.startsWith("cs2_zone.") || tag.equals("cs2_icebreaker") || tag.equals("cs2_terminal")
                 || tag.equals("cs2_raid_down") || tag.equals("cs2_gasmask_active");
     }
 
@@ -71,9 +71,13 @@ final class RaidWorldPlayer {
     }
 
     static void clearForEntry(ServerPlayer player) {
+        clearForEntry(player, RaidWorld.get(player.serverLevel()));
+    }
+
+    static void clearForEntry(ServerPlayer player, RaidWorld journal) {
         try {
             // Only a completed world checkpoint may authorize destructive inventory changes.
-            var snapshot = RaidWorld.get(player.serverLevel()).checkedEntry(player.getUUID());
+            var snapshot = journal.checkedEntry(player.getUUID());
             InventorySnapshot.clear(player, new ChallengeSlots(player, snapshot));
         } catch (ReflectiveOperationException | LinkageError failure) {
             throw new IllegalStateException("无法隔离破冰船入场背包", failure);

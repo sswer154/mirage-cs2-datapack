@@ -43,12 +43,22 @@ final class RaidZones {
 
     void provoke(String zone) { hostileGarrisons.add(zone); }
     boolean provoked(String zone) { return hostileGarrisons.contains(zone); }
+
+    void incident(String zone, RaidFaction victim, net.minecraft.world.damagesource.DamageSource damage) {
+        if (victim != RaidFaction.RUAF && victim != RaidFaction.CIVILIAN) return;
+        provoke(zone);
+        if (terminal && victim == RaidFaction.RUAF && guard.record(victim, TerminalGuard.attack(damage))) {
+            var run = TerminalCampaign.match();
+            if (run != null && run.encounters.zones == this)
+                run.broadcast("§c" + guard.response().notice);
+        }
+    }
     private final List<TrainingBot> units = new ArrayList<>();
     final RaidSmokeCounter counter = new RaidSmokeCounter();
 
     void nearMiss(ServerPlayer player, net.minecraft.world.entity.projectile.Projectile shot,
                   Vec3 from, Vec3 to, int volume, boolean prior, int now) {
-        if (RaidLoop.paused() || player.level() != level || shot.level() != level || !participating(player)) return;
+        if (paused() || player.level() != level || shot.level() != level || !participating(player)) return;
         for (var bot : units) {
             if (bot.raid != null && bot.isAlive() && bot.raidMatch == this)
                 bot.raid.nearMiss(player, from, to, volume, prior, now);
@@ -113,7 +123,56 @@ final class RaidZones {
     }
     record Zone(String id, int stage, AABB bounds, List<Placement> placements, List<Vec3> patrolPoints) {}
 
+    final boolean terminal;
+    final TerminalGuard guard;
+    private boolean allAway;
+
+    RaidZones(ServerLevel level, int party) {
+        this.level = level;
+        this.partySize = party;
+        this.terminal = true;
+        guard = new TerminalGuard();
+        origin = null;
+        throwables = null;
+        zones = List.of();
+        wedgeRoamExcluded = List.of();
+        chainApproach = null;
+        bendToolRoom = null;
+        deployment = null;
+        events = null;
+    }
+
+    boolean paused() { return terminal ? allAway : RaidLoop.paused(); }
+
+    void terminalMember(ServerPlayer player, String zone) {
+        if (!terminal) throw new IllegalStateException();
+        if (!standing(player)) { disconnect(player); return; }
+        players.add(player);
+        allAway = false;
+        String next = RaidCombat.PREFIX + zone;
+        if (!player.getTags().contains(next)) {
+            player.getTags().removeIf(tag -> tag.startsWith(RaidCombat.PREFIX));
+            player.addTag(next);
+            RaidCombat.enterZone(units, player);
+        }
+    }
+
+    void deployTerminal(String zone, List<TrainingBot> added) {
+        units.addAll(added);
+        var line = added.stream().filter(b -> RaidPairs.eligible(b.raid.role)).toList();
+        if (!line.isEmpty()) {
+            pairs.form(zone, line.stream().map(b -> new RaidPairs.Member(b.getUUID(), b.raid.role, b.position())).toList());
+        }
+    }
+
+    void retireTerminal(TrainingBot bot) {
+        units.remove(bot);
+        pairs.leave(bot.getUUID());
+    }
+
     RaidZones(ServerLevel level, JsonObject map, int partySize, RaidThrowables throwables) {
+        terminal = false;
+        guard = null;
         var ship = RaidShipDoors.read(map);
         origin = ship == null ? null : ship.offset();
         this.throwables = throwables;
@@ -423,6 +482,7 @@ final class RaidZones {
     void disconnect(ServerPlayer player) {
         clearContact(player, false);
         players.remove(player);
+        if (terminal && players.isEmpty()) allAway = true;
     }
 
     void update(ServerPlayer player, int stage) {
@@ -482,6 +542,7 @@ final class RaidZones {
         flashes.clear();
         environments.clear();
         spawned.clear();
+        if (terminal) return;
         for (var zone : zones) CorpseLoot.clear(level, zone.id);
         recover(level);
     }
@@ -492,6 +553,7 @@ final class RaidZones {
         var remnants = new ArrayList<Entity>();
         for (var entity : level.getAllEntities()) {
             var tags = entity.getTags();
+            if (tags.contains(TerminalCampaign.PLAYING)) continue;
             if (entity instanceof TrainingBot && tags.contains(BOT)
                     || entity instanceof Projectile && tags.contains(SHOT)) remnants.add(entity);
         }

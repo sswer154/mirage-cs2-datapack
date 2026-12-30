@@ -37,7 +37,12 @@ final class TeargasCloud {
     }
 
     static void clear(ServerLevel level) {
+        clear(level, null);
+    }
+
+    static void clear(ServerLevel level, Boolean terminal) {
         EXPOSED.entrySet().removeIf(entry -> {
+            if (terminal != null && entry.getKey().getTags().contains("cs2_terminal") != terminal) return false;
             if (entry.getValue().level != level) return false;
             entry.getValue().removeEffects(entry.getKey());
             return true;

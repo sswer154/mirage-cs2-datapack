@@ -12,7 +12,18 @@ final class RaidOwnership {
     static boolean available(ServerPlayer player) {
         var team = player.getTeam();
         if (team != null && team.getName().startsWith("cs2dm_")) return false;
-        return optional(player, "cs2inventory", "can_raid");
+        return optional(player, "cs2inventory", "can_raid") && optional(player, "cs2hunt", "seat_free");
+    }
+
+    static void returnToExtractions(ServerPlayer player) {
+        player.closeContainer();
+        var commands = player.server.getCommands();
+        var lobby = commands.getDispatcher().getRoot().getChild("cs2lobby");
+        if (lobby == null) return;
+        var pve = lobby.getChild("pve");
+        String destination = pve != null && pve.getChild("extraction") != null
+                ? "cs2lobby pve extraction" : "cs2lobby";
+        commands.performPrefixedCommand(player.createCommandSourceStack(), destination);
     }
 
     static void claim(ServerPlayer player) {

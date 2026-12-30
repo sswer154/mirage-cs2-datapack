@@ -10,6 +10,17 @@ import net.minecraft.server.MinecraftServer;
 final class TerminalBridge {
     private TerminalBridge() {}
 
+    static String lobbyStatus(net.minecraft.server.level.ServerPlayer player) {
+        try {
+            var status = (String) Class.forName("com.sandrone.cs2ai.RaidStatus")
+                    .getMethod("terminal", net.minecraft.server.level.ServerPlayer.class).invoke(null, player);
+            var tickets = compactLobbyLine(summary(player.server, player.getUUID()));
+            return tickets.isEmpty() ? status : status + " · " + tickets;
+        } catch (ReflectiveOperationException | LinkageError missing) {
+            return "终点站暂不可用";
+        }
+    }
+
     static CompoundTag summary(MinecraftServer server, UUID playerId) {
         if (server == null || playerId == null) return null;
         try {
