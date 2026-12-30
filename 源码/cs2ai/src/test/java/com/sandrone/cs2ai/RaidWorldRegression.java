@@ -11,8 +11,10 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
@@ -225,6 +227,58 @@ public final class RaidWorldRegression {
         }
     }
 
+    private static void missingFurniture() {
+        var state = Blocks.BARREL.defaultBlockState().setValue(net.minecraft.world.level.block.BarrelBlock.FACING,
+                net.minecraft.core.Direction.NORTH);
+        var air = Blocks.AIR.defaultBlockState();
+        var saved = new CompoundTag();
+        saved.putLong("pos", new BlockPos(12, 69, 99).asLong());
+        saved.put("state", NbtUtils.writeBlockState(state));
+        var contents = new CompoundTag();
+        contents.putString("CustomName", "\"Supplies\"");
+        saved.put("barrel", contents);
+        RaidCache.journal(saved, state, java.util.UUID.randomUUID());
+        check(!RaidCache.missingCrate(saved), "vanilla fallback keeps normal ownership checks");
+        saved.putString(RaidStageLayout.TARGET, RaidCache.CRATE.toString());
+        check(RaidCache.missingCrate(saved) && RaidCache.validOriginal(saved, state), "recover old crate snapshots");
+        check(!RaidCache.validOriginal(saved, air)
+                && !RaidCache.validOriginal(saved, state.cycle(net.minecraft.world.level.block.BarrelBlock.FACING)),
+                "verify original facing");
+        var corrupt = saved.copy();
+        corrupt.remove(RaidStageLayout.OWNER);
+        check(!RaidCache.validOriginal(corrupt, state), "missing owner");
+        corrupt = saved.copy();
+        corrupt.remove("barrel");
+        check(!RaidCache.validOriginal(corrupt, state), "missing barrel data");
+        var temporary = corrupt.copy();
+        temporary.putLong("pos", new BlockPos(-18, 104, 69).asLong());
+        temporary.put("state", NbtUtils.writeBlockState(air));
+        check(RaidCache.validOriginal(temporary, air), "relocated cache leaves original air");
+
+        var cells = new ListTag();
+        cells.add(saved);
+        cells.add(temporary);
+        var root = new CompoundTag();
+        root.put("blocks", cells);
+        var world = new RaidWorld(root);
+        var pending = new ListTag();
+        var blocked = saved.copy();
+        blocked.putBoolean(RaidCache.MISSING_CRATE, true);
+        pending.add(blocked);
+        try {
+            world.finishReset(pending, () -> {}, () -> { throw new IllegalStateException("checkpoint"); });
+            throw new AssertionError("partial reset accepted a failed checkpoint");
+        } catch (IllegalStateException expected) {
+            check(world.save(new CompoundTag(), null).get("blocks").equals(cells), "preserve original journal");
+        }
+        world.finishReset(pending, () -> {}, () -> {});
+        var retry = RaidWorld.loadJournal(world.save(new CompoundTag(), null));
+        check(retry.active() && pending.equals(retry.save(new CompoundTag(), null).get("blocks")),
+                "only the occupied site and original data survive for retry");
+        retry.finishReset(() -> {}, () -> {});
+        check(!retry.active(), "verified repair can release the next game");
+    }
+
     public static void main(String[] args) throws Exception {
         var map = read("raid_v3.json");
         repairBench(map);
@@ -270,6 +324,7 @@ public final class RaidWorldRegression {
         invalid.getAsJsonObject("collectibles").getAsJsonObject("captain").addProperty("high", 90);
         reject(map, invalid, "collectible rates exceed 100 percent");
         RaidDoorRegression.bootstrap();
+        missingFurniture();
         var original = Blocks.BARREL.defaultBlockState().setValue(net.minecraft.world.level.block.BarrelBlock.FACING,
                 net.minecraft.core.Direction.WEST);
         check(RaidCache.target(original) == original && RaidCache.type(original)

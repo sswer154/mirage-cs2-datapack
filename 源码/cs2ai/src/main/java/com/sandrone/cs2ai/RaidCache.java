@@ -4,6 +4,8 @@ import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtUtils;
+import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.inventory.ChestMenu;
@@ -15,8 +17,33 @@ import net.minecraft.world.level.block.state.BlockState;
 /** Only replace a registered, vacant raid supply point. No hard dependency on the furniture mod. */
 final class RaidCache {
     static final ResourceLocation CRATE = ResourceLocation.parse("refurbished_furniture:acacia_crate");
+    static final String MISSING_CRATE = "missingCrate";
 
     private RaidCache() {}
+
+    // When an optional block disappears from the registry, loading the chunk turns
+    // its palette entry into air and drops the live owner tag. Never treat an
+    // ordinary missing barrel, a removed gate or an unowned cell as such a loss.
+    static boolean missingCrate(CompoundTag cell) {
+        return CRATE.toString().equals(cell.getString(RaidStageLayout.TARGET))
+                && (cell.getBoolean(MISSING_CRATE) || BuiltInRegistries.BLOCK.getOptional(CRATE).isEmpty());
+    }
+
+    static boolean validOriginal(CompoundTag cell, BlockState original) {
+        return cell.hasUUID(RaidStageLayout.OWNER) && cell.contains("pos", Tag.TAG_LONG)
+                && NbtUtils.writeBlockState(original).equals(cell.get("state"))
+                && (original.is(Blocks.BARREL) ? cell.contains("barrel", Tag.TAG_COMPOUND)
+                        : !original.hasBlockEntity() && !cell.contains("barrel"));
+    }
+
+    static boolean restored(ServerLevel level, CompoundTag cell) {
+        var pos = BlockPos.of(cell.getLong("pos"));
+        if (!validOriginal(cell, level.getBlockState(pos))) return false;
+        var entity = level.getBlockEntity(pos);
+        if (!cell.contains("barrel")) return entity == null;
+        return entity instanceof BarrelBlockEntity barrel
+                && barrel.saveWithoutMetadata(level.registryAccess()).equals(cell.get("barrel"));
+    }
 
     static BlockState target(BlockState fallback) {
         if (!fallback.is(Blocks.BARREL)) throw new IllegalArgumentException("Invalid cache fallback");

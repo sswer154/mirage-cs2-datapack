@@ -268,7 +268,7 @@ public final class RaidLoop {
                 } finally {
                     world.reset(level);
                 }
-                LogUtils.getLogger().info("[cs2raid] restored interrupted raid");
+                if (!world.active()) LogUtils.getLogger().info("[cs2raid] restored interrupted raid");
             }
         });
         bus.addListener(EventPriority.HIGHEST, (ServerStoppingEvent e) -> finish("停服，已结束对局"));

@@ -2,6 +2,7 @@ package com.sandrone.cs2ai;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.mojang.logging.LogUtils;
 import com.tacz.guns.api.item.builder.AmmoItemBuilder;
 import java.io.File;
 import java.io.IOException;
@@ -9,6 +10,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -591,11 +593,17 @@ final class RaidWorld extends SavedData {
         try {
             restoreTime(time -> time.apply(level));
             var lightChunks = new HashSet<net.minecraft.world.level.ChunkPos>();
+            var missing = new ArrayList<CompoundTag>();
             for (int i = 0; i < blocks.size(); i++) {
                 var cell = blocks.getCompound(i);
                 var pos = BlockPos.of(cell.getLong("pos"));
                 var state = NbtUtils.readBlockState(BuiltInRegistries.BLOCK.asLookup(), cell.getCompound("state"));
-                if (!RaidStageLayout.beforeRestore(level, cell, pos)) continue;
+                if (RaidCache.missingCrate(cell)) {
+                    missing.add(cell);
+                    // Never rewrite a later replacement, even if it is another barrel.
+                    if (!RaidCache.validOriginal(cell, state) || !level.getBlockState(pos).isAir()
+                            || level.getBlockEntity(pos) != null) continue;
+                } else if (!RaidStageLayout.beforeRestore(level, cell, pos)) continue;
                 if (RaidLighting.journaled(cell)) {
                     lightChunks.add(new net.minecraft.world.level.ChunkPos(pos));
                     if (!RaidLighting.mayRestore(cell, level.getBlockState(pos))) continue;
@@ -624,7 +632,18 @@ final class RaidWorld extends SavedData {
                 }
             }
             restoreDoors(level::getBlockState, (pos, state) -> write(level, pos, state));
-            finishReset(() -> {
+            // Retire a missing crate only after the original state and block data
+            // are back. Keep just the conflicts, including across a mod reinstall.
+            var pending = new ListTag();
+            for (var cell : missing) {
+                if (RaidCache.restored(level, cell)) continue;
+                var retry = cell.copy();
+                retry.putBoolean(RaidCache.MISSING_CRATE, true);
+                pending.add(retry);
+                LogUtils.getLogger().error("[cs2raid] Cannot restore missing crate at {}. Original saved, raids disabled",
+                        BlockPos.of(cell.getLong("pos")));
+            }
+            finishReset(pending, () -> {
                 RaidLighting.beforeSave(level, lightChunks);
                 level.getChunkSource().save(true);
                 if (originalTime != null) {
@@ -639,12 +658,16 @@ final class RaidWorld extends SavedData {
     }
 
     void finishReset(Runnable flushChunks, Runnable checkpoint) {
+        finishReset(new ListTag(), flushChunks, checkpoint);
+    }
+
+    void finishReset(ListTag pending, Runnable flushChunks, Runnable checkpoint) {
         // A second crash during rollback must replay the same snapshot until chunk files are durable.
         flushChunks.run();
         var oldBlocks = blocks;
         var oldDoors = doors;
         var oldTime = originalTime;
-        blocks = new ListTag();
+        blocks = pending;
         doors = new ListTag();
         originalTime = null;
         try {
