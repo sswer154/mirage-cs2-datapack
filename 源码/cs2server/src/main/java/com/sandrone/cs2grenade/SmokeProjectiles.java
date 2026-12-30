@@ -8,14 +8,20 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.entity.ProjectileImpactEvent;
 import net.neoforged.neoforge.event.tick.EntityTickEvent;
 
-/** Vanilla and modded projectiles (including bot rounds). No gun implementation dependency. */
+/** Vanilla and modded projectiles (including bot rounds). Slow TaCZ rounds also record crossings. */
 final class SmokeProjectiles {
     private static final IdentityHashMap<Projectile, Vec3> starts = new IdentityHashMap<>();
 
     static void start(EntityTickEvent.Pre event) {
         if (!GrenadeManager.trackingSmoke() || !(event.getEntity() instanceof Projectile p)
-                || !(p.level() instanceof ServerLevel) || p.getDeltaMovement().lengthSqr() < 3.24) return;
+                || !(p.level() instanceof ServerLevel)) return;
+        double speed2 = p.getDeltaMovement().lengthSqr();
+        if (!track(speed2, p instanceof com.tacz.guns.entity.EntityKineticBullet)) return;
         starts.put(p, p.position());
+    }
+
+    static boolean track(double speed2, boolean round) {
+        return Double.isFinite(speed2) && speed2 >= (round ? 1.e-8 : 3.24);
     }
 
     static void impact(ProjectileImpactEvent event) {

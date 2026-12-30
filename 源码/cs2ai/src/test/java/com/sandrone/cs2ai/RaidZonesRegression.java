@@ -77,6 +77,8 @@ public final class RaidZonesRegression {
                         check(stairs.contains(offset.add(-2.5, 95.5, lane + .5))
                                 && stairs.contains(offset.add(-2.5, 95, lane + .5)), "slab and path node");
                     }
+                    check(stairs.slowApproach(bottom) && stairs.slowApproach(offset.add(-5.5, 96, 66))
+                            && !stairs.slowApproach(offset.add(-13, 96, 66)), "brake at stair lip only");
                     var search = RaidPairs.Duty.SEARCH;
                     check(stairs.pursue(true, true, search, bottom) && !stairs.pursue(false, true, search, bottom)
                             && !stairs.pursue(true, false, search, bottom) && !stairs.pursue(true, true, search, null)
@@ -211,6 +213,18 @@ public final class RaidZonesRegression {
             var filtered = RaidZones.filterWedgePatrol(wedgeZone.patrolPoints(), excluded);
             check(filtered.size() == 20 && filtered.contains(Vec3.atBottomCenterOf(offset.offset(1, 80, 66))),
                     "stairwell patrol retained, got " + filtered.size());
+            var room = RaidShipDoors.read(map).bendToolRoom();
+            for (var p : List.of(offset.offset(1, 68, -111), offset.offset(2, 69, -111),
+                    offset.offset(-14, 68, -106), offset.offset(4, 71, -82))) {
+                check(room.contains(Vec3.atBottomCenterOf(p)), "bend interior " + p);
+            }
+            for (var p : List.of(offset.offset(2, 68, -112), offset.offset(1, 72, -111),
+                    offset.offset(5, 68, -96), offset.offset(-15, 69, -96))) {
+                check(!room.contains(Vec3.atBottomCenterOf(p)), "bend outer route " + p);
+            }
+            for (var z : RaidZones.read(map, 4)) if (z.id().equals("BotZoneKorr_t2")) {
+                check(z.placements().stream().noneMatch(p -> room.contains(p.pos())), "outside spawns");
+            }
             var entrance = RaidShipDoors.read(map).chainApproach();
             for (var p : List.of(offset.offset(10, 80, 33), offset.offset(11, 80, 36), offset.offset(21, 83, 42))) {
                 check(entrance.contains(Vec3.atBottomCenterOf(p)), "guard entrance " + p);

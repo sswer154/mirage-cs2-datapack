@@ -36,7 +36,19 @@ record BotAppearanceWire(UUID entity, String role, String ysmModel) implements C
     static BotAppearanceWire forBot(TrainingBot bot) {
         if (bot.raid == null) return new BotAppearanceWire(bot.getUUID(), "", "");
         var role = bot.raid.role;
-        return new BotAppearanceWire(bot.getUUID(), role.name(), ysmModelFor(role));
+        // Keep the existing appearance channel. The reserved prefix refers only to bundled art.
+        String model = ysmModelFor(role);
+        if (bot.raidMatch != null && bot.raidMatch.terminal) {
+            var skin = switch (bot.raid.faction) {
+                case RUAF -> "ruaf";
+                case CIVILIAN -> "civilian";
+                case SCAV -> "scav";
+                case FOX -> "fox";
+                default -> role.name().toLowerCase(java.util.Locale.ROOT);
+            };
+            model = "terminal/" + skin;
+        }
+        return new BotAppearanceWire(bot.getUUID(), role.name(), model);
     }
 
     static void register(RegisterPayloadHandlersEvent event, IPayloadHandler<BotAppearanceWire> handler) {

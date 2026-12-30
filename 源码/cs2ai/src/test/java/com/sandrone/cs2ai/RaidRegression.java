@@ -136,8 +136,8 @@ public final class RaidRegression {
                 && RaidSuppression.direction(new Vec3(0, -1, 0)) == null
                 && RaidSuppression.direction(new Vec3(Double.NaN, 0, 0)) == null, "no false bearing");
         var profiles = List.of(new RaidSuppression.Profile(8, 3, 5, 8, 3, 100),
-                new RaidSuppression.Profile(5, 5, 7, 5, 2, 80),
-                new RaidSuppression.Profile(3, 6, 9, 4, 1.5, 60));
+                new RaidSuppression.Profile(5, 5, 7, 5, 2, 60),
+                new RaidSuppression.Profile(3, 6, 9, 4, 1.5, 44));
         int j = 0;
         for (var role : List.of(BotRole.BLACK_DIV, BotRole.BLACK_DIV_ELITE, BotRole.WEDGE)) {
             var p = profiles.get(j++);

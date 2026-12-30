@@ -22,6 +22,7 @@ public final class HuntClientInit {
     public static void register(IEventBus modBus) {
         HuntBossRenderer.register();
         HuntWire.setClientHudHandler(HuntClientState::updateHud);
+        HuntWire.setClientHitHandler(HuntHudClient::hit);
         HuntWire.setClientTelegraphHandler(p -> HuntClientState.updateTelegraphs(p.telegraphs()));
         modBus.addListener((RegisterKeyMappingsEvent e) -> e.register(FRENZY_KEY));
         NeoForge.EVENT_BUS.addListener(HuntHudClient::render);

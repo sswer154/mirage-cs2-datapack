@@ -17,6 +17,88 @@ public final class HuntFoundationRegression {
         if (!ok) throw new AssertionError(msg);
     }
 
+    private static void verifyFeedback() {
+        for (var hit : HuntWire.HitType.values()) for (var kind : HuntBossPose.Kind.values()) {
+            var expected = new HuntWire.HitFeedbackPayload(hit, kind);
+            var bytes = Unpooled.buffer();
+            try {
+                HuntWire.HitFeedbackPayload.CODEC.encode(bytes, expected);
+                check(bytes.readableBytes() == 2 && HuntWire.HitFeedbackPayload.CODEC.decode(bytes).equals(expected)
+                        && !bytes.isReadable(), "compact feedback payload");
+            } finally {
+                bytes.release();
+            }
+        }
+        check(HuntWire.HitType.classify(1, false) == HuntWire.HitType.NORMAL
+                && HuntWire.HitType.classify(1.7f, false) == HuntWire.HitType.WEAK
+                && HuntWire.HitType.classify(.15f, false) == HuntWire.HitType.SHIELD
+                && HuntWire.HitType.classify(.15f, true) == HuntWire.HitType.BREAK,
+                "classify by surface before temporary buffs");
+        var nest = new HuntDestructible.DamageState("nest", HuntDestructible.Kind.NEST, 4000, false);
+        var round = new Object();
+        check(!nest.applyDamage(round, "normal", 100, HuntConfig.WeaponCategory.RIFLE, false).accepted()
+                && nest.ratio() == 1, "shielded objective has no hit feedback");
+        nest.setVulnerable(true);
+        var result = nest.applyDamage(round, "normal", 100, HuntConfig.WeaponCategory.RIFLE, false);
+        check(result.accepted() && nest.ratio() == result.remainingHp() / 4000f
+                && !nest.applyDamage(round, "normal", 100, HuntConfig.WeaponCategory.RIFLE, false).accepted(),
+                "nest health and bar share one fraction, no duplicate channel");
+    }
+
+    private static void verifyHorde() {
+        double previous = 0;
+        for (double d = 3.5; d <= 40; d += .125) {
+            double w = HuntHordeDirector.weight(d, 1);
+            check(w > previous && HuntHordeDirector.weight(d, 2) == w * 2, "far portal and config weights");
+            previous = w;
+        }
+        check(HuntHordeDirector.weight(3.49, 1) == 0 && HuntHordeDirector.weight(40.01, 1) == 0
+                && HuntHordeDirector.weight(4, 1) > 0 && HuntHordeDirector.weight(Double.NaN, 1) == 0,
+                "allow a sole valid close portal");
+        for (var difficulty : HuntDifficulty.values()) for (int n = 1; n <= 4; n++) {
+            int cap = difficulty.activeMobCap(n);
+            int wait = 0, count = 5;
+            for (int active = 0; active <= cap; active++) {
+                int next = HuntHordeDirector.interval(130 / difficulty.spawnRateScale(n), active, cap);
+                int add = HuntHordeDirector.batch(active, cap, 90);
+                check(next >= wait && next >= 10 && add <= count && active + add <= cap, "monotone pressure");
+                check(HuntHordeDirector.batch(active, cap, 1) == (active == cap ? 0 : 1), "bounded queue");
+                wait = next;
+                count = add;
+            }
+            check(HuntHordeDirector.interval(100, 0, cap) == 45 && HuntHordeDirector.interval(100, cap / 2, cap) == 100
+                    && HuntHordeDirector.interval(100, cap * 3 / 4, cap) == 135
+                    && HuntHordeDirector.interval(100, cap, cap) == 160
+                    && HuntHordeDirector.interval(10, 0, cap) == 10, "cooldown curve and floor");
+            check(HuntHordeDirector.batch(0, cap, 90) == 5 && HuntHordeDirector.batch(cap / 2, cap, 90) == 3
+                    && HuntHordeDirector.batch(cap - 1, cap, 90) == 1
+                    && HuntHordeDirector.batch(cap, cap, 90) == 0, "refill sizes");
+        }
+    }
+
+    private static void verifySpit() {
+        var eye = new Vec3(0, 1.6, 0);
+        var feet = new Vec3(16, 0, 0);
+        var shot = new HuntSpit(feet, 100);
+        var wallShot = new HuntSpit(feet, 100);
+        int hits = 0, wallHits = 0;
+        for (int t = 100; t <= 130; ++t) {
+            if (shot.step(t, eye, (from, to) -> null)) {
+                check(t == 124, "total attack time");
+                hits++;
+            }
+            if (wallShot.step(t, eye, (from, to) -> from.x < 8 && to.x >= 8 ? new Vec3(7.97, 1, 0) : null))
+                wallHits++;
+            if (t < 114) check(shot.casting() && shot.current() == null, "visible windup");
+            if (t == 119) check(!shot.casting() && shot.current().y > 1.7 && shot.current().x > 8, "flight arc");
+        }
+        check(hits == 1 && wallHits == 1 && wallShot.current().x < 8, "one impact or obstruction");
+        check(shot.covers(feet, feet.add(0, 1, 0), (a, b) -> null)
+                && !shot.covers(feet.add(0, 0, 2), feet.add(0, 1, 2), (a, b) -> null)
+                && !wallShot.covers(new Vec3(8.4, 0, 0), new Vec3(8.4, 1, 0), (a, b) -> a),
+                "dodge and cover");
+    }
+
     private static void verifyStageTickets() {
         var acquired = new ArrayList<ChunkPos>();
         var released = new ArrayList<ChunkPos>();
@@ -70,6 +152,15 @@ public final class HuntFoundationRegression {
     }
 
     public static void main(String[] args) throws Exception {
+        var food = new net.minecraft.world.food.FoodData();
+        food.setFoodLevel(3);
+        food.setSaturation(0);
+        HuntSession.refillFood(food);
+        check(food.getFoodLevel() == 20 && food.getSaturationLevel() == 20, "hunter can sprint");
+        food.setSaturation(1);
+        HuntSession.refillFood(food);
+        HuntSession.refillFood(food);
+        check(food.getFoodLevel() == 20 && food.getSaturationLevel() == 20, "full hunger needs saturation too");
         check(HuntSession.effectiveDamage(10, 10, 5) == 0, "fully absorbed hit");
         check(HuntSession.effectiveDamage(10, 6, 9) == 4, "post mitigation");
         check(HuntSession.effectiveDamage(3, 0, 80) == 3, "no overkill charge");
@@ -78,6 +169,9 @@ public final class HuntFoundationRegression {
         HuntPersistenceRegression.verify();
         verifyLobby();
         verifyStageTickets();
+        verifySpit();
+        verifyHorde();
+        verifyFeedback();
         // Ordinary players must not claim the shared lobby through a test map.
         check(HuntMapDef.canSelect("metro_zero", false), "public Metro lobby");
         check(!HuntMapDef.canSelect("whitebox_test", false), "whitebox hidden before joining");

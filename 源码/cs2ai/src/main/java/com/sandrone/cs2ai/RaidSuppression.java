@@ -12,8 +12,8 @@ import net.minecraft.world.phys.Vec3;
 final class RaidSuppression {
     record Profile(int delay, int minimum, int maximum, double yaw, double pitch, int cooldown) {}
     private static final Profile LINE = new Profile(8, 3, 5, 8, 3, 100);
-    private static final Profile ELITE = new Profile(5, 5, 7, 5, 2, 80);
-    private static final Profile WEDGE = new Profile(3, 6, 9, 4, 1.5, 60);
+    private static final Profile ELITE = new Profile(5, 5, 7, 5, 2, 60);
+    private static final Profile WEDGE = new Profile(3, 6, 9, 4, 1.5, 44);
 
     static Profile profile(BotRole role) {
         return switch (role) {
@@ -45,6 +45,9 @@ final class RaidSuppression {
         return new Vec3(-Math.sin(yaw) * h, Math.sin(pitch), Math.cos(yaw) * h);
     }
 
+    enum Trigger { HIT, LOST, GRAZE, SOUND }
+    private Trigger trigger;
+    private int visibleSince = -1;
     private UUID source;
     private int volume, readyAt, expires, cooldown, assistAt, remaining, fired;
     private Vec3 axis, shot, destination;
@@ -56,27 +59,53 @@ final class RaidSuppression {
     boolean available(int now) { return now >= cooldown && (!active() || flanking); }
 
     boolean begin(BotRole role, UUID attacker, Vec3 travel, int smoke, int now, RandomSource random) {
+        return begin(role, attacker, travel, smoke, now, random, Trigger.HIT);
+    }
+
+    boolean begin(BotRole role, UUID attacker, Vec3 travel, int smoke, int now, RandomSource random, Trigger cause) {
         var p = profile(role);
         Vec3 reverse = direction(travel);
-        if (p == null || reverse == null || smoke < 0 || !available(now)) return false;
+        if (p == null || reverse == null || smoke < 0 || attacker == null) return false;
+        // A noise or near miss can precede the real hit in the same tick.
+        boolean upgrade = active() && !moving && !flanking && fired == 0 && attacker.equals(source)
+                && smoke == volume && cause.ordinal() < trigger.ordinal();
+        if (!available(now) && !upgrade) return false;
+        int oldStart = readyAt;
         cancel();
+        trigger = cause;
         source = attacker;
         volume = smoke;
         axis = reverse;
         starting = true;
-        readyAt = now + p.delay;
+        readyAt = now + p.delay + (cause == Trigger.HIT ? 0 : cause == Trigger.LOST ? 2 : 4);
+        if (upgrade) readyAt = Math.min(oldStart, readyAt);
         expires = readyAt + 36;
-        remaining = p.minimum + random.nextInt(p.maximum - p.minimum + 1);
+        remaining = switch (cause) {
+            case HIT -> p.minimum + random.nextInt(p.maximum - p.minimum + 1);
+            case LOST -> Math.max(2, p.minimum - 1);
+            case GRAZE, SOUND -> role == BotRole.BLACK_DIV ? 2 : 3;
+        };
         fired = 0;
-        cooldown = now + p.cooldown;
+        if (!upgrade) cooldown = now + p.cooldown;
         return true;
     }
 
     void cancel() {
         axis = shot = destination = null;
         source = null;
+        visibleSince = -1;
         starting = moving = flanking = false;
         flankSide = 0;
+    }
+
+    boolean yieldToSight(UUID seen, int now) {
+        if (seen == null) {
+            visibleSince = -1;
+            return false;
+        }
+        if (moving || flanking || !seen.equals(source)) return true;
+        if (visibleSince == -1) visibleSince = now;
+        return now - visibleSince >= 6;
     }
 
     void forget(UUID player) {
@@ -153,10 +182,15 @@ final class RaidSuppression {
         bot.aimWeapon(true, now);
         var eye = bot.getEyePosition();
         if (shot == null) {
-            // Spread can miss a distant or narrow bank. A different cloud along that ray is not enough.
-            for (int attempt = 0; attempt < 4; ++attempt) {
+            // Reject a blocked direction, not the entire burst. Narrow the last
+            // samples around the fixed bearing without reading the target again.
+            for (int attempt = 0; attempt < 6; ++attempt) {
                 Vec3 candidate = scatter(axis, profile(bot.raid.role), bot.getRandom());
-                if (GrenadeManager.smokeContact(level, volume, eye, eye.add(candidate.scale(96))) != null) {
+                if (attempt >= 4) candidate = candidate.lerp(axis, .65).normalize();
+                var end = eye.add(candidate.scale(96));
+                var bank = GrenadeManager.smokeContact(level, volume, eye, end);
+                if (bank != null && bot.brain.blocksClear(eye, bank)
+                        && bot.brain.blocksClear(eye, eye.add(candidate.scale(1.5))) && safe(bot, peers, eye, end)) {
                     shot = candidate;
                     break;
                 }
@@ -171,8 +205,8 @@ final class RaidSuppression {
         var smoke = GrenadeManager.smokeContact(level, volume, eye, end);
         if (smoke == null || !bot.brain.blocksClear(eye, smoke)
                 || !bot.brain.blocksClear(eye, eye.add(shot.scale(1.5))) || !safe(bot, peers, eye, end)) {
-            // Never wait with a trigger held behind a crossing ally or a solid corner.
-            move(bot, peers, now);
+            // An ally may have crossed during the turn. Drop the aim and re-sample.
+            shot = null;
             return true;
         }
         var board = bot.raidMatch.orders(bot.raid.zoneId);

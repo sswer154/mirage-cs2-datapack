@@ -4,7 +4,7 @@ package com.sandrone.cs2fairplay;
 final class SpectatorRules {
     private SpectatorRules() {}
 
-    enum Arena { NONE, CHALLENGE, EXPEDITION, RAID, RAINPORT, HUNT }
+    enum Arena { NONE, CHALLENGE, EXPEDITION, RAID, RAINPORT, HUNT, TERMINAL }
 
     record Seat(Arena arena, boolean dead, boolean down, boolean spectator) {
         static final Seat NONE = new Seat(Arena.NONE, false, false, false);
@@ -17,6 +17,10 @@ final class SpectatorRules {
 
     static Seat raid(boolean member, boolean inShip, boolean down, boolean spectator) {
         return member && inShip ? new Seat(Arena.RAID, spectator && !down, down, spectator) : Seat.NONE;
+    }
+
+    static Seat terminal(boolean member, boolean playing, boolean spectator) {
+        return member && playing ? new Seat(Arena.TERMINAL, spectator, false, spectator) : Seat.NONE;
     }
 
     static Seat rainport(boolean member, boolean down, boolean spectator) {

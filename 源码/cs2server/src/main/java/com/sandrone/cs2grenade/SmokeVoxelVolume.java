@@ -33,8 +33,8 @@ final class SmokeVoxelVolume {
                 (x, y, z) -> openMask(level, pos.setWithOffset(anchor, x, y, z)));
     }
 
-    // A thin fence post or pane can overlap every half-cell while leaving room beside it.
-    // Only seed free space reachable from the canister through the real collision shapes.
+    // Partial cells seed directly. Only a solid/closed seed needs to find an
+    // adjacent point on the same side of the real collision surface.
     private static Vec3 nearbySeed(ServerLevel level, Vec3 seed) {
         BlockPos origin = BlockPos.containing(seed);
         if (!level.hasChunkAt(origin) || level.isOutsideBuildHeight(origin)) return null;
@@ -57,24 +57,14 @@ final class SmokeVoxelVolume {
 
     private static int openMask(ServerLevel level, BlockPos pos) {
         if (level.isOutsideBuildHeight(pos) || !level.hasChunkAt(pos)) return 0;
-        var state = level.getBlockState(pos);
+        return openMask(level.getBlockState(pos), level, pos);
+    }
+
+    static int openMask(net.minecraft.world.level.block.state.BlockState state,
+                        net.minecraft.world.level.BlockGetter level, BlockPos pos) {
         if (state.isAir()) return 255;
         if (state.getBlock() instanceof DoorBlock && !state.getValue(DoorBlock.OPEN)) return 0;
-        var shape = state.getCollisionShape(level, pos);
-        if (shape.isEmpty()) return 255;
-        if (state.isCollisionShapeFullBlock(level, pos)) return 0;
-        int mask = 255;
-        for (var box : shape.toAabbs()) {
-            int blocked = 255;
-            if (box.maxX <= .5) blocked &= 0x55;
-            if (box.minX >= .5) blocked &= 0xaa;
-            if (box.maxY <= .5) blocked &= 0x33;
-            if (box.minY >= .5) blocked &= 0xcc;
-            if (box.maxZ <= .5) blocked &= 0x0f;
-            if (box.minZ >= .5) blocked &= 0xf0;
-            mask &= ~blocked;
-        }
-        return mask;
+        return state.isCollisionShapeFullBlock(level, pos) ? 0 : 255;
     }
 
     // Walk only across shared faces. Even within one partial cell two disconnected

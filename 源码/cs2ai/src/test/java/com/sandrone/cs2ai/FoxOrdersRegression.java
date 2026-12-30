@@ -72,6 +72,36 @@ public final class FoxOrdersRegression {
         check(!orders.press(A, PLAYER, 190, true), "never outside");
     }
 
+    private static void approaches() {
+        var orders = new RaidOrders();
+        var lane = orders.advance;
+        var door = new Vec3(0, 0, 3);
+        var target = new Vec3(0, 0, 9);
+        check(lane.choose(A, Vec3.ZERO, target, door, 10, false, p -> false, p -> true).equals(target),
+                "lead may enter");
+        var offset = lane.choose(B, new Vec3(0, 0, -2), target, door, 10, false, p -> false, p -> true);
+        check(offset != null && Math.abs(offset.x) > 2 && offset.distanceToSqr(target) > 4, "split search");
+        check(lane.choose(B, new Vec3(0, 0, -2), target, door, 10, false, p -> false, p -> false).equals(offset),
+                "stable local task");
+        lane.release(B);
+        check(lane.choose(B, new Vec3(0, 0, -2), target, door, 11, false, p -> false, p -> false) == null,
+                "cover rather than follow into a single lane");
+        lane.release(A);
+        check(!orders.loss(door, 11) && orders.crossesLoss(Vec3.ZERO, target, 12)
+                && !orders.crossesLoss(Vec3.ZERO, target, 61), "first loss blocks a short bound only");
+        check(!orders.crossesLoss(Vec3.ZERO, new Vec3(3, 0, 0), 12)
+                && !orders.crossesLoss(Vec3.ZERO.add(0, 4, 0), target.add(0, 4, 0), 12), "alternate route");
+        check(lane.choose(B, Vec3.ZERO, target, door, 18, false, p -> false, p -> true).equals(target),
+                "resume when clear");
+        var squad = new RaidSquad();
+        squad.reserve(A, Vec3.ZERO);
+        squad.reserve(B, target);
+        check(squad.beginFlank(A, 1), "early flank");
+        squad.slowFlank(A, 1);
+        squad.endFlank(A, 6);
+        check(!squad.mayFlank(7) && squad.beginFlank(B, 14), "early handover without stale deadline");
+    }
+
     private static void flank() {
         var orders = new FoxOrders();
         var squad = new RaidSquad();
@@ -116,6 +146,49 @@ public final class FoxOrdersRegression {
             for (int i = 0; i < count; ++i)
                 check(first[i] > 0 && first[i] <= 23 && fired[i] >= 2, "starvation " + count + "/" + order + "/" + i);
         }
+    }
+
+    private static void counters() {
+        var entry = new Vec3(8, 1, 0);
+        var exit = new Vec3(14, 1, 0);
+        var look = new Vec3(1, 0, 0);
+        check(RaidSmokeCounter.aligned(Vec3.ZERO, look, entry, exit)
+                && !RaidSmokeCounter.aligned(Vec3.ZERO, look, entry, new Vec3(0, 1, 12))
+                && !RaidSmokeCounter.aligned(Vec3.ZERO, look.scale(-1), entry, exit), "cover only the watched angle");
+        for (int volume = 0; volume < 20; volume++) {
+            var w = new RaidSmokeCounter.Window(volume, 100);
+            w.observe("deck", A, entry, exit, RaidSuppression.Trigger.LOST, 100);
+            check(w.next >= 110 && w.next <= 118 && !w.due("deck", 109) && !w.due("cargo", 118)
+                    && w.due("deck", 118), "one delayed response");
+            var target = w.goal("he");
+            w.observe("deck", A, entry.scale(2), exit.scale(2), RaidSuppression.Trigger.HIT, 117);
+            check(target.equals(w.goal("he")) && target.x < w.goal("teargas").x
+                    && w.goal("flash").x > exit.x, "fixed observed corridor");
+            w.used(118);
+            for (int t = 120; t <= 208; t += 8)
+                w.observe("deck", A, entry, exit, RaidSuppression.Trigger.LOST, t);
+            check(!w.due("deck", 208), "no second throw on loss alone");
+            w.observe("deck", A, entry, exit, RaidSuppression.Trigger.GRAZE, 208);
+            check(w.due("deck", 208), "continued fire");
+            w.used(208);
+            w.observe("cargo", B, entry, exit, RaidSuppression.Trigger.HIT, 320);
+            check(!w.due("cargo", 340) && !w.due("deck", 340), "no quota reset on another zone");
+        }
+        check(RaidSmokeCounter.closest(entry, exit, new Vec3(10, 1, 1)) != null
+                && RaidSmokeCounter.closest(entry, exit, new Vec3(10, 1, 2)) == null
+                && RaidSmokeCounter.closest(entry, exit, new Vec3(15, 1, 0)) == null,
+                "near miss bounded by the actual segment");
+        var rng = net.minecraft.util.RandomSource.create(835);
+        var suppression = new RaidSuppression();
+        for (var reason : List.of(RaidSuppression.Trigger.SOUND, RaidSuppression.Trigger.GRAZE,
+                RaidSuppression.Trigger.LOST, RaidSuppression.Trigger.HIT))
+            check(suppression.begin(BotRole.BLACK_DIV, A, entry, 3, 100, rng, reason), "upgrade " + reason);
+        check(!suppression.begin(BotRole.BLACK_DIV, A, entry, 3, 101, rng, RaidSuppression.Trigger.SOUND),
+                "never downgrade a hit");
+        check(!suppression.yieldToSight(A, 100) && !suppression.yieldToSight(A, 105)
+                && !suppression.yieldToSight(null, 106) && !suppression.yieldToSight(A, 107)
+                && suppression.yieldToSight(A, 113) && suppression.yieldToSight(B, 100),
+                "flicker vs lasting sight or fresh threat");
     }
 
     private static void smoke() {
@@ -186,7 +259,9 @@ public final class FoxOrdersRegression {
         pursuit();
         pressure();
         flank();
+        approaches();
         smoke();
+        counters();
         suppressionQueue();
         factions();
         System.out.println("Fox tactics and factions regression passed");

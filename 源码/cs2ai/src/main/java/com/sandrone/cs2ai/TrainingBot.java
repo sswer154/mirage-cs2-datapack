@@ -66,7 +66,8 @@ final class TrainingBot extends Vindicator {
         addTag(RaidCombat.PREFIX + raid.zoneId);
         getAttribute(Attributes.MAX_HEALTH).setBaseValue(raid.role.health(players));
         setHealth(getMaxHealth());
-        if (utilities.stream().allMatch(ItemStack::isEmpty)) CorpseLoot.equipDefaults(this, raid.role);
+        if (raid.faction != RaidFaction.CIVILIAN && utilities.stream().allMatch(ItemStack::isEmpty))
+            CorpseLoot.equipDefaults(this, raid.role);
         Cs2Ai.broadcastAppearance(this);
     }
     Mode mode = Mode.TRAINING;
@@ -882,6 +883,7 @@ final class TrainingBot extends Vindicator {
     @Override public boolean removeWhenFarAway(double distance) { return false; }
     @Override protected boolean shouldDespawnInPeaceful() { return false; }
     @Override protected void dropAllDeathLoot(ServerLevel level, DamageSource source) {
+        if (raidMatch != null && raidMatch.terminal) return;
         if (raid != null) {
             CorpseLoot.onDeath(this, raid.role, raid.zoneId, utilities, ammoId(getMainHandItem()),
                     reserve(getMainHandItem()), source.getEntity());

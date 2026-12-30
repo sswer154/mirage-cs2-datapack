@@ -26,6 +26,12 @@ record RaidCrewStairs(AABB flight, AABB landing, Vec3 post) {
         return p != null && contains(p.x, p.y, p.z);
     }
 
+    // Brake before the top lip, including patrols crossing the corridor behind the railing.
+    boolean slowApproach(Vec3 feet) {
+        return feet.y < flight.maxY || feet.x >= flight.minX - 2.5 && feet.x <= flight.maxX + 1
+                && feet.z >= flight.minZ - 1.5 && feet.z <= flight.maxZ + 1.5;
+    }
+
     boolean pursue(boolean opened, boolean awake, RaidPairs.Duty duty, Vec3 evidence) {
         return opened && awake && duty == RaidPairs.Duty.SEARCH && contains(evidence);
     }

@@ -8,9 +8,18 @@ import net.minecraft.world.phys.Vec3;
 final class RaidDuel {
     private UUID opponent;
     private int since, last, nextCheck;
+    // Only an actual exchange may finish its current burst when a player appears.
+    // Tracking an NPC, warming up or hearing a shot never reserves the target.
+    private int firedAt = Integer.MIN_VALUE;
+
+    boolean inBurst(int now) {
+        return opponent != null && last == now - 1 && firedAt != Integer.MIN_VALUE
+                && now - firedAt >= 0 && now - firedAt <= 8;
+    }
 
     void reset() {
         opponent = null;
+        firedAt = Integer.MIN_VALUE;
         nextCheck = 0;
     }
 
@@ -21,8 +30,8 @@ final class RaidDuel {
                 && bot.raid.clear(point);
     }
 
-    boolean tick(TrainingBot bot, List<TrainingBot> peers, double rangeSquared, int now) {
-        if (bot.isNoAi() || bot.committedTreatment()) {
+    boolean tick(TrainingBot bot, List<TrainingBot> peers, double rangeSquared, int now, boolean playerInView) {
+        if (bot.isNoAi() || bot.committedTreatment() || playerInView && !inBurst(now)) {
             reset();
             return false;
         }
@@ -38,7 +47,8 @@ final class RaidDuel {
         }
         if (enemy == null) {
             opponent = null;
-            if (now < nextCheck) return false;
+            firedAt = Integer.MIN_VALUE;
+            if (playerInView || now < nextCheck) return false;
             nextCheck = now + 6 + (bot.getId() & 3);
             double nearest = rangeSquared;
             for (var other : peers) {
@@ -52,7 +62,10 @@ final class RaidDuel {
             since = now;
             bot.brain.trace(now, "raid_enemy", enemy.raid.faction.name(), enemy.position());
         }
-        if (last != now - 1) since = now;
+        if (last != now - 1) {
+            since = now;
+            firedAt = Integer.MIN_VALUE;
+        }
         last = now;
         Vec3 end = enemy.getBoundingBox().getCenter();
         RaidMovement.brake(bot);
@@ -76,7 +89,11 @@ final class RaidDuel {
         boolean fox = bot.raid.role.blackFox();
         boolean wedge = bot.raid.role == BotRole.WEDGE;
         if (fox && !orders.permit(lane, id, now, wedge)) return true;
-        if (bot.raid.fireAtBot(enemy, end, now) && fox) orders.fired(lane, id, now, 4, wedge);
+        if (bot.raid.fireAtBot(enemy, end, now)) {
+            // A shot fired during handover cannot keep renewing the exception.
+            if (!playerInView) firedAt = now;
+            if (fox) orders.fired(lane, id, now, 4, wedge);
+        }
         return true;
     }
 }

@@ -19,6 +19,31 @@ public final class SpectatorCamera {
 
     private SpectatorCamera() {}
 
+    // Damp short gaps between vanilla remote movement updates. Never extrapolate,
+    // never cross a solid face and never reuse the position of the previous player.
+    static final class EyeTrack {
+        private Vec3 eye;
+        private int id;
+        private long frame;
+
+        void clear() { eye = null; }
+
+        Vec3 step(int target, Vec3 position, long now) {
+            long dt = now - frame;
+            if (eye != null && id == target && dt >= 0 && dt < 100_000_000L
+                    && eye.distanceToSqr(position) <= .36) {
+                if (dt == 0) return eye;
+                double t = 1 - Math.exp(-dt / 24_000_000.0);
+                position = eye.lerp(position, t);
+            }
+            id = target;
+            frame = now;
+            return eye = position;
+        }
+    }
+
+    static final EyeTrack TRACK = new EyeTrack();
+
     public static Player target(Camera camera) {
         var player = FairPlayClient.watchedPlayer(Minecraft.getInstance());
         return player != null && player == camera.getEntity() && !camera.isDetached() ? player : null;
@@ -53,14 +78,20 @@ public final class SpectatorCamera {
 
     public static Vec3 eyePosition(Player target, Vec3 interpolated) {
         Vec3 current = target.getEyePosition();
-        double distance = interpolated.distanceToSqr(current);
-        if (distance < CLEARANCE * CLEARANCE) return current;
-        if (distance > 4.0) return current;
+        if (interpolated.distanceToSqr(current) > 4.0) {
+            TRACK.clear();
+            FairPlayClient.cameraJump(target.getId());
+            return current;
+        }
+        interpolated = TRACK.step(target.getId(), interpolated, FairPlayClient.cameraFrame());
+        if (interpolated.distanceToSqr(current) < CLEARANCE * CLEARANCE) return current;
         var level = target.level();
         var eye = new AABB(current, current).inflate(CLEARANCE);
         if (level.getBlockCollisions(target, eye).iterator().hasNext()) return current;
         var path = new ClipContext(current, interpolated, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, target);
-        return level.clip(path).getType() == HitResult.Type.MISS ? interpolated : current;
+        if (level.clip(path).getType() == HitResult.Type.MISS) return interpolated;
+        TRACK.clear();
+        return current;
     }
 
     /** Returns zero when the watched eye has too little clearance to render the scene safely. */

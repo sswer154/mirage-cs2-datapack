@@ -25,7 +25,11 @@ final class HuntReturn {
     }
 
     static boolean canEnter(ServerPlayer p) {
-        if (pending(p) || p.getTags().contains(HuntSession.MEMBER_TAG)
+        var tags = p.getTags();
+        if (tags.contains("cs2_raid_member") || tags.contains("cs2_icebreaker") || tags.contains("cs2_terminal_member")
+                || tags.contains("cs2_rainport_member") || p.getPersistentData().contains("cs2scorchwing:entry_inventory"))
+            return false;
+        if (pending(p) || tags.contains(HuntSession.MEMBER_TAG)
                 || !p.isAlive() || p.hasDisconnected() || p.isPassenger()) return false;
         if (HuntFairPlayBridge.available()) return HuntFairPlayBridge.preflightInventory(p);
         // Standalone development server. Without the FairPlay bridge only a plain inventory is safe.

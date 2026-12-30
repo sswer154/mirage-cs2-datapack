@@ -16,6 +16,7 @@ public final class ObserverRegistryRegression {
     }
 
     public static void main(String[] args) {
+        testCameraPing();
         testRevisionWrap();
         testIdempotentAndRapidSwitch();
         testSubscriberRefCount();
@@ -30,6 +31,25 @@ public final class ObserverRegistryRegression {
 
     private static TargetRef ref(UUID id, int entityId, Arena arena, String matchId) {
         return new TargetRef(id, entityId, arena, matchId);
+    }
+
+    private static void testCameraPing() {
+        var s = new ObserverSession(UUID.randomUUID(), 40L);
+        for (var mode : List.of(Mode.FREE, Mode.WAITING, Mode.SUSPENDED, Mode.NONE)) {
+            s.mode = mode;
+            check(!s.cameraPingDue(true, 10_000), "only an attached camera needs a ping");
+        }
+        s.mode = Mode.IN_EYE;
+        s.targetUuid = UUID.randomUUID();
+        int sent = 0;
+        for (int ms = 0; ms <= 180_000; ms += 50) {
+            if (ms % 450 == 0) s.targetUuid = UUID.randomUUID();
+            if (s.cameraPingDue(true, ms)) sent++;
+            check(sent == ms / 10_000, "switches cannot cause bursts or postpone pings");
+        }
+        check(!s.cameraPingDue(false, 190_000), "ordinary movement needs no ping");
+        s.mode = Mode.BOMB;
+        check(s.cameraPingDue(true, 200_000) && !s.cameraPingDue(true, 200_001), "no catch-up burst");
     }
 
     private static void testRevisionWrap() {

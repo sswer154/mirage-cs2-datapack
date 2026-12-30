@@ -289,7 +289,7 @@ public final class RaidLoop {
         });
         bus.addListener((EntityTickEvent.Pre e) -> {
             var entity = e.getEntity();
-            if (entity.level() != level || !reconnect.paused()) return;
+            if (entity.level() != level || !reconnect.paused() || entity.getTags().contains(TerminalCampaign.PLAYING)) return;
             if (entity instanceof TrainingBot bot && bot.raidMatch == zones
                     || entity.getTags().contains(RaidZones.SHOT)) e.setCanceled(true);
         });
@@ -442,6 +442,11 @@ public final class RaidLoop {
                 && idle(score(ScoreHolder.forNameOnly("#state"), "cs2_state")) && RaidOwnership.available(p);
     }
 
+    static boolean availableForTerminal(ServerPlayer p) {
+        return level != null && world != null && !world.pending(p.getUUID()) && !squad.containsKey(p.getUUID())
+                && eligible(p);
+    }
+
     static boolean idle(int phase) { return phase == 0 || phase == 7; }
 
     static String lobbyStatus(ServerPlayer p) {
@@ -451,6 +456,10 @@ public final class RaidLoop {
     static boolean paused() { return reconnect.paused(); }
 
     private static int command(ServerPlayer p, String action) {
+        if (p.getTags().contains(TerminalCampaign.MEMBER)) {
+            p.sendSystemMessage(Component.literal("请先用 /cs2terminal leave 退出终点站"));
+            return 0;
+        }
         if (action.equals("guide")) { RaidGuide.show(p); return 1; }
         if (action.equals("leave")) { leave(p); return 1; }
         var m = squad.get(p.getUUID());
@@ -601,6 +610,7 @@ public final class RaidLoop {
             world.begin(level, party, supply);
             run = new RaidRules(world.map, reserve);
             zones = new RaidZones(level, world.map, party.size(), supply);
+            com.sandrone.cs2grenade.GrenadeManager.smokeListener(zones::nearMiss);
             var spawn = world.map.getAsJsonObject("spawn");
             int i = 0;
             for (var t : squad.values()) {
@@ -1279,9 +1289,11 @@ public final class RaidLoop {
     }
 
     static void fired(ServerPlayer player, int now) {
-        if (zones == null || run == null || paused() || !zones.participating(player)) return;
+        var terminal = TerminalCampaign.match();
+        var match = terminal != null && terminal.campaign.seat(player) != null ? terminal.encounters.zones : zones;
+        if (match == null || match.paused() || !match.participating(player)) return;
         var cache = com.tacz.guns.api.entity.IGunOperator.fromLivingEntity(player).getCacheProperty();
-        if (!suppressed(cache)) zones.recordFlash(player.getUUID(), now);
+        if (!suppressed(cache)) match.recordFlash(player.getUUID(), now);
     }
 
     static boolean suppressed(com.tacz.guns.resource.modifier.AttachmentCacheProperty cache) {
@@ -1318,10 +1330,15 @@ public final class RaidLoop {
     }
 
     public static boolean interceptAtmospherePacket(ServerPlayer player, Packet<?> packet) {
-        return sendingAtmosphere != player && isAtmospherePacket(packet) && ownsAtmosphere(player);
+        return sendingAtmosphere != player && isAtmospherePacket(packet)
+                && (ownsAtmosphere(player) || player != null && player.getTags().contains(TerminalCampaign.PLAYING));
     }
 
     static void syncRaidAtmosphere(ServerPlayer player, boolean active, boolean snow) {
+        syncAtmosphere(player, active, snow, snow);
+    }
+
+    static void syncAtmosphere(ServerPlayer player, boolean active, boolean rain, boolean snow) {
         if (player == null || player.connection == null || player.hasDisconnected()) return;
         var lvl = player.serverLevel();
         var prev = sendingAtmosphere;
@@ -1330,9 +1347,9 @@ public final class RaidLoop {
             if (active) {
                 player.connection.send(midnightPacket(lvl.getGameTime()));
                 player.connection.send(new ClientboundGameEventPacket(
-                        snow ? ClientboundGameEventPacket.START_RAINING : ClientboundGameEventPacket.STOP_RAINING, 0.0F));
+                        rain ? ClientboundGameEventPacket.START_RAINING : ClientboundGameEventPacket.STOP_RAINING, 0.0F));
                 player.connection.send(new ClientboundGameEventPacket(
-                        ClientboundGameEventPacket.RAIN_LEVEL_CHANGE, snow ? 1.0F : 0.0F));
+                        ClientboundGameEventPacket.RAIN_LEVEL_CHANGE, rain ? 1.0F : 0.0F));
                 player.connection.send(new ClientboundGameEventPacket(
                         ClientboundGameEventPacket.THUNDER_LEVEL_CHANGE, 0.0F));
                 RaidAtmosphereWire.sync(player, snow);
@@ -1821,6 +1838,7 @@ public final class RaidLoop {
         ballot = new RaidBallot();
         reconnect.clear();
         run = null;
+        com.sandrone.cs2grenade.GrenadeManager.smokeListener(null);
         zones = null;
         closing = false;
     }

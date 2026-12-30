@@ -73,9 +73,24 @@ final class RaidThrow {
             new Arc(55, false), new Arc(68, false), new Arc(76, false), new Arc(82, false)
     };
 
+    // The low-strength high arc comes down just past a bank at room-scale distances.
+    private static final Arc[] BANK_FLASH = {
+            new Arc(-42, true), new Arc(-34, true), new Arc(-24, true), new Arc(-18, true),
+            new Arc(-42, false), new Arc(-18, false)
+    };
+
     Solution aim(TrainingBot bot, BotGrenades.Throw grenade, UUID id, int now) {
         if (!fresh(id, now)) return null;
         failure = null;
+        return solve(bot, grenade, null, now);
+    }
+
+    // An observed smoke bank is a fixed world-space goal. It provides no player information.
+    Solution bank(TrainingBot bot, BotGrenades.Throw grenade, Vec3 bank, int now) {
+        return bank == null ? null : solve(bot, grenade, bank, now);
+    }
+
+    private Solution solve(TrainingBot bot, BotGrenades.Throw grenade, Vec3 bank, int now) {
         var level = (ServerLevel) bot.level();
         GrenadeLoader.ensureLoaded(level.getServer());
         var key = GrenadeManager.utilityGrenadeId(grenade.item());
@@ -83,12 +98,15 @@ final class RaidThrow {
         var type = GrenadeLoader.get(key);
         if (type == null || !type.effect().equals(grenade.kind())) return null;
         boolean flash = grenade.kind().equals("flash");
+        boolean gas = bank != null && grenade.kind().equals("teargas");
         int fuse = GrenadeManager.throwFuse(type, 0);
-        Vec3 goal = flash ? feet : lead(now, fuse, p -> bot.brain.inArea(p)
+        Vec3 goal = bank != null ? bank : flash ? feet : lead(now, fuse, p -> bot.brain.inArea(p)
                 && level.hasChunkAt(BlockPos.containing(p)) && BotNavigation.blockStandable(bot, p));
         if (!bot.brain.inArea(goal)) return null;
         var eye = bot.getEyePosition();
-        var targetEye = goal.add(0, eyeHeight, 0);
+        if (bank == null && GrenadeManager.smokePassage(level, eye, goal.add(0, 1.2, 0)) >= 0)
+            return null; // All anti-smoke utility shares the same match-wide allowance.
+        var targetEye = bank == null ? goal.add(0, eyeHeight, 0) : bank;
         Vec3 toward = goal.subtract(eye);
         float yaw = (float) Math.toDegrees(Math.atan2(-toward.x, toward.z));
         double best = Double.POSITIVE_INFINITY;
@@ -96,7 +114,7 @@ final class RaidThrow {
         // Direct arcs, both cover edges and wider bank shots. Simulate until the fuse expires.
         var peers = bot.raidMatch.allies(bot);
         for (int offset : new int[]{0, -9, 9, -28, 28}) {
-            for (var arc : ARCS) {
+            for (var arc : bank != null && flash ? BANK_FLASH : ARCS) {
                 int pitch = arc.pitch;
                 var direction = Vec3.directionFromRotation(pitch, yaw + offset);
                 var start = eye.add(direction.scale(.4));
@@ -104,9 +122,17 @@ final class RaidThrow {
                 var speed = direction.scale(GrenadeManager.throwSpeed(type, arc.low))
                         .add(bot.getDeltaMovement().scale(type.inheritVelocity()));
                 var burst = GrenadeManager.raidDetonation(level, bot, type, start, speed, fuse);
-                if (burst == null || !bot.brain.inArea(burst) || bot.distanceToSqr(burst) < (flash ? 16 : 36)) continue;
+                if (burst == null || !bot.brain.inArea(burst) || bot.distanceToSqr(burst) < (flash ? 16 : gas ? 9 : 36)) continue;
                 double score = burst.distanceToSqr(goal);
-                if (flash) {
+                if (bank != null) {
+                    double tolerance = flash ? 3 : Math.min(4, type.radius());
+                    if (score > tolerance * tolerance || !bot.brain.blocksClear(targetEye, burst)) continue;
+                    // Burst beyond the smoke face. An explosion buried in the cloud
+                    // must not count as safe just because its own voxel hides the flash.
+                    if (flash && (GrenadeManager.insideSmoke(level, burst)
+                            || unsafeFlash(bot, burst, type.radius(), fuse))) continue;
+                    if (!flash && !gas && bot.distanceToSqr(burst) <= type.radius() * type.radius()) continue;
+                } else if (flash) {
                     var ray = burst.subtract(targetEye);
                     double facing = look.dot(ray.normalize());
                     if (facing < .25 || ray.length() > Math.min(12, type.radius())
@@ -116,8 +142,12 @@ final class RaidThrow {
                 if (score >= best) continue;
                 boolean unsafe = false;
                 for (var peer : peers) {
-                    if (flash ? exposed(peer, burst, type.radius())
-                            : peer.distanceToSqr(burst) <= Math.pow(Math.max(5, type.radius()), 2)) {
+                    // Gas affects players only. Do not treat a masked fox like a frag victim.
+                    if (gas && peer.raid != null && peer.raid.role.blackFox()) continue;
+                    boolean risk = flash ? (bank != null ? unsafeFlash(peer, burst, type.radius(), fuse)
+                            : exposed(peer, burst, type.radius()))
+                            : peer.distanceToSqr(burst) <= Math.pow(Math.max(5, type.radius()), 2);
+                    if (risk) {
                         unsafe = true;
                         break;
                     }
@@ -131,6 +161,13 @@ final class RaidThrow {
             }
         }
         return aim;
+    }
+
+    private static boolean unsafeFlash(TrainingBot bot, Vec3 burst, double radius, int fuse) {
+        var eye = bot.getEyePosition();
+        double d = eye.distanceToSqr(burst);
+        return d < 25 || d < radius * radius
+                && (!bot.brain.knownChunks(eye, burst) || !bot.brain.shielded(eye, burst, fuse));
     }
 
     private static boolean exposed(TrainingBot peer, Vec3 burst, double radius) {

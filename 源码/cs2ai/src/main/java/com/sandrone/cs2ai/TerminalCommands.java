@@ -20,6 +20,7 @@ final class TerminalCommands {
 
     static void register(IEventBus bus) {
         TerminalLedger.register(bus);
+        TerminalCampaign.register(bus);
         bus.addListener(TerminalCommands::registerCommands);
     }
 
@@ -77,7 +78,18 @@ final class TerminalCommands {
                                                         StringArgumentType.getString(ctx, "source"), false))))))
                 .then(Commands.literal("refund").executes(ctx -> adminRefund(ctx.getSource())));
 
-        event.getDispatcher().register(Commands.literal("cs2terminal")
+        admin.then(Commands.literal("stop").executes(ctx -> {
+            var campaign = TerminalCampaign.get();
+            if (campaign == null || !campaign.active()) return 0;
+            campaign.finish(false, true, "管理员已中止行动");
+            return 1;
+        }));
+        admin.then(Commands.literal("check").executes(ctx -> {
+            var campaign = TerminalCampaign.get();
+            if (campaign == null) return 0;
+            return campaign.inspect(ctx.getSource());
+        }));
+        var root = Commands.literal("cs2terminal")
                 .executes(ctx -> showStatus(ctx.getSource().getPlayerOrException()))
                 .then(Commands.literal("status").executes(ctx -> showStatus(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("exchange").executes(ctx -> exchange(ctx.getSource().getPlayerOrException())))
@@ -86,7 +98,25 @@ final class TerminalCommands {
                         .then(Commands.argument("carryAlpha1", BoolArgumentType.bool())
                                 .executes(ctx -> preflightSelf(ctx.getSource().getPlayerOrException(),
                                         BoolArgumentType.getBool(ctx, "carryAlpha1")))))
-                .then(admin));
+                .then(admin);
+        for (String action : List.of("lobby", "join", "kit", "ready", "start", "leave", "task", "watch", "use")) {
+            root.then(Commands.literal(action).executes(ctx -> {
+                var campaign = TerminalCampaign.get();
+                if (campaign == null) return 0;
+                var p = ctx.getSource().getPlayerOrException();
+                var run = TerminalCampaign.match();
+                boolean ok = switch (action) {
+                    case "join" -> campaign.join(p) && campaign.openStaging(p);
+                    case "ready" -> campaign.ready(p);
+                    case "start" -> campaign.start(p);
+                    case "leave" -> campaign.leave(p);
+                    case "watch", "task", "use" -> run != null && run.command(p, action);
+                    default -> campaign.openStaging(p);
+                };
+                return ok ? 1 : 0;
+            }));
+        }
+        event.getDispatcher().register(root);
     }
 
     static int showStatus(ServerPlayer player) {
@@ -241,6 +271,10 @@ final class TerminalCommands {
     }
 
     private static int adminRefund(CommandSourceStack source) {
+        if (TerminalCampaign.match() != null) {
+            source.sendFailure(Component.literal("请先中止当前行动"));
+            return 0;
+        }
         List<TerminalProgression.RefundReport> reports;
         try {
             reports = TerminalProgression.get(source.getServer()).refundAllEscrows();

@@ -3,18 +3,76 @@ package com.sandrone.cs2pve.hunt.client;
 import com.sandrone.cs2pve.hunt.HuntFrenzySpec;
 import com.sandrone.cs2pve.hunt.HuntWire;
 import net.minecraft.client.Minecraft;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 
 /** Compact Hunt HUD showing objective, coins, upgrade summary, frenzy bar & real-time DPS %. */
 public final class HuntHudClient {
+    private static HuntWire.HitType marker;
+    private static long shownAt;
+    private static long lastSound;
+
+    static void clearHit() {
+        marker = null;
+        lastSound = 0;
+    }
+
+    static void hit(HuntWire.HitFeedbackPayload feedback) {
+        var mc = Minecraft.getInstance();
+        if (mc.player == null || !HuntClientState.hud().active()) return;
+        long now = net.minecraft.Util.getMillis();
+        if (marker != null && now - shownAt < 70 && marker.ordinal() > feedback.hit().ordinal()) return;
+        marker = feedback.hit();
+        shownAt = now;
+        if (now - lastSound < 55) return;
+        lastSound = now;
+        var sound = switch (marker) {
+            case WEAK -> SoundEvents.AMETHYST_BLOCK_CHIME;
+            case BREAK -> SoundEvents.ITEM_BREAK;
+            case SHIELD -> SoundEvents.SHIELD_BLOCK;
+            case NORMAL -> switch (feedback.target()) {
+                case NEST -> SoundEvents.SLIME_SQUISH;
+                case BARRICADE -> SoundEvents.WOOD_HIT;
+                case PILLAR, CRYO, BARREL -> SoundEvents.METAL_HIT;
+                default -> SoundEvents.ARROW_HIT;
+            };
+        };
+        mc.player.playSound(sound, .42f, marker == HuntWire.HitType.WEAK ? 1.6f
+                : marker == HuntWire.HitType.SHIELD ? .74f : 1.15f);
+    }
+
+    private static void renderHit(GuiGraphics g) {
+        if (marker == null) return;
+        long age = net.minecraft.Util.getMillis() - shownAt;
+        int duration = marker == HuntWire.HitType.BREAK ? 310 : 185;
+        if (age < 0 || age >= duration) { marker = null; return; }
+        int rgb = switch (marker) {
+            case NORMAL -> 0xFFFFFF;
+            case WEAK -> 0xFFAE42;
+            case SHIELD -> 0x66CBFF;
+            case BREAK -> 0xFF5959;
+        };
+        int alpha = (int) Math.min(255, (duration - age) * 3);
+        int length = marker == HuntWire.HitType.BREAK ? 7 : marker == HuntWire.HitType.WEAK ? 6
+                : marker == HuntWire.HitType.SHIELD ? 3 : 4;
+        int centerX = g.guiWidth() / 2, centerY = g.guiHeight() / 2;
+        for (int dx = -1; dx <= 1; dx += 2) for (int dy = -1; dy <= 1; dy += 2) {
+            for (int step = 4; step < 4 + length; step++) {
+                int x = centerX + dx * step, y = centerY + dy * step;
+                g.fill(x, y, x + 2, y + 2, (alpha << 24) | rgb);
+            }
+        }
+    }
+
     public static void render(RenderGuiEvent.Post event) {
         HuntWire.HudPayload h = HuntClientState.hud();
         if (!h.active()) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.options.hideGui) return;
         GuiGraphics g = event.getGuiGraphics();
+        renderHit(g);
         Font font = mc.font;
         int height = g.guiHeight();
 

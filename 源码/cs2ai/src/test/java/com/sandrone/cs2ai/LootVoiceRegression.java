@@ -320,11 +320,11 @@ public final class LootVoiceRegression {
                 continue;
             }
             check(kit.he() == 1 && kit.flash() == 1, role + " utility counts");
-            int gas = role == BotRole.WEDGE ? 2 : role == BotRole.BLACK_DIV_ELITE ? 1 : 0;
-            check(kit.gas() == gas && kit.charges() == 1 + gas, role + " gas and medicine");
+            int gas = role == BotRole.WEDGE ? 3 : role == BotRole.BLACK_DIV_ELITE ? 2 : 1;
+            check(kit.gas() == gas && kit.charges() == gas, role + " gas and medicine");
             check(kit.looseAmmo(-1) == 0 && kit.looseAmmo(0) == 0, role + " empty reserve");
             check(kit.looseAmmo(Integer.MAX_VALUE) == 0, role + " no training reserve");
-            check(kit.looseAmmo(128) == 8 + gas * 4, role + " ammo cap");
+            check(kit.looseAmmo(128) == 8 + (gas - 1) * 4, role + " ammo cap");
             for (int r = 0; r < 100; r++) {
                 check(kit.looseAmmo(r) == Math.min(r, kit.ammoCap()), "ammo exceeds reserve");
             }

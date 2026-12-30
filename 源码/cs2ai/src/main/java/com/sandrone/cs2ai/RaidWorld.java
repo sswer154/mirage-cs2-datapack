@@ -128,18 +128,30 @@ final class RaidWorld extends SavedData {
                 range.getInt("minChunkX"), range.getInt("maxChunkX"), range.getInt("minChunkZ"), range.getInt("maxChunkZ"));
     }
 
+    private boolean terminal;
+
     static RaidWorld get(ServerLevel level) {
+        return journal(level, NAME);
+    }
+
+    static RaidWorld terminal(ServerLevel level) {
+        var result = journal(level, "cs2ai_terminal_raid");
+        result.terminal = true;
+        return result;
+    }
+
+    private static RaidWorld journal(ServerLevel level, String file) {
         var storage = level.getServer().overworld().getDataStorage();
         var current = storage.get(new SavedData.Factory<>(() -> new RaidWorld(new CompoundTag()),
-                (root, provider) -> loadJournal(root)), NAME);
+                (root, provider) -> loadJournal(root)), file);
         if (current != null) return current;
         // DimensionDataStorage also returns null for unreadable files. Only
         // start an empty journal when it is positively absent.
-        var path = level.getServer().getWorldPath(LevelResource.ROOT).resolve("data").resolve(NAME + ".dat");
+        var path = level.getServer().getWorldPath(LevelResource.ROOT).resolve("data").resolve(file + ".dat");
         if (!Files.notExists(path, LinkOption.NOFOLLOW_LINKS))
-            throw new IllegalStateException("无法读取破冰船恢复记录");
+            throw new IllegalStateException("无法读取战役恢复记录");
         var empty = new RaidWorld(new CompoundTag());
-        storage.set(NAME, empty);
+        storage.set(file, empty);
         return empty;
     }
 
@@ -330,6 +342,8 @@ final class RaidWorld extends SavedData {
 
     // Transient, raid-specific tickets cover the ship without changing any persistent /forceload ownership.
     private void tickets(ServerLevel level, boolean add) {
+        // Terminal follows player view distances. It never takes ship tickets or pins the whole port.
+        if (terminal) return;
         var chunks = level.getChunkSource();
         for (int x = chunkTickets.minChunkX(); x <= chunkTickets.maxChunkX(); ++x) {
             for (int z = chunkTickets.minChunkZ(); z <= chunkTickets.maxChunkZ(); ++z) {
@@ -389,6 +403,33 @@ final class RaidWorld extends SavedData {
         return ready.lighting.report(level, List.of("原图校验 · 补给箱 " + cacheId));
     }
 
+    void beginTerminal(ServerLevel level, List<ServerPlayer> party, ListTag snapshots) {
+        if (!terminal || active() || snapshots.isEmpty() || level.dimension() != Level.OVERWORLD)
+            throw new IllegalStateException("终点站地图尚未就绪");
+        checkpointParty(level, party, snapshots);
+    }
+
+    private void checkpointParty(ServerLevel level, List<ServerPlayer> party, ListTag snapshots) {
+        Map<String, CompoundTag> roster = new LinkedHashMap<>();
+        for (var player : party) {
+            if (pending(player.getUUID()) || roster.containsKey(player.getStringUUID())) {
+                throw new IllegalStateException("Pending player recovery " + player.getStringUUID());
+            }
+            var snapshot = RaidWorldPlayer.capture(player);
+            snapshot.putUUID(RaidReturn.TICKET, UUID.randomUUID());
+            roster.put(player.getStringUUID(), snapshot);
+        }
+        blocks = snapshots;
+        roster.forEach(players::put);
+        try {
+            checkpoint(level);
+        } catch (RuntimeException failure) {
+            blocks = new ListTag();
+            roster.keySet().forEach(players::remove);
+            throw failure;
+        }
+    }
+
     void begin(ServerLevel level, List<ServerPlayer> party, RaidThrowables supply) {
         var match = UUID.randomUUID();
         var ready = prepare(level, match);
@@ -400,25 +441,8 @@ final class RaidWorld extends SavedData {
                 : snapshot(level, plan, ready.leaves, ready.stairs, ready.foyer.keySet());
         lighting = ready.lighting;
         lighting.snapshot(level, snapshots);
-        Map<String, CompoundTag> roster = new LinkedHashMap<>();
-        for (var player : party) {
-            if (pending(player.getUUID()) || roster.containsKey(player.getStringUUID())) {
-                throw new IllegalStateException("Pending player recovery " + player.getStringUUID());
-            }
-            var snapshot = RaidWorldPlayer.capture(player);
-            snapshot.putUUID(RaidReturn.TICKET, UUID.randomUUID());
-            roster.put(player.getStringUUID(), snapshot);
-        }
-        blocks = snapshots;
         chunkTickets = plan.chunkTickets();
-        roster.forEach(players::put);
-        try {
-            checkpoint(level);
-        } catch (RuntimeException failure) {
-            blocks = new ListTag();
-            roster.keySet().forEach(players::remove);
-            throw failure;
-        }
+        checkpointParty(level, party, snapshots);
         for (var face : plan.faces()) if (!face.ordinary()) gateBlocks.add(face.pos());
         tickets(level, true);
         if (ready.layout != null) {

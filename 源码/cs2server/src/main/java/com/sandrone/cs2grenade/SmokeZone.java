@@ -24,7 +24,7 @@ final class SmokeZone {
     final ResourceLocation type;
     final Display.ItemDisplay display;
     final SmokeVoxelVolume grid;
-    final boolean raid, teargas;
+    final boolean raid, teargas, terminal;
     final List<Hole> holes = new ArrayList<>();
     private final List<Hole> recentShots = new ArrayList<>();
     private final List<Hole> pending = new ArrayList<>();
@@ -32,7 +32,9 @@ final class SmokeZone {
     private int lastSync = Integer.MIN_VALUE;
     boolean fadedOut;
 
-    SmokeZone(ServerLevel level, Vec3 pos, int now, GrenadeType grenade, int id, Display.ItemDisplay display, boolean raid, boolean icebreaker) {
+    SmokeZone(ServerLevel level, Vec3 pos, int now, GrenadeType grenade, int id, Display.ItemDisplay display,
+              boolean raid, boolean icebreaker, boolean terminal) {
+        this.terminal = terminal;
         this.level = level;
         this.pos = pos;
         this.raid = raid;

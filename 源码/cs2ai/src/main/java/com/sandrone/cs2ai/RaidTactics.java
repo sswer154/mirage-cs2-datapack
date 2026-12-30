@@ -49,6 +49,34 @@ final class RaidTactics {
     private FoxPosition.Door door;
     private TrainingBot quietMover;
 
+    private int readyWeaponUntil;
+
+    // Start only on a committed long leg. The shorter stop distance and the
+    // contact latch keep navigation replans from rearming the gun sprint delay.
+    static boolean runLeg(double distanceSqr, boolean running, boolean readyWeapon) {
+        return !readyWeapon && distanceSqr >= (running ? 3.5 * 3.5 : 6 * 6);
+    }
+
+    void readyWeapon(TrainingBot bot, int now) {
+        readyWeaponUntil = now + 12;
+        bot.sprint(false, now);
+    }
+
+    void travelPace(TrainingBot bot, int now) {
+        if (evading()) return; // GrenadeEvade controls sprint even when it has no path.
+        var nav = bot.getNavigation();
+        var path = nav.getPath();
+        boolean walk = bot.raid.crew != null && bot.raid.crew.slowApproach(bot.position())
+                || quietMover != null || now < readyWeaponUntil || bot.isReloading()
+                || bot.treating() || bot.emptyMagazine() || now < holdDoorUntil
+                || state == Phase.PEEK || state == Phase.SLIDE || state == Phase.HIDE || state == Phase.HEAL;
+        boolean run = !nav.isDone() && path != null && path.getEndNode() != null
+                && runLeg(bot.distanceToSqr(Vec3.atBottomCenterOf(path.getEndNode().asBlockPos())),
+                        bot.isSprinting(), walk);
+        bot.sprint(run, now);
+        if (bot.isSprinting()) bot.aimWeapon(false, now);
+    }
+
     void endStealth() {
         if (quietMover != null) BotSteps.flank(quietMover, false);
         quietMover = null;
@@ -145,7 +173,10 @@ final class RaidTactics {
 
     void release() {
         endStealth();
-        if (orders != null) orders.fox.release(member);
+        if (orders != null) {
+            orders.fox.release(member);
+            orders.advance.release(member);
+        }
         door = null;
         checkDoorAt = holdDoorUntil = 0;
         if (squad != null) {
@@ -230,7 +261,7 @@ final class RaidTactics {
             state = Phase.EVADE;
             return true;
         }
-        bot.sprint(false, now);
+        if (!ice || state == Phase.EVADE) bot.sprint(false, now);
         if (ice && bot.hasEffect(net.minecraft.world.effect.MobEffects.BLINDNESS)) {
             if (state != Phase.EVADE) {
                 bot.cancelMedical(now);
@@ -351,7 +382,7 @@ final class RaidTactics {
             if (cover != defending || block != blocking) {
                 if (state == Phase.FLANK) {
                     endStealth();
-                    squad.endFlank(member);
+                    squad.endFlank(member, now);
                     bot.brain.stop();
                 }
                 defending = cover;
@@ -372,7 +403,7 @@ final class RaidTactics {
                     return los && permit(now);
                 }
                 endStealth();
-                squad.endFlank(member);
+                squad.endFlank(member, now);
                 if (routedFlank) bot.brain.stop();
                 state = Phase.PRESS;
                 advanceOrigin = null;
@@ -554,7 +585,9 @@ final class RaidTactics {
             goal = sweep.next(bot.position(), bot.getId(), now, bot.brain::inArea,
                     p -> bot.brain.wasRejected(p, now) || bot.raid.dangerous(p, now));
         }
+        if (goal != null && !descending) goal = orders.advance.route(bot, goal, orders, now);
         if (goal != null && bot.brain.inArea(goal) && !bot.raid.dangerous(goal, now)) {
+            squad.reserve(member, goal);
             bot.brain.moveRaid(goal, now);
             bot.getNavigation().setSpeedModifier((push ? 1.25 : 1.1) * bot.postureMovement(now));
         } else bot.brain.stop();
@@ -622,7 +655,7 @@ final class RaidTactics {
             var move = squad.ownsFlank(member, now)
                     ? RaidMovement.approach(bot, flank, .22, now) : RaidMovement.Move.BLOCKED;
             if (move == RaidMovement.Move.MOVING) return true;
-            squad.endFlank(member);
+            squad.endFlank(member, now);
             plan(bot, threat, now, false);
             if (state == Phase.PLAN) return false;
         }
@@ -699,6 +732,10 @@ final class RaidTactics {
         return false;
     }
 
+    boolean utilityReady(int now) { return now >= nextThrow && canRespond(now); }
+
+    void utilitySpent(int now) { nextThrow = now + 85; }
+
     private boolean toss(TrainingBot bot, Vec3 threat, boolean boss, int now) {
         if (now < nextThrow || !squad.mayThrow(now)
                 || orders != null && (!orders.maySolve(now) || !bot.raid.throwing.fresh(targetId, now))
@@ -743,7 +780,7 @@ final class RaidTactics {
         if (!BotGrenades.release(bot, grenade, 0)) return false;
         if (orders != null) orders.solved(now, true);
         squad.threw(now);
-        nextThrow = now + 85;
+        utilitySpent(now);
         bot.swing(InteractionHand.MAIN_HAND, true);
         if (bot.raid != null) BotVoice.emit(bot, zone, BotVoice.grenadeThrowCue(bot.raid.role, grenade.kind().equals("teargas")));
         bot.brain.trace(now, "raid_throw", grenade.kind(), threat);

@@ -28,14 +28,15 @@ final class SpectatorViewTimeline {
     static final int IMMEDIATE_AIM_Q = 64;
 
     static final long TICK_NANOS = 50_000_000L;
-    static final long LOW_LEAD_NANOS = 115_000_000L;
-    static final long TARGET_LEAD_NANOS = 125_000_000L;
-    static final long HIGH_LEAD_NANOS = 135_000_000L;
+    // Two 50 ms samples plus a 10 ms scheduling margin. Only jitter adds further delay.
+    static final long TARGET_LEAD_NANOS = 110_000_000L;
     static final long MAX_LAG_NANOS = 150_000_000L;
-    static final long HARD_SNAP_LAG_NANOS = 220_000_000L;
+    private static final long JITTER_ALLOWANCE = 100_000_000L;
+    private static final long HARD_SNAP_LAG_NANOS = MAX_LAG_NANOS + JITTER_ALLOWANCE;
+    private static final long JITTER_HOLD = 1_500_000_000L;
     static final long FOV_SWITCH_BLEND_NANOS = 50_000_000L;
     static final long SILENCE_RESET_NANOS = 10_000_000_000L;
-    static final long IDLE_RATE_RESTORE_NANOS = 120_000_000L;
+    static final long IDLE_RATE_RESTORE_NANOS = 230_000_000L;
 
     private static final long MAX_DT_NANOS = 250_000_000L;
     private static final int MAX_POINTS = 32;
@@ -331,6 +332,8 @@ final class SpectatorViewTimeline {
         private double playbackRate = 1.0;
         private long lastArrivalNanos;
         private long lastAdvanceNanos;
+        private long slowestOffset;
+        private long lastPeakNanos;
 
         private long frameNanos;
         private int cachedFrameTargetId = Integer.MIN_VALUE;
@@ -442,6 +445,8 @@ final class SpectatorViewTimeline {
                 playbackRate = 1.0;
                 lastArrivalNanos = nowNanos;
                 lastAdvanceNanos = nowNanos;
+                slowestOffset = nowNanos - lastUnpackedTick * TICK_NANOS;
+                lastPeakNanos = nowNanos;
                 cachedFrameTargetId = Integer.MIN_VALUE;
                 cachedFrameSnapshot = null;
                 return true;
@@ -489,21 +494,29 @@ final class SpectatorViewTimeline {
 
             long headTime = newLatestTick * TICK_NANOS;
             long lead = headTime - playTimeNanos;
-            if (lead > MAX_LAG_NANOS) {
-                long targetLead = lead > HARD_SNAP_LAG_NANOS ? TARGET_LEAD_NANOS : MAX_LAG_NANOS;
-                playTimeNanos = headTime - targetLead;
-                lead = targetLead;
+            // Arrival minus source time cancels constant latency. Keep the recent high
+            // water mark across an early batch instead of skipping up to 100 ms of
+            // intermediate poses every time TCP releases a delayed pair together.
+            long offset = nowNanos - headTime;
+            if (delta > 2 || nowNanos - lastArrivalNanos > MAX_DT_NANOS || offset >= slowestOffset) {
+                slowestOffset = offset;
+                lastPeakNanos = nowNanos;
+            } else if (nowNanos - lastPeakNanos > JITTER_HOLD) {
+                slowestOffset = Math.max(offset, slowestOffset - (nowNanos - lastArrivalNanos) / 25);
             }
-
-            if (lead > HIGH_LEAD_NANOS) {
-                double over = (lead - TARGET_LEAD_NANOS) / (double) TICK_NANOS;
-                playbackRate = Math.min(1.25, 1.0 + over * 0.25);
-            } else if (frame.hasPrev() && lead < LOW_LEAD_NANOS) {
-                double under = (TARGET_LEAD_NANOS - lead) / (double) TICK_NANOS;
-                playbackRate = Math.max(0.88, 1.0 - under * 0.12);
-            } else {
-                playbackRate = 1.0;
+            long extra = Math.clamp(slowestOffset - offset, 0L, JITTER_ALLOWANCE);
+            long desired = TARGET_LEAD_NANOS + extra;
+            if (lead > HARD_SNAP_LAG_NANOS) {
+                // A long render stall or a source discontinuity must not create a delayed replay.
+                playTimeNanos = headTime - TARGET_LEAD_NANOS;
+                lead = TARGET_LEAD_NANOS;
+                slowestOffset = offset;
+                desired = TARGET_LEAD_NANOS;
             }
+            // Single urgent samples should not accumulate new delay. Bounded slew
+            // preserves monotonic replay and never extrapolates an unobserved turn.
+            double adjustment = (lead - desired) / 320_000_000.0;
+            playbackRate = Math.clamp(1.0 + adjustment, frame.hasPrev() ? .84 : 1.0, 1.12);
 
             prunePoints();
             lastUnpackedTick = newLatestTick;
@@ -609,6 +622,18 @@ final class SpectatorViewTimeline {
 
         double lastRenderedHandsFov() {
             return lastRenderedHandsFov;
+        }
+
+        void cameraJump(int targetId) {
+            if (points.isEmpty() || activeTargetId != targetId) return;
+            Point latest = points.getLast();
+            points.clear();
+            points.add(latest);
+            playTimeNanos = latest.tick * TICK_NANOS;
+            playbackRate = 1.0;
+            slowestOffset = lastArrivalNanos - playTimeNanos;
+            cachedFrameSnapshot = null;
+            worldFovBlendActive = handsFovBlendActive = false;
         }
 
         long currentLagNanos() {

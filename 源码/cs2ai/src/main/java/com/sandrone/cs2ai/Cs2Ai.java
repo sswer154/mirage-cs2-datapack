@@ -917,7 +917,7 @@ public final class Cs2Ai {
         boolean expeditionPaused = ExpeditionRun.paused(server);
         for (int i = 0; i < bots.size(); i++) {
             TrainingBot bot = bots.get((first + i) % bots.size());
-            if (bot.raidMatch != null ? RaidLoop.paused()
+            if (bot.raidMatch != null ? bot.raidMatch.paused()
                     : expeditionPaused && bot.getTags().contains(ExpeditionRun.BOT)) continue;
             if (bot.mode == TrainingBot.Mode.DEATHMATCH && (pvpPaused || bot.isNoAi())) {
                 if (!bot.getNavigation().isDone()) bot.getNavigation().stop();
@@ -1018,7 +1018,8 @@ public final class Cs2Ai {
                 || !level.getServer().isSameThread() || instance.bots.isEmpty()
                 || !(source instanceof TrainingBot || source instanceof ServerPlayer player && audiblePlayer(player, level))) return;
         NoiseKind kind = switch (sound) {
-            case "shoot", "shoot_3p", "silence", "silence_3p" -> NoiseKind.SHOT;
+            case "shoot", "shoot_3p" -> NoiseKind.SHOT;
+            case "silence", "silence_3p" -> NoiseKind.QUIET_SHOT;
             case "reload_tactical", "reload_empty" -> NoiseKind.RELOAD;
             default -> null;
         };
@@ -1115,7 +1116,10 @@ public final class Cs2Ai {
             }
             owner.raid.launch(projectile, tick);
         }
-        if (owner.raidMatch != null) projectile.addTag(RaidZones.SHOT);
+        if (owner.raidMatch != null) {
+            projectile.addTag(RaidZones.SHOT);
+            if (owner.raidMatch.terminal) projectile.addTag(TerminalCampaign.PLAYING);
+        }
         if (projectileCapacityReached()) {
             event.setCanceled(true);
             work.cancelProjectile();
@@ -1317,7 +1321,7 @@ public final class Cs2Ai {
     }
 
     enum NoiseKind {
-        SHOT, STEP, STEP_ACTION, EXPLOSION, VANILLA_EXPLOSION, DOOR, RELOAD, GRENADE_IMPACT;
+        SHOT, QUIET_SHOT, STEP, STEP_ACTION, EXPLOSION, VANILLA_EXPLOSION, DOOR, RELOAD, GRENADE_IMPACT;
         boolean footstep() { return this == STEP || this == STEP_ACTION; }
     }
 
