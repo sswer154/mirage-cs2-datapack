@@ -72,6 +72,36 @@ public final class FoxOrdersRegression {
         check(!orders.press(A, PLAYER, 190, true), "never outside");
     }
 
+    private static void approaches() {
+        var orders = new RaidOrders();
+        var lane = orders.advance;
+        var door = new Vec3(0, 0, 3);
+        var target = new Vec3(0, 0, 9);
+        check(lane.choose(A, Vec3.ZERO, target, door, 10, false, p -> false, p -> true).equals(target),
+                "lead may enter");
+        var offset = lane.choose(B, new Vec3(0, 0, -2), target, door, 10, false, p -> false, p -> true);
+        check(offset != null && Math.abs(offset.x) > 2 && offset.distanceToSqr(target) > 4, "split search");
+        check(lane.choose(B, new Vec3(0, 0, -2), target, door, 10, false, p -> false, p -> false).equals(offset),
+                "stable local task");
+        lane.release(B);
+        check(lane.choose(B, new Vec3(0, 0, -2), target, door, 11, false, p -> false, p -> false) == null,
+                "cover rather than follow into a single lane");
+        lane.release(A);
+        check(!orders.loss(door, 11) && orders.crossesLoss(Vec3.ZERO, target, 12)
+                && !orders.crossesLoss(Vec3.ZERO, target, 61), "first loss blocks a short bound only");
+        check(!orders.crossesLoss(Vec3.ZERO, new Vec3(3, 0, 0), 12)
+                && !orders.crossesLoss(Vec3.ZERO.add(0, 4, 0), target.add(0, 4, 0), 12), "alternate route");
+        check(lane.choose(B, Vec3.ZERO, target, door, 18, false, p -> false, p -> true).equals(target),
+                "resume when clear");
+        var squad = new RaidSquad();
+        squad.reserve(A, Vec3.ZERO);
+        squad.reserve(B, target);
+        check(squad.beginFlank(A, 1), "early flank");
+        squad.slowFlank(A, 1);
+        squad.endFlank(A, 6);
+        check(!squad.mayFlank(7) && squad.beginFlank(B, 14), "early handover without stale deadline");
+    }
+
     private static void flank() {
         var orders = new FoxOrders();
         var squad = new RaidSquad();
@@ -186,6 +216,7 @@ public final class FoxOrdersRegression {
         pursuit();
         pressure();
         flank();
+        approaches();
         smoke();
         suppressionQueue();
         factions();

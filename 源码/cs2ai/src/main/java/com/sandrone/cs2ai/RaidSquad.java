@@ -34,7 +34,7 @@ final class RaidSquad {
     void leave(UUID id) {
         posts.remove(id);
         waiting.remove(id);
-        endFlank(id);
+        if (id.equals(flanker)) flanker = null;
         if (id.equals(priority)) priority = null;
     }
 
@@ -56,10 +56,10 @@ final class RaidSquad {
 
     boolean ownsFlank(UUID id, int now) { return id.equals(flanker) && now < flankDeadline; }
 
-    void endFlank(UUID id) {
+    void endFlank(UUID id, int now) {
         if (id.equals(flanker)) {
             flanker = null;
-            nextFlank = flankDeadline + 20;
+            nextFlank = now + 8;
         }
     }
 

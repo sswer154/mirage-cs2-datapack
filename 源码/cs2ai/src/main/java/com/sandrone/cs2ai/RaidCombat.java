@@ -341,6 +341,7 @@ final class RaidCombat {
                            Vec3 origin, RaidContacts.Fix report) {
         var board = event == RaidInvestigation.Event.LOSS && bot.raidMatch != null && role.blackFox()
                 ? bot.raidMatch.orders(zoneId) : null;
+        if (board != null) board.advance.release(bot.getUUID());
         boolean repeated = board != null && board.loss(origin, now);
         var inspector = board == null || repeated ? null : FoxShelter.assign(bot, peers, origin, now);
         for (var peer : peers) {
@@ -1030,6 +1031,17 @@ final class RaidCombat {
                 boolean roamingMove = clue == null && !searchPause;
                 boolean returning = roamingMove && crew != null && crew.contains(bot.position());
                 var waypoint = clue != null ? clue : searchPause ? null : returning ? crew.post() : roam.next(bot, now);
+                if (fox && clue != null && duty == RaidPairs.Duty.SEARCH && !descending(clue)
+                        && (crew == null || !crew.contains(clue))) {
+                    var board = bot.raidMatch.orders(zoneId);
+                    waypoint = board.advance.route(bot, clue, board, now);
+                    if (waypoint == null) {
+                        RaidMovement.brake(bot);
+                        bot.brain.turnToward(clue.add(0, 1.2, 0));
+                        bot.aimWeapon(!bot.isReloading() && !bot.emptyMagazine(), now);
+                        return;
+                    }
+                }
                 if (waypoint != null) {
                     bot.brain.moveRaid(waypoint, now, roamingMove);
                     walking = true;
@@ -1082,8 +1094,7 @@ final class RaidCombat {
         bot.setXRot(pitch);
         bot.aimWeapon((visible || crossingShot || guard != null) && !bot.isReloading() && !bot.isSprinting(), now);
         if (!permit || now < nextShot || !crossingShot && (!visible || !aim.ready(now))) return;
-        if (fox && bot.raidMatch.orders(zoneId).fox.pressing(bot.getUUID(), target.getUUID(), now)
-                && !RaidSuppression.safe(bot, peers, bot.getEyePosition(), point)) return;
+        if (fox && !RaidSuppression.safe(bot, peers, bot.getEyePosition(), point)) return;
         if (!crossingShot && !clear(point)) {
             patrol.clearAim();
             return;

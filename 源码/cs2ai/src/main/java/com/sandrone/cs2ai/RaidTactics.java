@@ -173,7 +173,10 @@ final class RaidTactics {
 
     void release() {
         endStealth();
-        if (orders != null) orders.fox.release(member);
+        if (orders != null) {
+            orders.fox.release(member);
+            orders.advance.release(member);
+        }
         door = null;
         checkDoorAt = holdDoorUntil = 0;
         if (squad != null) {
@@ -379,7 +382,7 @@ final class RaidTactics {
             if (cover != defending || block != blocking) {
                 if (state == Phase.FLANK) {
                     endStealth();
-                    squad.endFlank(member);
+                    squad.endFlank(member, now);
                     bot.brain.stop();
                 }
                 defending = cover;
@@ -400,7 +403,7 @@ final class RaidTactics {
                     return los && permit(now);
                 }
                 endStealth();
-                squad.endFlank(member);
+                squad.endFlank(member, now);
                 if (routedFlank) bot.brain.stop();
                 state = Phase.PRESS;
                 advanceOrigin = null;
@@ -582,7 +585,9 @@ final class RaidTactics {
             goal = sweep.next(bot.position(), bot.getId(), now, bot.brain::inArea,
                     p -> bot.brain.wasRejected(p, now) || bot.raid.dangerous(p, now));
         }
+        if (goal != null && !descending) goal = orders.advance.route(bot, goal, orders, now);
         if (goal != null && bot.brain.inArea(goal) && !bot.raid.dangerous(goal, now)) {
+            squad.reserve(member, goal);
             bot.brain.moveRaid(goal, now);
             bot.getNavigation().setSpeedModifier((push ? 1.25 : 1.1) * bot.postureMovement(now));
         } else bot.brain.stop();
@@ -650,7 +655,7 @@ final class RaidTactics {
             var move = squad.ownsFlank(member, now)
                     ? RaidMovement.approach(bot, flank, .22, now) : RaidMovement.Move.BLOCKED;
             if (move == RaidMovement.Move.MOVING) return true;
-            squad.endFlank(member);
+            squad.endFlank(member, now);
             plan(bot, threat, now, false);
             if (state == Phase.PLAN) return false;
         }
