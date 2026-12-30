@@ -57,10 +57,11 @@ public final class ServerFootsteps {
         return inChallenge ? standingInWave : otherwiseEnabled;
     }
 
-    enum Scope { REGULAR, CHALLENGE, EXPEDITION, RAID }
+    enum Scope { REGULAR, CHALLENGE, EXPEDITION, RAID, TERMINAL }
 
     static Scope botScope(Set<String> tags) {
-        // An authored expedition may use icebreaker combat roles too. Only V3 sets cs2_raid_bot.
+        if (tags.contains("cs2_terminal")) return Scope.TERMINAL;
+        // An authored expedition may use icebreaker combat roles too.
         if (tags.contains("cs2_raid_bot")) return Scope.RAID;
         if (tags.contains("cs2_expedition_bot")) return Scope.EXPEDITION;
         return Scope.REGULAR;
@@ -69,6 +70,7 @@ public final class ServerFootsteps {
     private static Scope playerScope(ServerPlayer player) {
         if (ChallengeMode.challengeListener(player)) return Scope.CHALLENGE;
         if (ChallengeMode.expeditionListener(player)) return Scope.EXPEDITION;
+        if (player.getTags().contains("cs2_terminal")) return Scope.TERMINAL;
         if (raidListener(player.getTags())) return Scope.RAID;
         return Scope.REGULAR;
     }
@@ -79,6 +81,7 @@ public final class ServerFootsteps {
             case CHALLENGE -> ChallengeMode.challengeFootsteps(player);
             case EXPEDITION -> ChallengeMode.expeditionFootsteps(player);
             case RAID -> !player.getTags().contains("cs2_raid_down");
+            case TERMINAL -> true;
             case REGULAR -> false;
         };
         boolean enabled = playerSource(scope != Scope.REGULAR, active,

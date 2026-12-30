@@ -39,6 +39,8 @@ final class LobbyMenu {
     private static final int READY_NOTICE_COOLDOWN_TICKS = 60;
     private static final int ROWS = 6;
     private static final String TRAINING = "training";
+    private static final String TERMINAL_ACTION = "terminal";
+    private static final String TERMINAL_NAME = "终点站 · 港区撤离";
     private static final String RAID_ACTION = "icebreaker";
     private static final String RAID_NAME = "破冰船 · 黑狐突袭";
     private static final String RAID_WARNING = "【高难】";
@@ -439,6 +441,7 @@ final class LobbyMenu {
                     entries.add(modeIcon(slot, submodeIcon(mode, choice), selection.submode().equals(choice),
                             submodeName(choice), "submode " + choice, submodeDesc(mode, choice)));
                 }
+                if (mode == Mode.PVE) entries.add(terminalShortcut(38));
                 if (mode == Mode.PVE && !"expedition".equals(selection.submode())) {
                     String diff = effectiveChallengeDifficulty(selection.submode(), challengeDifficulty(server));
                     if (hunt) diff = HuntLobby.view(server).difficulty(diff);
@@ -646,6 +649,7 @@ final class LobbyMenu {
                         inPort ? "战役进行中" : idle(server) ? "等待开赛" : "比赛进行中"));
                 entries.add(icon(16, Items.PLAYER_HEAD, "队伍", "page team", sideName(viewer)));
                 entries.add(raidShortcut());
+                entries.add(terminalShortcut(24));
                 if (!pveDiff.isEmpty()) {
                     boolean locked = "weekly".equals(selection.submode());
                     entries.add(icon(28, difficultyIcon(pveDiff),
@@ -825,7 +829,7 @@ final class LobbyMenu {
                     ? (port ? "rainport" : "cs2challenge") : null;
             String condition;
             if (needed != null && root.getChild(needed) == null) condition = "未加载对应模组 · " + needed;
-            else if (RaidSeat.active(viewer)) condition = "请先退出破冰船小队";
+            else if (RaidSeat.active(viewer)) condition = raidLeaveHint(viewer);
             else if (!idle(server)) condition = !chosen ? "其他比赛进行中" : switch (choice) {
                 case BOMB -> training ? "训练中 · 可加入" : "比赛中 · 按阵营排队";
                 case PVE -> "对局进行中 · 请等下一局";
@@ -871,6 +875,16 @@ final class LobbyMenu {
         } catch (ReflectiveOperationException | LinkageError unavailable) {
             return "小队状态暂不可用，请稍后重试";
         }
+    }
+
+    static ShopDefinition.ShopEntry terminalShortcut(int slot) {
+        return icon(slot, Items.COMPASS, TERMINAL_NAME, TERMINAL_ACTION,
+                "1–3 人 · 每人一张港口通行证", "战前自由配装，进入军械库领装", "阵亡后只能观战或离队");
+    }
+
+    private static String raidLeaveHint(ServerPlayer player) {
+        return player.getTags().contains("cs2_terminal_member")
+                ? "请先用 /cs2terminal leave 退出终点站" : "请先用 /cs2raid leave 退出破冰船";
     }
 
     static ShopDefinition.ShopEntry raidShortcut() {
@@ -1079,6 +1093,16 @@ final class LobbyMenu {
             }
             case "page" -> page(player, arg, more);
             case "picker" -> openPicker(player, arg);
+            case TERMINAL_ACTION -> {
+                if (!OPENING_RAID.add(player)) yield 0;
+                try {
+                    int result = openTerminalLobby(server.getCommands().getDispatcher(), source, player::sendSystemMessage);
+                    if (result != 0) LobbyPickerAccess.forget(player);
+                    yield result;
+                } finally {
+                    OPENING_RAID.remove(player);
+                }
+            }
             case RAID_ACTION -> {
                 // Opening the new menu synchronously fires PlayerContainerEvent.Close for this one.
                 // Leave the old menu, draft and seat untouched when the dependency is unavailable.
@@ -1102,7 +1126,7 @@ final class LobbyMenu {
                     seats(server).put(player.getUUID(), new Seat(current.side, false));
                     yield open(player);
                 }
-                if (RaidSeat.active(player)) yield LobbyMaps.reply(source, "请先用 /cs2raid leave 退出破冰船", 0);
+                if (RaidSeat.active(player)) yield LobbyMaps.reply(source, raidLeaveHint(player), 0);
                 int side = side(player);
                 if (side == 0) yield LobbyMaps.reply(source, "你没有队伍", 0);
                 String reason = rejection(player, mode(server));
@@ -1135,8 +1159,22 @@ final class LobbyMenu {
             feedback.accept(Component.literal(unavailable));
             return 0;
         }
+        return openCampaignLobby(dispatcher, source, feedback, "cs2raid lobby");
+    }
+
+    static <S> int openTerminalLobby(CommandDispatcher<S> dispatcher, S source, Consumer<Component> feedback) {
+        var root = dispatcher.getRoot().getChild("cs2terminal");
+        if (root == null || root.getChild("lobby") == null || root.getChild("lobby").getCommand() == null) {
+            feedback.accept(Component.literal("终点站暂未开放"));
+            return 0;
+        }
+        return openCampaignLobby(dispatcher, source, feedback, "cs2terminal lobby");
+    }
+
+    private static <S> int openCampaignLobby(CommandDispatcher<S> dispatcher, S source,
+                                            Consumer<Component> feedback, String command) {
         try {
-            return dispatcher.execute("cs2raid lobby", source);
+            return dispatcher.execute(command, source);
         } catch (CommandSyntaxException error) {
             feedback.accept(Component.literal(error.getRawMessage().getString()));
             return 0;
@@ -1158,6 +1196,8 @@ final class LobbyMenu {
                 title = "选择子模式";
                 for (String mode : selection.mode().submodes)
                     options.add(new LobbyPickerAccess.Option(submodeName(mode), "submode " + mode, selection.submode().equals(mode)));
+                if (selection.mode() == Mode.PVE)
+                    options.add(new LobbyPickerAccess.Option(TERMINAL_NAME, TERMINAL_ACTION, false));
             }
             case "maps" -> {
                 title = "选择地图";
@@ -1256,7 +1296,7 @@ final class LobbyMenu {
     private static int selectDifficulty(ServerPlayer player, String raw) {
         var server = player.server;
         var source = player.createCommandSourceStack();
-        if (RaidSeat.active(player)) return LobbyMaps.reply(source, "请先用 /cs2raid leave 退出破冰船", 0);
+        if (RaidSeat.active(player)) return LobbyMaps.reply(source, raidLeaveHint(player), 0);
         if (!idle(server)) return LobbyMaps.reply(source, "比赛已开始，无法更换难度", 0);
         if (mode(server) != Mode.PVE || "expedition".equals(submode(server))) return page(player, "home", "");
         if ("weekly".equals(submode(server))) {
@@ -1279,7 +1319,7 @@ final class LobbyMenu {
     private static int select(ServerPlayer player, String action, String arg, String pageIndex) {
         var server = player.server;
         var source = player.createCommandSourceStack();
-        if (RaidSeat.active(player)) return LobbyMaps.reply(source, "请先用 /cs2raid leave 退出破冰船", 0);
+        if (RaidSeat.active(player)) return LobbyMaps.reply(source, raidLeaveHint(player), 0);
         if (!idle(server)) return LobbyMaps.reply(source, "比赛已开始，无法更换选择", 0);
         var before = currentSelection(server);
         var pending = SELECTIONS.get(player);
@@ -1400,7 +1440,7 @@ final class LobbyMenu {
 
     private static int chooseTeam(ServerPlayer player, int side) {
         var source = player.createCommandSourceStack();
-        if (RaidSeat.active(player)) return LobbyMaps.reply(source, "请先用 /cs2raid leave 退出破冰船", 0);
+        if (RaidSeat.active(player)) return LobbyMaps.reply(source, raidLeaveHint(player), 0);
         var server = player.server;
         var mode = mode(server);
         boolean inLobby = idle(server);
@@ -1560,7 +1600,7 @@ final class LobbyMenu {
     }
 
     private static String rejection(ServerPlayer player, Mode mode) {
-        if (RaidSeat.active(player)) return "请先用 /cs2raid leave 退出破冰船";
+        if (RaidSeat.active(player)) return raidLeaveHint(player);
         if (RainportLobby.ownsInventory(player)) return "请先退出雨港战役";
         if (mode == Mode.PVE && RainportLobby.selected(player.server)) {
             String error = RainportLobby.rejection(player);
@@ -1658,7 +1698,7 @@ final class LobbyMenu {
         if (source.getEntity() instanceof ServerPlayer owner && RainportLobby.ownsInventory(owner))
             return LobbyMaps.reply(source, "请先退出雨港战役。", 0);
         if (source.getEntity() instanceof ServerPlayer actor && RaidSeat.active(actor))
-            return LobbyMaps.reply(source, "请先用 /cs2raid leave 退出破冰船", 0);
+            return LobbyMaps.reply(source, raidLeaveHint(actor), 0);
         var server = source.getServer();
         var mode = mode(server);
         if (HuntLobby.selected(server)) return HuntLobby.startHunt(source);

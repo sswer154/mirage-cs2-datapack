@@ -646,24 +646,39 @@ public final class GrenadeManager {
 
     /** Clear this raid's projectiles and tear gas without touching legacy match state. */
     public static void clearRaid(ServerLevel level) {
-        TeargasCloud.clear(level);
+        clearRaid(level, false);
+    }
+
+    public static void clearTerminal(ServerLevel level) {
+        clearRaid(level, true);
+        terminalListener = null;
+    }
+
+    private static boolean terminal(ServerLevel level, java.util.UUID id) {
+        var owner = level.getServer() == null ? null : level.getServer().getPlayerList().getPlayer(id);
+        return owner != null && owner.getTags().contains("cs2_terminal");
+    }
+
+    private static void clearRaid(ServerLevel level, boolean terminal) {
+        TeargasCloud.clear(level, terminal);
         SMOKE_ZONES.removeIf(zone -> {
-            if (!zone.raid || zone.level != level) return false;
+            if (!zone.raid || zone.level != level || zone.terminal != terminal) return false;
             removeSmoke(zone);
             return true;
         });
         ACTIVE.removeIf(grenade -> {
-            if (!grenade.raid || grenade.level != level) return false;
+            if (!grenade.raid || grenade.level != level || grenade.terminal != terminal) return false;
             grenade.fuse = 0;
             grenade.display.discard();
             return true;
         });
-        PENDING_THROW.entrySet().removeIf(entry -> entry.getValue().raidLevel() == level);
+        PENDING_THROW.entrySet().removeIf(entry -> entry.getValue().raidLevel() == level
+                && terminal(level, entry.getKey()) == terminal);
         var pinIt = PIN_STATE.entrySet().iterator();
         while (pinIt.hasNext()) {
             var entry = pinIt.next();
             var pin = entry.getValue();
-            if (pin.raidScope == level) {
+            if (pin.raidScope == level && terminal(level, entry.getKey()) == terminal) {
                 ServerPlayer owner = level.getServer() == null ? null
                         : level.getServer().getPlayerList().getPlayer(entry.getKey());
                 if (owner != null) {
@@ -1743,7 +1758,8 @@ public final class GrenadeManager {
         void crossed(ServerPlayer player, Projectile round, Vec3 from, Vec3 to, int volume, boolean prior, int now);
     }
 
-    private static SmokeListener smokeListener;
+    private static SmokeListener smokeListener, terminalListener;
+    public static void terminalListener(SmokeListener listener) { terminalListener = listener; }
     public static void smokeListener(SmokeListener listener) { smokeListener = listener; }
 
     // Weak keys and immutable segment data only. Keep the start even when the
@@ -1778,9 +1794,10 @@ public final class GrenadeManager {
             zone.bullet(ray, now);
         }
         if (best != null && best != prev) SMOKE_PASSAGES.put(round, best);
-        if (best != null && best.distance >= .5 && smokeListener != null && activeSmoke(level, best.volume)
+        var listener = player != null && player.getTags().contains("cs2_terminal") ? terminalListener : smokeListener;
+        if (best != null && best.distance >= .5 && listener != null && activeSmoke(level, best.volume)
                 && round instanceof com.tacz.guns.entity.EntityKineticBullet) {
-            smokeListener.crossed(player, round, from, to, best.volume, best.tick < now || best.previous >= .5, now);
+            listener.crossed(player, round, from, to, best.volume, best.tick < now || best.previous >= .5, now);
         }
     }
 
@@ -2052,7 +2069,7 @@ public final class GrenadeManager {
 
     private static void smokeExplode(Grenade g, Vec3 pos) {
         var zone = new SmokeZone(g.level, pos, g.level.getServer().getTickCount(), g.type,
-                ++smokeVolumeId, g.display, g.raid, g.icebreaker);
+                ++smokeVolumeId, g.display, g.raid, g.icebreaker, g.terminal);
         if (zone.grid.cells.length == 0) {
             if (g.display != null) g.display.discard();
             return;
@@ -2406,7 +2423,7 @@ public final class GrenadeManager {
         final ServerLevel level;
         final LivingEntity thrower;
         final GrenadeType type;
-        final boolean raid, icebreaker;
+        final boolean raid, icebreaker, terminal;
         final Arena breach;
         Vec3 vel;
         Vec3 lastPos;
@@ -2429,7 +2446,8 @@ public final class GrenadeManager {
             this.type = type;
             this.raid = RaidGrenades.participant(thrower);
             // Snapshot the mode before a death, disconnect or round change can remove the tag.
-            this.icebreaker = raid && thrower.getTags().contains("cs2_icebreaker");
+            this.terminal = raid && thrower.getTags().contains("cs2_terminal");
+            this.icebreaker = raid && !terminal && thrower.getTags().contains("cs2_icebreaker");
             this.breach = DoorRecovery.arm(level, thrower, type.effect(), raid);
             this.vel = vel;
             this.lastPos = display == null ? Vec3.ZERO : display.position();

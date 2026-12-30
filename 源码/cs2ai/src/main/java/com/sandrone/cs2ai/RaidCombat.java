@@ -302,7 +302,7 @@ final class RaidCombat {
 
     boolean accepts(LivingEntity actor) {
         if (actor instanceof TrainingBot other) {
-            return bot.raidMatch != null && !dormant() && !RaidLoop.paused() && sameEncounter(other)
+            return bot.raidMatch != null && !dormant() && !bot.raidMatch.paused() && sameEncounter(other)
                     && !other.raid.dormant() && other.isAlive() && !other.isRemoved()
                     && faction.fights(other.raid.faction)
                     && bot.brain.withinExpeditionBounds(other.position());
@@ -446,7 +446,7 @@ final class RaidCombat {
     // Use the last observation or report only. An unseen player's live position
     // must never steer door interactions after contact is lost.
     Vec3 doorTarget(int now) {
-        if (blinded() || RaidLoop.paused() || bot.committedTreatment() || tactics.evading() || suppression.active()) return null;
+        if (blinded() || bot.raidMatch != null && bot.raidMatch.paused() || bot.committedTreatment() || tactics.evading() || suppression.active()) return null;
         if (roam.goal() != null) return roam.goal();
         Vec3 clue = investigation.activeGoal();
         if (clue != null) return clue;
@@ -796,7 +796,7 @@ final class RaidCombat {
                 || !faction.hostilePlayer(bot.raidMatch != null && bot.raidMatch.provoked(zoneId))
                 || player.level() != level || !player.isAlive() || player.isSpectator()) return false;
         if (standaloneBoss) return !player.getTags().contains("cs2_icebreaker");
-        return bot.raidMatch != null ? !RaidLoop.paused() && bot.raidMatch.participating(player)
+        return bot.raidMatch != null ? !bot.raidMatch.paused() && bot.raidMatch.participating(player)
                 : accepts(player);
     }
 

@@ -92,6 +92,11 @@ final class ShopEntryRegression {
 
         var dispatcher = new CommandDispatcher<String>();
         var hints = new ArrayList<Component>();
+        for (int location : List.of(24, 38)) {
+            var terminal = LobbyMenu.terminalShortcut(location);
+            check(terminal.slot() == location && terminal.commands().equals(List.of("cs2lobby click terminal"))
+                    && terminal.display().getHoverName().getString().contains("终点站"), "terminal preview route");
+        }
         check(LobbyMenu.raidShortcut().slot() == 22 && LobbyMenu.raidShortcut().commands().equals(entry.commands())
                 && lore.stream().anyMatch(line -> line.getString().contains("查看不会入队")),
                 "home, modes and picker route to the same preview");
@@ -113,5 +118,12 @@ final class ShopEntryRegression {
         for (int i = 0; i < 2; i++) check(LobbyMenu.openRaidLobby(dispatcher, "player", hints::add) == 1, "raid preview");
         check(clicks.equals(List.of("lobby:player", "lobby:player")) && hints.size() == 2,
                 "repeated previews never dispatch join");
+        check(LobbyMenu.openTerminalLobby(dispatcher, "player", hints::add) == 0
+                && hints.getLast().getString().contains("终点站暂未开放"), "terminal dependency unavailable");
+        dispatcher.register(LiteralArgumentBuilder.<String>literal("cs2terminal")
+                .then(LiteralArgumentBuilder.<String>literal("lobby").executes(ctx -> ctx.getSource().equals("ready") ? 1 : 0)));
+        check(LobbyMenu.openTerminalLobby(dispatcher, "unbound", hints::add) == 0
+                && LobbyMenu.openTerminalLobby(dispatcher, "ready", hints::add) == 1,
+                "a missing site must not discard the lobby selection");
     }
 }

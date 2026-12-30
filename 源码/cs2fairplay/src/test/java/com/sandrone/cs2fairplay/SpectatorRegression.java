@@ -23,6 +23,14 @@ final class SpectatorRegression {
                 if (other != arena) check(!dead.follows(new Seat(other, false, false, false)), "cross-activity follow");
             }
         }
+        var portViewer = SpectatorRules.terminal(true, true, true);
+        check(!SpectatorRules.terminal(true, false, true).member(), "terminal lobby");
+        check(portViewer.follows(SpectatorRules.terminal(true, true, false)), "terminal survivors");
+        check(!portViewer.follows(SpectatorRules.raid(true, true, false, false)), "cross-campaign camera");
+        check(!SpectatorRules.raid(true, true, false, true).follows(SpectatorRules.terminal(true, true, false)), "icebreaker isolation");
+        check(ServerFootsteps.botScope(java.util.Set.of("cs2_terminal", "cs2_raid_bot")) == ServerFootsteps.Scope.TERMINAL
+                && !ServerFootsteps.listenerAllowed(ServerFootsteps.Scope.TERMINAL, ServerFootsteps.Scope.RAID, false),
+                "separate terminal footsteps");
         check(!SpectatorRules.raid(true, false, false, true).watching(), "registration is not raid entry");
         check(!SpectatorRules.raid(true, true, true, true).watching(), "downed raid member");
         check(SpectatorRules.raid(true, true, false, true).watching(), "eliminated raid member");

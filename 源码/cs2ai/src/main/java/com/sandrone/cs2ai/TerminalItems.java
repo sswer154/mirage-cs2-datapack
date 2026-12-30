@@ -44,7 +44,7 @@ final class TerminalItems {
             tag.putUUID(TICKET_RUN, match);
             tag.putUUID(TICKET_SERIAL, UUID.randomUUID());
         });
-        return stack;
+        return TerminalArt.mark(stack, "pass");
     }
 
     static ItemStack createAlpha1Case(UUID runId) {
@@ -63,7 +63,7 @@ final class TerminalItems {
             tag.putUUID(ALPHA1_RUN, runId);
             tag.putUUID(ALPHA1_SERIAL, UUID.randomUUID());
         });
-        return stack;
+        return TerminalArt.mark(stack, "alpha1");
     }
 
     static boolean isRaidTicket(ItemStack stack) {
