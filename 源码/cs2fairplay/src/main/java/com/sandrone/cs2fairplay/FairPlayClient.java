@@ -156,6 +156,7 @@ public final class FairPlayClient {
             SpectatorHands.reset();
             SpectatorFlashClient.clear();
             VIEW_TIMELINE.clearAll();
+            SpectatorCamera.TRACK.clear();
             SpectatorGunRenderer.forgetMotion();
         }
         if (endingView && !activeMatch) {
@@ -384,6 +385,10 @@ public final class FairPlayClient {
         }
     }
 
+    static long cameraFrame() { return VIEW_TIMELINE.currentFrameNanos(System.nanoTime()); }
+
+    static void cameraJump(int targetId) { VIEW_TIMELINE.cameraJump(targetId); }
+
     static void markLocalViewUrgent() {
         localViewUrgent = true;
     }
@@ -405,14 +410,19 @@ public final class FairPlayClient {
         if (observed == null || !observed.valid()) return;
         boolean rebound = !VIEW_TIMELINE.current(observed.target(), observed.revision());
         if (VIEW_TIMELINE.accept(observed.target(), observed.revision(), observed.sample().frame(), System.nanoTime())
-                && rebound) SpectatorGunRenderer.rebind();
+                && rebound) resetObservedPose();
     }
 
     private static boolean acceptMetadata(int targetId, int revision) {
         boolean rebound = !VIEW_TIMELINE.current(targetId, revision);
         if (!VIEW_TIMELINE.acceptMetadata(targetId, revision)) return false;
-        if (rebound) SpectatorGunRenderer.rebind();
+        if (rebound) resetObservedPose();
         return true;
+    }
+
+    private static void resetObservedPose() {
+        SpectatorCamera.TRACK.clear();
+        SpectatorGunRenderer.rebind();
     }
 
     static void acceptAction(SpectatorFov.Action action) {
@@ -918,6 +928,7 @@ public final class FairPlayClient {
         lastMotion = SpectatorFov.Motion.IDLE;
         resetViewSender();
         VIEW_TIMELINE.clearAll();
+        SpectatorCamera.TRACK.clear();
         SilentWalkClient.reset();
         applyPolicy(false, false, false, false, false, false, false, false);
         FootstepWire.resetLocal();
