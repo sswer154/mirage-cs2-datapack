@@ -1,9 +1,11 @@
 package com.sandrone.cs2ai;
 
+import java.util.ArrayList;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
@@ -17,16 +19,35 @@ import net.minecraft.world.level.block.state.BlockState;
 /** Only replace a registered, vacant raid supply point. No hard dependency on the furniture mod. */
 final class RaidCache {
     static final ResourceLocation CRATE = ResourceLocation.parse("refurbished_furniture:acacia_crate");
-    static final String MISSING_CRATE = "missingCrate";
+    private static final String MISSING_CRATE = "missingCrate";
 
     private RaidCache() {}
 
     // When an optional block disappears from the registry, loading the chunk turns
     // its palette entry into air and drops the live owner tag. Never treat an
     // ordinary missing barrel, a removed gate or an unowned cell as such a loss.
+    static void markMissingCrates(ListTag cells, Runnable checkpoint) {
+        if (BuiltInRegistries.BLOCK.getOptional(CRATE).isPresent()) return;
+        var added = new ArrayList<CompoundTag>();
+        for (int i = 0; i < cells.size(); i++) {
+            var cell = cells.getCompound(i);
+            if (!CRATE.toString().equals(cell.getString(RaidStageLayout.TARGET)) || cell.getBoolean(MISSING_CRATE)) continue;
+            cell.putBoolean(MISSING_CRATE, true);
+            added.add(cell);
+        }
+        if (added.isEmpty()) return;
+        // Remember the loss before saving any chunks. The registry can be back on
+        // the next boot even if the last recovery crashed before journal pruning.
+        try {
+            checkpoint.run();
+        } catch (RuntimeException failure) {
+            added.forEach(cell -> cell.remove(MISSING_CRATE));
+            throw failure;
+        }
+    }
+
     static boolean missingCrate(CompoundTag cell) {
-        return CRATE.toString().equals(cell.getString(RaidStageLayout.TARGET))
-                && (cell.getBoolean(MISSING_CRATE) || BuiltInRegistries.BLOCK.getOptional(CRATE).isEmpty());
+        return cell.getBoolean(MISSING_CRATE) && CRATE.toString().equals(cell.getString(RaidStageLayout.TARGET));
     }
 
     static boolean validOriginal(CompoundTag cell, BlockState original) {

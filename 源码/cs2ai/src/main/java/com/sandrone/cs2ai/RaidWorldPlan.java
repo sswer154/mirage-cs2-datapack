@@ -148,7 +148,7 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
     // The standard V3 captain's cabin has no barrel. Move one existing roll site for this
     // match only, including translated V3 copies. Occupied or customized sites stay untouched.
     RaidWorldPlan withCabin(JsonObject map, Predicate<BlockPos> vacant) {
-        if (ship == null || captain.equals(Odds.NONE)) return this;
+        if (ship == null) return this;
         var source = ship.offset().offset(-4, 104, 57);
         var target = ship.offset().offset(-18, 104, 69);
         if (caches.stream().anyMatch(c -> c.pos.equals(target))
@@ -169,6 +169,19 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
             return new RaidWorldPlan(faces, List.copyOf(moved), minRolls, maxRolls, chunkTickets, ship, ordinary, captain);
         }
         return this;
+    }
+
+    // Validate the final plan before chunk changes or player snapshots. Never displace a
+    // player block or an ordinary loot roll to satisfy the guarantee.
+    void requireCaptainCache() {
+        var sites = caches.stream().filter(Cache::captainSite).toList();
+        if (sites.size() != 1) throw new IllegalArgumentException("船长室必须有且仅有一个 cache_33 补给点");
+        if (ship != null) {
+            var target = ship.offset().offset(-18, 104, 69);
+            if (!sites.getFirst().pos.equals(target))
+                throw RaidStagePlan.problem(target, "船长室通行证补给点被占用或位置不正确");
+        }
+        if (maxRolls >= 27) throw new IllegalArgumentException("船长室须为港口通行证预留一格，物资抽取上限为 26");
     }
 
     private static com.google.gson.JsonArray coords(BlockPos pos) {
@@ -198,7 +211,7 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
     List<String> roll(Cache cache, RandomGenerator random) {
         int n = random.nextInt(minRolls, maxRolls + 1);
         var result = new ArrayList<String>(n);
-        var odds = cache.temporary ? captain : ordinary;
+        var odds = cache.captainSite() ? captain : ordinary;
         for (int i = 0; i < n; i++) result.add(odds.draw(random, cache.pool));
         return result;
     }

@@ -98,6 +98,7 @@ final class ChallengeMode {
     private List<Spawn> playerPoints = List.of();
     private List<Spawn> enemyPoints = List.of();
     private UUID session;
+    private String sessionMapId = "";
     private int shopSession;
     private final ChallengeReady ready = new ChallengeReady();
     private final ChallengeHud hud = new ChallengeHud();
@@ -1102,6 +1103,7 @@ final class ChallengeMode {
         playerPoints = mode == Mode.CAMPAIGN ? stages.getOrDefault(1, starts) : starts;
         enemyPoints = mode == Mode.CAMPAIGN ? hordes.getOrDefault(1, waves) : waves;
         session = UUID.randomUUID();
+        sessionMapId = mapId;
         random = new java.util.Random(mode == Mode.WEEKLY ? weeklySeed : session.getLeastSignificantBits());
         teamSize = ready.size();
         teamKills = 0;
@@ -2705,6 +2707,9 @@ final class ChallengeMode {
                 ? difficulty.badge() + " " : "";
         announce(server, diffBadge + reason);
         if (result != Result.ABORTED) recordResults(server);
+        if (TerminalClearBridge.qualifiesTidalHardPlus(sessionMapId, expedition, difficulty, result == Result.VICTORY)) {
+            TerminalClearBridge.recordTidalClear(server, players.keySet());
+        }
         if (result.qualifies(ranked, mode == Mode.ENDLESS, completed))
             board.record(server, completed, ticks(server), enemyCount);
         for (var player : online(server)) {
@@ -2753,6 +2758,7 @@ final class ChallengeMode {
         playerPoints = List.of();
         enemyPoints = List.of();
         session = null;
+        sessionMapId = "";
         shopSession = 0;
         expedition = false;
         boss = null;

@@ -40,6 +40,7 @@ import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.scores.ScoreHolder;
 import net.neoforged.bus.api.EventPriority;
@@ -89,6 +90,7 @@ public final class RaidLoop {
         ServerPlayer player;
         InventorySnapshot.Menu detached;
         List<ItemStack> offlineGear = List.of();
+        Vec3 offlinePosition;
         int rescues, downs;
         final RaidKit.Cart cart = new RaidKit.Cart();
         boolean supplied, repaired, dead, visionGranted;
@@ -297,6 +299,8 @@ public final class RaidLoop {
                     "rescue", "cancel", "extract", "forfeit")) {
                 root.then(Commands.literal(action).executes(c -> command(c.getSource().getPlayerOrException(), action)));
             }
+            root.then(Commands.literal("ticket").executes(c -> TerminalCommands.showStatus(c.getSource().getPlayerOrException())));
+            root.then(Commands.literal("exchange").executes(c -> TerminalCommands.exchange(c.getSource().getPlayerOrException())));
             root.then(Commands.literal("preflight").requires(c -> c.hasPermission(2))
                     .executes(c -> preflight(c.getSource(), 1))
                     .then(Commands.argument("page", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1))
@@ -1136,17 +1140,20 @@ public final class RaidLoop {
     private static void onCasualty(Member m) {
         var p = m.player;
         Vec3 position = p == null ? m.anchor : p.position();
-        var gear = p == null ? m.offlineGear : carried(p).stream().map(ItemStack::copy).toList();
+        var gear = p == null ? m.offlineGear : handoffGear(p, true).stream().map(ItemStack::copy).toList();
         m.offlineGear = List.of();
+        m.offlinePosition = null;
         m.detached = null;
         if (p != null) spectate(m);
         if (gear.isEmpty() || fallen.containsKey(m.id)) return;
         String c4 = gear.stream().anyMatch(item -> token(item).equals("c4")) ? " §6· 含 C4" : "";
+        String ticket = gear.stream().anyMatch(TerminalItems::isRaidTicket) ? " §6· 含港口通行证" : "";
+        String alpha1 = gear.stream().anyMatch(TerminalItems::isAlpha1Case) ? " §d· 含 Alpha-1 罪证箱" : "";
         var box = new CorpseLoot.PlayerBox(run, m.name, position, gear);
         fallen.put(m.id, box);
         box.show(level);
         announce("§e" + m.name + " 的遗物箱 · " + BlockPos.containing(position).toShortString()
-                + c4 + " §f· 右键搜刮");
+                + c4 + ticket + alpha1 + " §f· 右键搜刮");
     }
 
     private static void spectate(Member m) {
@@ -1182,17 +1189,55 @@ public final class RaidLoop {
         return items;
     }
 
+    // Select one issued ticket, including a cursor held across logout. A copied tag,
+    // an Alpha-1 case from another mode or an old match must not create another handoff.
+    private static List<ItemStack> handoffGear(ServerPlayer player, boolean all) {
+        var result = new ArrayList<ItemStack>();
+        boolean savedTicket = false;
+        for (var item : carried(player)) {
+            if (TerminalItems.isTerminalMissionItem(item)) {
+                if (savedTicket || !TerminalItems.matchesRaidTicket(item, world.lootRun(), world.ticketSerial())) continue;
+                savedTicket = true;
+            } else if (!all && token(item).isEmpty()) continue;
+            result.add(item);
+        }
+        return List.copyOf(result);
+    }
+
     // Leaving alive retains the previous mission-only handoff. A death box is never handed off again.
     private static void transfer(Member m, ItemStack item) {
-        if (m.dead || token(item).isEmpty()) return;
+        String id = token(item);
+        boolean terminal = TerminalItems.matchesRaidTicket(item, world.lootRun(), world.ticketSerial());
+        if (m.dead || (id.isEmpty() && !terminal)) return;
         for (var other : squad.values()) {
-            if (other != m && other.player != null && other.up() && RaidKit.give(other.player, item.copy())) {
-                other.tell("收到队友移交的 " + item.getHoverName().getString());
-                item.setCount(0);
-                return;
+            var recipient = other.player;
+            if (other == m || recipient == null || !other.up() || recipient.hasDisconnected()
+                    || recipient.level() != level || recipient.isSpectator() || !recipient.isAlive()) continue;
+            try {
+                if (!RaidKit.give(recipient, item.copy())) continue;
+            } catch (IllegalStateException error) {
+                LogUtils.getLogger().warn("[cs2raid] could not transfer to {}", other.id, error);
+                if (!terminal || !TerminalItems.hasValidRaidTicket(recipient.getInventory(), Inventory.INVENTORY_SIZE,
+                        world.lootRun(), world.ticketSerial())) continue;
             }
+            String label = item.getHoverName().getString();
+            item.setCount(0);
+            other.tell("收到队友移交的 " + label);
+            return;
         }
-        if (!token(item).equals("c4")) {
+        if (terminal) {
+            var position = m.player != null ? m.player.position() : m.offlinePosition;
+            if (position != null) {
+                var box = new CorpseLoot.PlayerBox(run, m.name, position, List.of(item.copy()));
+                fallen.put(UUID.randomUUID(), box);
+                box.show(level);
+                announce("§e" + m.name + " 离队遗留任务物 · " + BlockPos.containing(position).toShortString()
+                        + " §6· 含 " + item.getHoverName().getString() + " §f· 右键拾取");
+                item.setCount(0);
+            }
+            return;
+        }
+        if (!id.equals("c4")) {
             run.taken.remove(stockId(item));
             item.setCount(0);
         }
@@ -1593,8 +1638,8 @@ public final class RaidLoop {
         zones.disconnect(p);
         // A disconnected downed member can bleed out while teammates are still fighting.
         // These copies are only for that death or a timeout, never for restoring a live player.
-        m.offlineGear = carried(p).stream().filter(item -> m.bleed > 0 || !token(item).isEmpty())
-                .map(ItemStack::copy).toList();
+        m.offlinePosition = p.position();
+        m.offlineGear = handoffGear(p, m.bleed > 0).stream().map(ItemStack::copy).toList();
         m.detached = InventorySnapshot.detachMenu(p);
         m.player = null;
         reconnect.disconnect(m.id, squad.size(), p.server.getTickCount());
@@ -1616,6 +1661,9 @@ public final class RaidLoop {
             if (!reconnect.paused() && m.bleed == 1 && m.stepBleed(squad.values(), ignored -> {})) onCasualty(m);
             RaidRecap.leave(run, m);
             for (var item : m.offlineGear) transfer(m, item);
+            m.offlineGear = List.of();
+            m.offlinePosition = null;
+            m.detached = null;
             announce(m.name + " 重连超时，已离队。");
         }
         if (squad.isEmpty()) finish("重连超时，突袭中止");
@@ -1642,6 +1690,7 @@ public final class RaidLoop {
         if (run == null || !reconnect.reconnect(m.id, tick)) return;
         m.player = p;
         m.offlineGear = List.of();
+        m.offlinePosition = null;
         if (ballot.remaining(tick) > 0 && !m.dead) {
             votePrompt(p);
             syncVote(tick);
@@ -1687,7 +1736,7 @@ public final class RaidLoop {
             zones.disconnect(p);
             RaidRecap.leave(run, m);
             try {
-                for (var item : carried(p)) transfer(m, item);
+                for (var item : handoffGear(p, false)) transfer(m, item);
             } finally {
                 restore(p);
                 reconnect.checkRoster(squad.size(), p.server.getTickCount());

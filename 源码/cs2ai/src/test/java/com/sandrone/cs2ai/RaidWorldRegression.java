@@ -238,9 +238,12 @@ public final class RaidWorldRegression {
         contents.putString("CustomName", "\"Supplies\"");
         saved.put("barrel", contents);
         RaidCache.journal(saved, state, java.util.UUID.randomUUID());
+        var ordinary = new ListTag();
+        ordinary.add(saved);
+        RaidCache.markMissingCrates(ordinary, () -> { throw new AssertionError("unexpected vanilla checkpoint"); });
         check(!RaidCache.missingCrate(saved), "vanilla fallback keeps normal ownership checks");
         saved.putString(RaidStageLayout.TARGET, RaidCache.CRATE.toString());
-        check(RaidCache.missingCrate(saved) && RaidCache.validOriginal(saved, state), "recover old crate snapshots");
+        check(RaidCache.validOriginal(saved, state), "recover old crate snapshots");
         check(!RaidCache.validOriginal(saved, air)
                 && !RaidCache.validOriginal(saved, state.cycle(net.minecraft.world.level.block.BarrelBlock.FACING)),
                 "verify original facing");
@@ -261,10 +264,22 @@ public final class RaidWorldRegression {
         var root = new CompoundTag();
         root.put("blocks", cells);
         var world = new RaidWorld(root);
+        var original = cells.copy();
+        try {
+            RaidCache.markMissingCrates(cells, () -> { throw new IllegalStateException("write failed"); });
+            throw new AssertionError("must not mutate the world before saving the missing registry marker");
+        } catch (IllegalStateException expected) {
+            check(cells.equals(original), "roll back markers so checkpoint can retry");
+        }
+        var snapshot = new CompoundTag();
+        RaidCache.markMissingCrates(cells, () -> world.save(snapshot, null));
+        var during = RaidWorld.loadJournal(snapshot);
+        var replay = during.save(new CompoundTag(), null).getList("blocks", net.minecraft.nbt.Tag.TAG_COMPOUND);
+        check(replay.size() == 2 && RaidCache.missingCrate(replay.getCompound(0))
+                && RaidCache.missingCrate(replay.getCompound(1)), "mark both before the first chunk save");
+        RaidCache.markMissingCrates(replay, () -> { throw new AssertionError("must not rewrite markers"); });
         var pending = new ListTag();
-        var blocked = saved.copy();
-        blocked.putBoolean(RaidCache.MISSING_CRATE, true);
-        pending.add(blocked);
+        pending.add(replay.getCompound(0));
         try {
             world.finishReset(pending, () -> {}, () -> { throw new IllegalStateException("checkpoint"); });
             throw new AssertionError("partial reset accepted a failed checkpoint");

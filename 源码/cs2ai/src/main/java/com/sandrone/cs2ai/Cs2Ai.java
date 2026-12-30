@@ -169,6 +169,7 @@ public final class Cs2Ai {
             BotDebugWire.register(event, (payload, context) -> {});
         });
         var bus = NeoForge.EVENT_BUS;
+        TerminalCommands.register(bus);
         BotVoice.register(bus);
         bus.addListener(this::registerCommands);
         bus.addListener(this::tick);

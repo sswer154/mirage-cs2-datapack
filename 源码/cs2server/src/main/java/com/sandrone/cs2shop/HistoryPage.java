@@ -137,6 +137,12 @@ final class HistoryPage {
         return split < 0 ? key : key.substring(split + 3);
     }
 
+    private static final int TICKET_SLOT = 32;
+
+    static boolean acceptsRaidClick(ResourceLocation page, int slot, int button) {
+        return !RAID_ID.equals(page) || slot != TICKET_SLOT || button == 0;
+    }
+
     static int raid(ServerPlayer viewer, int page) {
         var player = target(viewer);
         var data = MatchHistory.raidHistory(viewer.server, player.uuid());
@@ -183,6 +189,18 @@ final class HistoryPage {
             }
             if (page > 0) entries.add(nav(27, Items.ARROW, "上一页", "较新记录", "cs2history raid " + (page - 1)));
             if (page + 1 < pages) entries.add(nav(35, Items.ARROW, "下一页", "更多记录", "cs2history raid " + (page + 1)));
+        }
+        var terminal = TerminalBridge.summary(viewer.server, player.uuid());
+        entries.add(card(30, Items.NAME_TAG, "终点站 · 通行证与 Alpha-1",
+                TerminalBridge.statusLore(terminal).toArray(String[]::new)));
+        if (terminal != null && !terminal.getBoolean("Unavailable") && player.uuid().equals(viewer.getUUID())) {
+            int tickets = terminal.getInt("Tickets"), max = terminal.getInt("MaxTickets");
+            long pts = terminal.getLong("ExchangePoints");
+            int cost = terminal.getInt("ExchangeCost");
+            String hint = tickets + terminal.getInt("Reserved") >= max ? "已达持有上限（含预扣门票）"
+                    : pts >= cost ? "左键消耗 " + cost + " 积分兑换 1 张门票"
+                    : "需要 " + cost + " 积分，当前 " + pts;
+            entries.add(nav(TICKET_SLOT, Items.EMERALD, "积分兑换终点站门票", hint, "cs2history raid_exchange " + page));
         }
         var def = new ShopDefinition(RAID_ID, "个人战绩 · 破冰船", 4, -1, entries);
         if (viewer.containerMenu instanceof ShopMenu menu && (menu.displays(PAGE_ID) || menu.displays(RAID_ID))
