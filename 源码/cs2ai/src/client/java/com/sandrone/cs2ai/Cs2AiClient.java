@@ -90,6 +90,7 @@ public final class Cs2AiClient {
 
     public Cs2AiClient(IEventBus bus) {
         RaidVoteHud.register(bus);
+        RaidVisionClient.register(bus);
         RaidSceneClient.register();
         bus.addListener(Cs2AiClient::addEditorTools);
         bus.addListener((EntityRenderersEvent.AddLayers event) -> {
@@ -100,7 +101,10 @@ public final class Cs2AiClient {
             RaidDoorWire.register(event, (payload, context) -> context.enqueueWork(() -> {
                 raidDoors = payload.active();
                 RaidVoteHud.playing(raidDoors);
+                RaidVisionClient.playing(raidDoors);
             }));
+            RaidVisionWire.register(event, (payload, context) -> context.enqueueWork(() ->
+                    RaidVisionClient.permission(payload.active())));
             RaidSceneWire.register(event, (payload, context) -> context.enqueueWork(() ->
                     RaidSceneClient.receive(payload.data())));
             RaidAtmosphereWire.register(event, (payload, context) -> context.enqueueWork(() ->
@@ -214,6 +218,7 @@ public final class Cs2AiClient {
             RaidAtmosphereClient.setSnowing(false);
             RaidSceneClient.clear();
             RaidVoteHud.playing(false);
+            RaidVisionClient.playing(false);
             bots.clear();
             for (UUID id : java.util.List.copyOf(skins.keySet())) forgetSkin(id);
             appearances.clear();

@@ -5,6 +5,6 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": ["BotDeathLogMixin", "RaidPlayerSaveMixin", "RaidReturnDataMixin"],
   "server": ["TaCZSoundMixin", "RaidBulletAccess", "GrenadeProfileAccess", "GrenadeSoundMixin", "RaidBlastSoundMixin", "ChallengeVoiceMixin", "RaidAtmosphereMixin"],
-  "client": ["RaidSnowBiomeMixin"],
+  "client": ["RaidSnowBiomeMixin", "RaidLightMixin", "RaidKeyboardMixin", "RaidDebugOverlayMixin", "RaidDebugInfoMixin"],
   "injectors": {"defaultRequire": 1}
 }

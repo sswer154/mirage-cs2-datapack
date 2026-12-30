@@ -91,7 +91,7 @@ public final class RaidLoop {
         List<ItemStack> offlineGear = List.of();
         int rescues, downs;
         final RaidKit.Cart cart = new RaidKit.Cart();
-        boolean supplied, repaired, dead;
+        boolean supplied, repaired, dead, visionGranted;
         int bleed, stay, progress, slot, noticeTicks;
         long benchClick = Long.MIN_VALUE, doorClick = Long.MIN_VALUE;
         Vec3 anchor;
@@ -107,6 +107,14 @@ public final class RaidLoop {
             name = player == null ? "" : player.getScoreboardName();
         }
         boolean up() { return !dead && bleed == 0; }
+        void syncVision(boolean force) {
+            if (player == null || !RaidKit.nightVision(cart)) return;
+            boolean permitted = up() && player.isAlive() && !player.isSpectator() && player.level() == level;
+            if (force || permitted != visionGranted) {
+                RaidVisionWire.sync(player, permitted);
+                visionGranted = permitted;
+            }
+        }
         boolean usingDoor(long tick) { return doorClick == tick || gate != null || door != null || signal != null; }
         void cancel() {
             var active = repair;
@@ -606,6 +614,10 @@ public final class RaidLoop {
                 player.fallDistance = 0;
                 player.inventoryMenu.broadcastChanges();
                 if (RaidKit.mask(t.cart)) player.sendSystemMessage(button("[切换防毒面具]", "mask"));
+                if (RaidKit.nightVision(t.cart)) {
+                    t.syncVision(true);
+                    player.sendSystemMessage(Component.keybind("key.cs2ai.raid.vision").copy().append(" 切换夜视仪"));
+                }
             }
             stage(1);
             announce("B1 轮机舱东入口有弹药柜，每人免费一次");
@@ -619,6 +631,7 @@ public final class RaidLoop {
 
     private static boolean valid(Member m, int budget) {
         String reason = !eligible(m.player) ? "当前无法出击" : RaidKit.cost(m.cart) > budget ? "超出预算"
+                : RaidKit.nightVision(m.cart) && !RaidVisionWire.supported(m.player) ? "使用夜视仪需要更新破冰船客户端模组"
                 : RaidKit.used(m.cart) > RaidKit.capacity(m.player, m.cart) ? "格数不足，请升级背包或减少道具" : null;
         if (reason == null) return true;
         m.cart.ready = false;
@@ -1350,7 +1363,10 @@ public final class RaidLoop {
 
     private static void syncViewers(boolean showStatus) {
         boolean snow = shouldSnow(run.stage);
-        for (var member : squad.values()) syncScene(member.player, !member.dead, snow);
+        for (var member : squad.values()) {
+            member.syncVision(false);
+            syncScene(member.player, !member.dead, snow);
+        }
         var currentViewers = new HashSet<UUID>();
         for (var p : level.getServer().getPlayerList().getPlayers()) {
             if (p.level() != level || squad.containsKey(p.getUUID()) || !p.isSpectator()) continue;
@@ -1625,6 +1641,7 @@ public final class RaidLoop {
         if (!m.dead) saturate(p);
         zones.update(p, run.stage);
         RaidDoorWire.sync(p, true);
+        m.syncVision(true);
         syncRaidAtmosphere(p, true, shouldSnow(run.stage));
         announce(m.name + " 已重连，继续突袭。");
         if (!zones.events.status().isEmpty()) m.tell("§b" + zones.events.status());

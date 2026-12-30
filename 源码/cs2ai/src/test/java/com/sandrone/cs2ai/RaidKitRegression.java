@@ -97,6 +97,19 @@ public final class RaidKitRegression {
             int expected = party <= 2 ? 2 : 3;
             check(RaidKit.limit(party).equals(new RaidThrowables.Limit(expected, expected + 1)), "squad tier");
         }
+        var legacy = JsonParser.parseString(data).getAsJsonObject();
+        var items = legacy.getAsJsonArray("items");
+        items.remove(items.size() - 1);
+        var mask = items.get(26).getAsJsonObject();
+        check(mask.get("id").getAsString().equals("mask"), "legacy mask");
+        mask.addProperty("price", 350);
+        RaidKit.read(new StringReader(legacy.toString()));
+        check(RaidKit.offer(27).price() == 300 && RaidKit.offer(39).price() == 300, "stock migration");
+        mask.addProperty("price", 270);
+        RaidKit.read(new StringReader(legacy.toString()));
+        check(RaidKit.offer(27).price() == 270, "custom mask price preserved");
+        items.remove(items.size() - 1);
+        reject(legacy.toString());
         var custom = JsonParser.parseString(data).getAsJsonObject();
         var limits = custom.getAsJsonObject("beforeWedge");
         limits.add("damage", JsonParser.parseString("[2,2,3]"));
@@ -119,7 +132,7 @@ public final class RaidKitRegression {
         reject(data.replace("repair_kit", "unexpected_tool"));
         int[] prices = {1000, 1100, 1200, 1350, 1450, 1650, 1700, 1100, 1250, 1750, 1850, 900, 1250,
                 1600, 1700, 2000, 350, 500, 0, 300, 650, 1250, -1, 0, 200, 450, 800,
-                350, 400, 180, 220, 100, 100, 200, 250, 80, 150, 100, 350};
+                300, 400, 180, 220, 100, 100, 200, 250, 80, 150, 100, 350, 300};
         for (int slot = 0; slot < prices.length; slot++) {
             if (slot == 22) continue;
             check(RaidKit.offer(slot).price() == prices[slot], "price " + slot);
@@ -143,10 +156,10 @@ public final class RaidKitRegression {
         cart.change(36, true, 9);
         check(RaidKit.cost(cart) == 0, "no orphan ammo");
         for (int i : new int[]{0, 6, 16, 20, 25, 27, 28}) cart.change(i, true, 9);
-        check(RaidKit.cost(cart) == 3900 && RaidKit.used(cart) == 5, "replacement + two guns + two boxes + C4");
+        check(RaidKit.cost(cart) == 3850 && RaidKit.used(cart) == 5, "replacement + two guns + two boxes + C4");
         check(cart.pack() == 18 && RaidKit.mask(cart) && RaidKit.c4(cart), "independent options");
         cart.change(25, false, 9);
-        check(cart.pack() == 9 && cart.count(20) == 1 && RaidKit.cost(cart) == 3450, "pack only");
+        check(cart.pack() == 9 && cart.count(20) == 1 && RaidKit.cost(cart) == 3400, "pack only");
         for (int i = 29; i <= 33; i++) cart.change(i, true, 9);
         check(RaidKit.used(cart) == 10 && RaidKit.used(cart) > cart.pack(), "blocked overflow");
         for (int i = 0; i < 20; i++) cart.change(36, true, 9);
@@ -165,6 +178,18 @@ public final class RaidKitRegression {
                 && RaidKitAmmo.deficit(60, unlimited) == 0, "single-caliber creative reserve saturates");
         check(RaidKitAmmo.reserve(180, 120, false) == 300 && RaidKitAmmo.reserve(180, -1, false) == 180,
                 "mixed reserves cannot be reduced by a negative count");
+        var gear = new RaidKit.Cart();
+        check(!RaidKit.mask(gear) && !RaidKit.nightVision(gear), "no default eyewear");
+        for (int slot : new int[]{27, 39, 39, 27, 27, 39}) {
+            gear.change(slot, true, 9);
+            check(RaidKit.mask(gear) == (slot == 27) && RaidKit.nightVision(gear) == (slot == 39)
+                    && RaidKit.cost(gear) == 300 && RaidKit.used(gear) == 0
+                    && RaidKitMenu.purchasedSlots(gear).equals(java.util.List.of(slot)), "exclusive eyewear");
+        }
+        gear.change(27, false, 9);
+        check(RaidKit.nightVision(gear), "unselected refund is harmless");
+        gear.change(39, false, 9);
+        check(RaidKit.cost(gear) == 0 && !RaidKit.nightVision(gear), "vision refund");
         var emptyCart = new RaidKit.Cart();
         check(RaidKitMenu.purchasedSlots(emptyCart).isEmpty(), "default free armor/pack excluded from purchased list");
         var shopCart = new RaidKit.Cart();

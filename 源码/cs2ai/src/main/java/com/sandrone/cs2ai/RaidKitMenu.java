@@ -68,7 +68,8 @@ final class RaidKitMenu extends ChestMenu {
         if (slot < 18) return (slot < 16 ? "主武器" : "副武器") + " · 与基础盒共占 2 格";
         if (slot <= 21) return "出击时自动穿戴，不占背包格";
         if (slot <= 26) return "决定解锁格数，与护甲独立";
-        if (slot == 27) return "出击时自动启用，不占头盔";
+        if (slot == RaidKit.MASK_SLOT) return "出击时自动启用，不占头盔";
+        if (slot == RaidKit.VISION_SLOT) return "默认关闭，不占头盔";
         if (slot == RaidKit.C4_SLOT) return "炸开锁链门 · 占 " + count + " 格";
         if (slot == 36 || slot == 37) return "并入随枪钻石盒，不额外占格";
         if (slot == RaidKit.REPAIR_SLOT) return "持续右键 10 秒修满全身护甲 · 占 " + count + " 格";
@@ -143,7 +144,8 @@ final class RaidKitMenu extends ChestMenu {
             case 24 -> Items.CHEST;
             case 25 -> Items.BARREL;
             case 26 -> Items.ENDER_CHEST;
-            case 27 -> Items.TINTED_GLASS;
+            case RaidKit.MASK_SLOT -> Items.TINTED_GLASS;
+            case RaidKit.VISION_SLOT -> Items.SPYGLASS;
             default -> Items.DIAMOND;
         });
     }
@@ -152,7 +154,8 @@ final class RaidKitMenu extends ChestMenu {
         if (slot < 18) return (slot < 16 ? "主武器" : "副武器") + " · 附 " + RaidKit.baseGroups() + " 组钻石盒备弹";
         if (slot < 22) return slot == 18 ? "不穿戴防具" : "含全套四件护甲，不影响背包容量；6 级甲附保护 I";
         if (slot < 27) return RaidKit.unlocked(owner) < 0 ? "未启用锁格，当前可用 36 格" : "固定解锁格数，与护甲独立";
-        if (slot == 27) return "出击时自动启用，/cs2raid mask 切换，不占头盔";
+        if (slot == RaidKit.MASK_SLOT) return "与夜视仪二选一 · 默认开启 · /cs2raid mask 切换";
+        if (slot == RaidKit.VISION_SLOT) return "与防毒面具二选一 · 默认关闭";
         if (slot == RaidKit.C4_SLOT) return "炸开锁链门，前往 Wedge 战区";
         if (slot >= 29 && slot <= 33) {
             var limit = RaidKit.limit(Math.max(1, seats.size()));
@@ -198,6 +201,10 @@ final class RaidKitMenu extends ChestMenu {
             if (offer == null) continue;
             if (i < 18 && !RaidKit.registered(offer)) {
                 put(i, new ItemStack(Items.BARRIER), "§c" + offer.name(), "服务器缺少枪包或配件，暂不可选");
+                continue;
+            }
+            if (i == RaidKit.VISION_SLOT && !RaidVisionWire.supported(owner)) {
+                put(i, new ItemStack(Items.BARRIER), "§c夜视仪", "更新破冰船客户端模组后可选");
                 continue;
             }
             var preview = icon(i, offer);
@@ -332,6 +339,7 @@ final class RaidKitMenu extends ChestMenu {
             } else if (slot == 53 && button == 0) {
                 RaidLoop.ready(owner);
             } else if (slot >= 0 && slot < RaidKit.SLOT_COUNT && RaidKit.offer(slot) != null) {
+                if (slot == RaidKit.VISION_SLOT && button == 0 && !RaidVisionWire.supported(owner)) return;
                 if (slot < 18 && button == 0 && !RaidKit.registered(RaidKit.offer(slot))) {
                     owner.sendSystemMessage(Component.literal("§c服务器缺少对应枪包或配件"));
                 } else {
