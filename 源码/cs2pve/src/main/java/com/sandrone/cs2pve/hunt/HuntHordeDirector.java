@@ -40,12 +40,14 @@ public final class HuntHordeDirector {
         }
     }
 
-    private record Candidate(BlockPos pos, HuntConfig.EnemyDef def, int weight) {}
+    private record Candidate(BlockPos pos, HuntConfig.EnemyDef def, double weight) {}
 
     private final HuntWaves waves = new HuntWaves();
     private final Map<UUID, TrackedMob> active = new HashMap<>();
     private final Random random = new Random();
-    private int nextSpawnTick;
+    private int nextAttempt;
+    private int lastSpawn;
+    private boolean spawned;
     private int blockedSince;
 
     public static boolean isHuntMob(Entity e) {
@@ -63,7 +65,7 @@ public final class HuntHordeDirector {
     public void loadStage(HuntMapDef.StageDef stage, HuntDifficulty diff, int playerCount, int nowTick) {
         clearAll();
         waves.load(Math.round(stage.waveBudget() * diff.spawnRateScale(playerCount)));
-        nextSpawnTick = nowTick + 20;
+        nextAttempt = nowTick + 20;
     }
 
     public void enqueue(String enemyId, int count) { waves.enqueue(enemyId, "", count); }
@@ -98,6 +100,32 @@ public final class HuntHordeDirector {
         }
     }
 
+    static double weight(double distance, int configured) {
+        if (!Double.isFinite(distance) || distance < 3.5 || distance > 40 || configured <= 0) return 0;
+        double fraction = (distance - 3.5) / 36.5;
+        return configured * (1 + 8 * fraction * fraction);
+    }
+
+    private static double smooth(double t) {
+        return t * t * (3 - 2 * t);
+    }
+
+    static int interval(double base, int alive, int cap) {
+        double r = Math.clamp(alive / (double) Math.max(1, cap), 0, 1);
+        double scale = r <= .25 ? .45
+                : r <= .5 ? .45 + .55 * smooth((r - .25) * 4)
+                : r <= .75 ? 1 + .35 * smooth((r - .5) * 4)
+                : 1.35 + .25 * smooth((r - .75) * 4);
+        return Math.clamp(Math.round(base * scale), 10, Integer.MAX_VALUE);
+    }
+
+    static int batch(int alive, int cap, int queued) {
+        if (alive >= cap || queued <= 0) return 0;
+        double r = alive / (double) cap;
+        int count = r < .25 ? 5 : r < .4 ? 4 : r < .65 ? 3 : r < .85 ? 2 : 1;
+        return Math.min(count, Math.min(cap - alive, queued));
+    }
+
     public void tick(ServerLevel level, HuntMapDef.StageDef stage, HuntDifficulty diff,
                      List<ServerPlayer> living, HuntMapDef.Vec3i origin, HuntMapDef.Vec3i anchor,
                      int now, int playerCount) {
@@ -127,9 +155,12 @@ public final class HuntHordeDirector {
             }
             mob.special(now, living);
         }
-        int room = diff.activeMobCap(playerCount) - active.size();
-        if (room <= 0 || now < nextSpawnTick || waves.size() == 0 || stage.portals().isEmpty()) return;
-        int burst = Math.min(3, Math.min(room, waves.size()));
+        int cap = diff.activeMobCap(playerCount);
+        int burst = batch(active.size(), cap, waves.size());
+        if (burst == 0 || now < nextAttempt || stage.portals().isEmpty()) return;
+        // Re-evaluate against live occupancy. Clearing a wave also shortens a pending long cooldown.
+        double base = stage.spawnIntervalTicks() / (double) diff.spawnRateScale(playerCount);
+        if (spawned && now - lastSpawn < interval(base, active.size(), cap)) return;
         int added = 0;
         for (int i = 0; i < burst; i++) {
             var spawn = waves.poll(i == 1);
@@ -147,10 +178,11 @@ public final class HuntHordeDirector {
                 for (var p : living) p.displayClientMessage(Component.literal("§e请进入当前战区，移开刷口附近的障碍。"), true);
                 blockedSince = now;
             }
-            nextSpawnTick = now + 10;
+            nextAttempt = now + 10;
         } else {
             blockedSince = 0;
-            nextSpawnTick = now + Math.max(10, Math.round(stage.spawnIntervalTicks() / diff.spawnRateScale(playerCount)));
+            lastSpawn = now;
+            spawned = true;
         }
     }
 
@@ -159,7 +191,7 @@ public final class HuntHordeDirector {
         boolean dedicated = !spawn.nest().isEmpty() && stage.portals().stream()
                 .anyMatch(p -> p.requiresNest().equals(spawn.nest()));
         List<Candidate> candidates = new ArrayList<>();
-        int sum = 0;
+        double sum = 0;
         for (var portal : stage.portals()) {
             if (!spawn.accepts(portal, dedicated)) continue;
             var rel = portal.pos().resolve(origin, anchor);
@@ -171,12 +203,12 @@ public final class HuntHordeDirector {
             String kind = spawn.kind().isEmpty() ? pick(portal.enemyPool()) : spawn.kind();
             var def = HuntLoader.enemies().getOrDefault(kind, WALKER);
             if (!fits(level, pos, CoopProfile.get(def.coopVariant()).scale())) continue;
-            int weight = portal.weight() * (dist >= 8 * 8 && dist <= 28 * 28 ? 3 : 1);
+            double weight = weight(Math.sqrt(dist), portal.weight());
             candidates.add(new Candidate(pos, def, weight));
             sum += weight;
         }
         if (sum == 0) return null;
-        int roll = random.nextInt(sum);
+        double roll = random.nextDouble(sum);
         for (var candidate : candidates) if ((roll -= candidate.weight()) < 0) return candidate;
         return null;
     }
@@ -227,6 +259,8 @@ public final class HuntHordeDirector {
         for (var tm : active.values()) if (!tm.mob.isRemoved()) tm.mob.discard();
         active.clear();
         waves.load(0);
+        spawned = false;
+        nextAttempt = 0;
         blockedSince = 0;
     }
 

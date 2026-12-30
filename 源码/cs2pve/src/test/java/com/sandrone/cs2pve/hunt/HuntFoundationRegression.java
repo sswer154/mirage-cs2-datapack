@@ -17,6 +17,37 @@ public final class HuntFoundationRegression {
         if (!ok) throw new AssertionError(msg);
     }
 
+    private static void verifyHorde() {
+        double previous = 0;
+        for (double d = 3.5; d <= 40; d += .125) {
+            double w = HuntHordeDirector.weight(d, 1);
+            check(w > previous && HuntHordeDirector.weight(d, 2) == w * 2, "far portal and config weights");
+            previous = w;
+        }
+        check(HuntHordeDirector.weight(3.49, 1) == 0 && HuntHordeDirector.weight(40.01, 1) == 0
+                && HuntHordeDirector.weight(4, 1) > 0 && HuntHordeDirector.weight(Double.NaN, 1) == 0,
+                "allow a sole valid close portal");
+        for (var difficulty : HuntDifficulty.values()) for (int n = 1; n <= 4; n++) {
+            int cap = difficulty.activeMobCap(n);
+            int wait = 0, count = 5;
+            for (int active = 0; active <= cap; active++) {
+                int next = HuntHordeDirector.interval(130 / difficulty.spawnRateScale(n), active, cap);
+                int add = HuntHordeDirector.batch(active, cap, 90);
+                check(next >= wait && next >= 10 && add <= count && active + add <= cap, "monotone pressure");
+                check(HuntHordeDirector.batch(active, cap, 1) == (active == cap ? 0 : 1), "bounded queue");
+                wait = next;
+                count = add;
+            }
+            check(HuntHordeDirector.interval(100, 0, cap) == 45 && HuntHordeDirector.interval(100, cap / 2, cap) == 100
+                    && HuntHordeDirector.interval(100, cap * 3 / 4, cap) == 135
+                    && HuntHordeDirector.interval(100, cap, cap) == 160
+                    && HuntHordeDirector.interval(10, 0, cap) == 10, "cooldown curve and floor");
+            check(HuntHordeDirector.batch(0, cap, 90) == 5 && HuntHordeDirector.batch(cap / 2, cap, 90) == 3
+                    && HuntHordeDirector.batch(cap - 1, cap, 90) == 1
+                    && HuntHordeDirector.batch(cap, cap, 90) == 0, "refill sizes");
+        }
+    }
+
     private static void verifySpit() {
         var eye = new Vec3(0, 1.6, 0);
         var feet = new Vec3(16, 0, 0);
@@ -102,6 +133,7 @@ public final class HuntFoundationRegression {
         verifyLobby();
         verifyStageTickets();
         verifySpit();
+        verifyHorde();
         // Ordinary players must not claim the shared lobby through a test map.
         check(HuntMapDef.canSelect("metro_zero", false), "public Metro lobby");
         check(!HuntMapDef.canSelect("whitebox_test", false), "whitebox hidden before joining");
