@@ -17,6 +17,29 @@ public final class HuntFoundationRegression {
         if (!ok) throw new AssertionError(msg);
     }
 
+    private static void verifySpit() {
+        var eye = new Vec3(0, 1.6, 0);
+        var feet = new Vec3(16, 0, 0);
+        var shot = new HuntSpit(feet, 100);
+        var wallShot = new HuntSpit(feet, 100);
+        int hits = 0, wallHits = 0;
+        for (int t = 100; t <= 130; ++t) {
+            if (shot.step(t, eye, (from, to) -> null)) {
+                check(t == 124, "total attack time");
+                hits++;
+            }
+            if (wallShot.step(t, eye, (from, to) -> from.x < 8 && to.x >= 8 ? new Vec3(7.97, 1, 0) : null))
+                wallHits++;
+            if (t < 114) check(shot.casting() && shot.current() == null, "visible windup");
+            if (t == 119) check(!shot.casting() && shot.current().y > 1.7 && shot.current().x > 8, "flight arc");
+        }
+        check(hits == 1 && wallHits == 1 && wallShot.current().x < 8, "one impact or obstruction");
+        check(shot.covers(feet, feet.add(0, 1, 0), (a, b) -> null)
+                && !shot.covers(feet.add(0, 0, 2), feet.add(0, 1, 2), (a, b) -> null)
+                && !wallShot.covers(new Vec3(8.4, 0, 0), new Vec3(8.4, 1, 0), (a, b) -> a),
+                "dodge and cover");
+    }
+
     private static void verifyStageTickets() {
         var acquired = new ArrayList<ChunkPos>();
         var released = new ArrayList<ChunkPos>();
@@ -78,6 +101,7 @@ public final class HuntFoundationRegression {
         HuntPersistenceRegression.verify();
         verifyLobby();
         verifyStageTickets();
+        verifySpit();
         // Ordinary players must not claim the shared lobby through a test map.
         check(HuntMapDef.canSelect("metro_zero", false), "public Metro lobby");
         check(!HuntMapDef.canSelect("whitebox_test", false), "whitebox hidden before joining");

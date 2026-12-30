@@ -375,6 +375,10 @@ public final class CoopModelsRegression {
     }
 
     public static void main(String[] args) throws IOException {
+        check(CoopEnemyTracker.castingFlag(CoopVariant.HUNT_SPITTER, true) == CoopVariant.FLAG_CASTING
+                && CoopEnemyTracker.castingFlag(CoopVariant.HUNT_SPITTER, false) == 0
+                && CoopEnemyTracker.castingFlag(CoopVariant.SPORE, true) == CoopVariant.FLAG_CASTING
+                && CoopEnemyTracker.castingFlag("walker", true) == 0, "spitter and spore casting sync");
         verifyVariantInference();
         verifyProfileRoundTrip();
         verifyHitboxGeometry();
