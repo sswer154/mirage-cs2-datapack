@@ -40,7 +40,7 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
     record Face(String gate, BlockPos pos, String state, RaidRules.Box box, Use use) {
         boolean ordinary() { return use == Use.ORDINARY; }
     }
-    record Cache(BlockPos pos, List<String> pool, boolean temporary, boolean behindChain) {}
+    record Cache(BlockPos pos, List<String> pool, boolean temporary, boolean behindChain, boolean captainSite) {}
 
     record Odds(int low, int medium, int high) {
         static final Odds NONE = new Odds(0, 0, 0);
@@ -130,7 +130,8 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
             }
             // Legacy maps without stage metadata use the limited early pool.
             int stage = cache.has("stage") ? RaidRules.integer(cache.get("stage")) : 1;
-            caches.add(new Cache(point, List.copyOf(pool), false, stage >= RaidThrowables.WEDGE_STAGE));
+            caches.add(new Cache(point, List.copyOf(pool), false, stage >= RaidThrowables.WEDGE_STAGE,
+                    cache.has("id") && "cache_33".equals(cache.get("id").getAsString())));
         }
         if (caches.isEmpty()) throw new IllegalArgumentException("Missing loot caches");
         if (loot.has("collectibles") && !loot.get("collectibles").isJsonObject())
@@ -143,7 +144,7 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
     // The standard V3 captain's cabin has no barrel. Move one existing roll site for this
     // match only, including translated V3 copies. Occupied or customized sites stay untouched.
     RaidWorldPlan withCabin(JsonObject map, Predicate<BlockPos> vacant) {
-        if (ship == null || captain.equals(Odds.NONE)) return this;
+        if (ship == null) return this;
         var source = ship.offset().offset(-4, 104, 57);
         var target = ship.offset().offset(-18, 104, 69);
         if (caches.stream().anyMatch(c -> c.pos.equals(target))
@@ -154,16 +155,28 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
             var cache = caches.get(i);
             if (!cache.pos.equals(source)) continue;
             var row = map.getAsJsonArray("loot").get(i).getAsJsonObject();
-            if (!row.has("id") || !"cache_33".equals(row.get("id").getAsString()) || !vacant.test(target))
-                return this;
+            if (!cache.captainSite || !vacant.test(target)) return this;
             // RaidRules reads this fresh, per-match manifest after the world checkpoint.
             row.add("block", coords(target));
             row.add("feet", coords(target.north()));
             var moved = new ArrayList<>(caches);
-            moved.set(i, new Cache(target, cache.pool, true, cache.behindChain));
+            moved.set(i, new Cache(target, cache.pool, true, cache.behindChain, true));
             return new RaidWorldPlan(faces, List.copyOf(moved), minRolls, maxRolls, chunkTickets, ship, ordinary, captain);
         }
         return this;
+    }
+
+    // Validate the final plan before chunk changes or player snapshots. Never displace a
+    // player block or an ordinary loot roll to satisfy the guarantee.
+    void requireCaptainCache() {
+        var sites = caches.stream().filter(Cache::captainSite).toList();
+        if (sites.size() != 1) throw new IllegalArgumentException("船长室必须有且仅有一个 cache_33 补给点");
+        if (ship != null) {
+            var target = ship.offset().offset(-18, 104, 69);
+            if (!sites.getFirst().pos.equals(target))
+                throw RaidStagePlan.problem(target, "船长室通行证补给点被占用或位置不正确");
+        }
+        if (maxRolls >= 27) throw new IllegalArgumentException("船长室须为港口通行证预留一格，物资抽取上限为 26");
     }
 
     private static com.google.gson.JsonArray coords(BlockPos pos) {
@@ -193,7 +206,7 @@ record RaidWorldPlan(List<Face> faces, List<Cache> caches, int minRolls, int max
     List<String> roll(Cache cache, RandomGenerator random) {
         int n = random.nextInt(minRolls, maxRolls + 1);
         var result = new ArrayList<String>(n);
-        var odds = cache.temporary ? captain : ordinary;
+        var odds = cache.captainSite ? captain : ordinary;
         for (int i = 0; i < n; i++) result.add(odds.draw(random, cache.pool));
         return result;
     }

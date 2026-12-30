@@ -3,7 +3,6 @@ package com.sandrone.cs2ai;
 import com.mojang.brigadier.arguments.BoolArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
-import com.mojang.logging.LogUtils;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.commands.CommandSourceStack;
@@ -14,23 +13,13 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
-import net.neoforged.neoforge.event.server.ServerStartedEvent;
 
 /** Player & admin commands plus startup crash-recovery ticket refund for Terminal. */
 final class TerminalCommands {
     private TerminalCommands() {}
 
     static void register(IEventBus bus) {
-        bus.addListener((ServerStartedEvent event) -> {
-            var server = event.getServer();
-            var refunds = TerminalProgression.get(server).refundAllEscrows();
-            if (!refunds.isEmpty()) {
-                TerminalAccess.flush(server);
-                int players = refunds.stream().mapToInt(r -> r.refundedMembers().size()).sum();
-                LogUtils.getLogger().info("[cs2terminal] refunded {} interrupted run(s) across {} player(s)",
-                        refunds.size(), players);
-            }
-        });
+        TerminalLedger.register(bus);
         bus.addListener(TerminalCommands::registerCommands);
     }
 
@@ -125,6 +114,11 @@ final class TerminalCommands {
 
     private static int printSummary(CommandSourceStack source, UUID targetId, String name, boolean self) {
         var data = TerminalAccess.summary(source.getServer(), targetId);
+        if (data.getBoolean("Unavailable")) {
+            source.sendFailure(Component.literal(data.getString("Message")));
+            return 0;
+        }
+        int reserved = data.getInt("Reserved");
         int tickets = data.getInt("Tickets");
         int max = data.getInt("MaxTickets");
         long balance = data.getLong("ExchangePoints");
@@ -134,7 +128,11 @@ final class TerminalCommands {
         String r = data.getBoolean("RainportCleared") ? "§a✓" : "§7○";
         String h = data.getBoolean("HuntCleared") ? "§a✓" : "§7○";
         source.sendSuccess(() -> Component.literal("§6§l[终点站] §f" + name
-                + " · 港口通行证 §e" + tickets + "/" + max), false);
+                + " · 港口通行证 §e" + tickets + "/" + max
+                + (reserved > 0 ? " §7· 对局预扣 " + reserved : "")), false);
+        if (data.getInt("DeferredReturns") > 0)
+            source.sendSuccess(() -> Component.literal("§e另有待退还门票 " + data.getInt("DeferredReturns")
+                    + " 张，空出名额后自动补回"), false);
         source.sendSuccess(() -> Component.literal("§7可兑换藏品积分 §f" + balance
                 + " §7/ 单价 §e" + cost + " §7（历史累计 " + lifetime + "）"), false);
         source.sendSuccess(() -> Component.literal("§7Alpha-1 罪证箱 " + data.getInt("ClearedCount") + "/3 · "
@@ -142,8 +140,8 @@ final class TerminalCommands {
         source.sendSuccess(() -> Component.literal("§7终点站战绩：出击 " + data.getInt("TerminalRuns")
                 + " · 普通撤离 " + data.getInt("NormalClears")
                 + " · 救世主撤离 " + data.getInt("TruthClears")), false);
-        if (self) {
-            source.sendSuccess(() -> Component.literal("§e[兑换 1 张门票]")
+        if (self && tickets + reserved < max && balance >= cost) {
+            source.sendSuccess(() -> Component.literal("§e[花费 " + cost + " 积分兑换 1 张门票]")
                     .withStyle(style -> style.withClickEvent(
                             new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/cs2terminal exchange"))), false);
         }
@@ -155,14 +153,18 @@ final class TerminalCommands {
     private static Target resolveTarget(MinecraftServer server, String raw) {
         var online = server.getPlayerList().getPlayerByName(raw);
         if (online != null) return new Target(online.getUUID(), online.getScoreboardName());
-        var cached = server.getProfileCache().get(raw);
-        if (cached.isPresent()) return new Target(cached.get().getId(), cached.get().getName());
         try {
             var id = UUID.fromString(raw);
             return new Target(id, id.toString());
         } catch (IllegalArgumentException ignored) {
-            return null;
+            return server.getProfileCache().get(raw).map(profile -> new Target(profile.getId(), profile.getName()))
+                    .orElse(null);
         }
+    }
+
+    private static int unavailable(CommandSourceStack source) {
+        source.sendFailure(Component.literal(TerminalLedger.UNAVAILABLE));
+        return 0;
     }
 
     private static int adminStatus(CommandSourceStack source, String raw) {
@@ -180,14 +182,17 @@ final class TerminalCommands {
             source.sendFailure(Component.literal("找不到玩家：" + raw));
             return 0;
         }
-        var data = TerminalProgression.get(source.getServer());
-        int after = switch (op) {
-            case "give" -> data.giveTickets(target.id, amount);
-            case "set" -> data.setTickets(target.id, amount);
-            case "take" -> data.takeTickets(target.id, amount);
-            default -> data.tickets(target.id);
-        };
-        TerminalAccess.flush(source.getServer());
+        int after;
+        try {
+            after = TerminalLedger.get(source.getServer()).transact(data -> switch (op) {
+                case "give" -> data.giveTickets(target.id, amount);
+                case "set" -> data.setTickets(target.id, amount);
+                case "take" -> data.takeTickets(target.id, amount);
+                default -> data.tickets(target.id);
+            });
+        } catch (TerminalLedger.Unavailable failure) {
+            return unavailable(source);
+        }
         source.sendSuccess(() -> Component.literal("§a[终点站] " + target.name + " 当前港口通行证："
                 + after + "/" + TerminalProgression.MAX_TICKETS), true);
         return 1;
@@ -199,10 +204,16 @@ final class TerminalCommands {
             source.sendFailure(Component.literal("找不到玩家：" + raw));
             return 0;
         }
-        TerminalAccess.ensureLegacySynced(source.getServer(), target.id);
-        TerminalProgression.get(source.getServer()).addPointsManual(target.id, amount);
-        TerminalAccess.flush(source.getServer());
-        long balance = TerminalProgression.get(source.getServer()).exchangePoints(target.id);
+        long balance;
+        try {
+            balance = TerminalLedger.get(source.getServer()).transact(data -> {
+                TerminalAccess.ensureLegacySynced(source.getServer(), target.id);
+                data.addPointsManual(target.id, amount);
+                return data.exchangePoints(target.id);
+            });
+        } catch (TerminalLedger.Unavailable failure) {
+            return unavailable(source);
+        }
         source.sendSuccess(() -> Component.literal("§a[终点站] " + target.name + " 可兑换积分已增至 " + balance), true);
         return 1;
     }
@@ -213,12 +224,16 @@ final class TerminalCommands {
             source.sendFailure(Component.literal("找不到玩家：" + raw));
             return 0;
         }
-        boolean ok = TerminalProgression.get(source.getServer()).setClearFlag(target.id, flag, value);
+        boolean ok;
+        try {
+            ok = TerminalLedger.get(source.getServer()).transact(data -> data.setClearFlag(target.id, flag, value));
+        } catch (TerminalLedger.Unavailable failure) {
+            return unavailable(source);
+        }
         if (!ok) {
             source.sendFailure(Component.literal("无效来源，可选：tidal / rainport / hunt / all"));
             return 0;
         }
-        TerminalAccess.flush(source.getServer());
         boolean unlocked = TerminalProgression.get(source.getServer()).alpha1Unlocked(target.id);
         source.sendSuccess(() -> Component.literal("§a[终点站] 已" + (value ? "授予 " : "撤销 ") + target.name
                 + " 的 " + flag + " 解锁标记（Alpha-1：" + (unlocked ? "已解锁" : "未解锁") + "）"), true);
@@ -226,12 +241,17 @@ final class TerminalCommands {
     }
 
     private static int adminRefund(CommandSourceStack source) {
-        var reports = TerminalProgression.get(source.getServer()).refundAllEscrows();
+        List<TerminalProgression.RefundReport> reports;
+        try {
+            reports = TerminalProgression.get(source.getServer()).refundAllEscrows();
+            TerminalAccess.flush(source.getServer());
+        } catch (TerminalLedger.Unavailable failure) {
+            return unavailable(source);
+        }
         if (reports.isEmpty()) {
             source.sendSuccess(() -> Component.literal("§7[终点站] 当前没有待退还的托管对局"), false);
             return 0;
         }
-        TerminalAccess.flush(source.getServer());
         int count = reports.stream().mapToInt(r -> r.refundedMembers().size()).sum();
         source.sendSuccess(() -> Component.literal("§a[终点站] 已退还 " + reports.size()
                 + " 场托管对局，共返还 " + count + " 人次门票"), true);

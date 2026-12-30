@@ -39,12 +39,13 @@ final class TerminalProgression extends SavedData {
     record RefundReport(UUID runId, List<UUID> refundedMembers) {}
 
     record ActiveEscrow(UUID runId, List<UUID> members, boolean truthRoute,
-                        List<UUID> alpha1Carriers, long startedAtMs) {
+                        List<UUID> alpha1Carriers, long startedAtMs, UUID caseSerial) {
         CompoundTag save() {
             var tag = new CompoundTag();
             tag.putUUID("RunId", runId);
             tag.putBoolean("TruthRoute", truthRoute);
             tag.putLong("StartedAt", startedAtMs);
+            if (caseSerial != null) tag.putUUID("CaseSerial", caseSerial);
             tag.put("Members", writeUuids(members));
             tag.put("Alpha1Carriers", writeUuids(alpha1Carriers));
             return tag;
@@ -57,12 +58,13 @@ final class TerminalProgression extends SavedData {
                     List.copyOf(readUuids(tag.getList("Members", Tag.TAG_INT_ARRAY))),
                     tag.getBoolean("TruthRoute"),
                     List.copyOf(readUuids(tag.getList("Alpha1Carriers", Tag.TAG_INT_ARRAY))),
-                    tag.getLong("StartedAt"));
+                    tag.getLong("StartedAt"), tag.hasUUID("CaseSerial") ? tag.getUUID("CaseSerial") : null);
         }
     }
 
     static final class Profile {
         int tickets;
+        int deferredReturns;
         long exchangePoints;
         boolean legacySynced;
         boolean tidalCleared;
@@ -73,6 +75,7 @@ final class TerminalProgression extends SavedData {
         int terminalRuns;
         final Deque<UUID> settledTickets = new ArrayDeque<>();
         final Deque<UUID> settledPoints = new ArrayDeque<>();
+        final Map<UUID, ExchangeResult> purchases = new LinkedHashMap<>();
 
         boolean alpha1Unlocked() { return tidalCleared && rainportCleared && huntCleared; }
 
@@ -84,6 +87,7 @@ final class TerminalProgression extends SavedData {
             var row = new CompoundTag();
             row.putUUID("Player", id);
             row.putInt("Tickets", Math.clamp(tickets, 0, MAX_TICKETS));
+            row.putInt("DeferredReturns", deferredReturns);
             row.putLong("ExchangePoints", Math.max(0L, exchangePoints));
             row.putBoolean("LegacySynced", legacySynced);
             row.putBoolean("TidalCleared", tidalCleared);
@@ -94,12 +98,23 @@ final class TerminalProgression extends SavedData {
             row.putInt("TerminalRuns", terminalRuns);
             row.put("SettledTickets", writeUuids(settledTickets));
             row.put("SettledPoints", writeUuids(settledPoints));
+            var receipts = new ListTag();
+            purchases.forEach((request, result) -> {
+                var receipt = new CompoundTag();
+                receipt.putUUID("Request", request);
+                receipt.putInt("Cost", result.cost);
+                receipt.putInt("Tickets", result.tickets);
+                receipt.putLong("Balance", result.exchangePoints);
+                receipts.add(receipt);
+            });
+            row.put("Purchases", receipts);
             return row;
         }
 
         static Profile load(CompoundTag row) {
             var p = new Profile();
             p.tickets = Math.clamp(row.getInt("Tickets"), 0, MAX_TICKETS);
+            p.deferredReturns = Math.max(0, row.getInt("DeferredReturns"));
             p.exchangePoints = Math.max(0L, row.getLong("ExchangePoints"));
             p.legacySynced = row.getBoolean("LegacySynced");
             p.tidalCleared = row.getBoolean("TidalCleared");
@@ -110,6 +125,12 @@ final class TerminalProgression extends SavedData {
             p.terminalRuns = Math.max(0, row.getInt("TerminalRuns"));
             p.settledTickets.addAll(readUuids(row.getList("SettledTickets", Tag.TAG_INT_ARRAY)));
             p.settledPoints.addAll(readUuids(row.getList("SettledPoints", Tag.TAG_INT_ARRAY)));
+            if (row.contains("Purchases")) requireList(row, "Purchases", Tag.TAG_COMPOUND);
+            for (var tag : row.getList("Purchases", Tag.TAG_COMPOUND)) {
+                var receipt = (CompoundTag) tag;
+                p.purchases.put(receipt.getUUID("Request"), new ExchangeResult(ExchangeCode.OK,
+                        receipt.getInt("Tickets"), receipt.getLong("Balance"), receipt.getInt("Cost")));
+            }
             return p;
         }
     }
@@ -117,23 +138,78 @@ final class TerminalProgression extends SavedData {
     private final Map<UUID, Profile> profiles = new HashMap<>();
     private final Map<UUID, ActiveEscrow> escrows = new LinkedHashMap<>();
 
+    // Terminal run IDs are durable idempotency keys, including refunded starts.
+    private final Map<UUID, TerminalAccess.SettlementResult> completed = new LinkedHashMap<>();
+    private final java.util.Set<UUID> refunded = new java.util.LinkedHashSet<>();
+
+    TerminalLedger ledger;
+
     static TerminalProgression get(MinecraftServer server) {
-        return server.overworld().getDataStorage().computeIfAbsent(
-                new SavedData.Factory<>(TerminalProgression::new, (root, provider) -> load(root)),
-                STORAGE_KEY);
+        return TerminalLedger.get(server).data;
+    }
+
+    @Override public void save(java.io.File file, HolderLookup.Provider registries) {
+        // Never enqueue a stale copy behind the synchronous transaction writer.
+        if (isDirty() && ledger != null) ledger.retry();
+    }
+
+    void restore(CompoundTag snapshot, boolean dirty) {
+        var copy = load(snapshot);
+        profiles.clear();
+        profiles.putAll(copy.profiles);
+        escrows.clear();
+        escrows.putAll(copy.escrows);
+        completed.clear();
+        completed.putAll(copy.completed);
+        refunded.clear();
+        refunded.addAll(copy.refunded);
+        setDirty(dirty);
     }
 
     static TerminalProgression load(CompoundTag root) {
         var data = new TerminalProgression();
+        requireList(root, "Players", Tag.TAG_COMPOUND);
+        requireList(root, "Escrows", Tag.TAG_COMPOUND);
         for (var tag : root.getList("Players", Tag.TAG_COMPOUND)) {
             var row = (CompoundTag) tag;
-            if (row.hasUUID("Player")) data.profiles.put(row.getUUID("Player"), Profile.load(row));
+            if (!row.hasUUID("Player") || !row.contains("Tickets", Tag.TAG_INT)
+                    || !row.contains("ExchangePoints", Tag.TAG_LONG)
+                    || data.profiles.put(row.getUUID("Player"), Profile.load(row)) != null)
+                throw new IllegalArgumentException("Invalid Terminal account");
         }
         for (var tag : root.getList("Escrows", Tag.TAG_COMPOUND)) {
             var escrow = ActiveEscrow.load((CompoundTag) tag);
-            if (escrow != null) data.escrows.put(escrow.runId, escrow);
+            if (escrow == null || escrow.members.isEmpty() || escrow.members.size() > MAX_SQUAD
+                    || new HashSet<>(escrow.members).size() != escrow.members.size()
+                    || !data.profiles.keySet().containsAll(escrow.members)
+                    || !escrow.members.containsAll(escrow.alpha1Carriers)
+                    || escrow.truthRoute != !escrow.alpha1Carriers.isEmpty()
+                    || data.escrows.put(escrow.runId, escrow) != null)
+                throw new IllegalArgumentException("Invalid Terminal escrow");
         }
+        if (root.contains("Completed")) requireList(root, "Completed", Tag.TAG_COMPOUND);
+        if (root.contains("Refunded")) requireList(root, "Refunded", Tag.TAG_INT_ARRAY);
+        data.refunded.addAll(readUuids(root.getList("Refunded", Tag.TAG_INT_ARRAY)));
+        for (var tag : root.getList("Completed", Tag.TAG_COMPOUND)) {
+            var row = (CompoundTag) tag;
+            var runId = row.getUUID("RunId");
+            var ending = TerminalAccess.ExtractionEnding.valueOf(row.getString("Ending"));
+            requireList(row, "Extracted", Tag.TAG_INT_ARRAY);
+            var survivors = List.copyOf(readUuids(row.getList("Extracted", Tag.TAG_INT_ARRAY)));
+            if (data.refunded.contains(runId) || data.completed.put(runId,
+                    new TerminalAccess.SettlementResult(ending, survivors,
+                            ending == TerminalAccess.ExtractionEnding.SAVIOR_TRUTH)) != null)
+                throw new IllegalArgumentException("Conflicting Terminal receipts");
+        }
+        for (var runId : data.escrows.keySet())
+            if (data.refunded.contains(runId) || data.completed.containsKey(runId))
+                throw new IllegalArgumentException("Settled Terminal escrow was still active");
         return data;
+    }
+
+    static void requireList(CompoundTag root, String key, int type) {
+        if (!(root.get(key) instanceof ListTag list) || (!list.isEmpty() && list.getElementType() != type))
+            throw new IllegalArgumentException("Invalid Terminal list " + key);
     }
 
     @Override public CompoundTag save(CompoundTag root, HolderLookup.Provider provider) {
@@ -143,6 +219,16 @@ final class TerminalProgression extends SavedData {
         var active = new ListTag();
         escrows.values().forEach(e -> active.add(e.save()));
         root.put("Escrows", active);
+        var receipts = new ListTag();
+        completed.forEach((id, result) -> {
+            var row = new CompoundTag();
+            row.putUUID("RunId", id);
+            row.putString("Ending", result.ending().name());
+            row.put("Extracted", writeUuids(result.extractedMembers()));
+            receipts.add(row);
+        });
+        root.put("Completed", receipts);
+        root.put("Refunded", writeUuids(refunded));
         return root;
     }
 
@@ -167,10 +253,14 @@ final class TerminalProgression extends SavedData {
         while (queue.size() > MAX_SETTLED_MATCHES) queue.removeFirst();
     }
 
+    static long credit(long balance, long delta) {
+        return delta > Long.MAX_VALUE - balance ? Long.MAX_VALUE : Math.max(0L, balance + delta);
+    }
+
     void syncLegacyPoints(UUID id, long legacyLifetimePoints) {
         var p = profile(id);
         if (p.legacySynced) return;
-        p.exchangePoints = Math.max(0L, p.exchangePoints + Math.max(0L, legacyLifetimePoints));
+        p.exchangePoints = credit(p.exchangePoints, Math.max(0L, legacyLifetimePoints));
         p.legacySynced = true;
         setDirty();
     }
@@ -179,7 +269,7 @@ final class TerminalProgression extends SavedData {
         if (delta <= 0 || match == null) return false;
         var p = profile(id);
         if (p.settledPoints.contains(match)) return false;
-        p.exchangePoints += delta;
+        p.exchangePoints = credit(p.exchangePoints, delta);
         remember(p.settledPoints, match);
         setDirty();
         return true;
@@ -188,8 +278,25 @@ final class TerminalProgression extends SavedData {
     void addPointsManual(UUID id, long delta) {
         if (delta == 0) return;
         var p = profile(id);
-        p.exchangePoints = Math.max(0L, p.exchangePoints + delta);
+        p.exchangePoints = credit(p.exchangePoints, delta);
         setDirty();
+    }
+
+    int reserved(UUID id) {
+        int count = 0;
+        for (var escrow : escrows.values()) if (escrow.members.contains(id)) count++;
+        return count;
+    }
+
+    private int availableCap(UUID id) { return Math.max(0, MAX_TICKETS - reserved(id)); }
+
+    // Older versions could fill all five places while a refund was still owed.
+    // Carry that credit forward and release it on the next actual spend.
+    private void releaseReturns(UUID id, Profile p) {
+        int room = Math.max(0, availableCap(id) - p.tickets);
+        int released = Math.min(room, p.deferredReturns);
+        p.deferredReturns -= released;
+        p.tickets += released;
     }
 
     TicketGrant grantIcebreakerTicket(UUID id, UUID match) {
@@ -197,7 +304,7 @@ final class TerminalProgression extends SavedData {
         var p = profile(id);
         if (p.settledTickets.contains(match)) return TicketGrant.DUPLICATE_MATCH;
         remember(p.settledTickets, match);
-        if (p.tickets >= MAX_TICKETS) {
+        if (p.tickets >= availableCap(id)) {
             setDirty();
             return TicketGrant.ALREADY_AT_CAP;
         }
@@ -207,15 +314,23 @@ final class TerminalProgression extends SavedData {
     }
 
     ExchangeResult recordExchange(UUID id, int cost) {
+        return recordExchange(id, cost, UUID.randomUUID());
+    }
+
+    ExchangeResult recordExchange(UUID id, int cost, UUID requestId) {
         int unitCost = Math.max(MIN_EXCHANGE_COST, cost);
         var p = profile(id);
-        if (p.tickets >= MAX_TICKETS) return new ExchangeResult(ExchangeCode.AT_CAP, p.tickets, p.exchangePoints, unitCost);
+        var prior = p.purchases.get(requestId);
+        if (prior != null) return prior;
+        if (p.tickets >= availableCap(id)) return new ExchangeResult(ExchangeCode.AT_CAP, p.tickets, p.exchangePoints, unitCost);
         if (p.exchangePoints < unitCost)
             return new ExchangeResult(ExchangeCode.INSUFFICIENT_POINTS, p.tickets, p.exchangePoints, unitCost);
         p.exchangePoints -= unitCost;
         p.tickets++;
         setDirty();
-        return new ExchangeResult(ExchangeCode.OK, p.tickets, p.exchangePoints, unitCost);
+        var result = new ExchangeResult(ExchangeCode.OK, p.tickets, p.exchangePoints, unitCost);
+        p.purchases.put(requestId, result);
+        return result;
     }
 
     int tickets(UUID id) { return profile(id).tickets; }
@@ -230,14 +345,16 @@ final class TerminalProgression extends SavedData {
 
     int setTickets(UUID id, int amount) {
         var p = profile(id);
-        p.tickets = Math.clamp(amount, 0, MAX_TICKETS);
+        p.tickets = Math.clamp(amount, 0, availableCap(id));
+        releaseReturns(id, p);
         setDirty();
         return p.tickets;
     }
 
     int giveTickets(UUID id, int delta) {
         var p = profile(id);
-        p.tickets = Math.clamp((long) p.tickets + delta, 0, MAX_TICKETS);
+        p.tickets = Math.clamp((long) p.tickets + delta, 0, availableCap(id));
+        releaseReturns(id, p);
         setDirty();
         return p.tickets;
     }
@@ -303,10 +420,15 @@ final class TerminalProgression extends SavedData {
         }
         var seen = new HashSet<UUID>();
         for (var member : squad) {
+            if (member == null || member.id() == null) {
+                errors.add("无法确认小队成员身份");
+                continue;
+            }
             if (!seen.add(member.id())) {
                 errors.add("小队存在重复成员：" + member.name());
                 continue;
             }
+            if (reserved(member.id()) > 0) errors.add(member.name() + " 已有未结束的终点站对局");
             var p = readProfile(member.id());
             if (p.tickets < 1) {
                 missingTickets.add(member.id());
@@ -327,7 +449,8 @@ final class TerminalProgression extends SavedData {
 
     TerminalAccess.TerminalRunHandle beginRun(UUID runId, List<TerminalAccess.SquadMember> squad) {
         if (runId == null) throw new IllegalArgumentException("runId is required");
-        if (escrows.containsKey(runId)) throw new IllegalStateException("Terminal run already active: " + runId);
+        if (escrows.containsKey(runId) || completed.containsKey(runId) || refunded.contains(runId))
+            throw new IllegalStateException("Terminal run ID already used: " + runId);
         var check = preflight(squad);
         if (!check.ok()) throw new IllegalStateException(String.join("；", check.errors()));
         var members = new ArrayList<UUID>(squad.size());
@@ -338,16 +461,28 @@ final class TerminalProgression extends SavedData {
             members.add(member.id());
         }
         var escrow = new ActiveEscrow(runId, List.copyOf(members), check.truthRoute(),
-                check.alpha1Carriers(), System.currentTimeMillis());
+                check.alpha1Carriers(), System.currentTimeMillis(), null);
         escrows.put(runId, escrow);
         setDirty();
         return new TerminalAccess.TerminalRunHandle(runId, escrow.members, escrow.truthRoute, escrow.alpha1Carriers);
     }
 
+    ActiveEscrow active(UUID runId) { return escrows.get(runId); }
+
+    void issueCase(UUID runId, UUID serial) {
+        var run = active(runId);
+        if (run == null || !run.truthRoute || run.caseSerial != null || serial == null)
+            throw new IllegalStateException("当前对局无法发放 Alpha-1 罪证箱");
+        escrows.put(runId, new ActiveEscrow(runId, run.members, true, run.alpha1Carriers, run.startedAtMs, serial));
+        setDirty();
+    }
+
     TerminalAccess.SettlementResult settleRun(UUID runId, boolean extracted,
                                               List<UUID> aliveExtractedMembers, boolean alpha1CarriedOut) {
-        var escrow = escrows.remove(runId);
-        if (escrow == null) return new TerminalAccess.SettlementResult(TerminalAccess.ExtractionEnding.FAILED, List.of(), false);
+        var prior = completed.get(runId);
+        if (prior != null) return prior;
+        var escrow = escrows.get(runId);
+        if (escrow == null) throw new IllegalStateException("Terminal run is inactive or refunded");
         var allowed = new HashSet<>(escrow.members);
         var survivors = new ArrayList<UUID>();
         if (extracted && aliveExtractedMembers != null) {
@@ -356,7 +491,7 @@ final class TerminalProgression extends SavedData {
                 if (allowed.contains(id) && seen.add(id)) survivors.add(id);
             }
         }
-        boolean truth = !survivors.isEmpty() && escrow.truthRoute && alpha1CarriedOut;
+        boolean truth = !survivors.isEmpty() && escrow.truthRoute && escrow.caseSerial != null && alpha1CarriedOut;
         var ending = survivors.isEmpty() ? TerminalAccess.ExtractionEnding.FAILED
                 : truth ? TerminalAccess.ExtractionEnding.SAVIOR_TRUTH : TerminalAccess.ExtractionEnding.NORMAL_ESCAPE;
         for (var id : survivors) {
@@ -364,8 +499,12 @@ final class TerminalProgression extends SavedData {
             if (truth) p.truthClears++;
             else p.normalClears++;
         }
+        escrows.remove(runId);
+        for (var id : escrow.members) releaseReturns(id, profile(id));
+        var result = new TerminalAccess.SettlementResult(ending, List.copyOf(survivors), truth);
+        completed.put(runId, result);
         setDirty();
-        return new TerminalAccess.SettlementResult(ending, List.copyOf(survivors), truth);
+        return result;
     }
 
     RefundReport abortAndRefundRun(UUID runId) {
@@ -373,8 +512,10 @@ final class TerminalProgression extends SavedData {
         if (escrow == null) return null;
         for (var id : escrow.members) {
             var p = profile(id);
-            p.tickets = Math.min(MAX_TICKETS, p.tickets + 1);
+            p.deferredReturns++;
+            releaseReturns(id, p);
         }
+        refunded.add(runId);
         setDirty();
         return new RefundReport(runId, escrow.members);
     }

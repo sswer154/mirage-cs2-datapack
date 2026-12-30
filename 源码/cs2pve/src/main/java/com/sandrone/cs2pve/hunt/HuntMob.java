@@ -35,12 +35,13 @@ public final class HuntMob extends Zombie {
     @Override public boolean canBeLeashed() { return false; }
     @Override public boolean shouldDropExperience() { return false; }
     @Override protected boolean shouldDropLoot() { return false; }
+    @Override protected void dropAllDeathLoot(ServerLevel level, DamageSource source) {}
     @Override protected boolean isSunSensitive() { return false; }
     @Override protected boolean convertsInWater() { return false; }
 
     @Override public boolean broadcastToPlayer(ServerPlayer p) {
         var session = HuntCommands.active();
-        return session != null && session.hasMember(p.getUUID()) && super.broadcastToPlayer(p);
+        return session != null && session.canObserve(p) && super.broadcastToPlayer(p);
     }
 
     private boolean canPush(Entity other) {

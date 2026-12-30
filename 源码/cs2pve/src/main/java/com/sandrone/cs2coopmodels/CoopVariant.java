@@ -16,9 +16,17 @@ public final class CoopVariant {
     public static final String HEALER = "healer";
     public static final String SPLITTER = "splitter";
     public static final String SPORE = "spore";
+    public static final String HUNT_WALKER = "hunt_walker";
+    public static final String HUNT_RUNNER = "hunt_runner";
+    public static final String HUNT_BRUTE = "hunt_brute";
+    public static final String HUNT_SPITTER = "hunt_spitter";
+    public static final String HUNT_BOOMER = "hunt_boomer";
+    public static final String HUNT_ELITE = "hunt_elite";
 
     public static final List<String> BUILT_IN = List.of(
             NORMAL, QUICK, HEAVY, ELITE, BOSS, SHADE, SCREAMER, HEALER, SPLITTER, SPORE);
+    public static final List<String> HUNT_VARIANTS = List.of(
+            HUNT_WALKER, HUNT_RUNNER, HUNT_BRUTE, HUNT_SPITTER, HUNT_BOOMER, HUNT_ELITE);
 
     public static final byte FLAG_CASTING = 1 << 0;
     public static final byte FLAG_CHARGING = 1 << 1;

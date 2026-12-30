@@ -15,10 +15,14 @@ public final class TerminalClearBridgeRegression {
         check(!TerminalClearBridge.qualifiesRainportHardPlus("loss", 2), "rainport loss rejected");
         check(!TerminalClearBridge.qualifiesRainportHardPlus("abort", 1), "rainport abort rejected");
 
-        check(!TerminalClearBridge.qualifiesHuntHardPlus(false, HuntDifficulty.NORMAL), "hunt normal rejected");
-        check(TerminalClearBridge.qualifiesHuntHardPlus(false, HuntDifficulty.HARD), "hunt hard qualifies");
-        check(TerminalClearBridge.qualifiesHuntHardPlus(false, HuntDifficulty.HELL), "hunt hell qualifies");
-        check(!TerminalClearBridge.qualifiesHuntHardPlus(true, HuntDifficulty.HELL), "hunt debug run rejected");
+        check(!TerminalClearBridge.qualifiesHuntHardPlus("metro_zero", false, HuntDifficulty.NORMAL), "hunt normal rejected");
+        check(TerminalClearBridge.qualifiesHuntHardPlus("metro_zero", false, HuntDifficulty.HARD), "hunt hard qualifies");
+        check(TerminalClearBridge.qualifiesHuntHardPlus("metro_zero", false, HuntDifficulty.HELL), "hunt hell qualifies");
+        check(!TerminalClearBridge.qualifiesHuntHardPlus("metro_zero", true, HuntDifficulty.HELL), "hunt debug run rejected");
+        check(!TerminalClearBridge.qualifiesRainportHardPlus("win", 3), "unknown difficulty rejected");
+        for (var map : new String[] {null, "whitebox_test", "metro_zero_preview", "custom"}) {
+            check(!TerminalClearBridge.qualifiesHuntHardPlus(map, false, HuntDifficulty.HARD), "other map " + map);
+        }
         System.out.println("TerminalClearBridgeRegression PASS (rainport & hunt Hard+ gating)");
     }
 }

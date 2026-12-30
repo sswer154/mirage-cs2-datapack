@@ -1,5 +1,6 @@
 package com.sandrone.cs2fairplay;
 
+import com.mojang.logging.LogUtils;
 import java.util.Collection;
 import java.util.Locale;
 import java.util.UUID;
@@ -9,26 +10,33 @@ import net.minecraft.server.MinecraftServer;
 final class TerminalClearBridge {
     private TerminalClearBridge() {}
 
-    static boolean qualifiesTidalHardPlus(String mapId, String displayMap, boolean expedition,
+    static boolean qualifiesTidalHardPlus(String mapId, boolean expedition,
                                           ChallengeDifficulty difficulty, boolean victory) {
         if (!victory || expedition) return false;
         if (difficulty != ChallengeDifficulty.HARD && difficulty != ChallengeDifficulty.HELL) return false;
         String id = mapId == null ? "" : mapId.trim().toLowerCase(Locale.ROOT);
-        String name = displayMap == null ? "" : displayMap.trim();
-        return id.equals("tidal_station") || id.equals("tidal") || id.contains("tidal")
-                || id.contains("潮汐") || name.contains("潮汐");
+        return id.equals("tidal_station") || id.equals("tidal");
     }
 
     static void recordTidalClear(MinecraftServer server, Collection<UUID> players) {
         if (server == null || players == null || players.isEmpty()) return;
+        final java.lang.reflect.Method method;
         try {
-            var method = Class.forName("com.sandrone.cs2ai.TerminalAccess")
+            method = Class.forName("com.sandrone.cs2ai.TerminalAccess")
                     .getMethod("recordHardPlusClear", MinecraftServer.class, UUID.class, String.class);
-            for (var playerId : players) {
+        } catch (ClassNotFoundException absent) {
+            return; // cs2ai is optional.
+        } catch (ReflectiveOperationException | LinkageError failure) {
+            LogUtils.getLogger().error("Cannot register Terminal progress for {}", "tidal", failure);
+            return;
+        }
+        // An unavailable account must not suppress the remaining teammates' clears.
+        for (var playerId : players) {
+            try {
                 method.invoke(null, server, playerId, "tidal");
+            } catch (ReflectiveOperationException | LinkageError failure) {
+                LogUtils.getLogger().error("Cannot record {} clear for {}", "tidal", playerId, failure);
             }
-        } catch (ReflectiveOperationException | LinkageError unavailable) {
-            // Optional cross-mod integration when cs2ai is absent.
         }
     }
 }

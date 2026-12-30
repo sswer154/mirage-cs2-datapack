@@ -41,6 +41,10 @@ public final class TerminalAccess {
         boolean active();
         String lobbyStatus(ServerPlayer viewer);
         boolean openStaging(ServerPlayer viewer);
+        /** Verify the live run, membership, dimension, and that the player is not downed. */
+        boolean isStandingMember(ServerPlayer player, UUID runId);
+        /** Verify the actual T9 extraction volume in this instance of the map. */
+        boolean atExtraction(ServerPlayer player, UUID runId);
     }
 
     public static void registerCampaignProvider(CampaignProvider campaignProvider) {
@@ -78,20 +82,33 @@ public final class TerminalAccess {
     }
 
     static void flush(MinecraftServer server) {
-        try {
-            server.overworld().getDataStorage().save();
-        } catch (RuntimeException error) {
-            LogUtils.getLogger().warn("[cs2terminal] deferred SavedData save", error);
-        }
+        if (!TerminalLedger.get(server).retry()) throw new TerminalLedger.Unavailable(null);
+    }
+
+    static CompoundTag unavailable() {
+        var out = new CompoundTag();
+        out.putBoolean("Unavailable", true);
+        out.putBoolean("Success", false);
+        out.putString("Code", "STORAGE_UNAVAILABLE");
+        out.putString("Message", TerminalLedger.UNAVAILABLE);
+        return out;
     }
 
     /** Record a Hard-or-higher clear from tidal_station, rainport, or hunt. */
     public static boolean recordHardPlusClear(MinecraftServer server, UUID playerId, String source) {
         if (server == null || playerId == null || source == null) return false;
-        ensureLegacySynced(server, playerId);
-        var data = TerminalProgression.get(server);
+        TerminalProgression data;
+        try {
+            data = TerminalProgression.get(server);
+        } catch (TerminalLedger.Unavailable failure) {
+            TerminalLedger.deferClear(playerId, source);
+            throw failure;
+        }
         boolean newly = data.recordHardPlusClear(playerId, source);
-        if (!newly) return false;
+        if (!newly) {
+            if (data.isDirty()) flush(server);
+            return false;
+        }
         flush(server);
         var player = server.getPlayerList().getPlayer(playerId);
         if (player != null) {
@@ -118,15 +135,26 @@ public final class TerminalAccess {
     }
 
     public static CompoundTag summary(MinecraftServer server, UUID playerId) {
-        ensureLegacySynced(server, playerId);
-        var data = TerminalProgression.get(server);
+        try {
+            var ledger = TerminalLedger.get(server);
+            return ledger.uncommitted() ? unavailable() : describe(server, playerId, ledger);
+        } catch (TerminalLedger.Unavailable failure) {
+            return unavailable();
+        }
+    }
+
+    private static CompoundTag describe(MinecraftServer server, UUID playerId, TerminalLedger ledger) {
+        var data = ledger.data;
         var p = data.readProfile(playerId);
+        long lifetime = ledger.records.history(playerId).getLong("CollectionPoints");
         var out = new CompoundTag();
         out.putInt("Tickets", p.tickets);
+        out.putInt("Reserved", data.reserved(playerId));
+        out.putInt("DeferredReturns", p.deferredReturns);
         out.putInt("MaxTickets", TerminalProgression.MAX_TICKETS);
-        out.putLong("ExchangePoints", p.exchangePoints);
+        out.putLong("ExchangePoints", p.legacySynced ? p.exchangePoints : TerminalProgression.credit(p.exchangePoints, Math.max(0L, lifetime)));
         out.putInt("ExchangeCost", exchangeCost(server));
-        out.putLong("LifetimePoints", RaidRecords.get(server).history(playerId).getLong("CollectionPoints"));
+        out.putLong("LifetimePoints", lifetime);
         out.putBoolean("TidalCleared", p.tidalCleared);
         out.putBoolean("RainportCleared", p.rainportCleared);
         out.putBoolean("HuntCleared", p.huntCleared);
@@ -141,11 +169,25 @@ public final class TerminalAccess {
     }
 
     public static CompoundTag exchangeTicket(MinecraftServer server, UUID playerId) {
-        ensureLegacySynced(server, playerId);
+        return exchangeTicket(server, playerId, UUID.randomUUID());
+    }
+
+    /** Reuse requestId on a retry of the same purchase. */
+    public static CompoundTag exchangeTicket(MinecraftServer server, UUID playerId, UUID requestId) {
+        if (playerId == null || requestId == null) throw new IllegalArgumentException("Missing account or request");
         int cost = exchangeCost(server);
-        var result = TerminalProgression.get(server).recordExchange(playerId, cost);
+        TerminalProgression.ExchangeResult result;
+        try {
+            result = TerminalLedger.get(server).transact(data -> {
+                ensureLegacySynced(server, playerId);
+                return data.recordExchange(playerId, cost, requestId);
+            });
+        } catch (TerminalLedger.Unavailable failure) {
+            return unavailable();
+        }
         var out = new CompoundTag();
         out.putBoolean("Success", result.success());
+        out.putUUID("TransactionId", requestId);
         out.putString("Code", result.code().name());
         out.putInt("Tickets", result.tickets());
         out.putInt("MaxTickets", TerminalProgression.MAX_TICKETS);
@@ -154,35 +196,73 @@ public final class TerminalAccess {
         String message = switch (result.code()) {
             case OK -> "兑换成功：港口通行证 " + result.tickets() + "/" + TerminalProgression.MAX_TICKETS
                     + " · 剩余可兑换积分 " + result.exchangePoints();
-            case AT_CAP -> "门票已达上限（" + TerminalProgression.MAX_TICKETS + "/" + TerminalProgression.MAX_TICKETS + "），未扣除积分";
+            case AT_CAP -> "门票已达上限（含对局预扣），未扣除积分";
             case INSUFFICIENT_POINTS -> "可兑换积分不足（需要 " + result.cost() + "，当前 " + result.exchangePoints() + "）";
         };
         out.putString("Message", message);
-        if (result.success()) flush(server);
         return out;
     }
 
     public static PreflightResult preflightSquad(MinecraftServer server, List<SquadMember> squad) {
-        return TerminalProgression.get(server).preflight(squad);
+        try {
+            var ledger = TerminalLedger.get(server);
+            if (ledger.uncommitted()) throw new TerminalLedger.Unavailable(null);
+            return ledger.data.preflight(squad);
+        } catch (TerminalLedger.Unavailable failure) {
+            return new PreflightResult(false, List.of(TerminalLedger.UNAVAILABLE), false, List.of(), List.of());
+        }
     }
 
     public static TerminalRunHandle beginTerminalRun(MinecraftServer server, UUID runId, List<SquadMember> squad) {
-        var handle = TerminalProgression.get(server).beginRun(runId, squad);
-        flush(server);
-        return handle;
+        var ledger = TerminalLedger.get(server);
+        var check = ledger.data.preflight(squad);
+        if (!check.ok()) throw new IllegalStateException(String.join("；", check.errors()));
+        for (var member : squad) {
+            if (!standing(server.getPlayerList().getPlayer(member.id()), runId))
+                throw new IllegalStateException(member.name() + " 尚未准备好进入终点站");
+        }
+        return ledger.transact(data -> data.beginRun(runId, squad));
     }
 
-    public static SettlementResult settleTerminalRun(MinecraftServer server, UUID runId, boolean extracted,
-                                                     List<UUID> aliveExtractedMembers, boolean alpha1CarriedOut) {
-        var result = TerminalProgression.get(server).settleRun(runId, extracted, aliveExtractedMembers, alpha1CarriedOut);
+    private static boolean standing(ServerPlayer player, UUID runId) {
+        var campaign = provider;
+        return player != null && player.isAlive() && !player.isSpectator() && !player.hasDisconnected()
+                && player.server.getPlayerList().getPlayer(player.getUUID()) == player
+                && campaign != null && campaign.active() && campaign.isStandingMember(player, runId);
+    }
+
+    // Resolve the entire roster before the campaign restores any pre-raid inventory.
+    public static SettlementResult settleTerminalRun(MinecraftServer server, UUID runId, boolean extracted) {
+        var data = TerminalProgression.get(server);
+        var run = data.active(runId);
+        var survivors = new java.util.ArrayList<UUID>();
+        boolean truth = false;
+        if (run != null && extracted) {
+            var campaign = provider;
+            if (campaign == null || !campaign.active()) throw new IllegalStateException("无法核实终点站撤离区域");
+            for (var id : run.members()) {
+                var player = server.getPlayerList().getPlayer(id);
+                if (!standing(player, runId) || !campaign.atExtraction(player, runId)) continue;
+                survivors.add(id);
+                if (run.caseSerial() != null && hasAlpha1InInventory(player, runId)) truth = true;
+            }
+        }
+        var result = data.settleRun(runId, extracted, survivors, truth);
         flush(server);
         return result;
     }
 
+    /** Compatibility with the preview API. Neither client-provided assertion is evidence. */
+    @Deprecated
+    public static SettlementResult settleTerminalRun(MinecraftServer server, UUID runId, boolean extracted,
+                                                     List<UUID> ignoredPlayers, boolean ignoredCase) {
+        return settleTerminalRun(server, runId, extracted);
+    }
+
     public static boolean abortAndRefundTerminalRun(MinecraftServer server, UUID runId) {
         var report = TerminalProgression.get(server).abortAndRefundRun(runId);
-        if (report == null) return false;
         flush(server);
+        if (report == null) return false;
         for (var id : report.refundedMembers()) {
             var player = server.getPlayerList().getPlayer(id);
             if (player != null) {
@@ -194,12 +274,31 @@ public final class TerminalAccess {
         return true;
     }
 
-    public static ItemStack createAlpha1CaseForRun(UUID runId) {
-        return TerminalItems.createAlpha1Case(runId);
+    public static ItemStack createAlpha1CaseForRun(MinecraftServer server, UUID runId) {
+        return TerminalLedger.get(server).transact(data -> {
+            var item = TerminalItems.createAlpha1Case(runId);
+            data.issueCase(runId, TerminalItems.serial(item, TerminalItems.ALPHA1_SERIAL));
+            return item;
+        });
     }
 
     public static boolean hasAlpha1InInventory(ServerPlayer player, UUID runId) {
-        return TerminalItems.hasValidAlpha1Case(player.getInventory(), player.getInventory().getContainerSize(), runId);
+        if (!standing(player, runId)) return false;
+        var run = TerminalProgression.get(player.server).active(runId);
+        return run != null && run.members().contains(player.getUUID()) && run.caseSerial() != null
+                && TerminalItems.hasValidAlpha1Case(player.getInventory(), RaidKit.available(player), runId, run.caseSerial());
+    }
+
+    static boolean mayPickUpCase(ServerPlayer player, ItemStack stack) {
+        var id = TerminalItems.serial(stack, TerminalItems.ALPHA1_RUN);
+        try {
+            if (id == null || !standing(player, id)) return false;
+            var run = TerminalProgression.get(player.server).active(id);
+            return run != null && run.members().contains(player.getUUID())
+                    && TerminalItems.matchesAlpha1Case(stack, id, run.caseSerial());
+        } catch (TerminalLedger.Unavailable failure) {
+            return false;
+        }
     }
 
     public static void broadcastAlpha1Drop(Collection<ServerPlayer> team, String fallenName, BlockPos pos) {

@@ -46,12 +46,16 @@ public record CoopProfile(
     public static CoopProfile defaultBiped(String id) {
         float scale = switch (id) {
             case CoopVariant.QUICK -> 0.88f;
+            case CoopVariant.HUNT_RUNNER -> 0.90f;
             case CoopVariant.SHADE -> 0.98f;
             case CoopVariant.SCREAMER, CoopVariant.HEALER -> 1.02f;
-            case CoopVariant.SPORE -> 1.04f;
+            case CoopVariant.SPORE, CoopVariant.HUNT_SPITTER -> 1.04f;
             case CoopVariant.SPLITTER -> 1.08f;
+            case CoopVariant.HUNT_BOOMER -> 1.12f;
             case CoopVariant.HEAVY -> 1.18f;
+            case CoopVariant.HUNT_BRUTE -> 1.22f;
             case CoopVariant.ELITE -> 1.32f;
+            case CoopVariant.HUNT_ELITE -> 1.34f;
             case CoopVariant.BOSS -> 1.60f;
             default -> 1.0f;
         };

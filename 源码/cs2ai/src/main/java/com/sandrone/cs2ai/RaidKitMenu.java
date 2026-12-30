@@ -95,20 +95,7 @@ final class RaidKitMenu extends ChestMenu {
             put(LOBBY, new ItemStack(Items.ARROW), "§b返回大厅", "§7不加入小队");
             if (owner.server != null) {
                 var info = TerminalAccess.summary(owner.server, owner.getUUID());
-                int tickets = info.getInt("Tickets"), max = info.getInt("MaxTickets");
-                long pts = info.getLong("ExchangePoints");
-                int cost = info.getInt("ExchangeCost");
-                String t = info.getBoolean("TidalCleared") ? "§a✓" : "§7○";
-                String r = info.getBoolean("RainportCleared") ? "§a✓" : "§7○";
-                String h = info.getBoolean("HuntCleared") ? "§a✓" : "§7○";
-                var pass = new ItemStack(tickets > 0 ? Items.NAME_TAG : Items.PAPER);
-                if (info.getBoolean("Alpha1Unlocked")) pass.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
-                put(TICKET, pass, "§6终点站 · 港口通行证 §e" + tickets + "/" + max,
-                        "§7可兑换藏品积分 §f" + pts + " §7/ 单价 §e" + cost,
-                        "§7Alpha-1 罪证箱 " + info.getInt("ClearedCount") + "/3 · "
-                                + t + " §f潮汐  " + r + " §f雨港  " + h + " §f猎场",
-                        tickets >= max ? "§e已达门票持有上限"
-                                : pts >= cost ? "§a左键立即兑换 1 张门票" : "§7撤离带出收藏品攒够积分后可兑换");
+                drawTicket(info);
             }
             boolean full = seats.size() >= 4;
             put(JOIN, new ItemStack(full ? Items.BARRIER : Items.LIME_CONCRETE),
@@ -135,12 +122,40 @@ final class RaidKitMenu extends ChestMenu {
         }
     }
 
+    private void drawTicket(net.minecraft.nbt.CompoundTag info) {
+        if (info.getBoolean("Unavailable")) {
+            put(TICKET, new ItemStack(Items.PAPER), "§6终点站 · 港口通行证", "§7" + info.getString("Message"));
+            return;
+        }
+        int tickets = info.getInt("Tickets"), max = info.getInt("MaxTickets"), reserved = info.getInt("Reserved");
+        long pts = info.getLong("ExchangePoints");
+        int cost = info.getInt("ExchangeCost");
+        String t = info.getBoolean("TidalCleared") ? "§a✓" : "§7○";
+        String r = info.getBoolean("RainportCleared") ? "§a✓" : "§7○";
+        String h = info.getBoolean("HuntCleared") ? "§a✓" : "§7○";
+        var pass = new ItemStack(tickets > 0 ? Items.NAME_TAG : Items.PAPER);
+        if (info.getBoolean("Alpha1Unlocked")) pass.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+        put(TICKET, pass, "§6终点站 · 港口通行证 §e" + tickets + "/" + max
+                        + (reserved > 0 ? " §7· 对局预扣 " + reserved : ""),
+                "§7可兑换藏品积分 §f" + pts + " §7/ 单价 §e" + cost,
+                "§7Alpha-1 罪证箱 " + info.getInt("ClearedCount") + "/3 · "
+                        + t + " §f潮汐  " + r + " §f雨港  " + h + " §f猎场",
+                tickets + reserved >= max ? "§e已达门票持有上限"
+                        : pts >= cost ? "§a左键立即兑换 1 张门票" : "§7撤离带出收藏品攒够积分后可兑换");
+    }
+
     RaidKitMenu(int id, Inventory inv, ServerPlayer owner, RaidKit.Cart cart, int budget) {
         super(MenuType.GENERIC_9x6, id, inv, new SimpleContainer(54), 6);
         this.owner = owner;
         this.cart = cart;
         this.budget = budget;
-        if (cart != null && RaidRecords.get(owner.server).firstVisit(owner.getUUID())) cart.guide = true;
+        if (cart != null) {
+            try {
+                if (RaidRecords.get(owner.server).firstVisit(owner.getUUID())) cart.guide = true;
+            } catch (TerminalLedger.Unavailable ignored) {
+                cart.guide = true;
+            }
+        }
         draw();
     }
 

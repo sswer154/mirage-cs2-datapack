@@ -31,9 +31,10 @@ final class TerminalBridge {
     }
 
     static List<String> statusLore(CompoundTag data) {
-        if (data == null) return List.of("需加载 cs2ai 模组");
+        if (data == null || data.getBoolean("Unavailable")) return List.of("通行证信息暂不可用");
         var lines = new ArrayList<String>();
         lines.add("港口通行证 " + data.getInt("Tickets") + "/" + data.getInt("MaxTickets"));
+        if (data.getInt("Reserved") > 0) lines.add("本局已预扣 1 张，结算前保留退款名额");
         lines.add("可兑换藏品积分 " + data.getLong("ExchangePoints") + " / 单价 " + data.getInt("ExchangeCost"));
         String t = data.getBoolean("TidalCleared") ? "✓" : "○";
         String r = data.getBoolean("RainportCleared") ? "✓" : "○";
@@ -43,12 +44,12 @@ final class TerminalBridge {
         lines.add("终点站：出击 " + data.getInt("TerminalRuns")
                 + " · 普通 " + data.getInt("NormalClears")
                 + " · 救世主 " + data.getInt("TruthClears"));
-        lines.add(data.getBoolean("TerminalMapReady") ? "终点站战役已就绪" : "终点站地图接口已预留");
+        lines.add(data.getBoolean("TerminalMapReady") ? "终点站战役已就绪" : "战役暂未开放");
         return lines;
     }
 
     static String compactLobbyLine(CompoundTag data) {
-        if (data == null) return "";
+        if (data == null || data.getBoolean("Unavailable")) return "";
         return "门票 " + data.getInt("Tickets") + "/" + data.getInt("MaxTickets")
                 + " · Alpha-1 " + data.getInt("ClearedCount") + "/3";
     }

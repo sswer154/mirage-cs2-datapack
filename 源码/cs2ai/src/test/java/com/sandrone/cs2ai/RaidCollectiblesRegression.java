@@ -68,7 +68,14 @@ final class RaidCollectiblesRegression {
         var start = RaidWorldPlan.parse(map, loot);
         var original = start.caches().getLast();
         check(start.withCabin(map, p -> false) == start, "occupied site retained");
+        try {
+            start.requireCaptainCache();
+            throw new AssertionError("blocked cabin must prevent launch");
+        } catch (IllegalStateException | IllegalArgumentException expected) {
+            check(expected.getMessage().contains("船长室"), "identify blocked cabin");
+        }
         var moved = start.withCabin(map, target::equals);
+        moved.requireCaptainCache();
         var cabin = moved.caches().getLast();
         check(cabin.temporary() && cabin.pos().equals(target) && cabin.pool().equals(original.pool())
                 && moved.caches().size() == 33 && moved.caches().stream().filter(RaidWorldPlan.Cache::temporary).count() == 1,
@@ -166,7 +173,10 @@ final class RaidCollectiblesRegression {
         var legacy = loot.deepCopy();
         legacy.remove("collectibles");
         var old = RaidWorldPlan.parse(base, legacy);
-        check(old.withCabin(base, p -> true) == old, "legacy loot does not create a temporary barrel");
+        var guaranteed = old.withCabin(base.deepCopy(), p -> true);
+        guaranteed.requireCaptainCache();
+        check(guaranteed.caches().getLast().temporary() && guaranteed.captain().equals(RaidWorldPlan.Odds.NONE),
+                "legacy loot keeps the captain ticket without introducing collectibles");
         var journal = new CompoundTag();
         journal.putUUID("cs2ai_cabin_barrel", UUID.randomUUID());
         var foreign = new CompoundTag();

@@ -82,42 +82,39 @@ final class TerminalItems {
         return isRaidTicket(stack) || isAlpha1Case(stack);
     }
 
-    static boolean matchesRaidTicket(ItemStack stack, UUID match) {
-        if (stack.isEmpty() || match == null || !stack.is(Items.NAME_TAG)
-                || stack.getCount() != 1 || stack.getMaxStackSize() != 1) return false;
+    static UUID serial(ItemStack stack, String key) {
         var data = stack.get(DataComponents.CUSTOM_DATA);
-        if (data == null) return false;
+        if (data == null) return null;
         var tag = data.copyTag();
-        return tag.getBoolean(TICKET_KEY)
-                && tag.hasUUID(TICKET_RUN) && match.equals(tag.getUUID(TICKET_RUN))
-                && tag.hasUUID(TICKET_SERIAL);
+        return tag.hasUUID(key) ? tag.getUUID(key) : null;
     }
 
-    static boolean matchesAlpha1Case(ItemStack stack, UUID runId) {
-        if (stack.isEmpty() || runId == null || !stack.is(Items.RECOVERY_COMPASS)
-                || stack.getCount() != 1 || stack.getMaxStackSize() != 1) return false;
-        var data = stack.get(DataComponents.CUSTOM_DATA);
-        if (data == null) return false;
-        var tag = data.copyTag();
-        return tag.getBoolean(ALPHA1_KEY)
-                && tag.hasUUID(ALPHA1_RUN) && runId.equals(tag.getUUID(ALPHA1_RUN))
-                && tag.hasUUID(ALPHA1_SERIAL);
+    static boolean matchesRaidTicket(ItemStack stack, UUID match, UUID issued) {
+        return match != null && issued != null && stack.is(Items.NAME_TAG)
+                && stack.getCount() == 1 && stack.getMaxStackSize() == 1
+                && isRaidTicket(stack) && !isAlpha1Case(stack)
+                && match.equals(serial(stack, TICKET_RUN)) && issued.equals(serial(stack, TICKET_SERIAL));
     }
 
-    static boolean hasValidRaidTicket(Inventory inventory, int unlocked, UUID match) {
-        if (inventory == null || match == null) return false;
-        for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
-            if (slot >= unlocked && slot != Inventory.SLOT_OFFHAND) continue;
-            if (matchesRaidTicket(inventory.getItem(slot), match)) return true;
+    static boolean matchesAlpha1Case(ItemStack stack, UUID runId, UUID issued) {
+        return runId != null && issued != null && stack.is(Items.RECOVERY_COMPASS)
+                && stack.getCount() == 1 && stack.getMaxStackSize() == 1
+                && isAlpha1Case(stack) && !isRaidTicket(stack)
+                && runId.equals(serial(stack, ALPHA1_RUN)) && issued.equals(serial(stack, ALPHA1_SERIAL));
+    }
+
+    static boolean hasValidRaidTicket(Inventory inventory, int unlocked, UUID match, UUID issued) {
+        if (inventory == null) return false;
+        for (int slot = 0; slot < Math.min(unlocked, Inventory.INVENTORY_SIZE); slot++) {
+            if (matchesRaidTicket(inventory.getItem(slot), match, issued)) return true;
         }
         return false;
     }
 
-    static boolean hasValidAlpha1Case(Inventory inventory, int unlocked, UUID runId) {
-        if (inventory == null || runId == null) return false;
-        for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
-            if (slot >= unlocked && slot != Inventory.SLOT_OFFHAND) continue;
-            if (matchesAlpha1Case(inventory.getItem(slot), runId)) return true;
+    static boolean hasValidAlpha1Case(Inventory inventory, int unlocked, UUID runId, UUID issued) {
+        if (inventory == null) return false;
+        for (int slot = 0; slot < Math.min(unlocked, Inventory.INVENTORY_SIZE); slot++) {
+            if (matchesAlpha1Case(inventory.getItem(slot), runId, issued)) return true;
         }
         return false;
     }
@@ -129,10 +126,5 @@ final class TerminalItems {
         }
         if (free.isEmpty()) throw new IllegalStateException("Captain cache has no free slot for terminal ticket");
         return free.get(random.nextInt(free.size()));
-    }
-
-    static boolean isCaptainCache(RaidWorldPlan plan, RaidWorldPlan.Cache cache) {
-        return cache.temporary()
-                || (plan.ship() != null && cache.pos().equals(plan.ship().offset().offset(-18, 104, 69)));
     }
 }

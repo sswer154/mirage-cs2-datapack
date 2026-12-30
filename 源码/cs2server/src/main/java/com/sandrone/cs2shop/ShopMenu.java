@@ -437,6 +437,7 @@ public class ShopMenu extends AbstractContainerMenu {
         if (clickType != ClickType.PICKUP) {
             return;
         }
+        if (!HistoryPage.acceptsRaidClick(def.id(), slotId, button)) return;
         if (slotId >= 0 && slotId < shopSlots) {
             if (slotId == prevPageSlot && page > 0) {
                 page--;

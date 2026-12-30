@@ -210,6 +210,7 @@ public final class HuntHordeDirector {
         // Archetypes use tags. Custom names also make vanilla log every kill of the horde.
         mob.addTag(MOB_TAG);
         mob.addTag(ARCHETYPE_TAG_PREFIX + def.id());
+        mob.getPersistentData().putString(com.sandrone.cs2coopmodels.CoopVariant.EXPLICIT_VARIANT_TAG, def.coopVariant());
         active.put(mob.getUUID(), new TrackedMob(mob, request));
         if (!level.addFreshEntity(mob)) {
             active.remove(mob.getUUID());

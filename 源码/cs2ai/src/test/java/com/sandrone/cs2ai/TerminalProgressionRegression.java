@@ -60,13 +60,33 @@ public final class TerminalProgressionRegression {
         customLoot.addProperty("ticketExchangePoints", 10);
         check(TerminalAccess.parseExchangeCost(customLoot) == TerminalProgression.MIN_EXCHANGE_COST, "min exchange cost");
 
+        for (int invalid = 0; invalid < 3; invalid++) {
+            var altered = base.deepCopy();
+            var rows = altered.getAsJsonArray("loot");
+            var config = loot.deepCopy();
+            if (invalid == 0) rows.get(rows.size() - 1).getAsJsonObject().remove("id");
+            if (invalid == 1) rows.get(0).getAsJsonObject().addProperty("id", "cache_33");
+            if (invalid == 2) config.addProperty("maxRolls", 27);
+            try {
+                RaidWorldPlan.parse(altered, config).withCabin(altered, p -> true).requireCaptainCache();
+                throw new AssertionError("invalid captain plan accepted " + invalid);
+            } catch (IllegalArgumentException expected) {
+                check(expected.getMessage().contains("船长室"), "explain invalid captain plan");
+            }
+        }
+        var noCollectibles = loot.deepCopy();
+        var odds = noCollectibles.getAsJsonObject("collectibles").getAsJsonObject("captain");
+        for (var key : List.of("low", "medium", "high")) odds.addProperty(key, 0);
+        var plain = base.deepCopy();
+        RaidWorldPlan.parse(plain, noCollectibles).withCabin(plain, p -> true).requireCaptainCache();
         var plan = RaidWorldPlan.parse(base, loot).withCabin(base, p -> true);
-        var cabinCount = plan.caches().stream().filter(c -> TerminalItems.isCaptainCache(plan, c)).count();
+        plan.requireCaptainCache();
+        var cabinCount = plan.caches().stream().filter(RaidWorldPlan.Cache::captainSite).count();
         check(cabinCount == 1, "exactly one captain cache receives guaranteed ticket");
 
         var stock = plan.stock(new Random(2026), new RaidThrowables(new RaidThrowables.Limit(3, 4)));
         var cabinEntry = stock.entrySet().stream()
-                .filter(e -> TerminalItems.isCaptainCache(plan, e.getKey())).findFirst().orElseThrow();
+                .filter(e -> e.getKey().captainSite()).findFirst().orElseThrow();
         var occupied = cabinEntry.getValue();
         int freeSlot = TerminalItems.captainTicketSlot(occupied, new Random(42));
         check(freeSlot >= 0 && freeSlot < 27 && !occupied.containsKey(freeSlot), "ticket chooses unused slot");
@@ -74,24 +94,36 @@ public final class TerminalProgressionRegression {
         var match = UUID.randomUUID();
         var ticket = TerminalItems.createRaidTicket(match);
         var alpha1 = TerminalItems.createAlpha1Case(match);
+        var issued = TerminalItems.serial(ticket, TerminalItems.TICKET_SERIAL);
+        var seal = TerminalItems.serial(alpha1, TerminalItems.ALPHA1_SERIAL);
         check(TerminalItems.isRaidTicket(ticket) && !TerminalItems.isAlpha1Case(ticket)
-                && TerminalItems.matchesRaidTicket(ticket, match)
-                && !TerminalItems.matchesRaidTicket(ticket, UUID.randomUUID())
-                && !TerminalItems.matchesRaidTicket(new ItemStack(Items.NAME_TAG), match), "ticket matching");
+                && TerminalItems.matchesRaidTicket(ticket, match, issued)
+                && !TerminalItems.matchesRaidTicket(ticket, UUID.randomUUID(), issued)
+                && !TerminalItems.matchesRaidTicket(ticket, match, UUID.randomUUID())
+                && !TerminalItems.matchesRaidTicket(new ItemStack(Items.NAME_TAG), match, issued), "ticket matching");
         check(TerminalItems.isAlpha1Case(alpha1) && !TerminalItems.isRaidTicket(alpha1)
-                && TerminalItems.matchesAlpha1Case(alpha1, match)
-                && !TerminalItems.matchesAlpha1Case(alpha1, UUID.randomUUID()), "alpha1 matching");
+                && TerminalItems.matchesAlpha1Case(alpha1, match, seal)
+                && !TerminalItems.matchesAlpha1Case(alpha1, match, UUID.randomUUID())
+                && !TerminalItems.matchesAlpha1Case(alpha1, UUID.randomUUID(), seal), "alpha1 matching");
         check(RaidLoop.token(ticket).isEmpty() && RaidLoop.token(alpha1).isEmpty(), "separate from ship gate tokens");
 
         var bag = new Inventory(null);
         bag.setItem(10, ticket);
-        check(!TerminalItems.hasValidRaidTicket(bag, 9, match), "locked slot excluded");
-        check(TerminalItems.hasValidRaidTicket(bag, 11, match), "unlocked slot counts");
+        check(!TerminalItems.hasValidRaidTicket(bag, 9, match, issued), "locked slot excluded");
+        check(TerminalItems.hasValidRaidTicket(bag, 11, match, issued), "unlocked slot counts");
+        bag.setItem(10, alpha1);
+        check(!TerminalItems.hasValidAlpha1Case(bag, 9, match, seal), "locked case excluded");
+        check(TerminalItems.hasValidAlpha1Case(bag, 11, match, seal), "unlocked case counts");
+        bag.setItem(10, ticket.copyWithCount(2));
+        check(!TerminalItems.hasValidRaidTicket(bag, 11, match, issued), "invalid stack count rejected");
         bag.setItem(10, ItemStack.EMPTY);
-        bag.setItem(Inventory.SLOT_OFFHAND, ticket.copyWithCount(2));
-        check(!TerminalItems.hasValidRaidTicket(bag, 9, match), "invalid stack count rejected");
-        bag.setItem(Inventory.SLOT_OFFHAND, ticket);
-        check(TerminalItems.hasValidRaidTicket(bag, 9, match), "offhand slot counts");
+        for (int slot = Inventory.INVENTORY_SIZE; slot < bag.getContainerSize(); slot++) {
+            bag.setItem(slot, ticket);
+            check(!TerminalItems.hasValidRaidTicket(bag, 41, match, issued), "offhand/armor ticket " + slot);
+            bag.setItem(slot, alpha1);
+            check(!TerminalItems.hasValidAlpha1Case(bag, 41, match, seal), "offhand/armor case " + slot);
+            bag.setItem(slot, ItemStack.EMPTY);
+        }
 
         var rules = new RaidRules(base, 0);
         var gear = List.of(new ItemStack(Items.BREAD), ticket, alpha1);
@@ -193,17 +225,20 @@ public final class TerminalProgressionRegression {
         check(data.tickets(p1) == 1 && data.tickets(p2) == 1 && data.tickets(p3) == 1, "option A deducts 1 each");
         check(data.pendingEscrowCount() == 1, "escrow tracked");
 
+        data.issueCase(runTruth, UUID.randomUUID());
+        rejected(() -> data.issueCase(runTruth, UUID.randomUUID()), "second case");
         var truthResult = data.settleRun(runTruth, true, List.of(p1, p2), true);
         check(truthResult.ending() == TerminalAccess.ExtractionEnding.SAVIOR_TRUTH
                 && truthResult.alpha1Extracted()
                 && truthResult.extractedMembers().equals(List.of(p1, p2)), "savior truth ending");
+        check(data.settleRun(runTruth, false, List.of(), false).equals(truthResult), "duplicate settle returns receipt");
         check(data.readProfile(p1).truthClears == 1 && data.readProfile(p2).truthClears == 1
                 && data.readProfile(p3).truthClears == 0 && data.pendingEscrowCount() == 0, "truth stats committed");
 
         // Normal escape when case is left behind + failure keeps unlock
         var runNormal = UUID.randomUUID();
         data.beginRun(runNormal, List.of(new TerminalAccess.SquadMember(p1, "P1", true)));
-        var normalResult = data.settleRun(runNormal, true, List.of(p1), false);
+        var normalResult = data.settleRun(runNormal, true, List.of(p1), true);
         check(normalResult.ending() == TerminalAccess.ExtractionEnding.NORMAL_ESCAPE
                 && data.readProfile(p1).normalClears == 1 && data.tickets(p1) == 0, "normal escape consumes ticket");
 
@@ -235,12 +270,70 @@ public final class TerminalProgressionRegression {
         check(restarted.alpha1Unlocked(p1), "admin grant all works");
     }
 
+    private static void rejected(Runnable work, String what) {
+        try {
+            work.run();
+            throw new AssertionError("accepted " + what);
+        } catch (IllegalStateException expected) {
+            check(expected.getMessage() != null, what);
+        }
+    }
+
+    private static void reservedAndReceipts() {
+        var data = new TerminalProgression();
+        var player = UUID.randomUUID();
+        var member = new TerminalAccess.SquadMember(player, "P", false);
+        var squad = List.of(member);
+        var run = UUID.randomUUID();
+        data.setTickets(player, 5);
+        data.addPointsManual(player, 3000);
+        data.beginRun(run, squad);
+        check(data.reserved(player) == 1 && data.tickets(player) == 4, "one reserved");
+        check(!data.recordExchange(player, 1500).success() && data.exchangePoints(player) == 3000, "no overspend");
+        check(data.setTickets(player, 5) == 4 && data.giveTickets(player, 5) == 4, "admin honors refund room");
+        check(data.grantIcebreakerTicket(player, UUID.randomUUID()) == TerminalProgression.TicketGrant.ALREADY_AT_CAP,
+                "squad award respects escrow");
+        rejected(() -> data.beginRun(UUID.randomUUID(), squad), "overlapping player");
+        check(!data.preflight(List.of(member, member)).ok(), "duplicate member");
+        var saved = data.save(new CompoundTag(), null);
+        var restart = TerminalProgression.load(saved);
+        check(restart.refundAllEscrows().size() == 1 && restart.tickets(player) == 5, "refund once");
+        check(restart.abortAndRefundRun(run) == null, "repeat refund");
+        rejected(() -> restart.beginRun(run, squad), "reuse refunded run");
+        check(restart.readProfile(player).terminalRuns == 1, "no duplicate run stats");
+        var done = UUID.randomUUID();
+        restart.beginRun(done, squad);
+        var outcome = restart.settleRun(done, true, List.of(player, player, UUID.randomUUID()), false);
+        var request = UUID.randomUUID();
+        var order = restart.recordExchange(player, 1500, request);
+        check(order.success(), "spend released slot");
+        var next = TerminalProgression.load(restart.save(new CompoundTag(), null));
+        rejected(() -> next.beginRun(done, squad), "reuse settled run");
+        rejected(() -> next.beginRun(run, squad), "reuse refunded run after restart");
+        check(next.settleRun(done, false, List.of(), false).equals(outcome)
+                && next.readProfile(player).normalClears == 1, "outcome survives restart");
+        next.takeTickets(player, 1);
+        check(next.recordExchange(player, 1500, request).equals(order)
+                && next.exchangePoints(player) == 1500 && next.tickets(player) == 4, "purchase replay after restart");
+
+        // Legacy ledger already allowed a sixth ticket. Never silently drop the refund.
+        saved.getList("Players", 10).getCompound(0).putInt("Tickets", 5);
+        var legacy = TerminalProgression.load(saved);
+        legacy.refundAllEscrows();
+        check(legacy.tickets(player) == 5 && legacy.readProfile(player).deferredReturns == 1, "carry old debt");
+        legacy.beginRun(done, squad);
+        legacy.settleRun(done, false, List.of(), false);
+        check(legacy.tickets(player) == 5 && legacy.readProfile(player).deferredReturns == 0, "release old debt");
+    }
+
     public static void main(String[] args) throws Exception {
         RaidDoorRegression.bootstrap();
         ticketCapAndPersistence();
         captainCabinTicketAndPlayerBox();
         pointsExchangeSeparatedFromLifetime();
         alpha1UnlocksAndSquadEscrow();
-        System.out.println("TerminalProgressionRegression PASS (cap, cabin ticket, PlayerBox, exchange, Alpha-1, escrow refund)");
+        reservedAndReceipts();
+        TerminalLedgerRegression.verify();
+        System.out.println("TerminalProgressionRegression PASS (captain ticket, slots, Alpha-1, reservation, replay, recovery, paired history)");
     }
 }

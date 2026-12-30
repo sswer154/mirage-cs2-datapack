@@ -51,6 +51,14 @@ final class ShopEntryRegression {
     }
 
     private static void raid() {
+        var history = ResourceLocation.parse("cs2:career_raid");
+        check(HistoryPage.acceptsRaidClick(history, 32, 0)
+                        && !HistoryPage.acceptsRaidClick(history, 32, 1)
+                        && HistoryPage.acceptsRaidClick(history, 35, 1)
+                        && HistoryPage.acceptsRaidClick(ResourceLocation.parse("cs2:main"), 32, 1),
+                "only left-click may spend points on the raid history page");
+        check(TerminalBridge.statusLore(null).equals(List.of("通行证信息暂不可用")),
+                "unavailable bridge has a player-facing message");
         var entries = LobbyMenu.modeEntries(LobbyMenu.Mode.PVE);
         check(entries.stream().map(ShopDefinition.ShopEntry::slot).toList().equals(List.of(19, 21, 23, 25, 31)),
                 "raid centred below the four modes");

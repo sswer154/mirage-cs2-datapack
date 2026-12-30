@@ -869,7 +869,7 @@ final class LobbyMenu {
             String ticket = TerminalBridge.compactLobbyLine(TerminalBridge.summary(viewer.server, viewer.getUUID()));
             return ticket.isEmpty() ? status : status + " · " + ticket;
         } catch (ReflectiveOperationException | LinkageError unavailable) {
-            return "小队状态未知 · 请检查 cs2ai 版本";
+            return "小队状态暂不可用，请稍后重试";
         }
     }
 

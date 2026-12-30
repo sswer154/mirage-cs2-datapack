@@ -71,9 +71,11 @@ final class RaidWorld extends SavedData {
     private RaidWorldPlan.ChunkTickets chunkTickets;
     private static final String TEMP_BARREL = "cs2ai_cabin_barrel";
     private UUID lootRun;
+    private UUID ticketSerial;
     JsonObject map;
 
     UUID lootRun() { return lootRun; }
+    UUID ticketSerial() { return ticketSerial; }
 
     record Time(long dayTime, boolean daylight) {
         static final Time MIDNIGHT = new Time(18000L, false);
@@ -316,12 +318,19 @@ final class RaidWorld extends SavedData {
                 if (item.isEmpty()) throw new IllegalStateException("Missing raid supply " + id);
                 barrel.setItem(slot.getKey(), item);
             }
-            if (TerminalItems.isCaptainCache(plan, cache)) {
+            if (cache.captainSite()) {
+                if (ticketSerial != null) throw new IllegalStateException("船长室通行证重复发放");
                 int ticketSlot = TerminalItems.captainTicketSlot(entry.getValue(), ticketRandom);
-                barrel.setItem(ticketSlot, TerminalItems.createRaidTicket(lootRun));
+                if (!barrel.getItem(ticketSlot).isEmpty()) throw RaidStagePlan.problem(cache.pos(), "通行证格已占用");
+                var ticket = TerminalItems.createRaidTicket(lootRun);
+                ticketSerial = TerminalItems.serial(ticket, TerminalItems.TICKET_SERIAL);
+                barrel.setItem(ticketSlot, ticket);
+                if (!TerminalItems.matchesRaidTicket(barrel.getItem(ticketSlot), lootRun, ticketSerial))
+                    throw RaidStagePlan.problem(cache.pos(), "船长室通行证写入失败");
             }
             barrel.setChanged();
         }
+        if (ticketSerial == null) throw new IllegalStateException("缺少船长室通行证");
     }
 
     // Transient, raid-specific tickets cover the ship without changing any persistent /forceload ownership.
@@ -359,6 +368,7 @@ final class RaidWorld extends SavedData {
         var stage = config == null ? null : new RaidStagePlan(original, config);
         if (stage != null) RaidStageLayout.landmarks(level, stage);
         var plan = original.withCabin(manifest, pos -> vacant(level, pos));
+        plan.requireCaptainCache();
         var stairs = RaidGateLayout.oldStairs(plan, level::getBlockState, p -> level.getBlockEntity(p) != null);
         if (stage != null) {
             var fileEvents = key("encounters");
@@ -389,6 +399,7 @@ final class RaidWorld extends SavedData {
         var plan = ready.plan;
         map = ready.manifest;
         lootRun = match;
+        ticketSerial = null;
         var snapshots = ready.layout != null ? ready.layout.snapshot(level, match)
                 : snapshot(level, plan, ready.leaves, ready.stairs, ready.foyer.keySet());
         lighting = ready.lighting;
@@ -653,6 +664,7 @@ final class RaidWorld extends SavedData {
             lighting = null;
             map = null;
             lootRun = null;
+            ticketSerial = null;
         } catch (RuntimeException failure) {
             blocks = oldBlocks;
             doors = oldDoors;

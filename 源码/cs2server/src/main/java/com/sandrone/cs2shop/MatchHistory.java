@@ -182,13 +182,14 @@ final class MatchHistory extends SavedData {
     private static int exchangeRaidTicket(ServerPlayer player, int page) {
         var result = TerminalBridge.exchangeTicket(player.server, player.getUUID());
         if (result == null) {
-            player.sendSystemMessage(net.minecraft.network.chat.Component.literal("§c[终点站] 兑换功能暂不可用，请检查 cs2ai 版本"));
+            player.sendSystemMessage(net.minecraft.network.chat.Component.literal("§c[终点站] 兑换暂不可用，请稍后重试"));
         } else {
             String color = result.getBoolean("Success") ? "§a" : "§c";
             player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
                     color + "[终点站] " + result.getString("Message")));
         }
-        return HistoryPage.raid(player, page);
+        int opened = HistoryPage.raid(player, page);
+        return result != null && result.getBoolean("Success") ? opened : 0;
     }
 
     private static int openPlayer(ServerPlayer player, String name) {

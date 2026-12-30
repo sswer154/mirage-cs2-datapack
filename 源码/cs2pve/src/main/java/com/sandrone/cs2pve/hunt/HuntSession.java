@@ -24,7 +24,59 @@ public final class HuntSession {
     public static final String MEMBER_TAG = "cs2_hunt_member";
     public static final String DOWN_TAG = "cs2_hunt_down";
     public static final String ENTRY_INV_KEY = "cs2hunt:entry_inventory";
-    private static final int DOWN_BLEED_TICKS = 400;
+    static final int DOWN_BLEED_TICKS = 400;
+    static final int REVIVE_TICKS = 60;
+    static final double REVIVE_RANGE = 2.8;
+
+    static boolean isCaster(ServerPlayer player) {
+        return player != null && player.getTeam() != null && "cs2_cast".equals(player.getTeam().getName());
+    }
+
+    static boolean canObserve(boolean sameLevel, boolean member, boolean caster) {
+        return sameLevel && (member || caster);
+    }
+
+    boolean canObserve(ServerPlayer player) {
+        return player != null && !player.hasDisconnected()
+                && canObserve(player.level() == level, hasMember(player.getUUID()), isCaster(player));
+    }
+
+    List<ServerPlayer> observers() {
+        var list = new ArrayList<ServerPlayer>(onlineMembers());
+        var seen = new HashSet<UUID>();
+        for (var p : list) seen.add(p.getUUID());
+        for (var p : level.players()) {
+            if (isCaster(p) && !p.hasDisconnected() && seen.add(p.getUUID())) {
+                list.add(p);
+            }
+        }
+        return list;
+    }
+
+    static boolean stepRevive(HuntPlayerState ps, UUID rescuerId) {
+        if (ps == null || !ps.downed || ps.eliminated) return false;
+        if (rescuerId != null) {
+            ps.activeRescuer = rescuerId;
+            ps.reviveProgressTicks++;
+            return ps.reviveProgressTicks >= REVIVE_TICKS;
+        }
+        ps.activeRescuer = null;
+        ps.reviveProgressTicks = 0;
+        ps.downRemainingTicks--;
+        return false;
+    }
+
+    static String formatHudStageTitle(int act, String rawName) {
+        String base = rawName == null ? "" : rawName.trim();
+        int sep = base.indexOf(" · ");
+        if (sep >= 0) base = base.substring(0, sep).trim();
+        return act == 0 ? base : "第" + act + "幕 · " + base;
+    }
+
+    private static String progressBar(int current, int total) {
+        int filled = Math.clamp((int) Math.round(10.0 * current / Math.max(1, total)), 0, 10);
+        return "█".repeat(filled) + "░".repeat(10 - filled);
+    }
 
     public final MinecraftServer server;
     public final ServerLevel level;
@@ -306,19 +358,38 @@ public final class HuntSession {
             if (ps.heavyTicks > 0 && route.active() && --ps.heavyTicks == 0) expireHeavy(p, ps);
             frenzy.tick(level, p, ps, online, bosses.isEmpty() ? null : bosses.getFirst(), this);
             if (ps.downed && !ps.eliminated) {
+                ServerPlayer rescuer = null;
                 for (var mate : livingMembers()) {
-                    if (mate.distanceToSqr(p) <= 2.8 * 2.8 && mate.hasLineOfSight(p)) {
-                        revivePlayer(p, mate);
+                    if (mate.distanceToSqr(p) <= REVIVE_RANGE * REVIVE_RANGE && mate.hasLineOfSight(p)) {
+                        rescuer = mate;
                         break;
                     }
                 }
-                if (ps.downed && --ps.downRemainingTicks <= 0) eliminatePlayer(p, ps);
+                if (stepRevive(ps, rescuer == null ? null : rescuer.getUUID())) {
+                    revivePlayer(p, rescuer);
+                } else if (ps.downed && rescuer != null) {
+                    if (elapsedTicks % 5 == 0) {
+                        String sec = String.format("%.1f", ps.reviveProgressTicks / 20f);
+                        String bar = progressBar(ps.reviveProgressTicks, REVIVE_TICKS);
+                        rescuer.displayClientMessage(Component.literal(
+                                "§a[救援中] §f拉起 " + p.getScoreboardName() + " §e[" + bar + "] " + sec + "s/3.0s"), true);
+                        p.displayClientMessage(Component.literal(
+                                "§a[救援中] §f" + rescuer.getScoreboardName() + " 正在拉起 · 倒计时已锁定 [" + bar + "] " + sec + "s/3.0s"), true);
+                    }
+                } else if (ps.downed) {
+                    if (ps.downRemainingTicks <= 0) {
+                        eliminatePlayer(p, ps);
+                    } else if (elapsedTicks % 10 == 0) {
+                        int left = (ps.downRemainingTicks + 19) / 20;
+                        p.displayClientMessage(Component.literal("§c等待救援 " + left + " 秒 · 靠近 2.8 格持续 3 秒拉起"), true);
+                    }
+                }
             }
             if (elapsedTicks % 20 == 0 && isCombatant(p)) {
                 if (HuntDeployment.METRO.equals(map.id()) && ps.emergencyDue(elapsedTicks)
-                        && HuntTaCZBridge.starterRounds(p, ps, 17, true) == 17) {
+                        && HuntTaCZBridge.starterRounds(p, ps, 17, true) > 0) {
                     ps.emergencyReceived(elapsedTicks);
-                    p.sendSystemMessage(Component.literal("§e[应急] 已补充 17 发手枪备弹，请换弹。"));
+                    p.sendSystemMessage(Component.literal("§e[应急] 已向副武器弹药盒补充应急弹药，请换弹。"));
                 }
                 if (isInSafehouse(p)) {
                     if (shopping.add(p.getUUID())) {
@@ -348,7 +419,8 @@ public final class HuntSession {
 
     private void tickEncounter(HuntMapDef.StageDef stage, List<ServerPlayer> living, List<ServerPlayer> online) {
         int now = server.getTickCount();
-        destructibles.syncBarViewers(online);
+        var viewers = observers();
+        destructibles.syncBarViewers(viewers);
         for (var obj : destructibles.all()) {
             if (obj.state.isDestroyed()) continue;
             if (!obj.anchor.isAlive()) throw new IllegalStateException("任务目标意外消失 " + obj.def.id());
@@ -359,7 +431,7 @@ public final class HuntSession {
         }
         horde.tick(level, stage, difficulty, living, map.anchorOrigin(), anchor, now, startPlayerCount);
         for (var b : bosses) {
-            b.syncBar(online);
+            b.syncBar(viewers);
             if (!b.isAlive() && !defeated.contains(b)) throw new IllegalStateException("首领异常离场 " + b.def().name());
             b.tick(level, difficulty, living, this);
         }
@@ -416,7 +488,7 @@ public final class HuntSession {
         if (previous.supplyRounds() > 0) {
             for (var player : onlineMembers()) {
                 int supplied = HuntTaCZBridge.starterRounds(player, players.get(player.getUUID()), previous.supplyRounds(), false);
-                if (supplied > 0) player.sendSystemMessage(Component.literal("§a[补给] 手枪备弹 +" + supplied));
+                if (supplied > 0) player.sendSystemMessage(Component.literal("§a[补给] 副武器弹药盒 +" + supplied));
             }
         }
         var next = graph.advance(branch);
@@ -550,12 +622,14 @@ public final class HuntSession {
         HuntFrenzy.cancel(player, ps);
         ps.downed = true;
         ps.downRemainingTicks = DOWN_BLEED_TICKS;
+        ps.reviveProgressTicks = 0;
+        ps.activeRescuer = null;
         player.stopUsingItem();
         if (HuntShop.isShop(player.containerMenu)) player.closeContainer();
         player.addTag(DOWN_TAG);
         player.setHealth(1.0f);
         stats.recordDown(player.getUUID(), player.getScoreboardName());
-        broadcast("§c[倒地] " + player.getScoreboardName() + " 倒地！靠近 2.8 格即可救援（20s）");
+        broadcast("§c[倒地] " + player.getScoreboardName() + " 倒地！靠近 2.8 格持续 3 秒即可救援（20s）");
     }
 
     public void revivePlayer(ServerPlayer target, ServerPlayer rescuer) {
@@ -574,6 +648,8 @@ public final class HuntSession {
 
     private void eliminatePlayer(ServerPlayer p, HuntPlayerState ps) {
         ps.downed = false;
+        ps.reviveProgressTicks = 0;
+        ps.activeRescuer = null;
         ps.eliminated = true;
         p.removeTag(DOWN_TAG);
         p.setGameMode(GameType.SPECTATOR);
@@ -587,7 +663,7 @@ public final class HuntSession {
         List<HuntStats.Entry> ranked = stats.ranked();
         String mvpName = ranked.isEmpty() ? "" : ranked.get(0).name;
         if (!debugMode) HuntRecords.recordClear(clearId, map.id(), difficulty, grade, mvpName);
-        if (com.sandrone.cs2pve.TerminalClearBridge.qualifiesHuntHardPlus(debugMode, difficulty)) {
+        if (com.sandrone.cs2pve.TerminalClearBridge.qualifiesHuntHardPlus(map.id(), debugMode, difficulty)) {
             com.sandrone.cs2pve.TerminalClearBridge.recordClear(level.getServer(), players.keySet(), "hunt");
         }
         broadcast("§6§l[通关] §f" + map.name() + "（" + difficulty.label + "） 评级：§e§l" + grade.rank().label
@@ -713,8 +789,10 @@ public final class HuntSession {
         horde.collectWarnings(tele, difficulty);
         int timer = route.seconds() > 0 && !checkpoint.isVoting() ? route.seconds() : -1;
         String objective = objectiveText(true);
-        String title = stage.act() == 0 ? stage.name() : "第" + stage.act() + "幕 · " + stage.name();
+        String title = formatHudStageTitle(stage.act(), stage.name());
+        var memberIds = new HashSet<UUID>();
         for (var p : onlineMembers()) {
+            memberIds.add(p.getUUID());
             var ps = players.get(p.getUUID());
             HuntWire.sendHud(p, new HuntWire.HudPayload(
                     true, map.name(), title, objective,
@@ -726,6 +804,11 @@ public final class HuntSession {
             HuntWire.sendTelegraphs(p, tele);
             if (elapsedTicks % 20 == 0 && HuntBossWire.connected(p) && !p.connection.hasChannel(HuntWire.HudPayload.TYPE)) {
                 p.displayClientMessage(Component.literal("§6" + title + " §f" + objectiveText()), true);
+            }
+        }
+        for (var p : observers()) {
+            if (!memberIds.contains(p.getUUID())) {
+                HuntWire.sendTelegraphs(p, tele);
             }
         }
     }
@@ -816,6 +899,9 @@ public final class HuntSession {
             }
         }
         if (!entered.isEmpty()) HuntFairPlayBridge.clearBlood(server);
+        for (var p : observers()) {
+            HuntWire.sendTelegraphs(p, List.of());
+        }
         for (var p : onlineMembers()) {
             if (reason != null && !reason.isEmpty()) p.sendSystemMessage(Component.literal(reason));
             if (entered.remove(p.getUUID())) HuntReturn.restore(p);
