@@ -871,7 +871,7 @@ final class LobbyMenu {
     }
 
     private static String raidLeaveHint(ServerPlayer player) {
-        return player.getTags().contains("cs2_terminal_member")
+        return RaidSeat.terminal(player)
                 ? "请先用 /cs2terminal leave 退出终点站" : "请先用 /cs2raid leave 退出破冰船";
     }
 

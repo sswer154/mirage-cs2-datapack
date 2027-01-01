@@ -1,4 +1,5 @@
 # 每名玩家首次进入时初始化
+execute unless function cs2:player/mode_free run return 0
 scoreboard players set @s cs2_init 1
 scoreboard players set @s cs2_team 0
 scoreboard players set @s cs2_alive 0

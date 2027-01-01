@@ -16,7 +16,7 @@ import net.minecraft.world.item.Rarity;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.ItemLore;
 
-/** Normal-slot mission items for Terminal entry tickets and the Alpha-1 evidence case. */
+/** Mission items for Terminal entry tickets and the Alpha-1 evidence case. */
 final class TerminalItems {
     static final String TICKET_KEY = "cs2ai_terminal_ticket";
     static final String TICKET_RUN = "cs2ai_ticket_run";
@@ -104,19 +104,13 @@ final class TerminalItems {
     }
 
     static boolean hasValidRaidTicket(Inventory inventory, int unlocked, UUID match, UUID issued) {
-        if (inventory == null) return false;
-        for (int slot = 0; slot < Math.min(unlocked, Inventory.INVENTORY_SIZE); slot++) {
-            if (matchesRaidTicket(inventory.getItem(slot), match, issued)) return true;
-        }
-        return false;
+        return inventory != null && PlayerItemSlot.find(inventory, unlocked,
+                stack -> matchesRaidTicket(stack, match, issued)) != null;
     }
 
     static boolean hasValidAlpha1Case(Inventory inventory, int unlocked, UUID runId, UUID issued) {
-        if (inventory == null) return false;
-        for (int slot = 0; slot < Math.min(unlocked, Inventory.INVENTORY_SIZE); slot++) {
-            if (matchesAlpha1Case(inventory.getItem(slot), runId, issued)) return true;
-        }
-        return false;
+        return inventory != null && PlayerItemSlot.find(inventory, unlocked,
+                stack -> matchesAlpha1Case(stack, runId, issued)) != null;
     }
 
     static int captainTicketSlot(Map<Integer, ?> occupied, RandomGenerator random) {

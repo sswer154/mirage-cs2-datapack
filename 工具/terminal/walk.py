@@ -26,6 +26,9 @@ SKIP = {
     "short_grass",
     "white_carpet",
     "stone_pressure_plate",
+    # Hand-operated leaves only. Count them as passable but not as floor.
+    "spruce_door",
+    "waxed_weathered_copper_door",
     "birch_wall_sign",
     "heavy_weighted_pressure_plate",
 }
@@ -47,24 +50,29 @@ NON_FLOOR = {
 }
 TOUCH = {
     "spawn": ANCHOR,
-    "armory_lock": (762, 65, 266),
-    "gear": (753, 65, 263),
-    "alpha1": (755, 65, 268),
-    "card": (790, 65, 189),
+    "rations": (910, 65, 372),
+    "armory_lock": (753, 65, 266),
+    "gear": (755, 65, 269),
+    "alpha1": (758, 65, 268),
+    "card": (790, 65, 190),
     "d3": (640, 65, 362),
     "second": POINTS["second"],
-    "heavy": (495, 65, 268),
-    "kit": (477, 65, 259),
+    "heavy": (495, 65, 270),
+    "kit": (481, 65, 258),
     "drain": (268, 65, 152),
-    "pier_key": (253, 60, 187),
+    "pier_key": (253, 63, 187),
     "fork": (263, 65, 416),
-    "evac": (76, 65, 550),
+    "evac": (76, 65, 548),
     "ramp": POINTS["ramp"],
     "exit": POINTS["exit"],
 }
 for key, (x, y, z) in POINTS.items():
     if key.startswith(("key", "ep", "sz")):
-        TOUCH[key] = (x, y, z + (-1 if key in ("sz1", "ep5", "ep9", "ep10", "ep1") else 1))
+        TOUCH[key] = (x, y, z + (-1 if key in ("sz1", "ep9", "ep10", "ep1") else 1))
+TOUCH["ep5"] = (600, 65, 333)
+# The crate sits on the pavement. Stand beside it and inside the L of the desks.
+TOUCH["sz3"] = (548, 65, 212)
+TOUCH["sz4"] = (551, 65, 213)
 
 
 class Walking:
@@ -84,12 +92,22 @@ class Walking:
             if "facing=" + name in s
         }
         self.hard = np.array([t not in SKIP | NON_FLOOR and not t.endswith("_slab") for t in types])
+        self.ramp = next((i for i, t in enumerate(types) if t == "waxed_cut_copper_slab"), None)
         self.refresh()
 
     def refresh(self):
         empty = self.free[self.blocks]
         stand = np.zeros_like(empty)
         stand[1:-1] = empty[1:-1] & empty[2:] & self.hard[self.blocks[:-2]]
+        # The first half of the broad T9 plate is a bottom slab, 0.5 m
+        # above the quay. Check its support and 2.5 m clearance explicitly.
+        if self.ramp is not None and stand.shape[1] > 664 and stand.shape[2] > 325:
+            j, z, x = 64 - LOW, slice(660, 664), slice(322, 325)
+            stand[j, z, x] |= (
+                (self.blocks[j, z, x] == self.ramp)
+                & self.hard[self.blocks[j - 1, z, x]]
+                & empty[j + 1 : j + 3, z, x].all(axis=0)
+            )
         self.stand = stand
         self.empty = empty
 
@@ -161,8 +179,8 @@ class Walking:
             self.blocks[y - LOW : c - LOW + 1, z : d + 1, x : a + 1] = 0
 
         if key == "drain":
-            (x, _, z), (u, v, w) = SHAFT
-            basin = self.blocks[60 - LOW : v - LOW + 1, z : w + 1, x : u + 1]
+            (x, y, z), (u, v, w) = SHAFT
+            basin = self.blocks[y - LOW : v - LOW + 1, z : w + 1, x : u + 1]
             basin[basin == self.water] = 0
             clear(*ACCESS)
         elif key in RELAYS:
@@ -170,8 +188,15 @@ class Walking:
         elif key == "pier_key":
             for x, y, z in SALLY:
                 clear((x, y, z - 2), (x, y + 1, z - 2))
+        elif key == "heavy":
+            # The rehearsal only supplies SZ-1. Both the recorded path and
+            # the hint particles must use its two-block opening on return.
+            x, y, z = POINTS[key]
+            clear((x, y, z), (x, y + 1, z))
         elif key in GATES:
             clear(*GATES[key])
+            if key == "evac":
+                clear(*GATES["evac_exit"])
         else:
             return
         self.refresh()
@@ -226,7 +251,7 @@ def audit(blocks, palette, data, *, detail=None):
     for i in range(1, 4):
         assert geometry.route(ANCHOR, TOUCH[f"key{i}"]), ("key", i)
     # Optional props must be accessible without crossing the lock that needs them.
-    for i in range(1, 6):
+    for i in range(1, 7):
         assert geometry.route(TOUCH["heavy"], TOUCH[f"sz{i}"]), ("charge", i)
     legs = []
     current = ANCHOR

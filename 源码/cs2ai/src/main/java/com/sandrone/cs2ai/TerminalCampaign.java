@@ -2,9 +2,11 @@ package com.sandrone.cs2ai;
 
 import com.mojang.logging.LogUtils;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -29,6 +31,7 @@ final class TerminalCampaign implements TerminalAccess.CampaignProvider {
     final ServerLevel level;
     private final RaidWorld journal;
     private final Map<UUID, Seat> members = new LinkedHashMap<>();
+    private final Set<ServerPlayer> viewers = new HashSet<>();
     private TerminalArsenal catalog;
     private TerminalSite site;
     private TerminalRun run;
@@ -170,12 +173,14 @@ final class TerminalCampaign implements TerminalAccess.CampaignProvider {
 
     boolean join(ServerPlayer p) {
         if (!staging() || seat(p) != null || size() >= 3) return tell(p, lobbyStatus(p));
-        if (journal.pending(p.getUUID()) || p.getTags().contains("cs2_raid_member") || p.isSpectator()
+        if (journal.pending(p.getUUID()) || p.getTags().contains("cs2_raid_member")
+                || p.getTags().contains("cs2_icebreaker") || p.getTags().contains(PLAYING) || p.isSpectator()
                 || !RaidLoop.availableForTerminal(p) || !InventorySnapshot.safeMenu(p))
             return tell(p, "请先结束其他对局，再加入终点站");
         RaidOwnership.claim(p);
         p.addTag(MEMBER);
         members.put(p.getUUID(), new Seat(p));
+        TerminalRun.weather(p, true);
         changed();
         return true;
     }
@@ -276,12 +281,38 @@ final class TerminalCampaign implements TerminalAccess.CampaignProvider {
         }
     }
 
+    static boolean ownsAtmosphere(ServerPlayer p) {
+        return p != null && (p.getTags().contains(MEMBER) || p.getTags().contains(PLAYING)
+                || current != null && current.watching(p));
+    }
+
+    private boolean watching(ServerPlayer p) {
+        if (run == null || closing || p.level() != level || !p.isSpectator() || seat(p) != null) return false;
+        if (p.getCamera() instanceof ServerPlayer target && target != p) {
+            var viewed = seat(target);
+            return viewed != null && viewed.online();
+        }
+        // The caster can briefly have no target while FairPlay finds the next survivor.
+        return p.getCamera() == p && p.getTags().contains("cs2_terminal_casting");
+    }
+
+    private void syncViewers() {
+        for (var viewer : server.getPlayerList().getPlayers()) {
+            if (watching(viewer)) {
+                if (viewers.add(viewer)) TerminalRun.weather(viewer, true);
+            } else if (viewers.remove(viewer) && seat(viewer) == null && !RaidLoop.ownsAtmosphere(viewer)) {
+                TerminalRun.weather(viewer, false);
+            }
+        }
+    }
+
     private void tick() {
         if (run == null) {
             if (dirty) reload();
             return;
         }
         try {
+            syncViewers();
             int now = server.getTickCount();
             for (var s : roster()) {
                 if (s.disconnectedUntil == 0 && !s.online()) disconnect(s.player);
@@ -291,7 +322,7 @@ final class TerminalCampaign implements TerminalAccess.CampaignProvider {
                 }
             }
             if (members.values().stream().noneMatch(s -> !s.fallen)) finish(false, false, "全队阵亡");
-            else if (run.mission.boarding() || members.values().stream().anyMatch(s -> !s.fallen && s.online())) run.tick();
+            else if (run.mission.boarding() || run.mission.preparing() || members.values().stream().anyMatch(s -> !s.fallen && s.online())) run.tick();
         } catch (RuntimeException | LinkageError error) {
             LogUtils.getLogger().error("[cs2terminal] aborting campaign", error);
             finish(false, true, "行动中止");
@@ -311,10 +342,11 @@ final class TerminalCampaign implements TerminalAccess.CampaignProvider {
         }
         if (member != null && (member.player != p || member.disconnectedUntil > 0)) members.remove(member.id);
         if (journal.pending(p.getUUID())) restore(List.of(p));
-        else if (p.getTags().contains(MEMBER)) release(p);
+        else if (p.getTags().contains(MEMBER) || p.getTags().contains(PLAYING)) release(p);
     }
 
     private void disconnect(ServerPlayer p) {
+        viewers.remove(p);
         var s = seat(p);
         if (s == null || closing) return;
         if (run == null) { leave(p); return; }
@@ -339,6 +371,7 @@ final class TerminalCampaign implements TerminalAccess.CampaignProvider {
         p.removeTag(MEMBER);
         p.removeTag(PLAYING);
         RaidOwnership.release(p);
+        TerminalRun.weather(p, false);
     }
 
     private void restore(List<ServerPlayer> players) {
@@ -348,7 +381,7 @@ final class TerminalCampaign implements TerminalAccess.CampaignProvider {
             if (!p.hasDisconnected()) {
                 RaidVisionWire.sync(p, false);
                 RaidDoorWire.sync(p, false);
-                TerminalRun.weather(p, false);
+                if (journal.pending(p.getUUID())) TerminalRun.weather(p, false);
             }
             if (failed.containsKey(p)) {
                 LogUtils.getLogger().error("[cs2terminal] recovery pending for {}", p.getUUID(), failed.get(p));
@@ -395,6 +428,10 @@ final class TerminalCampaign implements TerminalAccess.CampaignProvider {
         } finally {
             members.clear();
             run = null;
+            for (var viewer : viewers) {
+                if (!RaidLoop.ownsAtmosphere(viewer)) TerminalRun.weather(viewer, false);
+            }
+            viewers.clear();
             revision++;
             try {
                 if (active != null) journal.reset(level);

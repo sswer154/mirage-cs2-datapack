@@ -1,3 +1,4 @@
+execute unless function cs2:player/mode_free run return fail
 # 已参赛者选回当前阵营，相当于取消尚未生效的换队。
 $execute if score @s cs2_inmatch matches 1 if score @s cs2_team matches $(side) if score @s cs2_queued_team matches 1..2 run return run function cs2:join/cancel_queue
 $execute if score @s cs2_inmatch matches 1 if score @s cs2_team matches $(side) run return run tellraw @s {"text":"你已经在 $(label) 队。","color":"gray"}

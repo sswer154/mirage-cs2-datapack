@@ -22,21 +22,22 @@ def placards(b):
     from world import AIR, DIRECTIONS, state
 
     items = [
-        (763, 67, 265, "east", "ARMORY", "军械库"),
+        (758, 67, 258, "north", "ARMORY", "军械库"),
         (769, 69, 204, "south", "MS", "客运入口"),
         (641, 67, 362, "south", "D3", "安全室"),
         (266, 66, 148, "north", "PS", "泵站"),
         (269, 66, 152, "south", "DRAIN", "排水"),
         (75, 67, 548, "north", "EVAC", "检票口"),
-        (901, 67, 373, "east", "START", "整备屋"),
+        (899, 67, 371, "east", "START", "整备屋"),
         (496, 67, 273, "east", "FUEL", "油库"),
         (327, 66, 668, "north", "728", "T9"),
     ]
     for n in range(1, 11):
         key = f"ep{n}"
         x, y, z = POINTS[key]
-        c = TOUCH[key][2]
-        items.append((x, y + 2, c, "south" if c > z else "north", f"EP{n:02}", "配电箱"))
+        a, _, c = TOUCH[key]
+        face = next(k for k, d in DIRECTIONS.items() if d == (a - x, c - z))
+        items.append((a, y + 2, c, face, f"EP{n:02}", "配电箱"))
     for x, y, z, face, label, caption in items:
         dx, dz = DIRECTIONS[face]
         assert b.at(x, y, z) == AIR and b.at(x + dx, y, z + dz) == AIR, label

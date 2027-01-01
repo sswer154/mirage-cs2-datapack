@@ -15,9 +15,12 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtUtils;
+import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
+import net.minecraft.network.protocol.game.ClientboundSetTimePacket;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.network.payload.ClientboundCustomSetTimePayload;
 
 /** Exercise the shipped files and their production validation without bootstrapping a game server. */
 public final class RaidWorldRegression {
@@ -294,6 +297,28 @@ public final class RaidWorldRegression {
         check(!retry.active(), "verified repair can release the next game");
     }
 
+    private static void atmosphereClocks() {
+        var vanilla = new ClientboundSetTimePacket(1240L, 3500L, true);
+        check(RaidLoop.midnightPacket(vanilla) instanceof ClientboundSetTimePacket locked
+                && locked.getGameTime() == 1240L && locked.getDayTime() == -18000L
+                && vanilla.getDayTime() == 3500L, "vanilla daytime broadcast is not mutated");
+        for (boolean running : new boolean[]{true, false}) {
+            var original = new ClientboundCustomSetTimePayload(1260L, 3500L, running, .75f, .5f);
+            var packet = new ClientboundCustomPayloadPacket(original);
+            check(RaidLoop.isAtmospherePacket(packet), "negotiated clock must not bypass midnight");
+            check(RaidLoop.midnightPacket(packet) instanceof ClientboundCustomPayloadPacket replacement
+                    && replacement.payload() instanceof ClientboundCustomSetTimePayload clock
+                    && clock.gameTime() == 1260L && clock.dayTime() == 18000L && !clock.gameRule()
+                    && clock.dayTimeFraction() == 0f && clock.dayTimePerTick() == .5f,
+                    "NeoForge keeps game time and clock speed, freezes only local daylight");
+            check(packet.payload() == original && original.dayTime() == 3500L && original.gameRule() == running
+                    && original.dayTimeFraction() == .75f, "same broadcast for other viewers is intact");
+        }
+        var snow = new ClientboundCustomPayloadPacket(new RaidAtmosphereWire(true));
+        check(!RaidLoop.isAtmospherePacket(snow) && RaidLoop.midnightPacket(snow) == snow,
+                "unrelated custom payload is untouched");
+    }
+
     public static void main(String[] args) throws Exception {
         var map = read("raid_v3.json");
         repairBench(map);
@@ -367,6 +392,12 @@ public final class RaidWorldRegression {
         timeRecovery(true, true);
         timeRecovery(true, false);
         new RaidWorld(new CompoundTag()).restoreTime(t -> { throw new AssertionError("legacy time mutation"); });
+        atmosphereClocks();
+        var mixins = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(
+                java.nio.file.Path.of("src/main/resources/cs2ai.mixins.json"))).getAsJsonObject();
+        var atmosphere = new com.google.gson.JsonPrimitive("RaidAtmosphereMixin");
+        check(mixins.getAsJsonArray("mixins").contains(atmosphere)
+                && !mixins.getAsJsonArray("server").contains(atmosphere), "clock filter loads on integrated servers");
         var midnight = RaidLoop.midnightPacket(1234L);
         check(midnight.getGameTime() == 1234L && midnight.getDayTime() == -18000L, "per-player frozen midnight packet");
         check(!RaidLoop.shouldSnow(1) && RaidLoop.shouldSnow(2) && RaidLoop.shouldSnow(7), "snow starts at engine stage");

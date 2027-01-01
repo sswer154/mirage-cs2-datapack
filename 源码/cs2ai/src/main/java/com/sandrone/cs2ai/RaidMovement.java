@@ -2,7 +2,9 @@ package com.sandrone.cs2ai;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.phys.Vec3;
 
 /** Short local moves use actual travel and collision, never a teleport or a
@@ -10,7 +12,18 @@ import net.minecraft.world.phys.Vec3;
 final class RaidMovement {
     record Post(Vec3 hide, Vec3 peek, boolean covered) {}
 
+    private static final ResourceLocation SLOWNESS = ResourceLocation.withDefaultNamespace("effect.slowness");
+
     private RaidMovement() {}
+
+    // Navigation already applies the speed attribute. Direct impulses
+    // bypass it, including lateral shifts and emergency hops.
+    static double directSpeed(TrainingBot bot, double speed) {
+        if (bot.raidMatch == null || !bot.raidMatch.terminal || bot.raid == null
+                || bot.raid.faction != RaidFaction.FOX) return speed;
+        var slow = bot.getAttribute(Attributes.MOVEMENT_SPEED).getModifier(SLOWNESS);
+        return slow == null ? speed : speed * Math.max(0, 1 + slow.amount());
+    }
 
     static Vec3 horizontal(Vec3 offset) {
         Vec3 unit = offset.multiply(1, 0, 1).normalize();
@@ -174,7 +187,7 @@ final class RaidMovement {
             brake(bot);
             return Move.ARRIVED;
         }
-        Vec3 step = offset.normalize().scale(Math.min(offset.length(), speed * bot.postureMovement(now)));
+        Vec3 step = offset.normalize().scale(Math.min(offset.length(), directSpeed(bot, speed) * bot.postureMovement(now)));
         if (!local || !clear(bot, feet.add(step))) {
             // The bot may have dropped down a level or a door closed since the point was chosen.
             // Never report arrival from the floor below. Keep an active navigation leg intact.

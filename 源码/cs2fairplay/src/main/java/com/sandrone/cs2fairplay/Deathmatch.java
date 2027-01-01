@@ -1238,6 +1238,7 @@ public final class Deathmatch {
     }
 
     private static boolean restore(ServerPlayer player) {
+        if (ModeOwnership.occupied(player)) return false;
         if (!player.hasData(RETURN_STATE)) {
             syncProtectionTag(player, false);
             return true;
@@ -1296,6 +1297,7 @@ public final class Deathmatch {
     }
 
     private void cleanupDetachedPlayer(ServerPlayer player) {
+        if (ModeOwnership.occupied(player)) return;
         syncProtectionTag(player, false);
         // A waiting seat is not valid after logout, even if a new deathmatch has started.
         // Only an actual participant of the same running match keeps the temporary team.
@@ -1336,7 +1338,7 @@ public final class Deathmatch {
     }
 
     private static boolean restoreWaiting(ServerPlayer player) {
-        if (!player.isAlive() || MatchFairPlay.onTeam(player) || ModeOwnership.raid(player)
+        if (!player.isAlive() || MatchFairPlay.onTeam(player) || ModeOwnership.occupied(player)
                 || ChallengeMode.hasReturn(player)) return false;
         if (!teamOnly(player) && MatchInventory.restoreResult(player) == MatchInventory.RestoreResult.FAILED)
             return false;
@@ -1426,7 +1428,7 @@ public final class Deathmatch {
                       boolean returning, boolean lobby, boolean compatible, boolean lobbyReturn, boolean saved) {
         String problem() {
             if (!online) return "玩家已离线，请重新确认名单。";
-            if (otherMode) return "请先退出破冰船或合作挑战并完成背包返还。";
+            if (otherMode) return "请先退出当前模式并完成背包返还。";
             if (!alive) return "请先复活再参加死斗。";
             if (spectator) return "请先退出观战再参加死斗。";
             if (returning) return "上次死斗尚未完成返还，请先退出死斗或重新登录。";
@@ -1439,7 +1441,7 @@ public final class Deathmatch {
 
     private static String entryProblem(ServerPlayer player) {
         return new EntryCheck(!player.hasDisconnected() && player.server.getPlayerList().getPlayer(player.getUUID()) == player,
-                ModeOwnership.raid(player) || ChallengeMode.hasReturn(player), player.isAlive(), player.isSpectator(),
+                ModeOwnership.occupied(player) || ChallengeMode.hasReturn(player), player.isAlive(), player.isSpectator(),
                 player.hasData(RETURN_STATE), lobbyTeam(player), ActivityTeams.compatible(player),
                 player.hasData(LOBBY_RETURN), MatchInventory.hasSaved(player)).problem();
     }
@@ -1457,8 +1459,8 @@ public final class Deathmatch {
 
     private boolean prepareJoin(ServerPlayer player) {
         var source = player.createCommandSourceStack();
-        if (ModeOwnership.raid(player) || ChallengeMode.hasReturn(player)) {
-            fail(source, "请先退出破冰船或合作挑战并完成背包返还。");
+        if (ModeOwnership.occupied(player) || ChallengeMode.hasReturn(player)) {
+            fail(source, "请先退出当前模式并完成背包返还。");
             return false;
         }
         if (player.hasData(RETURN_STATE) && !running && !restore(player)) return false;

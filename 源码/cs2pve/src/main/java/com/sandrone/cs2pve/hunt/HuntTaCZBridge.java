@@ -30,6 +30,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
@@ -148,13 +149,9 @@ public final class HuntTaCZBridge {
         } catch (LinkageError | RuntimeException ignored) {}
     }
 
-    static int findGun(ServerPlayer player, String id) {
-        if (id == null || id.isEmpty()) return -1;
-        var inv = player.getInventory();
-        for (int i = 0; i < inv.getContainerSize(); i++) {
-            if (id.equals(gunId(inv.getItem(i)))) return i;
-        }
-        return -1;
+    static PlayerItemSlot findGun(ServerPlayer player, String id) {
+        if (id == null || id.isEmpty()) return null;
+        return PlayerItemSlot.find(player.getInventory(), Inventory.INVENTORY_SIZE, stack -> id.equals(gunId(stack)));
     }
 
     static boolean giveGun(ServerPlayer p, String id, int ammo, String fallbackItemId, int slot) {

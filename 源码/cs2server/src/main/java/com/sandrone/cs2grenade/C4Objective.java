@@ -15,6 +15,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.BossEvent;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
@@ -108,14 +109,11 @@ final class C4Objective {
         if (!isActiveCarrier(player)) {
             return false;
         }
-        ItemStack carried = carriedBomb(player);
-        if (carried.isEmpty()) {
+        var carried = carriedBomb(player);
+        if (carried == null || !spawnDrop(player, carried.stack().copy())) {
             return false;
         }
-        if (!spawnDrop(player, carried.copy())) {
-            return false;
-        }
-        carried.setCount(0);
+        carried.clear();
         player.getInventory().setChanged();
         return true;
     }
@@ -217,7 +215,7 @@ final class C4Objective {
         if (bombState == 1) {
             ServerPlayer strayCarrier = null;
             for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-                if (isActiveCarrier(player) && !carriedBomb(player).isEmpty()) {
+                if (isActiveCarrier(player) && carriedBomb(player) != null) {
                     target = player;
                     break;
                 }
@@ -258,10 +256,10 @@ final class C4Objective {
     }
 
     private Entity recoverSwitchedCarrier(MinecraftServer server, Scoreboard board, ServerPlayer former) {
-        ItemStack carried = carriedBomb(former);
-        ItemStack bombCopy = carried.isEmpty() ? ItemStack.EMPTY : carried.copy();
-        if (!carried.isEmpty()) {
-            carried.setCount(0);
+        var carried = carriedBomb(former);
+        ItemStack bombCopy = carried == null ? ItemStack.EMPTY : carried.stack().copy();
+        if (carried != null) {
+            carried.clear();
             former.getInventory().setChanged();
         }
         write(board, former, CARRIER, 0);
@@ -354,19 +352,11 @@ final class C4Objective {
     }
 
     private static boolean hasRoomForBomb(ServerPlayer player) {
-        return player.getInventory().getFreeSlot() >= 0 && carriedBomb(player).isEmpty();
+        return player.getInventory().getFreeSlot() >= 0 && carriedBomb(player) == null;
     }
 
-    private static ItemStack carriedBomb(ServerPlayer player) {
-        for (var compartment : List.of(player.getInventory().items, player.getInventory().offhand)) {
-            for (ItemStack stack : compartment) {
-                if (isBomb(stack)) {
-                    return stack;
-                }
-            }
-        }
-        ItemStack cursor = player.containerMenu.getCarried();
-        return isBomb(cursor) ? cursor : ItemStack.EMPTY;
+    private static PlayerItemSlot carriedBomb(ServerPlayer player) {
+        return PlayerItemSlot.find(player.getInventory(), Inventory.INVENTORY_SIZE, C4Objective::isBomb);
     }
 
     static boolean isBomb(ItemStack stack) {

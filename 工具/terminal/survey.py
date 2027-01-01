@@ -161,7 +161,7 @@ def foundation(b):
             )
     for name, x, z, u, w, roof in SITES:
         b.site(name, x, z, u - x + 1, w - z + 1, roof)
-        if name == "FREIGHT-3":
+        if name.startswith("FREIGHT-") or name == "DISPATCH-S":
             b.sites[-1]["access"] = "sealed"
     for berth, stern, bow, beam, kind in FLEET:
         length = round(((stern[0] - bow[0]) ** 2 + (stern[1] - bow[1]) ** 2) ** 0.5) + 1

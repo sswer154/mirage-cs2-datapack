@@ -2,7 +2,7 @@
 
 import itertools
 
-from world import AIR, IRON, WATER, WOOD, state
+from world import AIR, DARK, FRAME, GOLD, INK, IRON, PALE, RED, TEAL, TRIM, WATER, WHITE, WOOD, slab, stair, state
 
 LINES = {
     "M1-a": [(124, 313), (367, 313), (384, 316), (425, 329), (535, 359), (560, 374), (588, 402)],
@@ -36,7 +36,67 @@ def trace(nodes):
     return points
 
 
+def oil_train(b):
+    """Five cars along the 15-degree rack siding behind the one-way gates."""
+    # Surveyed extents of the two Vagon_tank and the three tank containers.
+    # The base mesh fuses the cylindrical sides, undercarriages and cargo
+    # into one wall. Preserve the loading rack behind the train and the
+    # separate pile of drums on the access side of the third gate.
+    for start, end, tanker in ((387, 401, False), (401, 415, False), (415, 430, True),
+                               (430, 443, False), (443, 458, True)):
+        for x in range(start, end):
+            z = int(303.8 + (x + .5 - 422) * .267949)
+            inset = min(x - start, end - 1 - x)
+            middle = x - (start + end) // 2
+            # Cut back only the overhang on the old hull, including the
+            # stepped edge of the diagonal. Keep supports, pipes and wires.
+            for side in (-2, 2):
+                for y in range(65, 71):
+                    if b.at(x, y, z + side) in (PALE, TRIM, "green_terracotta", "white_terracotta", INK):
+                        b.put(x, y, z + side, AIR)
+            b.fill(x, 65, z - 1, x, 70, z + 1, AIR)
+            b.put(x, 65, z, FRAME)
+            b.fill(x, 66, z - 1, x, 66, z + 1, DARK if tanker else TEAL)
+            if inset == 0:
+                # Leave the coupling below window height.
+                b.put(x, 66, z, INK)
+                for side in (-1, 1):
+                    b.put(x, 66, z + side, slab("polished_blackstone", top=True))
+                continue
+            for side, face in ((-1, "south"), (1, "north")):
+                w = z + side
+                if inset in (1, 3):
+                    b.put(x, 65, w, INK)
+                elif inset == 2:
+                    b.put(x, 65, w, slab("polished_blackstone", top=True))
+                rib = inset in (1, 4)
+                if tanker:
+                    b.put(x, 67, w, stair("polished_deepslate", face, top=True))
+                    b.put(x, 68, w, FRAME if rib else "gray_concrete")
+                    b.put(x, 69, w, stair("polished_deepslate", face))
+                    if inset in (2, 3):
+                        b.put(x, 68, w, "yellow_terracotta")
+                    if not middle:
+                        b.fill(x, 67, w, x, 69, w, FRAME)
+                        b.put(x, 70, w, "iron_bars")
+                else:
+                    b.put(x, 67, w, GOLD if inset == 1 else stair("smooth_quartz", face, top=True))
+                    b.put(x, 68, w, GOLD if inset == 1 else PALE if rib else WHITE)
+                    b.put(x, 69, w, GOLD if inset == 1 else stair("smooth_quartz", face))
+                    if middle == -2:
+                        b.put(x, 68, w, "orange_terracotta")
+            b.fill(x, 67, z, x, 69, z, TEAL if tanker else IRON)
+            if tanker and not middle:
+                b.put(x, 70, z, slab("polished_blackstone"))
+            if tanker and middle == 2:
+                b.put(x, 67, z - 1, RED)
+    for x in (418, 419):
+        b.put(x, 65, 299, "oxidized_copper")
+        b.put(x, 66, 299, "waxed_weathered_cut_copper" if x == 418 else slab("waxed_weathered_cut_copper"))
+
+
 def tracks(b):
+    oil_train(b)
     center = {}
     for nodes in LINES.values():
         cells = trace(nodes)

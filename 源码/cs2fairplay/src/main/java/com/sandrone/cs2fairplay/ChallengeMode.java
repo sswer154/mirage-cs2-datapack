@@ -904,11 +904,11 @@ final class ChallengeMode {
                         UuidArgument.getUuid(ctx, "target"))));
     }
 
-    record EntryCheck(String team, boolean online, boolean alive, boolean spectator, boolean raid,
+    record EntryCheck(String team, boolean online, boolean alive, boolean spectator, boolean occupied,
                       boolean deathmatch, boolean bomb, boolean hasReturn, boolean saved) {
         String problem() {
             if (!online) return "玩家已离线，请重新核对名单。";
-            if (raid) return "请先退出破冰船小队。";
+            if (occupied) return "请先退出当前模式并完成背包返还。";
             if (!alive) return "请先复活再参加挑战。";
             if (spectator) return "当前处于旁观游戏模式，请先返回大厅。";
             if (ActivityTeams.owner(team) != null) return "仍在比赛队伍 " + team + "，请先离队。";
@@ -922,7 +922,7 @@ final class ChallengeMode {
 
     private static String problem(ServerPlayer player, boolean checkSaved) {
         return new EntryCheck(ActivityTeams.team(player), !player.hasDisconnected(), player.isAlive(),
-                player.isSpectator(), ModeOwnership.raid(player), Deathmatch.hasPendingReturn(player)
+                player.isSpectator(), ModeOwnership.occupied(player), Deathmatch.hasPendingReturn(player)
                 || score(player.server, player, "cs2_dm") == 1,
                 score(player.server, player, "cs2_inmatch") == 1, hasReturn(player),
                 checkSaved && MatchInventory.hasSaved(player)).problem();

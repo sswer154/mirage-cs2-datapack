@@ -146,7 +146,7 @@ def berth_number(b, berth):
 
 def hull_mark(b):
     """Three high rather than five. Half-block strokes keep 728 above the skirt."""
-    b.fill(307, 63, 667, 319, 65, 667, PALE)
+    b.fill(307, 63, 667, 319, 65, 667, TEAL)
     b.fill(307, 63, 666, 319, 65, 666, AIR)
     for x in (319, 315, 311):
         b.fill(x - 2, 65, 666, x, 65, 666, slab("smooth_quartz", top=True))
@@ -227,12 +227,38 @@ def hovercraft(b):
             b.put(x, 66, z, FRAME)
             for i, j in ((-1, 0), (1, 0), (0, -1), (0, 1)):
                 b.put(x + i, 66, z + j, slab("smooth_stone"))
-    b.fill(311, 68, 675, 320, 69, 678, "clay")
+    # The bridge stands clear of the boarding path. Its front wall is
+    # set behind the fifth row of green panels so the last player can
+    # see the full muster area from the top step.
+    b.fill(308, 66, 673, 325, 73, 679, AIR)
+    b.fill(308, 66, 675, 320, 69, 678, "clay")
+    b.fill(311, 66, 674, 320, 69, 679, PALE)
+    b.fill(321, 66, 677, 325, 69, 679, PALE)
+    b.fill(311, 70, 675, 319, 71, 678, "clay")
+    b.fill(322, 68, 677, 324, 68, 677, "gray_stained_glass")
+    b.fill(321, 70, 677, 325, 70, 679, slab("smooth_stone"))
+    b.fill(307, 66, 669, 319, 66, 669, "iron_bars[east=true,west=true]")
+    b.fill(327, 66, 669, 339, 66, 669, "iron_bars[east=true,west=true]")
     for z in (674, 679):
         b.fill(312, 67, z, 320, 67, z, TEAL)
-        b.fill(313, 68, z, 320, 68, z, "gray_stained_glass")
-        b.fill(313, 69, z, 320, 69, z, PALE)
-        b.put(316, 68, z, TEAL)
+        b.fill(312, 68, z, 320, 68, z, "gray_stained_glass")
+        b.fill(312, 69, z, 320, 69, z, PAVE)
+        b.put(316, 68, z, WHITE)
+        for x in (311, 316, 320):
+            b.put(x, 70, z, slab("smooth_stone"))
+        inner = z + (1 if z == 674 else -1)
+        b.fill(312, 71, inner, 318, 71, inner, "gray_stained_glass")
+        b.fill(311, 72, inner, 319, 72, inner, slab("polished_andesite"))
+    for z in (671, 683):
+        b.fill(329, 66, z - 1, 331, 66, z + 1, PALE)
+        b.put(330, 67, z, "clay")
+        b.fill(331, 67, z, 332, 67, z, "chain[axis=x]")
+    for x in (320, 326):
+        b.fill(x, 65, 673, x, 65, 677, "red_terracotta")
+        b.put(x, 66, 673, slab("smooth_stone"))
+    # Keep the alternative standing point on the port side unobstructed.
+    b.fill(326, 66, 673, 334, 68, 675, AIR)
+    b.fill(326, 65, 673, 334, 65, 675, "clay")
     # Radar mast, transverse aerial and pedestal above the bridge.
     b.fill(310, 70, 677, 310, 78, 677, PAVE)
     b.fill(310, 74, 675, 310, 74, 679, PALE)
@@ -240,8 +266,12 @@ def hovercraft(b):
     hull_mark(b)
     b.fill(315, 70, 677, 315, 73, 677, TEAL)
     b.fill(314, 74, 677, 316, 74, 677, TRIM)
-    b.fill(322, 68, 675, 324, 69, 679, "clay")
-    b.fill(324, 68, 676, 324, 68, 678, "gray_stained_glass")
+    b.lattice(309, 76, 677, 311, 76, 677)
+    b.fill(310, 76, 676, 310, 76, 678, TRIM)
+    b.fill(315, 71, 676, 315, 72, 678, TEAL)
+    for z in (674, 679):
+        b.put(309, 68, z, "orange_terracotta")
+        b.put(309, 67, z, "gray_concrete")
 
 
 def checkpoint_cargo(b):
@@ -266,10 +296,14 @@ def checkpoint_cargo(b):
     # infill from its roof so the transverse stack is visible behind it.
     b.fill(72, 65, 538, 74, 67, 549, "cyan_terracotta")
     for z in range(538, 550, 2):
-        b.fill(74, 65, z, 74, 67, z, "warped_planks")
-    b.fill(74, 65, 538, 74, 65, 549, TEAL)
-    b.fill(74, 67, 538, 74, 67, 549, TEAL)
+        b.fill(74, 65, z, 74, 67, z, "dark_prismarine")
+    b.fill(74, 65, 538, 74, 65, 549, "dark_prismarine")
+    b.fill(74, 67, 538, 74, 67, 549, "dark_prismarine")
     b.fill(72, 68, 549, 78, 70, 549, AIR)
+    # Expose the stacked container all the way to the front of the booth.
+    b.fill(73, 69, 549, 79, 70, 549, "dark_prismarine")
+    for x in (73, 75, 77, 79):
+        b.fill(x, 69, 549, x, 70, 549, TEAL)
     # The platform, folded arms and rollers stay on the T5 side of the gate.
     b.fill(71, 65, 553, 74, 69, 555, AIR)
     b.fill(71, 65, 553, 73, 65, 555, TEAL)
@@ -292,43 +326,123 @@ def checkpoint_cargo(b):
             b.put(x, 64, z, WHITE)
 
 
+def service_doors(b):
+    # DoorLink 41, the rail-side store, and Link 43, the booth beside
+    # the box stacks. Keep the blind backs: neither opens through a lock.
+    b.fill(453, 65, 330, 453, 67, 334, AIR)
+    b.fill(453, 64, 330, 453, 64, 334, TRIM)
+    b.fill(453, 67, 331, 453, 67, 333, TEAL)
+    b.fill(454, 65, 330, 455, 66, 331, AIR)
+    b.put(455, 65, 330, "barrel[facing=up]")
+    b.fill(240, 65, 335, 243, 67, 339, AIR)
+    b.fill(240, 64, 335, 243, 64, 339, TRIM)
+    b.fill(241, 65, 337, 244, 67, 337, PALE)
+    b.fill(241, 66, 337, 242, 67, 337, MIST)
+    b.fill(243, 65, 335, 243, 66, 336, TEAL)
+    b.fill(243, 65, 338, 244, 66, 338, AIR)
+    b.put(240, 67, 337, TEAL)
+    b.put(243, 65, 339, "spruce_planks")
+    # Retain the green wall. Clear the overhang on the opposite side of
+    # the alley and provide a passing lane under the black side of the stack.
+    b.fill(143, 65, 322, 154, 67, 322, AIR)
+    b.fill(143, 64, 322, 154, 64, 322, PAVE)
+    b.fill(144, 68, 322, 153, 68, 322, FRAME)
+    # Link 45 is on the yard side of BOTH ticket doors.
+    b.fill(128, 65, 522, 128, 66, 522, AIR)
+    b.put(128, 67, 522, TEAL)
+
+
 def evacuation(b):
     # The check post is an adapted 6.4 m steel cabin under a transverse
     # container. Keep both adjacent containers, the raised spreader and
     # the flanking water tanks. Only the central lane crosses the lock.
     b.fill(75, 65, 540, 77, 67, 559, AIR)
     b.fill(75, 64, 540, 77, 64, 559, PAVE)
-    b.fill(73, 65, 550, 79, 67, 552, PALE)
-    b.fill(74, 65, 551, 78, 66, 551, AIR)
-    for z in (550, 552):
-        b.fill(73, 65, z, 79, 65, z, IRON)
-        for x in (73, 77, 79):
-            b.put(x, 66, z, IRON)
-        b.fill(73, 67, z, 79, 67, z, TRIM)
+    checkpoint_cargo(b)
+    b.fill(73, 64, 549, 79, 64, 552, TRIM)
+    b.fill(73, 65, 549, 79, 67, 552, AIR)
+    b.rim(73, 65, 549, 79, 67, 552, PALE)
+    b.fill(73, 68, 549, 79, 68, 552, FRAME)
+    for z in (549, 552):
+        b.fill(74, 66, z, 78, 66, z, MIST)
         b.fill(76, 65, z, 76, 66, z, AIR)
-        b.fill(74, 66, z, 75, 66, z, MIST)
-        b.put(78, 66, z, MIST)
-        b.put(76, 67, z, WHITE)
-        b.put(77, 66, z, "birch_planks")
-    b.fill(73, 65, 551, 79, 66, 551, FRAME)
-    for x in (74, 75, 78):
-        b.put(x, 66, 551, MIST)
-    gate(b, 76, 551, "south", 1, 2, trim=WHITE)
-    b.door(76, 65, 551, "south")
-    b.put(75, 66, 550, RED)
-    b.put(75, 65, 550, IRON)
-    b.fill(75, 67, 549, 77, 67, 549, TRIM)
+        b.put(76, 67, z, TEAL)
+        b.door(76, 65, z, "south")
+    # Desk, chair, folding cot and steel cabinets. The entire 3 x 2
+    # center is usable, so a partner can pass a player reading at the window.
+    b.fill(74, 65, 550, 74, 65, 551, slab("smooth_quartz"))
+    b.put(75, 65, 549, IRON)
+    b.put(75, 66, 549, RED)
+    b.put(77, 65, 549, "spruce_planks")
+    b.put(77, 66, 549, "white_carpet")
+    b.put(78, 65, 550, stair("polished_andesite", "east"))
+    b.fill(78, 65, 551, 78, 67, 551, IRON)
+    b.put(78, 66, 551, TEAL)
+    b.fill(73, 66, 550, 73, 66, 551, MIST)
+    for x in (73, 79):
+        for z in (549, 552):
+            b.fill(x, 65, z, x, 67, z, PAVE)
+    b.put(78, 66, 552, "stripped_oak_wood")
+    b.fill(74, 65, 553, 74, 65, 555, "iron_bars[north=true,south=true]")
+    b.put(76, 68, 551, LAMP)
+    b.put(75, 67, 549, WHITE)
     b.put(76, 67, 549, LAMP)
     # Sandbags on the exit side keep the dock lane narrow and legible.
     for x in (73, 78):
         b.fill(x, 65, 553, x, 65, 560, "packed_mud")
         b.put(x, 66, 554, "brown_wool")
     stripe(b, 75, 549, 77, 549)
-    checkpoint_cargo(b)
+    # T5-side Kalmar. Retain the transverse lifting arm and the actual
+    # rail fence across row 551. The tyre sidewalls are outside the bay.
+    for z in (552, 556):
+        for x in (81, 85):
+            b.fill(x, 65, z, x, 66, z + 1, "black_concrete")
+            b.put(x, 66, z, DARK)
+        b.fill(82, 65, z, 84, 65, z, FRAME)
+    b.fill(82, 66, 553, 84, 66, 555, RED)
+    b.fill(82, 67, 553, 82, 68, 554, "gray_stained_glass")
+    b.fill(82, 69, 553, 82, 69, 554, FRAME)
+    b.fill(82, 67, 555, 82, 68, 556, RED)
+    b.fill(82, 66, 557, 84, 67, 557, RED)
+    b.put(82, 67, 557, WHITE)
+    b.put(84, 67, 557, WHITE)
+    # Fabric-wrapped cable reel, looking back from the dock bend.
+    for z in (581, 584):
+        b.fill(66, 66, z, 69, 67, z, "stripped_spruce_log[axis=z]")
+        b.fill(67, 65, z, 68, 68, z, "stripped_spruce_log[axis=z]")
+        b.fill(67, 66, z, 68, 67, z, DARK)
+    b.fill(66, 65, 582, 69, 68, 583, "green_terracotta")
+    b.fill(69, 65, 582, 69, 65, 583, DARK)
     b.sample("EVAC", 76, 546)
     # Quantise the gentle fall along T5 to one broad stair. Both landings
     # remain usable even with the barriers at the start of the low quay.
     b.stairs(125, 63, 645, "west", 1, width=8)
+    # Thin dock posts should not block the centre of the low truck lane.
+    for x in (187, 205):
+        b.fill(x, 64, 648, x, 65, 648, AIR)
+        b.put(x, 63, 648, ROAD)
+    for x in range(181, 211):
+        for z in (643, 650):
+            if b.at(x, 64, z) == AIR:
+                b.put(x, 63, z, WHITE if z == 643 else GOLD)
+    # Cab glass, bumper, axle and canvas bed on the first truck.
+    b.fill(193, 64, 646, 193, 65, 646, AIR)
+    for z in (645, 646, 647):
+        b.put(194, 64, z, DARK)
+        b.put(194, 65, z, "green_terracotta" if z == 646 else "cut_sandstone")
+        b.put(195, 66, z, "gray_stained_glass")
+        b.put(195, 67, z, slab("polished_andesite"))
+        b.put(196, 67, z, slab("polished_andesite"))
+    b.put(194, 65, 646, "polished_blackstone")
+    b.put(196, 66, 647, MIST)
+    b.put(196, 66, 645, MIST)
+    for x in (199, 201):
+        b.put(x, 64, 646, "black_concrete")
+    for z in (645, 647):
+        for x in (194, 197):
+            b.put(x, 64, z, "black_concrete")
+    b.fill(198, 65, 644, 201, 65, 644, "green_terracotta")
+    b.fill(198, 66, 644, 201, 66, 644, "brown_wool")
     # The finger pier already carries the service vehicles and the ambush cover.
     # Stencil berth numbers onto unoccupied paving only.
     for name in ("T5", "T6", "T7", "T8", "T9"):
@@ -340,38 +454,44 @@ def evacuation(b):
                 y = pavement(u, w)
                 if b.at(u, y + 1, w) == AIR:
                     b.put(u, y, w, GOLD)
+    # Low cover on either side of the ramp. Keep the three middle
+    # lanes clear and preserve the uninterrupted approach to the ship.
+    b.fill(317, 64, 655, 318, 65, 657, "packed_mud")
+    for x in (319, 327):
+        b.fill(x, 64, 656, x + 1, 64, 657, "mud_bricks")
+        b.put(x, 65, 657, slab("mud_brick"))
+    b.put(327, 64, 655, "green_terracotta")
+    b.put(328, 64, 655, "green_terracotta")
     b.sample("quay-corner", 78, 631)
     hovercraft(b)
-    # The boarding stair ends in front of the wheelhouse, beside the forward intake.
-    b.fill(321, 63, 658, 325, 64, 667, FRAME)
-    b.fill(322, 63, 658, 324, 63, 665, TRIM)
+    # A shallow falling plate to the sill. Keep the three-wide passage
+    # for teams. Only the TWO steps inside the vessel rise to deck level.
+    b.fill(321, 63, 658, 325, 63, 670, FRAME)
     b.fill(321, 64, 657, 325, 69, 669, AIR)
-    b.fill(322, 66, 669, 324, 68, 676, AIR)
-    b.fill(321, 65, 666, 325, 65, 671, TRIM)
-    b.fill(322, 65, 670, 324, 65, 676, PAVE)
+    b.fill(322, 63, 658, 324, 63, 667, TRIM)
+    b.fill(322, 64, 660, 324, 64, 663, slab("waxed_cut_copper"))
+    b.fill(321, 66, 669, 325, 67, 676, AIR)
+    b.fill(321, 64, 668, 325, 65, 671, TRIM)
     for x in (321, 325):
         b.fill(x, 62, 661, x, 63, 661, DARK)
-        b.fill(x, 62, 666, x, 64, 666, DARK)
-        railing(b, x, 659, x, 663, 64)
-        b.fill(x, 64, 664, x, 64, 668, FRAME)
-        b.fill(x, 65, 665, x, 65, 668, PAVE)
-        b.put(x, 65, 664, IRON)
-        railing(b, x, 665, x, 668, 66)
-        b.put(x, 66, 666, WARM)
-    b.fill(322, 64, 666, 324, 64, 669, FRAME)
-    b.stairs(322, 63, 664, "south", 2)
+        b.fill(x, 62, 666, x, 63, 666, DARK)
+        railing(b, x, 659, x, 667, 64)
+        b.put(x, 64, 667, WARM)
+        b.fill(x, 65, 668, x, 65, 669, TEAL)
+        b.put(x, 66, 669, IRON)
+    b.stairs(322, 63, 668, "south", 2)
     stripe(b, 322, 659, 324, 659, base=63)
-    for x in range(321, 326):
-        for z in range(672, 677):
-            if b.at(x, 66, z) == AIR:
-                b.put(x, 65, z, GREEN if abs(x - 323) == 2 or abs(z - 674) == 2 else TRIM)
+    b.fill(321, 65, 672, 325, 65, 676, "green_terracotta")
+    b.rim(321, 65, 672, 325, 65, 676, GREEN)
     b.put(323, 65, 674, GREEN)
-    b.put(323, 65, 672, LAMP)
-    b.sample("boarding", 323, 663, 65)
+    for x in (321, 325):
+        b.put(x, 65, 671, LAMP)
+    b.sample("boarding", 323, 665, 65)
     b.sample("T9-deck", 323, 674, 67)
 
 
 def intermodal(b):
     tracks(b)
     offices_and_sheds(b)
+    service_doors(b)
     evacuation(b)

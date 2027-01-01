@@ -73,7 +73,8 @@ final class RainportLobby {
     }
 
     static boolean ownsInventory(ServerPlayer player) {
-        return player.getPersistentData().contains("cs2scorchwing:entry_inventory");
+        return player.getTags().contains("cs2_rainport_member")
+                || player.getPersistentData().contains("cs2scorchwing:entry_inventory");
     }
 
     static <S> boolean inCampaign(CommandDispatcher<S> dispatcher, S source, boolean active, boolean ownsInventory) {

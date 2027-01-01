@@ -1,3 +1,4 @@
+execute unless function cs2:player/mode_free run return fail
 # 原版 trigger 也能走到这里。死斗的队伍与背包必须由死斗自己返还。
 execute if entity @s[team=cs2dm_lobby_t] run return run function cs2:join/reject_dm
 execute if entity @s[team=cs2dm_lobby_ct] run return run function cs2:join/reject_dm

@@ -11,6 +11,19 @@ from world import HIGH, LOW, D, W, polygon
 X, Z = np.meshgrid(np.arange(W), np.arange(D))
 
 
+def warehouse_mask(shape, margin=0):
+    """Original slant footprints. Keep AI choices and walking tests independent of doors."""
+    z, x = np.ogrid[:shape[0], :shape[1]]
+    mask = np.zeros(shape, dtype=bool)
+    sheds = [(699.76, 356.55, 32.03, 13.83), (710.14, 317.81, 32.03, 13.83)]
+    sheds.extend((527.5865 + i * 32.3586, 267.7908 + i * 8.6706, 13.4, 44.05) for i in range(3))
+    for cx, cz, width, depth in sheds:
+        dx, dz = x + .5 - cx, z + .5 - cz
+        mask |= ((abs(.965926 * dx + .258819 * dz) < width + margin)
+                 & (abs(-.258819 * dx + .965926 * dz) < depth + margin))
+    return mask
+
+
 def land():
     return polygon(PERIMETER)
 
@@ -30,22 +43,40 @@ def edge(mask):
     )
 
 
+# The security fence leaves the heavy gate at an angle and follows
+# Chain_fence_01 past the kiosk to the rail spur. A straight extension
+# of the gate would put a second partition through the pedestrian lane.
+FENCE_END = 484
+
+
+def heavy_line(z):
+    return 494 - np.maximum(0, ((z - 272) * 4 + 7) // 15)
+
+
 def depot_line(x):
-    return 312 + ((x - 494) * 4 + 7) // 15
+    # Keep both sides of the bend joined at the original rail fence.
+    end = fuel_line(FENCE_END)
+    bend = 312 + ((x - 494) * 3 + 2) // 5
+    return np.where(x < 494, end + (x - FENCE_END + 2) // 5,
+                    np.minimum(bend, 324 + ((x - 494) * 4 + 7) // 15))
 
 
 def assignments():
     """Exclusive ownership, including door reveals, rail crossings and the sump."""
     area = navigable()
-    oil = ((X <= 462) | ((X <= 494) & (Z >= 216))) & (Z <= fuel_line(X))
+    oil = ((X <= 462) | ((X < heavy_line(Z)) & (Z >= 216))) & (Z <= fuel_line(X))
     east = (X >= 649) | ((Z >= 361) & (X >= 621))
     priority = [
         (10, Z > 551),
         (7, (X <= 278) & (Z <= 201)),
         (4, (X >= 607) & (X <= 649) & (Z >= 266) & (Z <= 361)),
-        (5, (X == 494) & (Z >= 216) & (Z <= 312)),
+        (4, (X >= 607) & (X <= 630) & (Z >= 362) & (Z <= 367)),
+        (5, (X == heavy_line(Z)) & (Z >= 216) & (Z <= fuel_line(FENCE_END))),
         (6, oil),
         (5, ~east & (X >= 462) & (Z <= depot_line(X))),
+        # The assembly yard north of the broken wall feeds the armory,
+        # not the passenger terminal. Only this spur belongs to Z02.
+        (2, (X >= 707) & (X <= 736) & (Z >= 202) & (Z <= 231)),
         (3, east & (Z <= 231) & (X <= 842)),
         (1, (X >= 800) & (Z >= 244) & (Z <= 397)),
         (2, east & (Z < 299) & (X >= 674) & (X <= 799)),
@@ -88,16 +119,33 @@ def zone_records():
 
 def seams():
     """All locks span a real threshold. The closed contours follow the sloping fence lines."""
-    admin = ((X == 649) & (Z <= 361)) | ((Z == 361) & (X >= 621) & (X <= 649)) | ((X == 621) & (Z >= 361))
+    # The D3 controlled side includes the L-shaped exit hall. Follow the
+    # *outside* of the booth and return to the depot partition at x=621.
+    admin = (
+        ((X == 649) & (Z <= 361))
+        | ((Z == 361) & (X >= 630) & (X <= 649))
+        | ((X == 630) & (Z >= 361) & (Z <= 367))
+        | ((Z == 367) & (X >= 621) & (X <= 630))
+        | ((X == 621) & (Z >= 367))
+    )
     heavy = (
         ((X == 462) & (Z <= 216))
         | ((Z == 216) & (X >= 462) & (X <= 494))
-        | ((X == 494) & (Z >= 216) & (Z <= 312))
+        | ((X >= heavy_line(Z)) & (X <= heavy_line(Z - 1)) & (Z >= 216) & (Z <= fuel_line(FENCE_END)))
     )
-    rack = (X >= 344) & (X <= 494) & ((Z == fuel_line(X)) | (Z == fuel_line(X - 1)))
-    depot = (X >= 494) & (X <= 607) & ((Z == depot_line(X)) | (Z == depot_line(X - 1)))
-    depot |= ((X == 607) & (Z >= depot_line(607)) & (Z <= 361)) | ((X >= 607) & (X <= 621) & (Z == 361))
-    evac = (Z == 551) & (X <= 103)
+    rack = (X >= 344) & (X <= FENCE_END) & ((Z == fuel_line(X)) | (Z == fuel_line(X - 1)))
+    depot = (X >= FENCE_END) & (X <= 607) & (Z >= depot_line(X - 1)) & (Z <= depot_line(X))
+    # The rear glass doors open onto a court, not the back of the
+    # partition. Return at the south wall of the security booth.
+    depot |= ((X == 607) & (Z >= depot_line(607)) & (Z <= 367)) | (
+        (X >= 607) & (X <= 621) & (Z == 367)
+    )
+    # Step round the booth at its entrance, not through the waiting area.
+    evac = (
+        ((Z == 551) & (X <= 103) & ((X <= 73) | (X >= 79)))
+        | ((Z == 549) & (X >= 73) & (X <= 79))
+        | (((X == 73) | (X == 79)) & (Z >= 549) & (Z <= 551))
+    )
     return admin, heavy, rack, depot, evac
 
 

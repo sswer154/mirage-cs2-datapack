@@ -151,7 +151,7 @@ final class RaidCombat {
     void opening(List<Vec3> path) {
         if (faction == RaidFaction.CIVILIAN && bot.raidMatch != null && bot.raidMatch.terminal)
             escape = new TerminalEscape(path);
-        else roam.opening(path);
+        else roam.opening(path, bot.raidMatch != null && bot.raidMatch.terminal && role.blackFox());
     }
 
     void setPatrolPoints(List<Vec3> points) {
@@ -277,11 +277,14 @@ final class RaidCombat {
     }
 
     private boolean inside(ServerPlayer player) {
-        return inZone(player.getTags(), zoneId) && bot.brain.withinExpeditionBounds(player.position());
+        return (inZone(player.getTags(), zoneId) || bot.brain.terminalPost() != null)
+                && bot.brain.withinExpeditionBounds(player.position());
     }
 
     // Limit pursuit to legal feet positions. The firing ray still aims at the actual observation.
     Vec3 pursuit(Vec3 point) {
+        if (bot.brain.terminalPost() != null)
+            return bot.brain.terminalPost().pursuit(bot.position(), point);
         var area = bot.brain.expeditionBounds();
         if (point == null || area == null || area.contains(point)) return point;
         if (crew != null && crew.contains(point)) {
@@ -1101,7 +1104,17 @@ final class RaidCombat {
         }
         boolean watching = fox && now < watchUntil && target == null && searching && !investigation.searching(now);
         boolean searchPause = !contact && searching && target == null && clue == null && investigation.dwelling(now);
-        boolean idle = roaming && searching && clue == null && !searchPause && target == null && !watching;
+        // Follow the outdoor route for a report or noise at the pump. A
+        // straight investigation can stall against the tanks and expire
+        // before reaching cover. Keep its evidence and original deadline.
+        var sector = bot.brain.terminalPost();
+        Vec3 pumpLead = target != null ? lastSeen : clue == null ? null : investigation.evidence(now);
+        boolean advanceToPump = sector != null && searching && !visible && early == null
+                && roam.openingPending() && !bot.treating() && incomingDirection(now) == null
+                && sector.approachPump(bot.position(), pumpLead);
+        if (advanceToPump) clue = null;
+        boolean patrolMove = advanceToPump
+                || roaming && searching && clue == null && !searchPause && target == null && !watching;
         if (bot.raidMatch != null && role == BotRole.KNIGHT && searching && now >= nextEscort
                 && (observed || clue != null)) {
             nextEscort = now + 60;
@@ -1119,9 +1132,9 @@ final class RaidCombat {
         }
         // Arrival clears the waypoint before the patrol dwell ends. Release patrol-only
         // restrictions even then, before tactics can issue a combat or evasion order.
-        if (!idle) stopRoaming();
+        if (!patrolMove) stopRoaming();
         if (bot.raidMatch != null && (early != null || watching)) tactics.readyWeapon(bot, now);
-        boolean permit = tactics.tick(bot, role, zoneId, blind || clue != null ? null : target,
+        boolean permit = tactics.tick(bot, role, zoneId, blind || clue != null || advanceToPump ? null : target,
                 lastSeen, visible, now, duty, exit, early != null, patrolShot);
         if (blind || tactics.evading()) {
             interrupt();
@@ -1159,9 +1172,9 @@ final class RaidCombat {
             }
             return;
         }
-        if (clue != null || searchPause || target == null) {
+        if (clue != null || searchPause || target == null || advanceToPump) {
             boolean walking = false;
-            if (tactics.canPatrol(now) && (idle || clue != null || searchPause)) {
+            if (tactics.canPatrol(now) && (patrolMove || clue != null || searchPause)) {
                 boolean hadGoal = roam.goal() != null;
                 boolean roamingMove = clue == null && !searchPause;
                 boolean returning = roamingMove && crew != null && crew.contains(bot.position());

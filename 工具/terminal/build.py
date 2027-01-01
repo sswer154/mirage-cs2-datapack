@@ -68,9 +68,9 @@ def harbor():
 
 def make_plan(b, meta, sha):
     return {
-        "format": "terminal-layout-v2.1",
+        "format": "terminal-layout-v2.2",
         "survey": {
-            "revision": "2.1",
+            "revision": "2.2",
             "sourcePixels": [2000, 1372],
             "legacyBlueprintPixelsPerBlock": 2.16,
             "legacyFit": "仅旧纸图按 2.16 像素/格估读。施工采用米制模型，旧图只供辨认地标。",
@@ -120,6 +120,8 @@ def make_plan(b, meta, sha):
         "points": POINTS,
         "approaches": TOUCH,
         "doors": b.doors,
+        "blockEntityCount": sum(int(np.count_nonzero(b.blocks == i)) for i, material in enumerate(b.palette)
+                                if material.startswith("minecraft:barrel[")) + len(b.placards),
         "signs": [{"position": pos, "lines": lines} for pos, lines in b.placards.items()],
         "oneWayDoors": b.gates,
         "staircases": b.steps,
@@ -128,8 +130,9 @@ def make_plan(b, meta, sha):
         "pump": {
             "volume": SHAFT,
             "drivesXZ": PUMP_DRIVES,
-            "drainLayers": [63, 62, 61, 60],
-            "wetGratesY59": 44,
+            "drainLayers": [64, 63],
+            "wetGratesY62": 31,
+            "waterBlocks": 538,
             "access": ACCESS,
         },
         "referenceOnly": {
@@ -161,7 +164,8 @@ def make_plan(b, meta, sha):
                 "evacSeconds": 180,
                 "heavy": ["SZ-1", "strength", "pair"],
                 "repairsSolo": 1,
-                "repairsTeam": [1, 3],
+                "repairsTeam": [1, 1, 2],
+                "repairPanels": [1, 2, 3, 4, 5],
                 "doorCard": "BD",
                 "evidenceAtExit": "Alpha-1",
                 "shareKeyItems": True,
@@ -189,7 +193,7 @@ def build(folder, check=False, trace=None):
     path = folder / SCHEM
     if not check:
         write_schem(
-            path, fresh.blocks, fresh.palette, offset, anchor=ANCHOR, name="Terminal | Harbor v2.1"
+            path, fresh.blocks, fresh.palette, offset, anchor=ANCHOR, name="Terminal | Harbor v2.2"
         )
     vol, palette, origin, meta = read_schem(path, return_metadata=True)
     assert origin == offset and meta["minimum"] == (0, LOW, 0) and meta["maximum"] == (W - 1, HIGH, D - 1)

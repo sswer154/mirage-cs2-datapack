@@ -88,7 +88,7 @@ final class RaidSmokeShift {
                 || bot.raid.dangerous(end, now) || inCloud(level, end)) return false;
         var squad = bot.raidMatch.squads.get(bot.raid.zoneId);
         if ((squad != null && squad.occupied(bot.getUUID(), end)) || occupied(bot, peers, feet, end)) return false;
-        Vec3 step = delta.normalize().scale(Math.min(delta.length(), .26 * bot.postureMovement(now)));
+        Vec3 step = delta.normalize().scale(Math.min(delta.length(), RaidMovement.directSpeed(bot, .26) * bot.postureMovement(now)));
         Vec3 next = feet.add(step);
         if (!RaidMovement.clear(bot, next) || bot.raid.dangerous(next, now)
                 || inCloud(level, next) && !inCloud(level, feet)) return false;

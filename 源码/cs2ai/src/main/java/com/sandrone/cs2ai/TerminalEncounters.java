@@ -5,11 +5,11 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 
@@ -25,7 +25,8 @@ final class TerminalEncounters {
     private final int party;
     private final Encounter commander;
     private int peak;
-    private boolean commanderDeployed;
+    private boolean commanderDeployed, transferred;
+    final TerminalSignals signals = new TerminalSignals();
 
     TerminalEncounters(TerminalRun run) {
         this.run = run;
@@ -51,13 +52,28 @@ final class TerminalEncounters {
     }
 
     private boolean inRange(TerminalSite.Group group, List<TerminalCampaign.Seat> live) {
-        if (!run.mission.reached(group.phase())) return false;
         for (var s : live) {
             var p = s.player.blockPosition();
-            if (Math.abs(run.site.zone(p) - group.index()) > 1) continue;
-            if (group.side().equals("civilian")) {
-                if (group.spawn().stream().anyMatch(at -> at.distSqr(p) <= group.radius() * group.radius())) return true;
-            } else if (group.center().distSqr(p) <= group.radius() * group.radius()) return true;
+            int zone = run.site.zone(p);
+            if (switch (group.id()) {
+                case "scav3", "scav3b", "scav3c" -> zone != 2;
+                case "screening", "scav4", "scav4b", "scav4c" -> zone != 3;
+                case "siding" -> zone != 1 && zone != 4;
+                default -> Math.abs(zone - group.index()) > 1;
+            }) continue;
+            switch (group.id()) {
+                case "siding", "fuel", "pier", "garrison7" -> {
+                    // Per-slot range is checked on the selected route, not
+                    // on a remote encounter center or the previous zone.
+                    return true;
+                }
+                case "civilian1", "civilian2" -> {
+                    if (group.spawn().stream().anyMatch(at -> at.distSqr(p) <= group.radius() * group.radius())) return true;
+                }
+                default -> {
+                    if (group.center().distSqr(p) <= group.radius() * group.radius()) return true;
+                }
+            }
         }
         return false;
     }
@@ -66,7 +82,7 @@ final class TerminalEncounters {
         final TerminalSite.Group group;
         final RaidFaction faction;
         final List<BotRole> roles;
-        final int[] eligible;
+        final int[] eligible, lastActive;
         final float[] remaining;
         int start = -1;
 
@@ -84,30 +100,57 @@ final class TerminalEncounters {
                     java.util.Collections.nCopies(group.spawn().size(),
                             faction == RaidFaction.FOX ? BotRole.BLACK_DIV : BotRole.ROGUE);
             eligible = new int[roles.size()];
+            lastActive = new int[roles.size()];
             remaining = new float[roles.size()];
         }
 
+        boolean dormant(int slot, TrainingBot bot) {
+            // A player can still be within 112 blocks of a long deployment
+            // while the entire approach is outside the simulation radius.
+            // Only marching reinforcements have an alternate insertion path.
+            if (!group.id().equals("fuel") && !(transferred && group.id().equals("pier"))) return false;
+            if (level.isPositionEntityTicking(bot.blockPosition())) lastActive[slot] = run.ticks;
+            return run.ticks - lastActive[slot] >= 80;
+        }
+
         void retire(int slot, TrainingBot bot) {
-            // Only a living non-boss leaving the simulation can return, once, with
-            // its old health. A slain slot never enters the deployment queue again.
-            // A civilian who left the sector must not run the same escape twice.
-            if (faction != RaidFaction.CIVILIAN && faction != RaidFaction.BOSS && remaining[slot] == 0 && bot.getHealth() > 0
+            // Sentries on the long pier may cross the unload boundary several
+            // times before the players reach them. Reuse the same health and
+            // casualty slot. Other combatants retain their one-return limit.
+            boolean guard = TerminalGuard.assigned(group.id(), group.zone(), faction);
+            if (faction != RaidFaction.CIVILIAN && faction != RaidFaction.BOSS
+                    && (guard || remaining[slot] == 0) && !bot.confirmedDeath() && bot.getHealth() > 0
                     && (!bot.isRemoved() || bot.getRemovalReason() == net.minecraft.world.entity.Entity.RemovalReason.UNLOADED_TO_CHUNK)) {
                 remaining[slot] = bot.getHealth();
                 eligible[slot] = run.ticks + 100;
             }
         }
 
-        int deploy(List<TerminalCampaign.Seat> live, int budget) {
-            if (budget == 0 || !inRange(group, live)) return 0;
-            if (start < 0) start = run.ticks + group.delay();
-            if (run.ticks < start) return 0;
+        void arm(List<TerminalCampaign.Seat> live) {
+            if (start >= 0 || !signals.ready(group.id(), run.ticks)) return;
+            // A geared scout can search the ATM while their squad finishes
+            // at the cabinets. Only the station defenders may react early.
+            if (!run.mission.reached(group.phase())
+                    && !(group.id().equals("screening") && run.mission.step() == TerminalMission.Step.LOADOUT
+                    && live.stream().anyMatch(s -> s.equipped && run.site.zone(s.player.blockPosition()) == 3))) return;
+            if (signals.clocked(group.id()) || inRange(group, live)) start = run.ticks + group.delay();
+        }
+
+        int deploy(List<TerminalCampaign.Seat> live, List<BlockPos> players, java.util.Set<BlockPos> taken, int budget) {
+            if (budget == 0 || start < 0 || run.ticks < start || !inRange(group, live)) return 0;
             var slots = new ArrayList<Integer>();
+            var positions = new ArrayList<TerminalDeployment>();
+            var reserved = new java.util.HashSet<>(taken);
             for (int i = 0; i < eligible.length; i++) {
                 if (run.ticks < eligible[i]) continue;
-                var pos = group.spawn().get(i);
-                if (live.stream().anyMatch(s -> pos.distSqr(s.player.blockPosition()) < 16)) continue;
+                // Render distance may be larger than the simulation distance.
+                // Don't allocate a live slot to a frozen actor in the outer ring.
+                var choice = TerminalDeployment.choose(group, i, players, transferred,
+                        reserved, level::isPositionEntityTicking, level.getServer().getPlayerList().getSimulationDistance(),
+                        remaining[i] > 0, run.ticks - start);
+                if (choice == null) continue;
                 slots.add(i);
+                positions.add(choice);
             }
             if (slots.isEmpty() || slots.size() > budget || actors.size() + slots.size() > run.site.cap
                     - (commanderDeployed || faction == RaidFaction.BOSS ? 0 : roles(commander).size())) return 0;
@@ -115,8 +158,9 @@ final class TerminalEncounters {
 
             var team = new ArrayList<TrainingBot>();
             try {
-                for (int i : slots) {
-                    var bot = spawn(group, i, faction, roles.get(i));
+                for (int n = 0; n < slots.size(); n++) {
+                    int i = slots.get(n);
+                    var bot = spawn(group, i, faction, roles.get(i), positions.get(n));
                     team.add(bot);
                     if (remaining[i] > 0) bot.setHealth(Math.min(bot.getMaxHealth(), remaining[i]));
                 }
@@ -134,8 +178,10 @@ final class TerminalEncounters {
             for (int n = 0; n < slots.size(); n++) {
                 int i = slots.get(n);
                 eligible[i] = Integer.MAX_VALUE;
+                lastActive[i] = run.ticks;
                 owners.put(team.get(n), new Slot(this, i));
             }
+            taken.addAll(reserved);
             actors.addAll(team);
             if (faction == RaidFaction.BOSS) commanderDeployed = true;
             peak = Math.max(actors.size(), peak);
@@ -149,12 +195,38 @@ final class TerminalEncounters {
     }
 
     void tick(List<TerminalCampaign.Seat> live) {
-        for (var s : live) track(s.player);
+        for (var s : live) {
+            track(s.player);
+            signals.visit(run.site.local(s.player.position()), run.ticks);
+        }
+        if (run.ticks % 5 == 0) {
+            for (var actor : actors) {
+                if (actor.isAlive() && owners.get(actor).wave().faction == RaidFaction.FOX) run.wire(actor);
+            }
+        }
         if (run.ticks % 10 != 0) return;
+        for (var wave : waves) wave.arm(live);
+        if (!transferred && signals.movePier(run.ticks)) {
+            transferred = true;
+            for (var actor : actors) {
+                var slot = owners.get(actor);
+                var group = slot.wave().group;
+                if (!group.id().equals("pier") || !actor.isAlive()) continue;
+                var route = group.paths().get(slot.index()).stream().map(Vec3::atBottomCenterOf).toList();
+                actor.raid.opening(route);
+                actor.raid.setPatrolPoints(List.of(route.getLast(), route.get(route.size() - 3)));
+            }
+        }
         actors.removeIf(bot -> {
+            var owner = owners.get(bot);
             if (bot.isAlive() && !bot.isRemoved()
-                    && live.stream().anyMatch(s -> s.player.distanceToSqr(bot) <= 112 * 112)) return false;
-            var owner = owners.remove(bot);
+                    && !owner.wave().dormant(owner.index(), bot)
+                    && live.stream().anyMatch(s -> s.player.distanceToSqr(bot)
+                    <= TerminalDeployment.RETIRE * TerminalDeployment.RETIRE)) return false;
+            owners.remove(bot);
+            if (bot.confirmedDeath()) {
+                run.mission.search.fallen(owner.wave().group.id(), owner.index(), bot.position());
+            }
             owner.wave().retire(owner.index(), bot);
             if (bot.isAlive() && !bot.isRemoved()) bot.discard();
             zones.retireTerminal(bot);
@@ -162,7 +234,10 @@ final class TerminalEncounters {
         });
         // Limit per-pass chunk and entity work in addition to the live cap.
         int budget = 8;
-        for (var wave : waves) budget -= wave.deploy(live, budget);
+        var players = live.stream().map(s -> s.player.blockPosition()).toList();
+        var taken = new java.util.HashSet<BlockPos>();
+        for (var actor : actors) taken.add(actor.blockPosition());
+        for (var wave : waves) budget -= wave.deploy(live, players, taken, budget);
     }
 
     static boolean barracks(TerminalSite.Group group, RaidFaction faction) {
@@ -181,8 +256,9 @@ final class TerminalEncounters {
         return variant != null ? variant : run.campaign.arsenal().get(TerminalArsenal.AK);
     }
 
-    private TrainingBot spawn(TerminalSite.Group group, int index, RaidFaction faction, BotRole role) {
-        var at = group.spawn().get(index);
+    private TrainingBot spawn(TerminalSite.Group group, int index, RaidFaction faction, BotRole role,
+                              TerminalDeployment deployment) {
+        var at = deployment.at();
         boolean sniper = group.id().equals("sniper");
         boolean guard = TerminalGuard.assigned(group.id(), group.zone(), faction);
         boolean support = barracks(group, faction);
@@ -190,10 +266,13 @@ final class TerminalEncounters {
         var setup = new BotAuthoring.Setup(role.name(), role.terminalUnit() ? BotProfile.BOSS : BotProfile.HARD,
                 role.health(party), 0, variant == null ? null : net.minecraft.resources.ResourceLocation.parse(variant.id()));
         int range = Math.max(68, group.radius());
-        var bounds = new AABB(group.center()).inflate(range, 13, range);
-        var path = group.paths().get(index).stream().map(Vec3::atBottomCenterOf).toList();
+        var bounds = TerminalRoutes.bounds(run.site, group);
+        var post = TerminalRoutes.post(run.site, group, deployment.path().getLast());
+        var path = deployment.path().stream().map(Vec3::atBottomCenterOf).toList();
         var origin = Vec3.atBottomCenterOf(at);
         List<Vec3> patrol = faction == RaidFaction.CIVILIAN ? List.of() : List.of(path.getLast(), origin);
+        if (TerminalRoutes.authored(group.id()) && path.size() >= 3)
+            patrol = List.of(path.getLast(), path.get(path.size() - 3));
         var direction = path.getFirst().subtract(origin);
         float yaw = (float) Math.toDegrees(Math.atan2(-direction.x, direction.z));
         var zone = new RaidZones.Zone(group.zone(), group.index(), bounds, List.of(), patrol);
@@ -213,7 +292,8 @@ final class TerminalEncounters {
             actor.addTag("cs2_raid_bot");
             actor.addTag("cs2_role." + role.name());
             actor.raidMatch = zones;
-            actor.brain.setExpeditionBounds(bounds);
+            actor.brain.setExpeditionBounds(post == null ? bounds : post.sight());
+            actor.brain.terminalPost(post);
             actor.configureRaid(config, party);
             actor.raid.wake();
             actor.raid.opening(path);

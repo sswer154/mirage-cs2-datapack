@@ -19,6 +19,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityDimensions;
+import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.level.Level;
@@ -603,6 +604,21 @@ final class TrainingBot extends Vindicator {
         // Mob.setSpeed also copies the speed into its forward input. Ground travel
         // then multiplies that input by the speed again, unlike player travel.
         if (speed > 0 && onGround() && !isInLiquid()) setZza(1);
+    }
+
+    @Override
+    public void move(MoverType type, Vec3 step) {
+        var post = brain == null ? null : brain.terminalPost();
+        if (post != null && type == MoverType.SELF) {
+            var allowed = post.limit(position(), step);
+            if (allowed != step) {
+                var velocity = getDeltaMovement();
+                setDeltaMovement(allowed.x == step.x ? velocity.x : 0, velocity.y,
+                        allowed.z == step.z ? velocity.z : 0);
+                step = allowed;
+            }
+        }
+        super.move(type, step);
     }
 
     @Override

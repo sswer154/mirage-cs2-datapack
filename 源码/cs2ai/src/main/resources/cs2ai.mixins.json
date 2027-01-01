@@ -3,8 +3,8 @@
   "minVersion": "0.8",
   "package": "com.sandrone.cs2ai.mixin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": ["BotDeathLogMixin", "RaidPlayerSaveMixin", "RaidReturnDataMixin"],
-  "server": ["TaCZSoundMixin", "RaidBulletAccess", "GrenadeProfileAccess", "GrenadeSoundMixin", "RaidBlastSoundMixin", "ChallengeVoiceMixin", "RaidAtmosphereMixin"],
+  "mixins": ["BotDeathLogMixin", "RaidPlayerSaveMixin", "RaidReturnDataMixin", "RaidAtmosphereMixin"],
+  "server": ["TaCZSoundMixin", "RaidBulletAccess", "GrenadeProfileAccess", "GrenadeSoundMixin", "RaidBlastSoundMixin", "ChallengeVoiceMixin"],
   "client": ["RaidSnowBiomeMixin", "RaidLightMixin", "RaidKeyboardMixin", "RaidDebugOverlayMixin", "RaidDebugInfoMixin"],
   "injectors": {"defaultRequire": 1}
 }

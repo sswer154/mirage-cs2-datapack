@@ -1,3 +1,4 @@
+execute unless function cs2:player/mode_free run return fail
 # 等待者可能已在旁观状态飞离大厅。先回大厅，再恢复冒险模式和原背包。
 execute if entity @s[gamemode=spectator] unless score @s cs2_inmatch matches 1 if function cs2:player/has_saved_inventory run cs2fairplay lobby
 execute if score #solo cs2_counts matches 1..2 run cs2grenade forget_throw

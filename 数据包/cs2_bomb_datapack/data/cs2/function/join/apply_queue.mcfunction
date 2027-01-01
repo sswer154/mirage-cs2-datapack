@@ -1,3 +1,4 @@
+execute unless function cs2:player/mode_free run return fail
 execute if score #solo cs2_counts matches 0 unless function cs2:fairplay/ready run return run function cs2:join/cancel_queue
 # 等待期间管理员可能重新分配过原版队伍，切队前再核对一次。
 execute unless function cs2:player/save_team run return run function cs2:join/cancel_queue

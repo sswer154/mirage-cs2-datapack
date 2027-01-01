@@ -131,7 +131,7 @@ final class PveCatalog {
     }
 
     private static boolean terminal(ServerPlayer player) {
-        return player.getTags().contains("cs2_terminal_member");
+        return RaidSeat.terminal(player);
     }
 
     // Keep browsing free. Re-check on selection and admission, including old picker callbacks.

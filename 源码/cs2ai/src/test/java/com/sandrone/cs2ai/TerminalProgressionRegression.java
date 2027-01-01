@@ -119,11 +119,33 @@ public final class TerminalProgressionRegression {
         bag.setItem(10, ItemStack.EMPTY);
         for (int slot = Inventory.INVENTORY_SIZE; slot < bag.getContainerSize(); slot++) {
             bag.setItem(slot, ticket);
-            check(!TerminalItems.hasValidRaidTicket(bag, 41, match, issued), "offhand/armor ticket " + slot);
+            check(TerminalItems.hasValidRaidTicket(bag, 41, match, issued) == (slot == Inventory.SLOT_OFFHAND),
+                    "offhand counts, armor excluded for ticket " + slot);
             bag.setItem(slot, alpha1);
-            check(!TerminalItems.hasValidAlpha1Case(bag, 41, match, seal), "offhand/armor case " + slot);
+            check(TerminalItems.hasValidAlpha1Case(bag, 41, match, seal) == (slot == Inventory.SLOT_OFFHAND),
+                    "offhand counts, armor excluded for case " + slot);
             bag.setItem(slot, ItemStack.EMPTY);
         }
+
+        var grid = new net.minecraft.world.SimpleContainer(4);
+        var menu = net.minecraft.world.inventory.ChestMenu.oneRow(1, bag);
+        for (int slot = 0; slot < 4; slot++) {
+            grid.setItem(slot, alpha1.copy());
+            var pos = PlayerItemSlot.find(bag, 9, grid, menu,
+                    stack -> TerminalItems.matchesAlpha1Case(stack, match, seal));
+            check(pos != null && pos.stack() == grid.getItem(slot), "personal grid " + slot);
+            pos.clear();
+            check(grid.isEmpty(), "remove from exact input");
+        }
+        menu.getSlot(0).set(ticket.copy());
+        check(PlayerItemSlot.find(bag, 9, grid, menu, TerminalItems::isRaidTicket) == null,
+                "an open chest is not carried inventory");
+        menu.setCarried(ticket.copy());
+        var held = PlayerItemSlot.find(bag, 9, grid, menu,
+                stack -> TerminalItems.matchesRaidTicket(stack, match, issued));
+        check(held != null && held.stack() == menu.getCarried(), "active cursor");
+        held.clear();
+        check(menu.getCarried().isEmpty() && menu.getSlot(0).hasItem(), "only cursor cleared");
 
         var rules = new RaidRules(base, 0);
         var gear = List.of(new ItemStack(Items.BREAD), ticket, alpha1);

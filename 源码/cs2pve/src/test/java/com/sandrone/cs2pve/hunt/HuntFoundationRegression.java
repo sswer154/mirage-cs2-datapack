@@ -151,6 +151,27 @@ public final class HuntFoundationRegression {
         check(party.specs.isEmpty() && !party.requiresReady() && !party.canStart(), "reset");
     }
 
+    // A trade removes the real stack even when the hotbar is empty. TaCZ runs on the server.
+    private static void tradeSlots() {
+        if (net.neoforged.fml.loading.LoadingModList.get() == null)
+            net.neoforged.fml.loading.LoadingModList.of(List.of(), List.of(), List.of(), new ArrayList<>(), Map.of());
+        net.minecraft.SharedConstants.tryDetectVersion();
+        net.minecraft.server.Bootstrap.bootStrap();
+        var bag = new net.minecraft.world.entity.player.Inventory(null);
+        var grid = new net.minecraft.world.SimpleContainer(4);
+        var menu = net.minecraft.world.inventory.ChestMenu.oneRow(1, bag);
+        var old = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.CROSSBOW);
+        for (int i = 0; i < 6; i++) {
+            if (i < 4) grid.setItem(i, old);
+            else if (i == 4) menu.setCarried(old);
+            else bag.setItem(net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND, old);
+            var at = PlayerItemSlot.find(bag, 36, grid, menu, item -> item == old);
+            check(at != null && at.stack() == old, "missing trade item " + i);
+            at.clear();
+            check(grid.isEmpty() && menu.getCarried().isEmpty() && bag.isEmpty(), "old item left at " + i);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         var food = new net.minecraft.world.food.FoodData();
         food.setFoodLevel(3);
@@ -479,6 +500,7 @@ public final class HuntFoundationRegression {
 
         HuntRouteRegression.main(args);
         HuntBossRegression.main(new String[0]);
+        tradeSlots();
         System.out.println("HuntFoundationRegression PASSED");
     }
 }

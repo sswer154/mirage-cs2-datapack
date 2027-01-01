@@ -382,8 +382,14 @@ final class BotBrain {
     }
 
     // Movement only. The player detection boundary and the right to return fire stay unchanged.
+    private TerminalRoutes.Post terminalPost;
+
+    void terminalPost(TerminalRoutes.Post post) { terminalPost = post; }
+    TerminalRoutes.Post terminalPost() { return terminalPost; }
+
     boolean blocksRaidApproach(Vec3 point) {
-        return raidApproachLimit != null && point != null && raidApproachLimit.contains(point);
+        return point != null && (raidApproachLimit != null && raidApproachLimit.contains(point)
+                || terminalPost != null && terminalPost.blocks(point.x, point.y, point.z));
     }
 
     void setRoamExcluded(List<net.minecraft.world.phys.AABB> areas) {
@@ -408,7 +414,7 @@ final class BotBrain {
     }
 
     boolean roamBlocksDoor(BlockPos pos) {
-        return (raidApproachLimit != null && raidApproachLimit.contains(pos.getX() + .5, pos.getY(), pos.getZ() + .5))
+        return blocksRaidApproach(pos.getBottomCenter())
                 || strictRoamExclusion() && inRoamExcluded(pos.getX(), pos.getY(), pos.getZ());
     }
 
@@ -428,6 +434,7 @@ final class BotBrain {
     }
 
     boolean insideRaidNode(int x, int y, int z) {
+        if (terminalPost != null && terminalPost.blocks(x + .5, y, z + .5)) return false;
         if (expeditionBounds != null && !expeditionBounds.contains(x + .5, y, z + .5)
                 && (crewRoute == null || !crewRoute.contains(x + .5, y, z + .5))) return false;
         // A pushed unit must be able to path back out. Destinations inside are always forbidden.
@@ -2012,7 +2019,8 @@ final class BotBrain {
         // During a detour, partial paths toward the goal often lead back to the same wall.
         if (path == null || path.getEndNode() == null || requireReachable && !path.canReach()
                 || !BotNavigation.fireSafePath(level, origin, path)
-                || raidApproachLimit != null && !BotNavigation.roamSafePath(this::blocksRaidApproach, origin, path, false)
+                || (raidApproachLimit != null || terminalPost != null)
+                && !BotNavigation.roamSafePath(this::blocksRaidApproach, origin, path, false)
                 || (avoidRoamExcluded && !roamExcluded.isEmpty()
                 && !BotNavigation.roamSafePath(this::inRoamExcluded, origin, path, false))) return null;
         // Even an incomplete path can lead around a wall or up stairs to a useful intermediate node.
@@ -2198,7 +2206,8 @@ final class BotBrain {
         work.path(started);
         if (path == null || !path.canReach()) { actions.path("不可达"); return null; }
         if (!BotNavigation.fireSafePath(level, bot.position(), path)) { actions.path("火区"); return null; }
-        if (raidApproachLimit != null && !BotNavigation.roamSafePath(this::blocksRaidApproach, bot.position(), path, true)
+        if ((raidApproachLimit != null || terminalPost != null)
+                && !BotNavigation.roamSafePath(this::blocksRaidApproach, bot.position(), path, true)
                 || avoidRoamExcluded && !roamExcluded.isEmpty()
                 && !BotNavigation.roamSafePath(this::inRoamExcluded, bot.position(), path, true)) {
             actions.path("禁区");
@@ -3431,7 +3440,7 @@ final class BotBrain {
         var box = bot.getBoundingBox();
         if (!level.noCollision(bot, box.move(step.add(0, 1, 0)))
                 || !level.noCollision(bot, box.move(step.scale(2)))) return;
-        bot.setDeltaMovement(step.scale(.30).add(0, .42, 0));
+        bot.setDeltaMovement(step.scale(RaidMovement.directSpeed(bot, .30)).add(0, .42, 0));
         bot.hasImpulse = true;
     }
 

@@ -15,11 +15,15 @@ final class RaidRoam {
     private Vec3 goal, blocked;
     private List<Vec3> opening = List.of();
     private int nextPost;
+    private boolean advanceOpening;
     private int blockedUntil, dwellUntil, anchorCursor = -1;
     private int lastSample = Integer.MIN_VALUE;
 
     // Combat and evasion still own movement. Resume an unfinished opening only while idle.
-    void opening(List<Vec3> path) {
+    void opening(List<Vec3> path) { opening(path, false); }
+
+    void opening(List<Vec3> path, boolean advance) {
+        advanceOpening = advance;
         opening = List.copyOf(path);
         nextPost = 0;
         reset();
@@ -30,6 +34,7 @@ final class RaidRoam {
         anchorCursor = -1;
     }
 
+    boolean openingPending() { return nextPost < opening.size(); }
     Vec3 goal() { return goal; }
     boolean dwelling(int now) { return now < dwellUntil; }
 
@@ -40,6 +45,9 @@ final class RaidRoam {
     }
 
     Vec3 next(TrainingBot bot, int now) {
+        var sector = bot.brain.terminalPost();
+        if (sector != null && goal == null && openingPending())
+            nextPost = sector.resumePumpRoute(bot.position(), opening, nextPost);
         return next(bot.brain.expeditionBounds(), bot.position(), bot.getId(), now, bot.getRandom(),
                 point -> bot.brain.wasRejected(point, now) || bot.raid.dangerous(point, now) || bot.brain.inRoamExcluded(point)
                         || bot.brain.blocksRaidApproach(point),
@@ -82,7 +90,7 @@ final class RaidRoam {
                 } else {
                     // Consume the post before dwelling. Combat can pull us away during this pause.
                     if (nextPost < opening.size() && opening.get(nextPost).equals(goal)) nextPost++;
-                    if (paced) {
+                    if (paced && !(advanceOpening && nextPost < opening.size())) {
                         goal = null;
                         progress.clear();
                         dwellUntil = now + 45 + random.nextInt(35);
