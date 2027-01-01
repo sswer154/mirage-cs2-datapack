@@ -618,6 +618,13 @@ final class TrainingBot extends Vindicator {
                 step = allowed;
             }
         }
+        // Momentum and MoveControl may cut a corner after a path was accepted. Keep gravity
+        // and vertical knockback intact. A bank expanding onto the bot must still allow egress.
+        if (type == MoverType.SELF && step.horizontalDistanceSqr() > 1e-8
+                && !BotNavigation.smokeStep(this, position(), position().add(step))) {
+            step = new Vec3(0, step.y, 0);
+            setDeltaMovement(0, getDeltaMovement().y, 0);
+        }
         super.move(type, step);
     }
 

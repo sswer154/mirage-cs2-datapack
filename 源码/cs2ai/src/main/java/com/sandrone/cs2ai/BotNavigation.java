@@ -1,6 +1,9 @@
 package com.sandrone.cs2ai;
 
+import com.sandrone.cs2grenade.GrenadeManager;
 import java.util.Comparator;
+import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -16,6 +19,7 @@ import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.pathfinder.Node;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.level.pathfinder.PathFinder;
 import net.minecraft.world.level.pathfinder.PathType;
@@ -92,12 +96,30 @@ final class BotNavigation {
         protected PathFinder createPathFinder(int limit) {
             nodeEvaluator = new WalkNodeEvaluator() {
                 private final BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
+                private Predicate<Vec3> smoke;
 
                 @Override
                 public void prepare(PathNavigationRegion region, Mob mob) {
                     super.prepare(region, mob);
                     // Path planning must not change the entity's live collision box.
                     entityHeight = lowClearance ? 1 : 2;
+                    smoke = mob instanceof TrainingBot unit && activeSmoke(unit)
+                            ? feet -> smokeDanger((ServerLevel) unit.level(), feet) : null;
+                }
+
+                @Override
+                public int getNeighbors(Node[] edges, Node from) {
+                    int count = super.getNeighbors(edges, from);
+                    if (smoke == null || count == 0) return count;
+                    // Reject edges while expanding A*, so a longer clear route can still win.
+                    // Marking a smoke block as solid would let the evaluator step on top of it.
+                    Vec3 start = landing(from.asBlockPos());
+                    int keep = 0;
+                    for (int i = 0; i < count; i++) {
+                        Node next = edges[i];
+                        if (smokeStep(smoke, start, landing(next.asBlockPos()))) edges[keep++] = next;
+                    }
+                    return keep;
                 }
 
                 @Override
@@ -117,7 +139,20 @@ final class BotNavigation {
                 }
             };
             nodeEvaluator.setCanPassDoors(true);
-            return new PathFinder(nodeEvaluator, limit);
+            return new PathFinder(nodeEvaluator, limit) {
+                @Override
+                public Path findPath(PathNavigationRegion region, Mob mob, Set<BlockPos> goals, float range,
+                                     int accuracy, float multiplier) {
+                    // The walk around a smoke-filled deck can exceed FOLLOW_RANGE even when the
+                    // target is nearby. Keep the original region, node budget and target radius.
+                    if (mob instanceof TrainingBot unit && goals.size() == 1 && activeSmoke(unit)) {
+                        var goal = goals.iterator().next().getBottomCenter();
+                        range = smokeWalkLimit(p -> smokeDanger((ServerLevel) unit.level(), p),
+                                unit.position(), goal, range);
+                    }
+                    return super.findPath(region, mob, goals, range, accuracy, multiplier);
+                }
+            };
         }
 
         @Override
@@ -143,7 +178,9 @@ final class BotNavigation {
                     skip = Math.abs(afterY - height) <= .55
                             && segmentClear(mob.position(), new Vec3(after.x, afterY, after.z));
                 }
-                if (canAdvance(dx, dy, dz, !hasFollowing, skip)) path.advance();
+                // Stopping .55 blocks short of the last node can leave the bot just inside the cloud.
+                if (canAdvance(dx, dy, dz, !hasFollowing, skip)
+                        && (hasFollowing || !smoky((TrainingBot) mob, mob.position()))) path.advance();
             } else if (!hasFollowing) {
                 if (dx <= 0.55 && dz <= 0.55 && dy < 1.25) {
                     path.advance();
@@ -162,6 +199,7 @@ final class BotNavigation {
 
         private boolean segmentClear(Vec3 from, Vec3 to) {
             if (!(level instanceof ServerLevel serverLevel)) return true;
+            if (mob instanceof TrainingBot unit && !smokeStep(unit, from, to)) return false;
             var dimensions = mob.getDimensions(mob.getPose());
             double dy = to.y - from.y;
             boolean flat = Math.abs(dy) <= 0.05;
@@ -198,6 +236,49 @@ final class BotNavigation {
                     && !serverLevel.getBlockCollisions(mob, box).iterator().hasNext();
         }
 
+        private Vec3 landing(BlockPos pos) {
+            Vec3 feet = Vec3.atBottomCenterOf(pos);
+            return new Vec3(feet.x, getGroundY(feet), feet.z);
+        }
+
+        boolean smokeSafe(Path path) {
+            if (!(mob instanceof TrainingBot unit) || !activeSmoke(unit)) return true;
+            return smokeSafePath(p -> smokeDanger((ServerLevel) level, p), unit.position(), path, this::landing);
+        }
+
+        boolean safeLandings(Predicate<Vec3> safe) {
+            if (isDone()) return true;
+            for (int i = path.getNextNodeIndex(); i < path.getNodeCount(); i++) {
+                if (!safe.test(landing(path.getNodePos(i)))) return false;
+            }
+            return true;
+        }
+
+        Path smokeExit(TrainingBot unit, int now, boolean compact, Predicate<Vec3> safe) {
+            if (!canUpdatePath()) return null;
+            var server = (ServerLevel) level;
+            var pos = unit.blockPosition();
+            var region = new PathNavigationRegion(level, pos.offset(-14, -14, -14), pos.offset(14, 14, 14));
+            lowClearance = compact || unit.isProne();
+            nodeEvaluator.prepare(region, unit);
+            try {
+                return FoxSmokeEscape.nearest(nodeEvaluator.getStart(), nodeEvaluator::getNeighbors,
+                        node -> {
+                            var point = landing(node.asBlockPos());
+                            return point.distanceToSqr(unit.position()) <= 12 * 12
+                                    && unit.brain.insideRaidNode(node.x, node.y, node.z)
+                                    && !fireDanger(server, point) && safe.test(point);
+                        }, node -> {
+                            var point = landing(node.asBlockPos());
+                            return unit.brain.inArea(point) && !unit.raid.dangerous(point, now)
+                                    && hasFooting(level, point) && clearance(unit, point) != null;
+                        });
+            } finally {
+                nodeEvaluator.done();
+                lowClearance = false;
+            }
+        }
+
         Path compactPath(BlockPos target) {
             lowClearance = true;
             try {
@@ -221,6 +302,74 @@ final class BotNavigation {
         if (clears(bot, Pose.CROUCHING, feet)) return Pose.CROUCHING;
         if (clears(bot, Pose.SWIMMING, feet)) return Pose.SWIMMING;
         return null;
+    }
+
+    static boolean activeSmoke(TrainingBot bot) {
+        return bot.raidMatch != null && bot.raid != null && bot.raid.role.blackFox()
+                && bot.level() instanceof ServerLevel level && GrenadeManager.hasActiveSmoke(level);
+    }
+
+    static boolean smoky(TrainingBot bot, Vec3 point) {
+        return point != null && activeSmoke(bot) && smokeDanger((ServerLevel) bot.level(), point);
+    }
+
+    // The authoritative field uses half-block cells. Sample the entire upright column,
+    // including a low bank on stairs. Bullet holes do not change walkable space.
+    static boolean smokeDanger(ServerLevel level, Vec3 feet) {
+        for (int i = 0; i < 4; i++)
+            if (GrenadeManager.insideSmoke(level, feet.add(0, .125 + .5 * i, 0))) return true;
+        return false;
+    }
+
+    static boolean smokeStep(TrainingBot bot, Vec3 from, Vec3 to) {
+        return !activeSmoke(bot) || smokeStep(p -> smokeDanger((ServerLevel) bot.level(), p), from, to);
+    }
+
+    private static double firstFace(double coordinate, double delta) {
+        if (delta == 0) return Double.POSITIVE_INFINITY;
+        return (Math.floor(coordinate) + (delta > 0 ? 1 : 0) - coordinate) / delta;
+    }
+
+    // Sweep every crossed half-cell, including arbitrarily short diagonal intersections.
+    // All four sample heights cross a horizontal face at the same fraction of the step.
+    static boolean smokeStep(Predicate<Vec3> cloud, Vec3 from, Vec3 to) {
+        if (!Double.isFinite(from.distanceToSqr(to))) return false;
+        boolean inside = cloud.test(from);
+        boolean finish = cloud.test(to);
+        if (!inside && finish) return false;
+        double dx = (to.x - from.x) * 2, dy = (to.y - from.y) * 2, dz = (to.z - from.z) * 2;
+        double x = firstFace(from.x * 2, dx), y = firstFace((from.y + .125) * 2, dy);
+        double z = firstFace(from.z * 2, dz);
+        double t = 0;
+        while (t < 1) {
+            double next = Math.min(1, Math.min(x, Math.min(y, z)));
+            if (next > t) {
+                boolean covered = cloud.test(from.lerp(to, (t + next) * .5));
+                if (covered && !inside) return false;
+                inside = covered;
+            }
+            if (x == next) x += 1 / Math.abs(dx);
+            if (y == next) y += 1 / Math.abs(dy);
+            if (z == next) z += 1 / Math.abs(dz);
+            t = next;
+        }
+        return inside || !finish;
+    }
+
+    static float smokeWalkLimit(Predicate<Vec3> cloud, Vec3 from, Vec3 goal, float range) {
+        if (from.distanceToSqr(goal) >= range * range || cloud.test(goal) || smokeStep(cloud, from, goal)) return range;
+        return range + Math.min(20, range);
+    }
+
+    static boolean smokeSafePath(Predicate<Vec3> cloud, Vec3 start, Path path, Function<BlockPos, Vec3> landing) {
+        if (path == null || path.isDone()) return false;
+        Vec3 from = start;
+        for (int i = path.getNextNodeIndex(); i < path.getNodeCount(); i++) {
+            var to = landing.apply(path.getNodePos(i));
+            if (!smokeStep(cloud, from, to)) return false;
+            from = to;
+        }
+        return !cloud.test(from);
     }
 
     static boolean fireDanger(ServerLevel level, Vec3 point) {

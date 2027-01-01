@@ -74,7 +74,10 @@ class BombTeams(unittest.TestCase):
         self.ordered("practice/leave", "cs2:match/stop")
 
     def test_rejoin_preserves_live_seats_and_recovers_after_reset(self):
-        self.ordered("player/on_join", "tag=cs2_raid_member", "team=cs2dm_lobby_t", "team=cs2dm_lobby_ct",
+        self.assertEqual(commands("player/mode_free"), ["return run cs2inventory mode_free"])
+        self.ordered("player/on_join", "unless function cs2:player/mode_free run return 0",
+                     "if score @s cs2_dm matches 1 run return 0", "if score @s cs2_pve matches 1 run return 0",
+                     "team=cs2dm_lobby_t", "team=cs2dm_lobby_ct",
                      "team=cs2_cast] run return run cs2inventory restore",
                      "cs2_ready_team matches 1 if entity @s[team=cs2_t] run return",
                      "cs2_ready_team matches 1 if entity @s[team=cs2_ct] run return",

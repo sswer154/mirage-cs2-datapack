@@ -44,10 +44,27 @@ final class RaidRoam {
         progress.clear();
     }
 
+    Vec3 smokePost(Vec3 feet, int now, boolean holding, Predicate<Vec3> covered) {
+        if (holding) progress.clear();
+        if (!openingPending() || dwelling(now)) return null;
+        Vec3 post = opening.get(nextPost);
+        if (goal != null && !goal.equals(post) || RaidInvestigation.arrived(feet, post)) return null;
+        return covered.test(post) ? post : null;
+    }
+
     Vec3 next(TrainingBot bot, int now) {
         var sector = bot.brain.terminalPost();
         if (sector != null && goal == null && openingPending())
             nextPost = sector.resumePumpRoute(bot.position(), opening, nextPost);
+        if (bot.raid.role.blackFox()) {
+            // Keep an authored post pending during a temporary seal. Random patrols may pick a new post.
+            var watch = smokePost(bot.position(), now, bot.brain.watchingSmoke(now - 1),
+                    p -> BotNavigation.smoky(bot, p) && bot.brain.inArea(p) && !bot.brain.inRoamExcluded(p));
+            if (watch != null) {
+                bot.brain.holdSmoke(watch, now);
+                return null;
+            }
+        }
         return next(bot.brain.expeditionBounds(), bot.position(), bot.getId(), now, bot.getRandom(),
                 point -> bot.brain.wasRejected(point, now) || bot.raid.dangerous(point, now) || bot.brain.inRoamExcluded(point)
                         || bot.brain.blocksRaidApproach(point),

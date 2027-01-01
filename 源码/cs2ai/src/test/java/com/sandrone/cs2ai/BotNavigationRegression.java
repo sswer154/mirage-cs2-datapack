@@ -190,12 +190,101 @@ public final class BotNavigationRegression {
                 "empty path rejected");
     }
 
+    private static void smokeSafety() {
+        var outside = new Vec3(.5, 64, .5);
+        var inside = new Vec3(2.5, 64, .5);
+        var destination = new BlockPos(5, 64, 0);
+        Predicate<Vec3> bank = p -> p.x >= 2 && p.x < 4 && p.z >= 0 && p.z < 1;
+        check(BotNavigation.smokeWalkLimit(bank, outside, destination.getBottomCenter(), 28) == 48,
+                "allow a longer route around a nearby smoke seal");
+        check(BotNavigation.smokeWalkLimit(bank, outside, outside.add(0, 0, 6), 28) == 28,
+                "unrelated bank does not increase search range");
+        check(BotNavigation.smokeWalkLimit(bank, outside, outside.add(29, 0, 0), 28) == 28,
+                "do not acquire more distant goals");
+        check(BotNavigation.smokeWalkLimit(bank, outside, inside, 28) == 28,
+                "no extra range for a goal covered by smoke");
+        var route = new Path(List.of(new Node(1, 64, 0), new Node(1, 64, 1),
+                new Node(4, 64, 1), new Node(5, 64, 0)), destination, true);
+        check(BotNavigation.smokeSafePath(bank, outside, route, Vec3::atBottomCenterOf), "route around bank");
+        var sealed = new Path(List.of(new Node(1, 64, 0), new Node(4, 64, 0)), destination, false);
+        check(!BotNavigation.smokeSafePath(bank, outside, sealed, Vec3::atBottomCenterOf), "sealed lane, even partial");
+        var watch = new Path(List.of(new Node(1, 64, 0)), destination, false);
+        check(BotNavigation.smokeSafePath(bank, outside, watch, Vec3::atBottomCenterOf), "hold outside");
+        check(BotNavigation.smokeSafePath(p -> false, outside, sealed, Vec3::atBottomCenterOf), "dissipation");
+        check(!BotNavigation.smokeSafePath(p -> p.z >= 1, outside, route, Vec3::atBottomCenterOf),
+                "bank appears on a cached detour");
+        route.setNextNodeIndex(3);
+        check(BotNavigation.smokeSafePath(bank, new Vec3(4.5, 64, .5), route, Vec3::atBottomCenterOf),
+                "ignore already traversed nodes");
+        check(!BotNavigation.smokeSafePath(bank, inside, new Path(List.of(new Node(3, 64, 0)),
+                destination, true), Vec3::atBottomCenterOf), "no endpoint in smoke");
+        var exit = new Path(List.of(new Node(3, 64, 0), new Node(4, 64, 0)), destination, true);
+        check(BotNavigation.smokeSafePath(bank, inside, exit, Vec3::atBottomCenterOf), "walk out from inside");
+        check(!BotNavigation.smokeSafePath(p -> bank.test(p) && (p.x < 3 || p.x >= 3.5),
+                inside, exit, Vec3::atBottomCenterOf), "no re-entry through a second bank");
+        check(!BotNavigation.smokeStep(p -> p.x < 0 && p.z >= .5,
+                new Vec3(-.501, 64, 0), new Vec3(.499, 64, 1)), "thin diagonal cut in negative coordinates");
+        check(!BotNavigation.smokeStep(p -> p.x < 0 && p.z >= .5,
+                new Vec3(.499, 64, 1), new Vec3(-.501, 64, 0)), "reverse diagonal");
+        check(!BotNavigation.smokeStep(p -> p.y >= 63.375 && p.y < 63.875,
+                new Vec3(0, 64, 0), new Vec3(0, 63, 0)), "descending into a low bank");
+        check(BotNavigation.smokeStep(bank, inside, outside), "established exit step");
+        check(!BotNavigation.smokeStep(bank, outside, inside), "no reverse entry");
+        check(!BotNavigation.smokeSafePath(bank, outside, null, Vec3::atBottomCenterOf), "null exit");
+
+        var grenade = new com.sandrone.cs2grenade.GrenadeManager.BotThreat(new java.util.UUID(0, 1),
+                new Vec3(6, 64, 0), 5, false, new Vec3(7, 64, 0), 8, true);
+        var towards = new Vec3(4.5, 64, .5);
+        check(!FoxSmokeEscape.saferExit(inside, towards, grenade, p -> false), "avoid an exposed HE exit");
+        check(FoxSmokeEscape.saferExit(inside, towards, grenade, p -> true), "allow a shielded escape");
+        check(FoxSmokeEscape.saferExit(inside, outside, grenade, p -> false), "escape away from HE");
+        check(FoxSmokeEscape.saferExit(inside, towards, null, p -> false), "nearest exit without a warning");
+
+        var costs = new DangerZone();
+        costs.burning(outside, 7);
+        check(costs.cost(outside, outside, 7, true) == 18, "a smoke-safe path still pays for fire");
+        check(costs.cost(outside, outside, 17, true) == 0, "expired fire cannot trigger another detour");
+        var crossing = new com.sandrone.cs2grenade.GrenadeManager.BotThreat(new java.util.UUID(0, 2),
+                new Vec3(2.5, 64, .5), 6, false, new Vec3(2.5, 64, .5), 8, true);
+        var origin = new Node(0, 64, 0);
+        var left = new Node(-1, 64, 0);
+        var right = new Node(1, 64, 0);
+        var shield = new Node(-6, 64, 0);
+        var beyond = new Node(5, 64, 0);
+        Predicate<Node> safe = n -> FoxSmokeEscape.saferExit(outside,
+                n.asBlockPos().getBottomCenter(), crossing, p -> false);
+        check(safe.test(beyond) && !safe.test(right), "safe endpoint alone misses the grenade on the way");
+        var away = FoxSmokeEscape.nearest(origin, (edges, node) -> {
+            if (node == origin) { edges[0] = right; edges[1] = left; return 2; }
+            if (node == left || node == right) { edges[0] = node == left ? shield : beyond; return 1; }
+            return 0;
+        }, safe, n -> n == shield || n == beyond);
+        check(away != null && away.getEndNode() == shield, "take the longer safe exit around a live HE");
+
+        var start = new Node(2, 64, 0);
+        var fire = new Node(2, 64, -1);
+        var turn = new Node(3, 64, 0);
+        var near = new Node(4, 64, 0);
+        var far = new Node(3, 65, 1);
+        var escape = FoxSmokeEscape.nearest(start, (edges, node) -> {
+            if (node == start) { edges[0] = fire; edges[1] = turn; return 2; }
+            if (node == turn) { edges[0] = far; edges[1] = near; return 2; }
+            return 0;
+        }, node -> node != fire, node -> !bank.test(Vec3.atBottomCenterOf(node.asBlockPos())));
+        check(escape != null && escape.canReach() && escape.getNodeCount() == 3 && escape.getEndNode() == near
+                && BotNavigation.smokeSafePath(bank, inside, escape, Vec3::atBottomCenterOf),
+                "nearest safe ground exit wins over closer fire and a longer stair");
+        check(FoxSmokeEscape.nearest(new Node(2, 64, 0), (edges, node) -> 0, n -> true, n -> false) == null,
+                "sealed room holds instead of crossing a wall");
+    }
+
     public static void main(String[] args) {
         RaidDoorRegression.bootstrap();
         proximity();
         doorNavigation();
         elevation();
         roamPathSafety();
+        smokeSafety();
         check(RaidTactics.runLeg(36, false, false) && !RaidTactics.runLeg(25, false, false), "long route sprint");
         check(RaidTactics.runLeg(25, true, false) && !RaidTactics.runLeg(9, true, false), "brake before arrival");
         check(!RaidTactics.runLeg(400, true, true), "break sprint on contact, reload or silent flank");

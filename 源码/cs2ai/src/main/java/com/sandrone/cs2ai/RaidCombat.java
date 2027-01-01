@@ -68,6 +68,7 @@ final class RaidCombat {
     private final RaidRoam roam = new RaidRoam();
     private final RaidPatrol patrol = new RaidPatrol();
     private final FoxShelter shelter = new FoxShelter();
+    private final FoxSmokeEscape smokeEscape = new FoxSmokeEscape();
     private boolean awake;
     RaidCrewStairs crew;
     Vec3 bendExit;
@@ -103,7 +104,8 @@ final class RaidCombat {
     }
 
     boolean dangerous(Vec3 point, int now) {
-        return bot.raidMatch != null && role.blackFox() && bot.raidMatch.orders(zoneId).dangerous(point, now);
+        return role.blackFox() && (BotNavigation.smoky(bot, point)
+                || bot.raidMatch != null && bot.raidMatch.orders(zoneId).dangerous(point, now));
     }
 
     private boolean crossingShot;
@@ -859,6 +861,23 @@ final class RaidCombat {
             escape.tick(bot, now);
             return;
         }
+        authorizedAt = -1;
+        if (dormant()) return;
+        if (role.painkiller()) {
+            bot.removeEffect(MobEffects.MOVEMENT_SLOWDOWN);
+            bot.removeEffect(MobEffects.DIG_SLOWDOWN);
+        }
+        if (role.regenPer40Ticks() > 0 && now % 40 == 0 && bot.isAlive() && bot.getHealth() < bot.getMaxHealth()) {
+            bot.heal(role.regenPer40Ticks());
+        }
+        if ((now & 63) == 0) spent.keySet().removeIf(key -> now - key.tick > 200);
+        if ((now & 63) == 0) retaliation.values().removeIf(until -> now >= until);
+        if (role.blackFox() && bot.raidMatch != null) bot.brain.observeRaidSmoke(now);
+        if (role.blackFox() && smokeEscape.tick(bot, now)) {
+            shelter.clear();
+            // Do not interrupt(): suppression retains the fixed incoming bearing and its original expiry.
+            return;
+        }
         fight(now, peers);
         if (bot.raidMatch != null && bossAi == null) tactics.travelPace(bot, now);
     }
@@ -918,18 +937,7 @@ final class RaidCombat {
     }
 
     private void fight(int now, List<TrainingBot> peers) {
-        authorizedAt = -1;
-        if (dormant()) return;
-        if (role.painkiller()) {
-            bot.removeEffect(MobEffects.MOVEMENT_SLOWDOWN);
-            bot.removeEffect(MobEffects.DIG_SLOWDOWN);
-        }
-        if (role.regenPer40Ticks() > 0 && now % 40 == 0 && bot.isAlive() && bot.getHealth() < bot.getMaxHealth()) {
-            bot.heal(role.regenPer40Ticks());
-        }
-        if ((now & 63) == 0) spent.keySet().removeIf(key -> now - key.tick > 200);
         boolean blind = blinded();
-        if ((now & 63) == 0) retaliation.values().removeIf(until -> now >= until);
         if (pierGuard && !bot.raidMatch.guard.covers()) {
             guardPost(now, blind);
             return;
@@ -1179,6 +1187,7 @@ final class RaidCombat {
                 boolean roamingMove = clue == null && !searchPause;
                 boolean returning = roamingMove && crew != null && crew.contains(bot.position());
                 var waypoint = clue != null ? clue : searchPause ? null : returning ? crew.post() : roam.next(bot, now);
+                if (bot.brain.watchingSmoke(now)) return;
                 if (fox && clue != null && duty == RaidPairs.Duty.SEARCH && !descending(clue)
                         && (crew == null || !crew.contains(clue))) {
                     var board = bot.raidMatch.orders(zoneId);
@@ -1240,7 +1249,8 @@ final class RaidCombat {
         bot.setYRot(yaw);
         bot.setYHeadRot(yaw);
         bot.setXRot(pitch);
-        bot.aimWeapon((visible || crossingShot || guard != null) && !bot.isReloading() && !bot.isSprinting(), now);
+        bot.aimWeapon((visible || crossingShot || guard != null || bot.brain.watchingSmoke(now))
+                && !bot.isReloading() && !bot.isSprinting(), now);
         if (!permit || now < nextShot || !crossingShot && (!visible || !aim.ready(now))) return;
         if (fox && !RaidSuppression.safe(bot, peers, bot.getEyePosition(), point)) return;
         if (!crossingShot && !clear(point)) {

@@ -33,12 +33,12 @@ final class RaidMovement {
     static Vec3 side(Vec3 forward) { return new Vec3(-forward.z, 0, forward.x); }
 
     static boolean clear(TrainingBot bot, Vec3 point) {
-        return bot.brain.inArea(point) && BotNavigation.blockStandable(bot, point)
+        return bot.brain.inArea(point) && !BotNavigation.smoky(bot, point) && BotNavigation.blockStandable(bot, point)
                 && !BotNavigation.fireDanger((ServerLevel) bot.level(), point);
     }
 
     static boolean lane(TrainingBot bot, Vec3 start, Vec3 end) {
-        if (Math.abs(start.y - end.y) > .05) return false;
+        if (Math.abs(start.y - end.y) > .05 || !BotNavigation.smokeStep(bot, start, end)) return false;
         int n = (int) Math.ceil(start.distanceTo(end) / .3);
         for (int i = 1; i <= n; i++) {
             if (!clear(bot, start.lerp(end, i / (double) n))) return false;
@@ -182,13 +182,17 @@ final class RaidMovement {
     static Move approach(TrainingBot bot, Vec3 end, double speed, int now) {
         Vec3 feet = bot.position();
         Vec3 offset = end.subtract(feet).multiply(1, 0, 1);
+        if (BotNavigation.smoky(bot, end)) {
+            brake(bot);
+            return Move.BLOCKED;
+        }
         boolean local = sameFloor(feet, end);
         if (local && offset.lengthSqr() <= .0025) {
             brake(bot);
             return Move.ARRIVED;
         }
         Vec3 step = offset.normalize().scale(Math.min(offset.length(), directSpeed(bot, speed) * bot.postureMovement(now)));
-        if (!local || !clear(bot, feet.add(step))) {
+        if (!local || !clear(bot, feet.add(step)) || !BotNavigation.smokeStep(bot, feet, end)) {
             // The bot may have dropped down a level or a door closed since the point was chosen.
             // Never report arrival from the floor below. Keep an active navigation leg intact.
             if (bot.mode == TrainingBot.Mode.EXPEDITION && !RaidInvestigation.arrived(feet, end) && bot.brain.inArea(end)

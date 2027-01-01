@@ -23,7 +23,7 @@ final class GrenadeEvade {
         blindReplan = now;
     }
 
-    private static void faceAway(TrainingBot bot, Vec3 source) {
+    static void faceAway(TrainingBot bot, Vec3 source) {
         Vec3 away = RaidMovement.horizontal(bot.position().subtract(source));
         float yaw = (float) Math.toDegrees(Math.atan2(-away.x, away.z));
         bot.setYRot(yaw);
@@ -71,8 +71,7 @@ final class GrenadeEvade {
 
     void rememberShelter(Vec3 position) { shelter = position; }
 
-    boolean tick(TrainingBot bot, String zone, int now) {
-        var threats = GrenadeManager.raidThreats((ServerLevel) bot.level());
+    static BotThreat nearest(TrainingBot bot, List<BotThreat> threats) {
         Vec3 start = bot.position();
         BotThreat nearest = null;
         double best = Double.MAX_VALUE;
@@ -88,6 +87,12 @@ final class GrenadeEvade {
                 best = d;
             }
         }
+        return nearest;
+    }
+
+    boolean tick(TrainingBot bot, String zone, int now) {
+        var threats = GrenadeManager.raidThreats((ServerLevel) bot.level());
+        var nearest = nearest(bot, threats);
         if (nearest == null && (danger == null || now >= runUntil)) {
             danger = null;
             destination = null;
@@ -121,7 +126,7 @@ final class GrenadeEvade {
         return true;
     }
 
-    private static double distance(Vec3 pos, BotThreat threat) {
+    static double distance(Vec3 pos, BotThreat threat) {
         return Math.min(pos.distanceTo(threat.position()), pos.distanceTo(threat.projectile()));
     }
 
