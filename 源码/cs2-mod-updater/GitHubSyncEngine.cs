@@ -47,7 +47,7 @@ namespace CS2ModUpdater
 
     public static partial class GitHubSyncEngine
     {
-        public const string AppVersion = "1.4.1";
+        public const string AppVersion = "1.4.2";
         public const string RepoOwner = "sswer154";
         public const string RepoName = "mirage-cs2-datapack";
         public const string Branch = "master";

@@ -55,7 +55,7 @@ final class TerminalSite {
     private final BlockPos offset;
     final List<Group> groups = new ArrayList<>();
     final Map<String, List<TerminalFittings.Part>> fittings;
-    final int ticks, boardingTicks, cap, armoryCardPercent;
+    final int ticks, boardingTicks, cap, armoryCardPercent, scavSurgePercent;
     final List<TerminalBossSquad.Encounter> bosses;
     record Group(String id, String side, String zone, BlockPos center, List<BlockPos> spawn,
                  TerminalMission.Step phase, int radius, int delay, List<List<BlockPos>> paths) {
@@ -81,6 +81,11 @@ final class TerminalSite {
         ticks = bounded(plan, "minutes", 1, 180) * 1200;
         boardingTicks = bounded(plan, "boardingSeconds", 10, 600) * 20;
         cap = bounded(plan, "actorCap", 10, 30);
+        var surge = plan.get("scavSurgePercent");
+        if (surge == null || !surge.isJsonPrimitive() || !surge.getAsJsonPrimitive().isNumber()
+                || !surge.getAsString().matches("[0-9]{1,3}"))
+            throw new IllegalArgumentException("请同步终点站战役数据包并检查 scavSurgePercent");
+        scavSurgePercent = bounded(plan, "scavSurgePercent", 0, 100);
         armoryCardPercent = bounded(plan, "armoryCardPercent", 0, 100);
         var choices = new ArrayList<TerminalBossSquad.Encounter>();
         for (var row : plan.getAsJsonArray("bosses")) {
@@ -190,6 +195,7 @@ final class TerminalSite {
             }
             groups.add(group);
         }
+        TerminalHorde.validate(groups);
         for (var entry : plan.getAsJsonObject("fixtures").entrySet()) {
             var cells = new ArrayList<BlockPos>();
             for (var row : entry.getValue().getAsJsonArray()) {

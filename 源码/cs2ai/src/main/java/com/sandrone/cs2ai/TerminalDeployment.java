@@ -4,6 +4,10 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 
 /** Choose a real waypoint only when a player can keep the unit active.
  * A signal may be many chunks away from the original staging point.
@@ -11,8 +15,30 @@ import net.minecraft.core.BlockPos;
 record TerminalDeployment(BlockPos at, List<BlockPos> path) {
     static final int LOAD = 96, RETIRE = 112;
 
+    static boolean pastSector(int sector, int playerSector, double distanceSquared) {
+        return playerSector > sector && distanceSquared > 48 * 48;
+    }
+
     static boolean nearby(BlockPos at, List<BlockPos> players, int radius) {
         return players.stream().anyMatch(p -> p.distSqr(at) <= radius * radius);
+    }
+
+    // Treat a 120-degree cone as the close foreground. Only raycast to
+    // candidates already ticking and close enough to be seen popping in.
+    static boolean foreground(Vec3 direction, Vec3 look) {
+        double distance = direction.lengthSqr();
+        double forward = direction.dot(look);
+        return distance <= 24 * 24 && forward > 0 && 4 * forward * forward >= distance;
+    }
+
+    static boolean exposed(BlockPos at, ServerPlayer player) {
+        var feet = Vec3.atBottomCenterOf(at);
+        if (player.distanceToSqr(feet) <= 12 * 12) return true;
+        var eye = player.getEyePosition();
+        var target = feet.add(0, 1.5, 0);
+        return foreground(target.subtract(eye), player.getLookAngle())
+                && player.level().clip(new ClipContext(eye, target, ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE, player)).getType() == HitResult.Type.MISS;
     }
 
     // The edge of the simulation square can start ticking after the

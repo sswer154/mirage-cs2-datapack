@@ -12,6 +12,10 @@ final class RaidDuel {
     // Tracking an NPC, warming up or hearing a shot never reserves the target.
     private int firedAt = Integer.MIN_VALUE;
 
+    boolean engaged(int now) {
+        return opponent != null && (last == now || last == now - 1);
+    }
+
     boolean inBurst(int now) {
         return opponent != null && last == now - 1 && firedAt != Integer.MIN_VALUE
                 && now - firedAt >= 0 && now - firedAt <= 8;

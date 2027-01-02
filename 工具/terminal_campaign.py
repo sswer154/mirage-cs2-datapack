@@ -40,6 +40,8 @@ def generate():
         "minutes": 45,
         "boardingSeconds": 180,
         "actorCap": 26,
+        # Independently rolled once per sector, shared by the party.
+        "scavSurgePercent": 20,
         # One optional pocket per run. Project tuning, not the reference loot weight.
         "armoryCardPercent": 25,
         "points": points,

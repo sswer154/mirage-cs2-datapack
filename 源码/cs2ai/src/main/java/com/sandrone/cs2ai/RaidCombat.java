@@ -83,6 +83,12 @@ final class RaidCombat {
     private int nextEscort, watchUntil;
     private Vec3 watchPost, casualty;
 
+    // Encounter cleanup must not erase a pursuit or a duel in progress.
+    boolean engaged(int now) {
+        return target != null || duel.engaged(now) || suppression.active() || busyAfterLoss(now)
+                || bot.treating() || bot.hurtTime > 0 || bot.lastServerShotTick >= now - 10;
+    }
+
     boolean busyAfterLoss(int now) {
         return now < watchUntil || investigation.searching(now) || incomingDirection(now) != null;
     }

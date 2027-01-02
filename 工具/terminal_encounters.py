@@ -107,17 +107,10 @@ def encounters(blocks, palette, zones, points, edits):
     wave("garrison1", "garrison", "KEY", 1, 4, (887, 366), (876, 368))
     wave("scav1", "scav", "KEY", 1, 3, (866, 356), (876, 368))
     wave("scav1b", "scav", "KEY", 1, 3, (857, 342), (870, 361), delay=100)
-    wave("scav2", "scav", "KEY", 1, 2, (835, 299), (848, 307))
     wave("garrison2", "garrison", "KEY", 2, 2, (777, 281), (768, 279))
-    wave("scav3", "scav", "KEY", 2, 2, (757, 286), (768, 279), 40)
-    wave("scav3b", "scav", "KEY", 2, 2, (761, 248), (763, 276), 44, delay=380)
-    wave("scav3c", "scav", "KEY", 2, 2, (789, 239), (778, 256), 45, delay=860)
     wave("armory", "fox", "CARD", 2, 4, (714, 208), (739, 235), 52, delay=30)
     wave("armory_east", "fox", "CARD", 2, 4, (728, 210), (749, 235), 52, delay=155)
     wave("screening", "fox", "CARD", 3, 4, (771, 188), (768, 195), 48)
-    wave("scav4", "scav", "CARD", 3, 2, (781, 220), (769, 225), 40)
-    wave("scav4b", "scav", "CARD", 3, 2, (795, 227), (778, 206), 43, delay=400)
-    wave("scav4c", "scav", "CARD", 3, 2, (750, 227), (769, 211), 43, delay=900)
     wave("scav5", "scav", "OFFICE", 4, 3, (727, 335), (746, 330))
     wave("siding", "fox", "OFFICE", 4, 2, (806, 459), (818, 432))
     wave("garrison3", "garrison", "OFFICE", 4, 2, (685, 380), (695, 390))
@@ -147,6 +140,22 @@ def encounters(blocks, palette, zones, points, edits):
     wave("sheds", "fox", "EVAC", 9, 4, (142, 487), (145, 509), 76, delay=160)
     wave("pier", "fox", "RAMP", 10, 3, (84, 621), (78, 605), 86)
     wave("garrison7", "garrison", "RAMP", 10, 3, (295, 649), (256, 648), 80, y=64)
+    # Reserve the fixed posts first. These are separate finite pools, not
+    # the number deployed each run. Spare positions at the bends let squads
+    # use cover when players watch the road. The barracks stay at 3 + 3.
+    wave("scav2", "scav", "KEY", 1, 9, (816, 302), (848, 307), 43)
+    wave("scav2b", "scav", "KEY", 1, 7, (805, 305), (840, 305), 43, delay=220)
+    # West yard, the back street, then two flanks on the east road.
+    wave("scav3", "scav", "KEY", 2, 7, (730, 279), (763, 276), 47)
+    wave("scav3b", "scav", "KEY", 2, 7, (741, 236), (765, 261), 47, delay=380)
+    wave("scav3c", "scav", "KEY", 2, 7, (792, 238), (768, 266), 47, delay=860)
+    wave("scav3d", "scav", "KEY", 2, 7, (793, 273), (769, 262), 47, delay=1160)
+    # Cross the west street at the break in the wall, then approach
+    # the front and west doors. Keep all spawn points outside the station.
+    wave("scav4", "scav", "CARD", 3, 5, (752, 212), (767, 204), 46)
+    wave("scav4b", "scav", "CARD", 3, 5, (800, 220), (781, 200), 46, delay=400)
+    wave("scav4c", "scav", "CARD", 3, 5, (745, 225), (767, 199), 46, delay=900)
+    wave("scav4d", "scav", "CARD", 3, 5, (804, 204), (775, 199), 46, delay=1180)
     assign_routes(groups, sector, blocks, palette, outside)
     assert len({g["id"] for g in groups}) == len(groups)
     assert sum(len(g["spawn"]) for g in groups if g["faction"] == "fox") == 36

@@ -42,6 +42,8 @@ public final class TerminalCampaignRegression {
         var path = Path.of("../../数据包/cs2_bomb_datapack/data/cs2/terminal/campaign.json");
         var plan = JsonParser.parseString(Files.readString(path)).getAsJsonObject();
         var original = new TerminalSite(plan, anchor(910, 65, 375));
+        check(original.scavSurgePercent == 20, "independent surge odds");
+        TerminalHordeRegression.run(original);
         for (var origin : List.of(new BlockPos(3982, 65, -2697), new BlockPos(5518, 81, -2697),
                 new BlockPos(-4721, 70, 3377))) {
             var port = new TerminalSite(plan, anchor(origin.getX(), origin.getY(), origin.getZ()));
@@ -61,7 +63,7 @@ public final class TerminalCampaignRegression {
                     && port.perimeter(new BlockPos(257, 65, 540).offset(delta))
                     && !port.perimeter(origin) && !port.perimeter(port.point("exit"))
                     && !port.perimeter(new BlockPos(257, 65, 505).offset(delta)), "shore warning exclusions");
-            check(port.groups.size() == 40, "squad count");
+            check(port.groups.size() == 43, "squad count");
             var groups = port.groups.stream().collect(java.util.stream.Collectors.toMap(TerminalSite.Group::id, g -> g));
             TerminalRouteRegression.run(port, groups, delta);
             for (String name : List.of("garrison1", "scav1", "scav1b")) {
@@ -120,7 +122,7 @@ public final class TerminalCampaignRegression {
                 }
                 count.merge(wave.side(), wave.spawn().size(), Integer::sum);
             }
-            check(count.equals(Map.of("fox", 36, "scav", 50, "garrison", 13, "civilian", 2, "boss", 7)), "roster " + count);
+            check(count.equals(Map.of("fox", 36, "scav", 100, "garrison", 13, "civilian", 2, "boss", 7)), "roster " + count);
             check(port.groups.stream().filter(g -> "garrison".equals(g.side())
                     && TerminalGuard.assigned(g.id(), g.zone(), RaidFaction.RUAF)).mapToInt(g -> g.spawn().size()).sum() == 3,
                     "Zubr guard team after relocation");
@@ -141,6 +143,31 @@ public final class TerminalCampaignRegression {
         invalid(broken, site);
         broken = plan.deepCopy();
         broken.addProperty("armoryCardPercent", 101);
+        invalid(broken, site);
+        for (int value : new int[]{-1, 101}) {
+            broken = plan.deepCopy();
+            broken.addProperty("scavSurgePercent", value);
+            invalid(broken, site);
+        }
+        broken = plan.deepCopy();
+        broken.addProperty("scavSurgePercent", 0.75);
+        invalid(broken, site);
+        broken.remove("scavSurgePercent");
+        invalid(broken, site);
+        broken = plan.deepCopy();
+        for (var g : broken.getAsJsonArray("groups")) {
+            if ("scav4d".equals(g.getAsJsonObject().get("id").getAsString()))
+                g.getAsJsonObject().addProperty("phase", "KEY");
+        }
+        invalid(broken, site);
+        broken = plan.deepCopy();
+        for (var row : broken.getAsJsonArray("groups")) {
+            var g = row.getAsJsonObject();
+            if (g.get("id").getAsString().equals("scav3b")) {
+                g.getAsJsonArray("spawn").remove(0);
+                g.getAsJsonArray("paths").remove(0);
+            }
+        }
         invalid(broken, site);
         broken = plan.deepCopy();
         broken.getAsJsonArray("groups").get(0).getAsJsonObject().getAsJsonArray("paths").remove(0);
@@ -286,6 +313,6 @@ public final class TerminalCampaignRegression {
         guardRules();
         supplies();
         assets();
-        System.out.println("TerminalCampaignRegression PASS (placement, routes, timing, 108 slots, 5 bosses, guard thresholds, consumables, 40 textures)");
+        System.out.println("TerminalCampaignRegression PASS (placement, routes, timing, horde rolls, 5 bosses, guard thresholds, consumables, 40 textures)");
     }
 }

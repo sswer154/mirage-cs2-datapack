@@ -51,8 +51,8 @@ final class TerminalSignals {
     boolean ready(String group, int now) {
         return switch (group) {
             case "armory", "armory_east" -> seen(Event.APPROACH) || seen(Event.ARMORY);
-            case "scav3", "scav3b", "scav3c" -> seen(Event.ARMORY);
-            case "screening", "scav4", "scav4b", "scav4c" -> seen(Event.MARINE);
+            case "scav3", "scav3b", "scav3c", "scav3d" -> seen(Event.ARMORY);
+            case "screening", "scav4", "scav4b", "scav4c", "scav4d" -> seen(Event.MARINE);
             case "siding" -> seen(Event.RAIL);
             case "admin" -> now >= ADMIN;
             case "depots", "depots_west" -> seen(Event.DEPOTS);
@@ -73,8 +73,7 @@ final class TerminalSignals {
 
     boolean clocked(String id) {
         return switch (id) {
-            case "armory", "armory_east", "scav3", "scav3b", "scav3c", "scav4", "scav4b",
-                 "scav4c", "screening", "admin", "siding", "depots", "depots_west", "fuel",
+            case "armory", "armory_east", "screening", "admin", "siding", "depots", "depots_west", "fuel",
                  "fork", "north", "sheds", "pier", "garrison7" -> true;
             default -> false;
         };
