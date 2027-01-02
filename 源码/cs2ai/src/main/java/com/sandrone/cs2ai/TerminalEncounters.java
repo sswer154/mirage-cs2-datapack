@@ -1,7 +1,9 @@
 package com.sandrone.cs2ai;
 
 import com.sandrone.cs2ai.TerminalBossSquad.Encounter;
+import com.sandrone.cs2ai.TerminalMission.Step;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,7 +39,49 @@ final class TerminalEncounters {
         commander = run.site.bosses.get(level.random.nextInt(run.site.bosses.size()));
         commanderSize = roles(commander).size();
         var orders = TerminalHorde.roll(run.site.groups, run.site.scavSurgePercent, level.random::nextInt);
-        waves = run.site.groups.stream().map(g -> new Wave(g, orders.get(g.id()))).toList();
+        waves = run.site.groups.stream().map(g -> new Wave(g, orders.get(g.id())))
+                .sorted(Comparator.comparingInt(Wave::priority)).toList();
+    }
+
+    // Reserve a first arrival before its trigger can fire. Never start a
+    // timer, load a chunk or move a defender just to protect its place.
+    static boolean protect(String id, Step step, boolean splitApproach) {
+        return switch (id) {
+            // A card found on the first column skips the station but should
+            // not let a horde take the second column's seats during its delay.
+            case "armory", "armory_east" -> step.compareTo(Step.OFFICE) <= 0;
+            case "screening" -> step.compareTo(Step.CARD) <= 0;
+            case "siding", "admin" -> during(step, Step.OFFICE, Step.SAFE);
+            case "depots", "depots_west" -> during(step, Step.SAFE, Step.HEAVY);
+            case "fuel" -> during(step, Step.HEAVY, Step.PIER);
+            // A teammate at the lockers can keep the street active while a
+            // scout reaches the fork. A solo run frees those slots en route.
+            case "fork" -> during(step, splitApproach ? Step.KEY : Step.TOOLS, Step.EVAC);
+            case "north", "sheds" -> during(step, Step.PIER, Step.EVAC);
+            case "pier" -> step.compareTo(Step.YARD) >= 0;
+            default -> false;
+        };
+    }
+
+    private static boolean during(Step step, Step from, Step through) {
+        return step.compareTo(from) >= 0 && step.compareTo(through) <= 0;
+    }
+
+    static final class Budget {
+        private int spare, burst;
+
+        Budget(int cap, int active, int reserved) {
+            spare = cap - active - reserved;
+            burst = Math.min(8, cap - active);
+        }
+
+        int unreserved() { return Math.max(0, spare); }
+        int limit(int held) { return Math.min(burst, unreserved() + held); }
+
+        void admit(int added, int first, int held) {
+            burst -= added;
+            spare -= added - Math.min(first, held);
+        }
     }
 
     static List<BotRole> roles(Encounter encounter) {
@@ -90,6 +134,18 @@ final class TerminalEncounters {
         final TerminalHorde.Order order;
         int firstArrivals;
         int start = -1;
+
+        int priority() {
+            if (faction == RaidFaction.BOSS) return 0;
+            if (faction == RaidFaction.FOX) return 1;
+            return order == null ? 2 : 3;
+        }
+
+        int reserved(boolean splitApproach) {
+            if (faction == RaidFaction.BOSS) return commanderDeployed ? 0 : commanderSize;
+            if (faction != RaidFaction.FOX || !protect(group.id(), run.mission.step(), splitApproach)) return 0;
+            return roles.size() - firstArrivals;
+        }
 
         Wave(TerminalSite.Group group, TerminalHorde.Order order) {
             this.group = group;
@@ -160,7 +216,8 @@ final class TerminalEncounters {
             }
         }
 
-        int deploy(List<TerminalCampaign.Seat> live, List<BlockPos> players, java.util.Set<BlockPos> taken, int budget) {
+        int deploy(List<TerminalCampaign.Seat> live, List<BlockPos> players, java.util.Set<BlockPos> taken,
+                   int budget, int unreserved) {
             if (budget <= 0 || start < 0 || run.ticks < start || !inRange(group, live)) return 0;
             if (order != null && !order.ready(run.ticks)) return 0;
             var slots = new ArrayList<Integer>();
@@ -173,6 +230,8 @@ final class TerminalEncounters {
             for (int n = 0; n < eligible.length; n++) {
                 int i = order == null ? n : (order.firstSlot() + n) % eligible.length;
                 if (run.ticks < eligible[i]) continue;
+                // A returning survivor cannot borrow a still-missing teammate's slot.
+                if (remaining[i] > 0 && slots.size() - fresh >= unreserved) continue;
                 if (order != null) {
                     if (slots.size() >= budget) break;
                     if (remaining[i] == 0 && firstArrivals + fresh >= order.size()) continue;
@@ -271,30 +330,23 @@ final class TerminalEncounters {
             return true;
         });
         // Limit per-pass chunk and entity work in addition to the live cap.
-        int budget = 8;
         var players = live.stream().map(s -> s.player.blockPosition()).toList();
         var taken = new java.util.HashSet<BlockPos>();
         for (var actor : actors) taken.add(actor.blockPosition());
-        // Give mission squads first choice of slots. Protect the two four-man
-        // attacks while players are at the lockers and the station team when
-        // a scout advances. Never reserve a second place for a casualty.
-        int reserve = 0;
+        boolean splitApproach = live.size() > 1 && signals.ready("armory", run.ticks);
+        int reserved = 0;
+        for (var wave : waves) reserved += wave.reserved(splitApproach);
+        var budget = new Budget(run.site.cap, actors.size(), reserved);
+        // One shared budget for every faction, including later SCAV groups
+        // without horde orders. Only a first arrival spends a reserved place.
         for (var wave : waves) {
-            if (wave.order != null) continue;
-            budget -= wave.deploy(live, players, taken, budget);
-            var group = wave.group;
-            boolean hold = switch (group.id()) {
-                case "armory", "armory_east" -> signals.ready(group.id(), run.ticks);
-                case "screening" -> run.mission.reached(TerminalMission.Step.LOADOUT);
-                default -> false;
-            };
-            if (hold) reserve += wave.roles.size() - wave.firstArrivals;
-        }
-        if (!commanderDeployed) reserve += commanderSize;
-        budget = Math.min(budget, run.site.cap - actors.size() - reserve);
-        for (var wave : waves) {
-            if (budget <= 0) break;
-            if (wave.order != null) budget -= wave.deploy(live, players, taken, budget);
+            if (budget.burst == 0) break;
+            int held = wave.reserved(splitApproach);
+            int limit = budget.limit(held);
+            if (limit == 0) continue;
+            int before = wave.firstArrivals;
+            int added = wave.deploy(live, players, taken, limit, budget.unreserved());
+            budget.admit(added, wave.firstArrivals - before, held);
         }
     }
 

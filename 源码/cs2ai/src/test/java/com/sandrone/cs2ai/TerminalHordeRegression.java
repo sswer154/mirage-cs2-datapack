@@ -1,5 +1,6 @@
 package com.sandrone.cs2ai;
 
+import com.sandrone.cs2ai.TerminalMission.Step;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
@@ -54,9 +55,58 @@ final class TerminalHordeRegression {
         check(retry.get("scav3").ready(0) && !retry.get("scav3b").due(true), "clock leaked into next run");
     }
 
+    private static int defenders(TerminalSite site, Step step, boolean split) {
+        return site.groups.stream().filter(g -> g.side().equals("fox")
+                && TerminalEncounters.protect(g.id(), step, split)).mapToInt(g -> g.spawn().size()).sum();
+    }
+
+    private static void capacity(TerminalSite site) {
+        int early = defenders(site, Step.KEY, false);
+        int street = defenders(site, Step.KEY, true);
+        check(early == 12 && street == 15, "protect columns and station before first scav");
+        check(defenders(site, Step.LOADOUT, true) == street, "geared scout");
+        check(!TerminalEncounters.protect("screening", Step.OFFICE, true)
+                && TerminalEncounters.protect("armory_east", Step.OFFICE, true), "early card");
+        check(!TerminalEncounters.protect("armory_east", Step.SAFE, true), "past lockers");
+        check(defenders(site, Step.SAFE, false) == 8 && defenders(site, Step.HEAVY, false) == 6,
+                "rail to depots to pump");
+        check(defenders(site, Step.YARD, false) == 14 && defenders(site, Step.RAMP, true) == 3,
+                "yard to pier");
+        for (var encounter : site.bosses) {
+            int boss = TerminalEncounters.roles(encounter).size();
+            int background = site.cap - street - boss;
+            check(background >= 4, "opening street cannot be empty");
+            var road = new TerminalEncounters.Budget(site.cap, 4, early + boss);
+            check(road.limit(0) >= 3, "opening garrison and first three attackers");
+            var columns = new TerminalEncounters.Budget(site.cap, background, street + boss);
+            check(columns.limit(0) == 0 && columns.limit(4) == 4, "filler cannot use protected slots");
+            columns.admit(4, 4, 4);
+            check(columns.limit(0) == 0 && columns.limit(4) == 4, "second column");
+            columns.admit(4, 4, 4);
+            check(columns.limit(4) == 0, "shared eight per pass");
+            var station = new TerminalEncounters.Budget(site.cap, background + 8, 4 + 3 + boss);
+            check(station.limit(4) == 4 && station.limit(0) == 0, "station at street saturation");
+            var yard = new TerminalEncounters.Budget(site.cap, background + 12, 14 + boss);
+            check(yard.limit(boss) == boss && yard.limit(0) == 0, "boss first despite older live squads");
+            yard.admit(boss, boss, boss);
+            check(yard.limit(3) == Math.min(8 - boss, 3), "whole fork must wait for next pass after Gluhar");
+            var fork = new TerminalEncounters.Budget(site.cap, background + 12 + boss, 14);
+            check(fork.limit(3) == 3 && fork.limit(4) == 3, "fork before later reinforcements");
+        }
+        var partial = new TerminalEncounters.Budget(26, 19, 6);
+        check(partial.limit(2) == 3 && partial.unreserved() == 1, "two fresh and one survivor");
+        partial.admit(2, 1, 2);
+        check(partial.limit(0) == 0 && partial.limit(1) == 1, "survivor uses only shared slot");
+        var casualty = new TerminalEncounters.Budget(26, 20, 5);
+        check(casualty.limit(0) == 1, "do not reserve casualties again");
+        casualty.admit(1, 1, 0);
+        check(casualty.limit(0) == 0, "ordinary fresh arrival consumes shared slot");
+    }
+
     static void run(TerminalSite site) {
         visibility();
         scheduling(site);
+        capacity(site);
         var rng = new Random(1381);
         var combinations = new HashSet<Integer>();
         var totals = List.of(new HashSet<Integer>(), new HashSet<Integer>(), new HashSet<Integer>());

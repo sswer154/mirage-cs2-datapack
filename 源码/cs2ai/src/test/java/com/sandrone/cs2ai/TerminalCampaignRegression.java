@@ -43,6 +43,9 @@ public final class TerminalCampaignRegression {
         var plan = JsonParser.parseString(Files.readString(path)).getAsJsonObject();
         var original = new TerminalSite(plan, anchor(910, 65, 375));
         check(original.scavSurgePercent == 20, "independent surge odds");
+        var raised = plan.deepCopy();
+        raised.addProperty("actorCap", 30);
+        check(new TerminalSite(raised, anchor(910, 65, 375)).cap == 26, "hard encounter ceiling");
         TerminalHordeRegression.run(original);
         for (var origin : List.of(new BlockPos(3982, 65, -2697), new BlockPos(5518, 81, -2697),
                 new BlockPos(-4721, 70, 3377))) {

@@ -80,7 +80,7 @@ final class TerminalSite {
                 || offset.getY() < -116 || offset.getY() > 174) throw new IllegalArgumentException("终点站坐标超出主世界");
         ticks = bounded(plan, "minutes", 1, 180) * 1200;
         boardingTicks = bounded(plan, "boardingSeconds", 10, 600) * 20;
-        cap = bounded(plan, "actorCap", 10, 30);
+        cap = Math.min(26, bounded(plan, "actorCap", 10, 30));
         var surge = plan.get("scavSurgePercent");
         if (surge == null || !surge.isJsonPrimitive() || !surge.getAsJsonPrimitive().isNumber()
                 || !surge.getAsString().matches("[0-9]{1,3}"))
