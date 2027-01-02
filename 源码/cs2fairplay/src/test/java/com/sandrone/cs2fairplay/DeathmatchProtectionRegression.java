@@ -50,6 +50,30 @@ public final class DeathmatchProtectionRegression {
         }
         check(acquire.equals(Set.of("start")) && release.equals(Set.of("finish")),
                 "spawn tickets belong to the match, never an individual respawn");
+        var spawnMethod = node.methods.stream().filter(m -> m.name.equals("spawn") && m.desc.endsWith("Z)V"))
+                .findFirst().orElseThrow();
+        int teleport = -1, reset = -1;
+        for (int i = 0; i < spawnMethod.instructions.size(); i++) {
+            if (spawnMethod.instructions.get(i) instanceof MethodInsnNode call) {
+                if (call.name.equals("teleport")) teleport = i;
+                if (call.name.equals("resetPosition")) reset = i;
+            }
+        }
+        check(teleport >= 0 && reset > teleport, "connection still compares the first move to the previous spawn");
+        var rejoin = node.methods.stream().filter(m -> m.name.equals("respawn")).findFirst().orElseThrow();
+        boolean currentEntity = false;
+        for (var op : rejoin.instructions) {
+            if (op instanceof org.objectweb.asm.tree.FieldInsnNode field && field.name.equals("player")
+                    && field.owner.endsWith("/ServerGamePacketListenerImpl")) currentEntity = true;
+        }
+        check(currentEntity, "zero-delay respawn cannot teleport the old player inside the event");
+        var position = node.methods.stream().filter(m -> m.name.equals("respawnPosition")).findFirst().orElseThrow();
+        var calls = new HashSet<String>();
+        for (var op : position.instructions) if (op instanceof MethodInsnNode call) calls.add(call.name);
+        check(calls.containsAll(Set.of("setDimensionTransition", "participant", "isFromEndFight", "finished", "hasChunkAt")),
+                "a real death must keep the respawn countdown local to the active arena");
+        check(!calls.contains("getChunk") && !calls.contains("spawn") && !calls.contains("setRespawnPosition"),
+                "no synchronous loads, early re-entry or bed changes while waiting");
         Set<String> syncedMethods = new HashSet<>();
         for (var method : node.methods) {
             for (var op : method.instructions) {

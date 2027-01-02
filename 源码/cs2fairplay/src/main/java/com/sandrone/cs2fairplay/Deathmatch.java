@@ -42,6 +42,7 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.scores.PlayerTeam;
 import net.minecraft.world.scores.ScoreHolder;
@@ -57,6 +58,7 @@ import net.neoforged.neoforge.event.entity.living.LivingExperienceDropEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerRespawnPositionEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.registries.DeferredRegister;
@@ -159,6 +161,7 @@ public final class Deathmatch {
             if (event.getEntity() instanceof ServerPlayer player && player.hasData(RETURN_STATE)
                     && game(player.getServer()).infiniteGrenades) event.setCanceled(true);
         });
+        bus.addListener(Deathmatch::respawnPosition);
         bus.addListener((PlayerEvent.PlayerRespawnEvent event) -> {
             if (event.getEntity() instanceof ServerPlayer player) {
                 var deathmatch = game(player.getServer());
@@ -976,6 +979,27 @@ public final class Deathmatch {
         return tTotal <= ctTotal ? Side.T : Side.CT;
     }
 
+    // The vanilla respawn packet precedes PlayerRespawnEvent. Leaving its destination at
+    // world spawn streams the lobby for the whole countdown, then unloads it immediately.
+    private static void respawnPosition(PlayerRespawnPositionEvent event) {
+        if (event.isFromEndFight() || !(event.getEntity() instanceof ServerPlayer player)) return;
+        var server = player.getServer();
+        var match = GAMES.get(server);
+        if (match == null || match.finished(server.getTickCount())) return;
+        var entry = match.participant(player);
+        if (entry == null || entry.eliminated || entry.respawnSlot < 0 || entry.lastSpawn == null) return;
+
+        // Keep the view at the death site until the usual spawn selection runs. In the
+        // void, fall back to our last valid spawn, never reveal the next spawn early.
+        var level = entry.lastSpawn.level;
+        var at = player.blockPosition();
+        boolean loaded = level == player.level() && level.isInWorldBounds(at)
+                && level.getWorldBorder().isWithinBounds(at) && level.hasChunkAt(at);
+        var position = loaded ? player.position() : entry.lastSpawn.position;
+        event.setDimensionTransition(new DimensionTransition(level, position, Vec3.ZERO,
+                player.getYRot(), player.getXRot(), DimensionTransition.DO_NOTHING));
+    }
+
     private void respawn(ServerPlayer player) {
         var entry = participant(player);
         if (entry == null) {
@@ -986,7 +1010,11 @@ public final class Deathmatch {
             restore(player);
             return;
         }
-        if (entry.eliminated || entry.respawnAt - player.getServer().getTickCount() > 0) {
+        // PlayerList fires this event before the connection switches from the dead
+        // entity. Even with no countdown, let the normal end-of-tick path spawn
+        // the replacement once the connection can teleport the right player.
+        if (player.connection.player != player || entry.eliminated
+                || entry.respawnAt - player.getServer().getTickCount() > 0) {
             player.setGameMode(GameType.SPECTATOR);
         } else {
             spawn(player);
@@ -1023,6 +1051,9 @@ public final class Deathmatch {
         player.setGameMode(GameType.ADVENTURE);
         player.setCamera(player);
         point.teleport(player);
+        // This may run at the end of the server tick, after the connection captured
+        // its old position. The first move after the teleport must use the new origin.
+        player.connection.resetPosition();
         if (infiniteGrenades) {
             entry.shopOrigin = null;
             setScore(player.getServer(), player, SHOP_SCORE, 0);
