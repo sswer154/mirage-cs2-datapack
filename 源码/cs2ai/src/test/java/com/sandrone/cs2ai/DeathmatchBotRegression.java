@@ -16,6 +16,7 @@ public final class DeathmatchBotRegression {
     public static void main(String[] args) throws Exception {
         checkRealShopCatalog();
         checkFallbackAndSelection();
+        checkFirstShots();
         checkTierMatrix();
         checkWeaponStyles();
         checkCornerPreAimAndSmoothTurn();
@@ -27,6 +28,7 @@ public final class DeathmatchBotRegression {
     private static void checkRealShopCatalog() throws Exception {
         Path shopDir = Path.of("../../数据包/cs2_bomb_datapack/data/cs2/function/deathmatch/shop/items");
         List<DeathmatchLoadouts.Entry> entries = DeathmatchLoadouts.loadFromDirectory(shopDir);
+        check(DeathmatchLoadouts.filterPool(entries, 0).size() == 31, "all 31 non-sniper primaries");
         check(entries.size() == 45, "expected 45 shop items, got " + entries.size());
         long primaries = entries.stream().filter(DeathmatchLoadouts.Entry::primary).count();
         long secondaries = entries.stream().filter(DeathmatchLoadouts.Entry::secondary).count();
@@ -55,9 +57,33 @@ public final class DeathmatchBotRegression {
         for (int cat = 0; cat <= 6; cat++) {
             var entry = DeathmatchLoadouts.pickEntry(DeathmatchLoadouts.FALLBACK, cat, rng);
             check(entry != null, "null pick for category " + cat);
-            if (cat == 0) check(entry.primary(), "cat 0 must pick primary");
+            check(DeathmatchLoadouts.filterPool(DeathmatchLoadouts.FALLBACK, cat).stream()
+                    .noneMatch(e -> e.category() == 3), "sniper in bot pool " + cat);
+            if (cat == 0 || cat == 3) check(entry.primary(), "cat 0 must pick primary");
             else if (cat == 6) check(entry.secondary(), "cat 6 must pick secondary");
             else check(entry.category() == cat && entry.primary(), "cat " + cat + " mismatch: " + entry);
+        }
+    }
+
+    private static void checkFirstShots() {
+        var wrongSlot = new DeathmatchLoadouts.Entry("renamed", 6, "secondary", "tacz:ai_awp", "SEMI", Map.of());
+        var marked = new DeathmatchLoadouts.Entry("other", 3, "primary", "other:rifle", "SEMI", Map.of());
+        for (int cat = 0; cat <= 6; ++cat) {
+            check(DeathmatchLoadouts.filterPool(List.of(wrongSlot, marked), cat).isEmpty(),
+                    "sniper-only pool must not reintroduce forbidden fallback");
+        }
+        int head = 0;
+        for (int draw = 0; draw < 1000; draw++) if (DeathmatchTactics.preferHead(draw / 1000f)) head++;
+        check(head == 200, "common visible head preference");
+        for (var profile : BotProfile.values()) {
+            var tier = DeathmatchTactics.tier(profile);
+            for (var style : DeathmatchTactics.WeaponStyle.values()) {
+                for (double distance : new double[]{.25, 2, 3, 7, 18, 32, 64}) {
+                    float floor = DeathmatchTactics.firingError(0, distance, style, false, true, 0, tier);
+                    float moving = DeathmatchTactics.firingError(3, distance, style, true, false, 0, tier);
+                    check(Float.isFinite(floor) && floor > 0 && moving >= floor, "first shot cone " + profile);
+                }
+            }
         }
     }
 

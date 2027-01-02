@@ -370,6 +370,12 @@ namespace CS2ModUpdater
             menu.ForeColor = ForeColor;
         }
 
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && menu != null) menu.Dispose();
+            base.Dispose(disposing);
+        }
+
         public void SetItems(string[] values)
         {
             items.Clear();
@@ -513,6 +519,7 @@ namespace CS2ModUpdater
         private CancellationTokenSource annCts;
         private CancellationTokenSource selfCheckCts;
         private SelfUpdateCheckResult pendingSelfUpdate;
+        private bool deferSelfUpdate;
         private bool busy;
         private bool selfChecking;
         private bool selfUpdateRestarting;
@@ -523,7 +530,7 @@ namespace CS2ModUpdater
         private bool showingAnnouncement = true;
 
         private bool recovering;
-        private bool closeAfterRecovery;
+        private bool closeAfterWork;
 
         public MainForm(bool recoverMods = false)
         {
@@ -554,7 +561,7 @@ namespace CS2ModUpdater
             {
                 Task annTask = LoadAnnouncementAsync();
                 if (recoverMods) await RecoverModsAsync(saved);
-                if (IsDisposed || closeAfterRecovery) return;
+                if (IsDisposed || closeAfterWork) return;
                 Task selfTask = CheckSelfUpdateAsync(true);
                 await Task.WhenAll(annTask, selfTask);
             };
@@ -982,16 +989,7 @@ namespace CS2ModUpdater
             btnCancel.Size = new Size(D(98), D(44));
             btnCancel.Margin = new Padding(D(12), 0, 0, 0);
             btnCancel.Enabled = false;
-            btnCancel.Click += delegate
-            {
-                if (cts == null || cts.IsCancellationRequested || cancelling) return;
-                cancelling = true;
-                btnCancel.Enabled = false;
-                btnCancel.Text = "正在取消...";
-                lblStatus.Text = "正在取消当前任务...";
-                AppendLog("正在取消当前任务...");
-                cts.Cancel();
-            };
+            btnCancel.Click += delegate { RequestCancel(); };
             buttonRow.Controls.Add(btnCancel, 1, 0);
 
             body.Controls.Add(buttonRow, 0, 1);
@@ -1413,6 +1411,17 @@ namespace CS2ModUpdater
             config.Save();
         }
 
+        private void RequestCancel()
+        {
+            if (cts == null || cts.IsCancellationRequested || cancelling) return;
+            cancelling = true;
+            btnCancel.Enabled = false;
+            btnCancel.Text = "正在取消...";
+            lblStatus.Text = "正在取消当前任务...";
+            AppendLog("正在取消当前任务...");
+            cts.Cancel();
+        }
+
         private void SetBusy(bool value)
         {
             busy = value;
@@ -1427,6 +1436,7 @@ namespace CS2ModUpdater
             if (btnSelfUpdate != null) btnSelfUpdate.Enabled = !value && !selfChecking;
             btnCancel.Text = value && cancelling ? "正在取消..." : "取消";
             btnCancel.Enabled = value && !cancelling;
+            if (!value && closeAfterWork && !IsDisposed) BeginInvoke(new Action(Close));
         }
 
         private void ApplySelfUpdateButtonStyle()
@@ -1487,7 +1497,8 @@ namespace CS2ModUpdater
 
             try
             {
-                SelfUpdateCheckResult res = await SelfUpdateEngine.CheckForUpdateAsync(mirrorMode, customPrefix, selfCheckCts.Token);
+                var token = selfCheckCts.Token;
+                var res = await Task.Run(() => SelfUpdateEngine.CheckForUpdateAsync(mirrorMode, customPrefix, token), token);
                 if (IsDisposed) return;
                 pendingSelfUpdate = res.UpdateAvailable ? res : null;
                 if (res.UpdateAvailable)
@@ -1528,9 +1539,10 @@ namespace CS2ModUpdater
             }
         }
 
-        private async Task PromptAndRunSelfUpdateAsync(SelfUpdateCheckResult info)
+        // Return true only if an interrupted mod sync should proceed now.
+        private async Task<bool> PromptAndRunSelfUpdateAsync(SelfUpdateCheckResult info)
         {
-            if (busy || info == null || info.RemoteMeta == null) return;
+            if (busy || info == null || info.RemoteMeta == null) return false;
             string targetVer = info.RemoteVersion == "新版" ? "最新版本" : "v" + info.RemoteVersion;
             string sizeHint = info.RemoteMeta.Size > 0
                 ? "\n文件大小：" + GitHubSyncEngine.FormatBytes(info.RemoteMeta.Size) : "";
@@ -1540,24 +1552,15 @@ namespace CS2ModUpdater
                 "更新器有新版本",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Information);
-            if (dr != DialogResult.Yes) return;
-            await RunSelfUpdateAsync(info.RemoteMeta);
+            deferSelfUpdate = true;
+            if (dr != DialogResult.Yes) return true;
+            return await RunSelfUpdateAsync(info.RemoteMeta);
         }
 
-        private async Task RunSelfUpdateAsync(UpdaterMeta meta)
+        private async Task<bool> RunSelfUpdateAsync(UpdaterMeta meta)
         {
-            if (busy || meta == null) return;
+            if (busy || meta == null) return false;
             string selfPath = SelfUpdateEngine.GetCurrentExePath();
-            try
-            {
-                SelfUpdateEngine.EnsureDirectoryWritable(selfPath);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this, ex.Message, "无法自更新", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-
             SaveConfig();
             int mirrorMode = cmbMirror.SelectedIndex;
             string customPrefix = txtCustomMirror.Text.Trim();
@@ -1573,25 +1576,38 @@ namespace CS2ModUpdater
             string downloadedExe = null;
             try
             {
-                downloadedExe = await SelfUpdateEngine.DownloadSelfUpdateAsync(
+                var token = cts.Token;
+                try
+                {
+                    await Task.Run(() => SelfUpdateEngine.EnsureDirectoryWritable(selfPath), token);
+                }
+                catch (IOException ex)
+                {
+                    token.ThrowIfCancellationRequested();
+                    AppendLog("无法自更新，可继续同步模组。" + ex.Message);
+                    SetProgressForRun(0, "已跳过自更新", myGen);
+                    MessageBox.Show(this, ex.Message, "无法自更新", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return true;
+                }
+                downloadedExe = await Task.Run(() => SelfUpdateEngine.DownloadSelfUpdateAsync(
                     meta,
                     mirrorMode,
                     customPrefix,
                     AppendLog,
                     delegate(SyncProgress p)
                     {
-                        if (myGen == syncGeneration && !cancelling && cts != null && !cts.IsCancellationRequested)
+                        if (!token.IsCancellationRequested)
                             SetProgressForRun(p.Percent, p.Status, myGen);
                     },
-                    cts.Token);
+                    token), token);
 
-                cts.Token.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
                 SetProgressForRun(100, "下载校验完成，正在重启替换...", myGen);
                 AppendLog("更新器校验通过，正在启动替换并自动重启...");
-                SelfUpdateEngine.LaunchApplyUpdateHelper(downloadedExe, selfPath);
+                await Task.Run(() => SelfUpdateEngine.LaunchApplyUpdateHelper(downloadedExe, selfPath, meta, token), token);
                 selfUpdateRestarting = true;
                 Close();
-                return;
+                return false;
             }
             catch (OperationCanceledException)
             {
@@ -1616,6 +1632,11 @@ namespace CS2ModUpdater
             {
                 if (!selfUpdateRestarting)
                 {
+                    if (downloadedExe != null)
+                    {
+                        try { File.Delete(downloadedExe); }
+                        catch (Exception ex) { AppendLog("无法清理更新器临时文件。" + ex.Message); }
+                    }
                     syncGeneration++;
                     if (cts != null)
                     {
@@ -1625,6 +1646,7 @@ namespace CS2ModUpdater
                     SetBusy(false);
                 }
             }
+            return false;
         }
 
         private void AppendLog(string message)
@@ -1747,17 +1769,15 @@ namespace CS2ModUpdater
                 cts = null;
                 recovering = false;
                 SetBusy(false);
-                if (closeAfterRecovery) Close();
             }
         }
 
         private async Task RunSyncAsync(bool checkOnly)
         {
             if (busy) return;
-            if (!checkOnly && pendingSelfUpdate != null && pendingSelfUpdate.UpdateAvailable)
+            if (!checkOnly && !deferSelfUpdate && pendingSelfUpdate != null && pendingSelfUpdate.UpdateAvailable)
             {
-                await PromptAndRunSelfUpdateAsync(pendingSelfUpdate);
-                return;
+                if (!await PromptAndRunSelfUpdateAsync(pendingSelfUpdate) || closeAfterWork || IsDisposed) return;
             }
             TargetPaths paths = PathResolver.ResolveTarget(txtGameDir.Text);
             if (!paths.Valid)
@@ -1781,12 +1801,13 @@ namespace CS2ModUpdater
 
             try
             {
-                ClientListing listing = await GitHubSyncEngine.FetchClientListingAsync(
-                    mirrorMode, customPrefix, syncRp, AppendLog, cts.Token);
-                cts.Token.ThrowIfCancellationRequested();
+                var token = cts.Token;
+                var listing = await Task.Run(() => GitHubSyncEngine.FetchClientListingAsync(
+                    mirrorMode, customPrefix, syncRp, AppendLog, token), token);
+                token.ThrowIfCancellationRequested();
                 mirrorMode = listing.DownloadMirror;
                 int modSpan = syncRp ? 60 : 90;
-                FolderSyncResult modResult = await GitHubSyncEngine.SyncFolderAsync(
+                FolderSyncResult modResult = await Task.Run(() => GitHubSyncEngine.SyncFolderAsync(
                     "客户端模组",
                     paths.ModsDir,
                     GitHubSyncEngine.ModsManifestName,
@@ -1798,18 +1819,18 @@ namespace CS2ModUpdater
                     AppendLog,
                     delegate(SyncProgress p)
                     {
-                        if (myGen == syncGeneration && !cancelling && cts != null && !cts.IsCancellationRequested)
+                        if (!token.IsCancellationRequested)
                             SetProgressForRun(p.Percent, p.Status, myGen);
                     },
                     10,
                     modSpan,
-                    cts.Token);
+                    token), token);
 
-                cts.Token.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
                 FolderSyncResult rpResult = null;
                 if (syncRp)
                 {
-                    rpResult = await GitHubSyncEngine.SyncFolderAsync(
+                    rpResult = await Task.Run(() => GitHubSyncEngine.SyncFolderAsync(
                         "资源包",
                         paths.ResourcePacksDir,
                         GitHubSyncEngine.ResourcePackManifestName,
@@ -1821,13 +1842,13 @@ namespace CS2ModUpdater
                         AppendLog,
                         delegate(SyncProgress p)
                         {
-                            if (myGen == syncGeneration && !cancelling && cts != null && !cts.IsCancellationRequested)
+                            if (!token.IsCancellationRequested)
                                 SetProgressForRun(p.Percent, p.Status, myGen);
                         },
                         70,
                         30,
-                        cts.Token);
-                    cts.Token.ThrowIfCancellationRequested();
+                        token), token);
+                    token.ThrowIfCancellationRequested();
                 }
 
                 if (checkOnly)
@@ -1861,14 +1882,14 @@ namespace CS2ModUpdater
             catch (OperationCanceledException)
             {
                 SetProgressForRun(0, "已取消", myGen);
-                AppendLog("已取消（未完成文件已清理，未执行旧版删除与清单更新）。");
+                AppendLog("已取消。未完成的下载已清理，已完成的目录更新予以保留。");
             }
             catch (Exception ex)
             {
                 if (cts != null && cts.IsCancellationRequested)
                 {
                     SetProgressForRun(0, "已取消", myGen);
-                    AppendLog("已取消（未完成文件已清理，未执行旧版删除与清单更新）。");
+                    AppendLog("已取消。未完成的下载已清理，已完成的目录更新予以保留。");
                 }
                 else
                 {
@@ -1896,24 +1917,22 @@ namespace CS2ModUpdater
                 SaveConfig();
                 return;
             }
-            if (recovering)
-            {
-                // Let the worker finish or roll back before WinForms tears down the process.
-                e.Cancel = true;
-                closeAfterRecovery = true;
-                cts.Cancel();
-                return;
-            }
             if (busy && cts != null)
             {
-                DialogResult dr = MessageBox.Show(this, "正在同步文件，确定要取消并退出吗？", "确认退出",
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-                if (dr != DialogResult.Yes)
+                // SetBusy retries Close only after the directory transaction
+                // has finished, including any rollback.
+                e.Cancel = true;
+                if (closeAfterWork) return;
+                if (!recovering && !cancelling && MessageBox.Show(this,
+                    "正在同步文件，确定要取消并退出吗？", "确认退出",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                if (busy)
                 {
-                    e.Cancel = true;
+                    closeAfterWork = true;
+                    RequestCancel();
                     return;
                 }
-                cts.Cancel();
+                e.Cancel = false; // Worker finished while the confirmation was open.
             }
             SaveConfig();
         }

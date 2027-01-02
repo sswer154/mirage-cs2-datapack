@@ -551,8 +551,8 @@ final class TrainingBot extends Vindicator {
         var path = getNavigation().getPath();
         if (path != null && !path.isDone()) {
             BlockPos nextPos = path.getNextNodePos();
-            Vec3 next = Vec3.atBottomCenterOf(nextPos);
-            if (distanceToSqr(next) <= 1.7 * 1.7 && Math.abs(next.y - getY()) <= .4) {
+            Vec3 next = BotNavigation.landing(level(), nextPos);
+            if (distanceToSqr(next) <= 1.7 * 1.7 && Math.abs(next.y - getY()) <= BotNavigation.STEP) {
                 PathType door = BotNavigation.doorType(level(), nextPos, level().getBlockState(nextPos),
                         getNavigation().getNodeEvaluator().canOpenDoors());
                 Pose ahead = BotNavigation.clearance(this, next);

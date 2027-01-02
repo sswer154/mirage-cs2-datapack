@@ -23,7 +23,7 @@ abstract class TaCZProneClientShootMixin {
     @Unique private Object cs2fairplay$lastRecoveryResult;
     @Unique private int cs2fairplay$recoveryResults;
 
-    @Inject(method = "shoot()Lcom/tacz/guns/api/entity/ShootResult;", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "shoot()Lcom/tacz/guns/api/entity/ShootResult;", at = @At("HEAD"), cancellable = true, require = 0)
     private void cs2fairplay$blockShot(CallbackInfoReturnable<Object> ci) {
         if (FairPlayClient.recentRespawn()) {
             try {
@@ -44,21 +44,14 @@ abstract class TaCZProneClientShootMixin {
         }
     }
 
-    @Inject(method = "shoot()Lcom/tacz/guns/api/entity/ShootResult;", at = @At("RETURN"))
+    @Inject(method = "shoot()Lcom/tacz/guns/api/entity/ShootResult;", at = @At("RETURN"), require = 0)
     private void cs2fairplay$lockMovementOnShot(CallbackInfoReturnable<Object> ci) {
         if (ci.getReturnValue() instanceof Enum<?> result && result.name().equals("SUCCESS")) {
             ProneClient.fired(player);
         }
     }
 
-    // TaCZ r6 queues shots (including burst follow-ups) on a scheduled executor after shoot() returns.
-    @Inject(method = "lambda$doShoot$2", at = @At(value = "INVOKE", shift = At.Shift.AFTER,
-            target = "Lnet/neoforged/neoforge/network/PacketDistributor;sendToServer(Lnet/minecraft/network/protocol/common/custom/CustomPacketPayload;[Lnet/minecraft/network/protocol/common/custom/CustomPacketPayload;)V"), require = 0)
-    private void cs2fairplay$afterShotSent(CallbackInfo ci) {
-        FairPlayClient.afterShotSent(player);
-    }
-
-    @Inject(method = "shoot()Lcom/tacz/guns/api/entity/ShootResult;", at = @At("RETURN"))
+    @Inject(method = "shoot()Lcom/tacz/guns/api/entity/ShootResult;", at = @At("RETURN"), require = 0)
     private void cs2fairplay$logRecoveryResult(CallbackInfoReturnable<Object> ci) {
         if (!FairPlayClient.logsTaCZRecovery()) return;
         var result = ci.getReturnValue();
@@ -71,12 +64,12 @@ abstract class TaCZProneClientShootMixin {
         Cs2FairPlay.LOGGER.debug("[shoot-recovery] TaCZ client result={}", result);
     }
 
-    @Inject(method = "chargeShoot(Z)Z", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "chargeShoot(Z)Z", at = @At("HEAD"), cancellable = true, require = 0)
     private void cs2fairplay$blockCharge(boolean down, CallbackInfoReturnable<Boolean> ci) {
         if (down && ProneClient.blocksHands(player)) ci.setReturnValue(false);
     }
 
-    @Inject(method = "doShoot", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "doShoot", at = @At("HEAD"), cancellable = true, require = 0)
     private void cs2fairplay$blockQueuedShot(CallbackInfo ci) {
         if (ProneClient.blocksHands(player)) ci.cancel();
     }

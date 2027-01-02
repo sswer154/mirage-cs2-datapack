@@ -20,6 +20,7 @@ def generateLayout = tasks.register('generateCs2ConfigLayout', Sync) {
     if (targetPackage) {
         from(file('../match-support')) {
             include(support ? '*.java' : 'PlayerItemSlot.java')
+            if (project.name == 'cs2server') include 'OptionalMixinPlugin.java'
             if (project.name == 'cs2fairplay') exclude 'PlayerItemSlot.java'
             filteringCharset = 'UTF-8'
             filter { line -> line.replace('package cs2_inventory_package;', "package ${targetPackage};") }

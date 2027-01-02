@@ -14,11 +14,22 @@ import net.minecraft.world.phys.Vec3;
 public final class HuntBossRegression {
     public static void main(String[] args) throws Exception {
         hitParts();
+        twinCountdown();
         objectives();
         boundedAttacks();
         snapshots();
         geometry();
         System.out.println("HuntBossRegression PASS (parts, objectives, warnings, late tracking, rigs, atlases)");
+    }
+
+    private static void twinCountdown() {
+        var link = new HuntBoss.TwinLink<Object>();
+        Object first = new Object(), second = new Object();
+        for (int i = 1; i <= 400; i++) check(link.ready(first, 400) == (i == 400), "twin countdown");
+        for (int i = 0; i < 800; i++) check(!link.ready(first, 400), "no replay on failed revival");
+        check(!link.ready(second, 2) && link.ready(second, 2), "replacement can fall immediately");
+        check(!link.ready(first, 2) && !link.ready(null, 2), "cancel on wipe");
+        check(!link.ready(first, 2) && link.ready(first, 2), "fresh countdown");
     }
 
     private static void hitParts() {

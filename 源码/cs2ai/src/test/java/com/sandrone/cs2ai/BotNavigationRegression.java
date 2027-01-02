@@ -132,6 +132,48 @@ public final class BotNavigationRegression {
                 && BotNavigation.hasFooting(stair, feet.add(0, 1, -.35))
                 && !BotNavigation.hasFooting(stair, feet.add(0, 1, .35)), "stair tread footprint");
         check(!BotNavigation.hasFooting(RaidDoorRegression.grid(Map.of()), feet), "no support in open air");
+        var bottom = Blocks.SPRUCE_SLAB.defaultBlockState();
+        var top = bottom.setValue(net.minecraft.world.level.block.SlabBlock.TYPE,
+                net.minecraft.world.level.block.state.properties.SlabType.TOP);
+        var half = RaidDoorRegression.grid(Map.of(base, bottom, base.east(), top));
+        var lowerFeet = feet.add(0, .5, 0);
+        var upperFeet = feet.add(1, 1, 0);
+        check(BotNavigation.hasFooting(half, lowerFeet) && BotNavigation.hasFooting(half, upperFeet)
+                && !BotNavigation.hasFooting(half, feet.add(0, 1, 0)), "suspended lower and upper slab spawns");
+        check(lowerFeet.equals(BotNavigation.nearbySpawn(half, upperFeet, null,
+                p -> !p.equals(upperFeet) && BotNavigation.hasFooting(half, p))), "occupied top to lower slab");
+        check(upperFeet.equals(BotNavigation.nearbySpawn(half, lowerFeet, null,
+                p -> !p.equals(lowerFeet) && BotNavigation.hasFooting(half, p))), "occupied lower to upper slab");
+        var zone = new net.minecraft.world.phys.AABB(0, 65, 0, 3, 67, 1);
+        check(BotNavigation.nearbySpawn(half, upperFeet, zone, lowerFeet::equals) == null,
+                "fallback checks bounds at actual slab height");
+        var deck = RaidDoorRegression.grid(Map.of(base, bottom, base.east(), bottom, base.east(2), top));
+        check(feet.add(2, 1, 0).equals(BotNavigation.nearbySpawn(deck, upperFeet, zone,
+                p -> BotNavigation.hasFooting(deck, p))), "skip nearer out-of-zone slab before choosing fallback");
+        check(BotNavigation.nearbySpawn(deck, lowerFeet, null, p -> false) == null,
+                "no free substitute remains when every surface is occupied");
+        check(BotNavigation.nearbySpawn(RaidDoorRegression.grid(Map.of()), lowerFeet, null,
+                p -> p.y == lowerFeet.y) == null, "no invented half-step in air");
+        check(BotNavigation.landing(half, base.above()).equals(feet.add(0, .5, 0))
+                && BotNavigation.landing(half, base.east().above()).equals(feet.add(1, 1, 0)), "real node heights");
+        var path = new Path(List.of(new Node(0, 65, 0)), base.above(), true);
+        check(!BotNavigation.roamSafePath(half, p -> p.y < 65, feet.add(1, 1, 0), path, true),
+                "lower slab inside excluded level");
+        check(BotNavigation.stepSurface(half, feet).equals(feet.add(0, .5, 0))
+                && BotNavigation.stepSurface(half, feet.add(1, .5, 0)).equals(feet.add(1, 1, 0)),
+                "bottom to top slab");
+        check(BotNavigation.stepSurface(half, feet.add(.19, 1, 0)).y == 64.5
+                && BotNavigation.stepSurface(half, feet.add(.21, .5, 0)).y == 65,
+                "leading and trailing foot at lip");
+        check(BotNavigation.stepSurface(stair, feet.add(0, 1, .34)).y == 64.5
+                && BotNavigation.stepSurface(stair, feet.add(0, .5, .2)).y == 65, "stair treads");
+        check(BotNavigation.stepSurface(half, feet.add(-.51, .5, 0)) == null
+                && BotNavigation.stepSurface(half, feet.add(1, 0, 0)) == null
+                && BotNavigation.stepSurface(half, feet.add(0, 1.1, 0)) == null,
+                "no bridge, high ledge or drop");
+        var corner = RaidDoorRegression.grid(Map.of(base, bottom, base.east().south(), top));
+        check(BotNavigation.stepSurface(corner, feet.add(.25, .5, .25)).y == 65,
+                "diagonal edge of footprint");
         var grate = RaidDoorRegression.grid(Map.of(base.below(), Blocks.WAXED_WEATHERED_COPPER_GRATE.defaultBlockState()));
         check(BotNavigation.hasFooting(grate, feet), "copper grate supports footing in engine room");
         for (double dy : new double[]{0, .5, -.5, 1, -1, -1.5, -2}) {
@@ -170,23 +212,23 @@ public final class BotNavigationRegression {
         var insideStart = new Vec3(11.5, 80.0, 44.5);
         var outsidePath = new Path(List.of(new Node(5, 80, 54), new Node(5, 80, 64), new Node(10, 80, 76)),
                 new BlockPos(10, 80, 76), true);
-        check(BotNavigation.roamSafePath(excluded, outsideStart, outsidePath, true), "outside path allowed");
+        check(BotNavigation.roamSafePath(RaidDoorRegression.grid(Map.of()), excluded, outsideStart, outsidePath, true), "outside path allowed");
         var shortcutPath = new Path(List.of(new Node(8, 80, 54), new Node(11, 80, 55), new Node(10, 80, 76)),
                 new BlockPos(10, 80, 76), true);
-        check(!BotNavigation.roamSafePath(excluded, outsideStart, shortcutPath, true), "corridor shortcut rejected");
-        check(!BotNavigation.roamSafePath(excluded, outsideStart, shortcutPath, false), "partial shortcut rejected");
+        check(!BotNavigation.roamSafePath(RaidDoorRegression.grid(Map.of()), excluded, outsideStart, shortcutPath, true), "corridor shortcut rejected");
+        check(!BotNavigation.roamSafePath(RaidDoorRegression.grid(Map.of()), excluded, outsideStart, shortcutPath, false), "partial shortcut rejected");
         var exitPath = new Path(List.of(new Node(11, 80, 50), new Node(8, 80, 54), new Node(5, 80, 54)),
                 new BlockPos(5, 80, 54), true);
-        check(BotNavigation.roamSafePath(excluded, insideStart, exitPath, true), "retreat out of corridor allowed");
+        check(BotNavigation.roamSafePath(RaidDoorRegression.grid(Map.of()), excluded, insideStart, exitPath, true), "retreat out of corridor allowed");
         var reentryPath = new Path(List.of(new Node(11, 80, 48), new Node(8, 80, 54), new Node(11, 80, 58)),
                 new BlockPos(11, 80, 58), true);
-        check(!BotNavigation.roamSafePath(excluded, insideStart, reentryPath, true), "exit then re-entry rejected");
+        check(!BotNavigation.roamSafePath(RaidDoorRegression.grid(Map.of()), excluded, insideStart, reentryPath, true), "exit then re-entry rejected");
         var stayInsidePath = new Path(List.of(new Node(11, 80, 46), new Node(11, 80, 50)),
                 new BlockPos(11, 80, 50), true);
-        check(!BotNavigation.roamSafePath(excluded, insideStart, stayInsidePath, true), "ending inside rejected when exit required");
-        check(BotNavigation.roamSafePath(excluded, insideStart, stayInsidePath, false), "partial retreat segment inside allowed");
-        check(!BotNavigation.roamSafePath(excluded, outsideStart, null, false), "null path rejected");
-        check(!BotNavigation.roamSafePath(excluded, outsideStart, new Path(List.of(), BlockPos.ZERO, false), false),
+        check(!BotNavigation.roamSafePath(RaidDoorRegression.grid(Map.of()), excluded, insideStart, stayInsidePath, true), "ending inside rejected when exit required");
+        check(BotNavigation.roamSafePath(RaidDoorRegression.grid(Map.of()), excluded, insideStart, stayInsidePath, false), "partial retreat segment inside allowed");
+        check(!BotNavigation.roamSafePath(RaidDoorRegression.grid(Map.of()), excluded, outsideStart, null, false), "null path rejected");
+        check(!BotNavigation.roamSafePath(RaidDoorRegression.grid(Map.of()), excluded, outsideStart, new Path(List.of(), BlockPos.ZERO, false), false),
                 "empty path rejected");
     }
 
@@ -295,9 +337,9 @@ public final class BotNavigationRegression {
             var door = offset.offset(2, 68, -111);
             var path = new Path(List.of(new Node(door.getX(), door.getY(), door.getZ()),
                     new Node(outside.getX(), outside.getY(), outside.getZ())), outside, true);
-            check(!BotNavigation.roamSafePath(room::contains, Vec3.atBottomCenterOf(outside), path, true),
+            check(!BotNavigation.roamSafePath(RaidDoorRegression.grid(Map.of()), room::contains, Vec3.atBottomCenterOf(outside), path, true),
                     "no shortcut via the open tool room");
-            check(BotNavigation.roamSafePath(room::contains, Vec3.atBottomCenterOf(inside), path, true),
+            check(BotNavigation.roamSafePath(RaidDoorRegression.grid(Map.of()), room::contains, Vec3.atBottomCenterOf(inside), path, true),
                     "allow outward path for a displaced guard");
         }
         trajectory("straight", t -> new Vec3(t * .2, 0, 0), 160, null);

@@ -21,6 +21,12 @@ final class LobbyAdmissionRegression {
 
     static void verify() throws CommandSyntaxException {
         roster();
+        check(LobbyMenu.canEditBots(0, false) && LobbyMenu.canEditBots(7, false), "idle lobby bot controls");
+        check(!LobbyMenu.canEditBots(8, false), "deathmatch spectator or participant without OP cannot edit bots");
+        check(LobbyMenu.canEditBots(8, true), "deathmatch OP can edit bots");
+        for (int state : List.of(1, 2, 3, 4, 5, 6, 9))
+            check(!LobbyMenu.canEditBots(state, false) && !LobbyMenu.canEditBots(state, true),
+                    "bot controls closed outside lobby and deathmatch " + state);
         for (String mode : List.of("standard", "endless", "weekly", "campaign")) {
             for (String difficulty : List.of("hard", "hell")) {
                 String text = String.join(" ", LobbyMenu.difficultyDesc(difficulty, mode));

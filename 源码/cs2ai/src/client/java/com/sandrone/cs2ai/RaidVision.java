@@ -6,10 +6,13 @@ import org.lwjgl.glfw.GLFW;
 /** Round membership and equipment permission have different lifetimes. */
 public final class RaidVision {
     private boolean playing, permitted, enabled;
+    private RaidVisionWire.View observed = RaidVisionWire.View.OFF;
+    private int observedAt;
 
     void playing(boolean active) {
         playing = active;
         permitted = enabled = false;
+        observed = RaidVisionWire.View.OFF;
     }
 
     boolean playing() { return playing; }
@@ -39,6 +42,17 @@ public final class RaidVision {
     }
 
     boolean enabled(boolean ownView) { return available() && ownView && enabled; }
+
+    void observe(RaidVisionWire.View target, int tick) {
+        observed = target;
+        observedAt = tick;
+    }
+
+    boolean observed(boolean firstPersonSpectator, int entity, java.util.UUID player, int tick) {
+        int age = tick - observedAt;
+        return firstPersonSpectator && observed.entity() != -1 && observed.entity() == entity
+                && observed.player().equals(player) && age >= 0 && age < 100;
+    }
 
     void toggle(boolean ownView) {
         if (available() && ownView) enabled = !enabled;

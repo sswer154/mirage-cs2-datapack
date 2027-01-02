@@ -16,7 +16,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(targets = "net.mcreator.pronewaspressed.procedures.ProneLogicProcedure", remap = false)
 abstract class ProneWasPressedPoseMixin {
     @Inject(method = "execute(Lnet/neoforged/bus/api/Event;Lnet/minecraft/world/entity/Entity;)V",
-            at = @At("HEAD"), cancellable = true)
+            at = @At("HEAD"), cancellable = true, require = 0)
     private static void cs2fairplay$avoidReplacingPose(Event event, Entity entity, CallbackInfo ci) {
         if (entity instanceof ServerPlayer server && ProneServer.controlled(server)
                 || entity instanceof LivingEntity living && entity.level().isClientSide && ProneClient.synchronizedPose(living)) {

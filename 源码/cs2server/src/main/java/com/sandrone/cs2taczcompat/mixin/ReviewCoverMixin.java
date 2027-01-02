@@ -19,14 +19,14 @@ abstract class ReviewCoverMixin {
     @Unique private final CoverAudit cs2cover$audit = new CoverAudit();
 
     @ModifyExpressionValue(method = "recordGunHit", at = @At(value = "INVOKE",
-            target = "Lcom/sandrone/cs2fairplay/OccludedTracking;solidWallBetween(Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/Vec3;Z)Z"))
+            target = "Lcom/sandrone/cs2fairplay/OccludedTracking;solidWallBetween(Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/Vec3;Z)Z"), require = 0)
     private boolean cs2cover$record(boolean occluded, MinecraftServer server, ServerPlayer shooter, ServerPlayer victim,
                                      int auditTick, int gameTick, int round, String weapon) {
         return !cs2cover$audit.record(shooter, victim, auditTick, round, weapon) && occluded;
     }
 
     @WrapOperation(method = "write", at = @At(value = "INVOKE",
-            target = "Lcom/google/gson/Gson;toJson(Ljava/lang/Object;)Ljava/lang/String;"))
+            target = "Lcom/google/gson/Gson;toJson(Ljava/lang/Object;)Ljava/lang/String;"), require = 0)
     private String cs2cover$report(Gson gson, Object report, Operation<String> original) {
         if (cs2cover$audit.empty()) return original.call(gson, report);
         var json = gson.toJsonTree(report).getAsJsonObject();

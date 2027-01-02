@@ -233,14 +233,21 @@ public class Cs2Grenade {
         GrenadeManager.tick(paused);
         GrenadeManager.syncSmoke(server.getTickCount());
         if (event.getServer() != null) {
-            c4Sfx.tick(server, bombPlanted && state != null && state.value() >= 4 && state.value() <= 6, paused);
             int now = event.getServer().getTickCount();
             for (net.minecraft.server.level.ServerPlayer p : event.getServer().getPlayerList().getPlayers()) {
                 GrenadeManager.playerTick(p, now);
                 C4Plant.tick(p);
-                C4Defuse.tick(p);
+                if (!paused) C4Defuse.tick(p);
                 // 脚步声改由客户端模组 cs2footsteps 播放，服务端不再发包
             }
+            // A completed defuse, round end or reset clears the latch before
+            // the final countdown may become an audible explosion.
+            if (!paused && C4Defuse.pendingExpiry(scoreboard)) {
+                server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(),
+                        "function cs2:bomb/boom");
+            }
+            C4Defuse.clearFinished(scoreboard);
+            c4Sfx.tick(server, C4Objective.isPlanted(scoreboard) && state != null && state.value() == 4, paused);
         }
         if (event.getServer() != null) {
             SurgeryKit.tick(event.getServer(), event.getServer().getTickCount());

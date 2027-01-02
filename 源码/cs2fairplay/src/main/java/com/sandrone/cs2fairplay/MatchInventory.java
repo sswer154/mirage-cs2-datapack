@@ -184,10 +184,12 @@ public final class MatchInventory {
         if (!player.isAlive() || player.hasDisconnected() || !player.server.isRunning()) return RestoreResult.FAILED;
         var snapshot = player.getData(SAVED);
         try {
-            var contents = prepare(player, snapshot);
-            GameType mode = legacy(snapshot) ? Deathmatch.originalMode(player) : GameType.byId(snapshot.getInt("mode"));
+            boolean old = legacy(snapshot);
+            GameType mode = old ? Deathmatch.originalMode(player) : GameType.byId(snapshot.getInt("mode"));
             // The cast command is a transition into spectator mode, not an exit to the lobby.
             if (player.getTeam() != null && "cs2_cast".equals(player.getTeam().getName())) mode = GameType.SPECTATOR;
+            // InventoryFree exposes all slots in spectator mode, even for a survival snapshot.
+            var contents = InventorySnapshot.prepare(player, snapshot, old, mode);
             InventorySnapshot.clear(player, contents.slots());
             InventorySnapshot.setMode(player, mode);
             InventorySnapshot.write(player, contents, snapshot);

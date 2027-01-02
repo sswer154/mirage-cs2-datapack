@@ -13,6 +13,8 @@ import java.util.Map;
 import java.util.UUID;
 
 final class AuditCompare {
+    // The live coverage journal is independent evidence and must survive the legacy upload.
+    static final String UPLOAD = ".client-upload.tsv";
     private static final int WINDOW = 12;
     private static final int MAX_TICK = 24 * 60 * 60 * 20;
 
@@ -24,6 +26,21 @@ final class AuditCompare {
 
     static Path file(Path directory, UUID player, String playerId, String suffix) {
         return directory.resolve(directory.getFileName() + "-" + playerId + "-" + player + suffix);
+    }
+
+    static List<String> reviewFiles(Path directory, UUID player, String playerId, boolean upload) {
+        var files = new ArrayList<String>();
+        for (String suffix : List.of(".server.tsv", UPLOAD, ".review.txt")) {
+            var path = file(directory, player, playerId, suffix);
+            // Settlement can precede both the queued status report and the staggered upload.
+            if (Files.isRegularFile(path) || upload && !suffix.equals(".server.tsv")) {
+                files.add(path.getFileName().toString());
+            } else if (suffix.equals(UPLOAD)) {
+                var legacy = file(directory, player, playerId, ".client.tsv");
+                if (Files.isRegularFile(legacy)) files.add(legacy.getFileName().toString());
+            }
+        }
+        return List.copyOf(files);
     }
 
     static void migrate(Path directory) throws IOException {
@@ -38,13 +55,21 @@ final class AuditCompare {
     }
 
     static boolean save(Path path, UUID player, String playerId, byte[] bytes) {
+        if (bytes.length == 0 || bytes.length > AuditWire.MAX_FILE) return false;
         try {
             var client = read(new String(bytes, StandardCharsets.UTF_8), true);
+            if (client.isEmpty()) return false;
             var serverPath = file(path, player, playerId, ".server.tsv");
             var server = Files.exists(serverPath) ? read(Files.readString(serverPath), false) : List.<Entry>of();
-            Files.write(file(path, player, playerId, ".client-received.tsv"), bytes);
-            Files.deleteIfExists(file(path, player, playerId, ".client.tsv"));
-            Files.writeString(file(path, player, playerId, ".review.txt"), summarize(server, client));
+            var summary = summarize(server, client);
+            var pending = Files.createTempFile(path, "audit-upload-", ".tmp");
+            try {
+                Files.write(pending, bytes);
+                Files.move(pending, file(path, player, playerId, UPLOAD), java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                Files.writeString(file(path, player, playerId, ".review.txt"), summary);
+            } finally {
+                Files.deleteIfExists(pending);
+            }
             return true;
         } catch (IOException | IllegalArgumentException e) {
             LogUtils.getLogger().warn("Could not receive CS2 match audit for {}", player, e);
@@ -54,8 +79,12 @@ final class AuditCompare {
 
     private static List<Entry> read(String content, boolean client) {
         var entries = new ArrayList<Entry>();
-        for (String line : content.split("\n")) {
-            String[] parts = line.split("\t", -1);
+        for (int start = 0; start < content.length();) {
+            int end = content.indexOf('\n', start);
+            if (end < 0) end = content.length();
+            if (end - start > 192 || entries.size() >= 131072) throw new IllegalArgumentException("Audit row limit");
+            String[] parts = content.substring(start, end).split("\t", 5);
+            start = end + 1;
             if (parts.length != 4 || parts[3].length() > 128
                     || (client && !validClientValue(parts[2], parts[3]))) {
                 throw new IllegalArgumentException("Invalid audit row");
@@ -73,7 +102,7 @@ final class AuditCompare {
             case "session" -> value.equals("enter");
             case "limit" -> value.equals("cap");
             case "slot" -> value.matches("[0-8]");
-            case "fire", "reload", "draw" -> value.equals("1");
+            case "fire", "reload", "draw", "melee" -> value.equals("1");
             case "input" -> value.matches("(forward|back|left|right|jump|sneak|sprint|attack|use|tacz_reload|tacz_fire):(down|up)");
             case "move" -> {
                 var coordinates = value.split(",", -1);
@@ -121,7 +150,7 @@ final class AuditCompare {
                 .append(java.util.stream.Stream.concat(server.stream(), client.stream()).anyMatch(e -> e.kind.equals("limit"))).append('\n')
                 .append("server_last_tick=").append(lastTick(server)).append('\n')
                 .append("client_last_tick=").append(lastTick(client)).append('\n');
-        for (String kind : List.of("fire", "reload", "draw", "slot")) {
+        for (String kind : List.of("fire", "reload", "draw", "melee", "slot")) {
             var reference = new HashMap<Long, Integer>();
             for (Entry e : events.getOrDefault(kind, List.of())) {
                 long key = actionKey(e, kind, e.tick);

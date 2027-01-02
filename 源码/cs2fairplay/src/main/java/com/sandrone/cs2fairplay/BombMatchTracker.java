@@ -402,16 +402,8 @@ final class BombMatchTracker {
             var findings = new ArrayList<MatchReview.Subject>();
             for (var row : participants) {
                 if (!config.enabled() || row.occludedTracking.size() < config.minEpisodes()) continue;
-                var files = new ArrayList<String>();
-                String playerId = AuditCompare.filePlayerId(row.name);
-                for (String suffix : List.of(".server.tsv", ".client.tsv", ".review.txt")) {
-                    var path = AuditCompare.file(match.path, row.uuid, playerId, suffix);
-                    if (java.nio.file.Files.isRegularFile(path) || (match.upload && !suffix.equals(".server.tsv"))) {
-                        files.add(path.getFileName().toString());
-                    }
-                }
                 findings.add(new MatchReview.Subject(row.uuid, row.name, "occluded_target_tracking",
-                        List.copyOf(row.occludedTracking), List.copyOf(files)));
+                        List.copyOf(row.occludedTracking), match.reviewFiles(row.uuid, row.name)));
             }
             MatchReview.write(match.path, match.start, config, findings, match.evidenceFiles());
             match.timeline.write(match.path, match.start);

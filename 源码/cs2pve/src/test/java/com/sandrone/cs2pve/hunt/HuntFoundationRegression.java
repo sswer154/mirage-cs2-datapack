@@ -244,6 +244,10 @@ public final class HuntFoundationRegression {
         check(HuntConfig.WeaponCategory.classifyGunId("tacz:rpk") == HuntConfig.WeaponCategory.MG, "rpk MG");
         check(HuntConfig.WeaponCategory.classifyGunId("tacz:fn_evolys") == HuntConfig.WeaponCategory.MG, "fn_evolys MG");
         check(HuntConfig.WeaponCategory.classifyGunId("tacz:m249") == HuntConfig.WeaponCategory.MG, "m249 MG");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:mg42") == HuntConfig.WeaponCategory.MG, "mg42 MG");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:smg_custom") == HuntConfig.WeaponCategory.SMG, "smg prefix");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:SMG_MP5") == HuntConfig.WeaponCategory.SMG, "SMG prefix");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:ump45") == HuntConfig.WeaponCategory.SMG, "ump45 SMG");
         check(HuntConfig.WeaponCategory.classifyGunId("tacz:minigun") == HuntConfig.WeaponCategory.MG, "minigun MG");
         check(HuntConfig.WeaponCategory.classifyGunId("tacz:mk14") == HuntConfig.WeaponCategory.SNIPER, "mk14 SNIPER");
         check(HuntConfig.WeaponCategory.classifyGunId("tacz:ai_awp") == HuntConfig.WeaponCategory.SNIPER, "ai_awp SNIPER");
@@ -322,6 +326,11 @@ public final class HuntFoundationRegression {
         HuntTelegraph dec = HuntTelegraph.read(buf);
         check(dec.id() == 7 && dec.shape() == HuntTelegraph.Shape.CONE && dec.colorRgb() == 0xFF2255,
                 "Telegraph wire round-trip");
+        buf.release();
+        check(!HuntTelegraph.cone(8,0,0,0,0,1,Float.MAX_VALUE,20,true,0).validForDraw(),
+                "unbounded sector rejected");
+        check(!HuntTelegraph.circle(9,Double.NaN,0,0,2,20,true,0).validForDraw(),
+                "non-finite center rejected");
 
         // 7. Stats, DPS share %, Boss MVP & Grading
         HuntStats stats = new HuntStats();
@@ -500,6 +509,7 @@ public final class HuntFoundationRegression {
 
         HuntRouteRegression.main(args);
         HuntBossRegression.main(new String[0]);
+        com.sandrone.cs2pve.fx.PveBatchRegression.run();
         tradeSlots();
         System.out.println("HuntFoundationRegression PASSED");
     }

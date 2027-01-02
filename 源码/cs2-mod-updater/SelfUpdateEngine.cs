@@ -2,10 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Net;
 using System.Net.Http;
 using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -15,12 +15,21 @@ namespace CS2ModUpdater
 {
     public sealed class UpdaterMeta
     {
-        public string Version { get; set; }
-        public string File { get; set; }
-        public string Sha256 { get; set; }
-        public string GitBlobSha1 { get; set; }
-        public long Size { get; set; }
-        public string DownloadUrl { get; set; }
+        public string Version { get; private set; }
+        public string File { get { return GitHubSyncEngine.RemoteUpdaterPath; } }
+        public string Sha256 { get; private set; }
+        public string GitBlobSha1 { get; private set; }
+        public long Size { get; private set; }
+        internal bool Official { get; private set; }
+
+        internal UpdaterMeta(string version, string sha256, string sha1, long size, bool official)
+        {
+            Version = version;
+            Sha256 = sha256;
+            GitBlobSha1 = sha1;
+            Size = size;
+            Official = official;
+        }
     }
 
     public sealed class SelfUpdateCheckResult
@@ -108,184 +117,65 @@ namespace CS2ModUpdater
 
         public static UpdaterMeta ParseUpdaterMeta(string json)
         {
-            if (string.IsNullOrWhiteSpace(json)) return null;
-            string clean = json.Trim();
-            if (clean.Length > 0 && clean[0] == '\uFEFF') clean = clean.Substring(1).Trim();
-            JavaScriptSerializer serializer = new JavaScriptSerializer();
-            Dictionary<string, object> dict = serializer.Deserialize<Dictionary<string, object>>(clean);
-            if (dict == null) return null;
-
-            UpdaterMeta meta = new UpdaterMeta();
-            meta.Version = GetString(dict, "version").Trim();
-            meta.File = GetString(dict, "file").Trim();
-            if (string.IsNullOrEmpty(meta.File)) meta.File = GitHubSyncEngine.RemoteUpdaterPath;
-            meta.Sha256 = GetString(dict, "sha256").Trim().ToLowerInvariant();
-            meta.GitBlobSha1 = GetString(dict, "git_blob_sha1").Trim().ToLowerInvariant();
-            meta.Size = GetLong(dict, "size");
-            return meta;
+            return ParseUpdaterMeta(json, false);
         }
 
-        public static bool NeedsSelfUpdate(string localSha256, string localGitBlobSha1, string currentVersion, UpdaterMeta remote)
+        private static UpdaterMeta ParseUpdaterMeta(string json, bool official)
         {
-            if (remote == null) return false;
-            bool hasSha256 = !string.IsNullOrEmpty(remote.Sha256);
-            bool hasSha1 = !string.IsNullOrEmpty(remote.GitBlobSha1);
-            if (!hasSha256 && !hasSha1) return false;
-
-            if (hasSha256 && !string.IsNullOrEmpty(localSha256)
-                && string.Equals(localSha256, remote.Sha256, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-            if (hasSha1 && !string.IsNullOrEmpty(localGitBlobSha1)
-                && string.Equals(localGitBlobSha1, remote.GitBlobSha1, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            if (!string.IsNullOrEmpty(remote.Version) && !string.IsNullOrEmpty(currentVersion))
-            {
-                if (CompareVersion(remote.Version, currentVersion) < 0) return false;
-            }
-            return true;
+            if (string.IsNullOrWhiteSpace(json)) throw new InvalidDataException("更新器清单为空。");
+            var dict = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json.TrimStart('\uFEFF'));
+            if (dict == null || GetString(dict, "file") != GitHubSyncEngine.RemoteUpdaterPath)
+                throw new InvalidDataException("更新器清单的文件路径不是官方固定路径。");
+            string version = GetString(dict, "version");
+            string sha256 = GetString(dict, "sha256");
+            string sha1 = GetString(dict, "git_blob_sha1");
+            long size = GetLong(dict, "size");
+            Version parsed;
+            if (!Regex.IsMatch(version, @"\A[0-9]+\.[0-9]+\.[0-9]+\z") || !Version.TryParse(version, out parsed)
+                || size < 16384 || size > 64 * 1024 * 1024
+                || !Regex.IsMatch(sha256, @"\A[0-9a-fA-F]{64}\z")
+                || !Regex.IsMatch(sha1, @"\A[0-9a-fA-F]{40}\z"))
+                throw new InvalidDataException("更新器清单的版本、大小或哈希无效。");
+            return new UpdaterMeta(version, sha256.ToLowerInvariant(), sha1.ToLowerInvariant(), size, official);
         }
 
-        public static async Task<SelfUpdateCheckResult> CheckForUpdateAsync(
-            int mirrorMode,
-            string customMirrorPrefix,
-            CancellationToken ct)
+        public static bool NeedsSelfUpdate(string localSha256, string currentVersion, UpdaterMeta remote)
         {
-            string selfPath = GetCurrentExePath();
-            if (string.IsNullOrEmpty(selfPath) || !File.Exists(selfPath))
-            {
-                throw new IOException("无法定位当前更新器程序路径。");
-            }
-
-            using (CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
-            {
-                timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
-                CancellationToken token = timeoutCts.Token;
-
-                UpdaterMeta meta = null;
-                string sourceLabel = null;
-                bool sawNotFound = false;
-                string lastErr = null;
-
-                List<int> modes = new List<int>();
-                modes.Add(mirrorMode);
-                if (mirrorMode != 0) modes.Add(0);
-
-                for (int i = 0; i < modes.Count; i++)
-                {
-                    token.ThrowIfCancellationRequested();
-                    int mode = modes[i];
-                    string url = GitHubSyncEngine.BuildRawFileUrl(GitHubSyncEngine.RemoteUpdaterMetaPath, mode, customMirrorPrefix, true);
-                    try
-                    {
-                        using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, url))
-                        {
-                            req.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
-                            using (HttpResponseMessage resp = await GitHubSyncEngine.Client.SendAsync(req, token))
-                            {
-                                if (resp.StatusCode == HttpStatusCode.NotFound)
-                                {
-                                    sawNotFound = true;
-                                    lastErr = "远端版本清单不存在（HTTP 404）";
-                                    continue;
-                                }
-                                resp.EnsureSuccessStatusCode();
-                                byte[] bytes = await resp.Content.ReadAsByteArrayAsync();
-                                string text = Encoding.UTF8.GetString(bytes);
-                                UpdaterMeta parsed = ParseUpdaterMeta(text);
-                                if (parsed != null && (!string.IsNullOrEmpty(parsed.Sha256) || !string.IsNullOrEmpty(parsed.GitBlobSha1)))
-                                {
-                                    meta = parsed;
-                                    sourceLabel = GitHubSyncEngine.MirrorLabel(mode);
-                                    break;
-                                }
-                                lastErr = "远端版本清单格式无效";
-                            }
-                        }
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
-                        lastErr = "检查超时";
-                        break;
-                    }
-                    catch (Exception ex)
-                    {
-                        lastErr = ex.Message;
-                    }
-                }
-
-                // Fallback to GitHub Contents API only if updater-version.json does not exist yet (404).
-                if (meta == null && sawNotFound)
-                {
-                    meta = await TryFetchMetaFromContentsApiAsync(token, delegate(string err) { lastErr = err; });
-                    if (meta != null) sourceLabel = "GitHub API";
-                }
-
-                if (meta == null)
-                {
-                    throw new IOException("检查更新器版本失败：" + (string.IsNullOrEmpty(lastErr) ? "网络连接失败" : lastErr));
-                }
-
-                string localSha256 = GitHubSyncEngine.ComputeSha256(selfPath, token);
-                string localSha1 = GitHubSyncEngine.ComputeGitBlobSha1(selfPath, token);
-                bool available = NeedsSelfUpdate(localSha256, localSha1, GitHubSyncEngine.AppVersion, meta);
-
-                return new SelfUpdateCheckResult
-                {
-                    UpdateAvailable = available,
-                    CurrentVersion = GitHubSyncEngine.AppVersion,
-                    RemoteVersion = string.IsNullOrEmpty(meta.Version) ? "新版" : meta.Version,
-                    RemoteMeta = meta,
-                    SourceLabel = sourceLabel
-                };
-            }
+            return remote != null && CompareVersion(remote.Version, currentVersion) >= 0
+                && !string.Equals(localSha256, remote.Sha256, StringComparison.OrdinalIgnoreCase);
         }
 
-        private static async Task<UpdaterMeta> TryFetchMetaFromContentsApiAsync(CancellationToken ct, Action<string> reportErr)
+        public static Task<SelfUpdateCheckResult> CheckForUpdateAsync(
+            int mirrorMode, string customMirrorPrefix, CancellationToken ct)
         {
-            string apiUrl = "https://api.github.com/repos/" + GitHubSyncEngine.RepoOwner + "/" + GitHubSyncEngine.RepoName
-                + "/contents/" + GitHubSyncEngine.EncodeRepoPath(GitHubSyncEngine.RemoteUpdaterPath)
-                + "?ref=" + Uri.EscapeDataString(GitHubSyncEngine.Branch);
-            try
+            return CheckForUpdateAsync(mirrorMode, customMirrorPrefix, ct, GitHubSyncEngine.Client);
+        }
+
+        internal static async Task<SelfUpdateCheckResult> CheckForUpdateAsync(
+            int mirrorMode, string customMirrorPrefix, CancellationToken ct, HttpClient http)
+        {
+            if (mirrorMode == 3 && !GitHubSyncEngine.ValidMirrorPrefix(customMirrorPrefix))
+                throw new ArgumentException("请填写有效的 HTTPS 镜像前缀。");
+            // Until a signing key is provisioned, only the official HTTPS origin can
+            // authorize executable hashes. Never fall back to mirror metadata or SHA-1 alone.
+            string url = GitHubSyncEngine.BuildRawFileUrl(GitHubSyncEngine.RemoteUpdaterMetaPath, 0, "", true);
+            string json = await GitHubSyncEngine.ReadListingAsync(http, url, false, ct).ConfigureAwait(false);
+            var meta = ParseUpdaterMeta(json, true);
+            string localSha256 = GitHubSyncEngine.ComputeSha256(GetCurrentExePath(), ct);
+            return new SelfUpdateCheckResult
             {
-                using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, apiUrl))
-                {
-                    req.Headers.Accept.ParseAdd("application/vnd.github.v3+json");
-                    using (HttpResponseMessage resp = await GitHubSyncEngine.Client.SendAsync(req, ct))
-                    {
-                        resp.EnsureSuccessStatusCode();
-                        string json = await resp.Content.ReadAsStringAsync();
-                        JavaScriptSerializer serializer = new JavaScriptSerializer();
-                        Dictionary<string, object> dict = serializer.Deserialize<Dictionary<string, object>>(json);
-                        if (dict == null) return null;
-                        string sha = GetString(dict, "sha").Trim().ToLowerInvariant();
-                        long size = GetLong(dict, "size");
-                        if (string.IsNullOrEmpty(sha)) return null;
-                        return new UpdaterMeta
-                        {
-                            Version = "",
-                            File = GitHubSyncEngine.RemoteUpdaterPath,
-                            Sha256 = "",
-                            GitBlobSha1 = sha,
-                            Size = size
-                        };
-                    }
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                if (reportErr != null) reportErr(ex.Message);
-                return null;
-            }
+                UpdateAvailable = NeedsSelfUpdate(localSha256, GitHubSyncEngine.AppVersion, meta),
+                CurrentVersion = GitHubSyncEngine.AppVersion,
+                RemoteVersion = meta.Version,
+                RemoteMeta = meta,
+                SourceLabel = GitHubSyncEngine.MirrorLabel(0)
+            };
+        }
+
+        private static void RequireOfficial(UpdaterMeta meta)
+        {
+            if (meta == null || !meta.Official || CompareVersion(meta.Version, GitHubSyncEngine.AppVersion) < 0)
+                throw new InvalidDataException("缺少有效的官方版本清单，已停止自更新。");
         }
 
         public static void EnsureDirectoryWritable(string targetExePath)
@@ -308,33 +198,26 @@ namespace CS2ModUpdater
             }
         }
 
-        public static async Task<string> DownloadSelfUpdateAsync(
-            UpdaterMeta meta,
-            int mirrorMode,
-            string customMirrorPrefix,
-            Action<string> log,
-            Action<SyncProgress> progress,
-            CancellationToken ct)
+        public static Task<string> DownloadSelfUpdateAsync(
+            UpdaterMeta meta, int mirrorMode, string customMirrorPrefix,
+            Action<string> log, Action<SyncProgress> progress, CancellationToken ct)
         {
-            if (meta == null) throw new ArgumentNullException("meta");
-            string filePath = string.IsNullOrEmpty(meta.File) ? GitHubSyncEngine.RemoteUpdaterPath : meta.File;
+            return DownloadSelfUpdateAsync(meta, mirrorMode, customMirrorPrefix, log, progress, ct, GitHubSyncEngine.Client);
+        }
 
-            List<string> urls = new List<string>();
-            List<string> labels = new List<string>();
-            if (!string.IsNullOrEmpty(meta.DownloadUrl))
+        internal static async Task<string> DownloadSelfUpdateAsync(
+            UpdaterMeta meta, int mirrorMode, string customMirrorPrefix,
+            Action<string> log, Action<SyncProgress> progress, CancellationToken ct, HttpClient http)
+        {
+            RequireOfficial(meta);
+            var urls = new List<string>();
+            var labels = new List<string>();
+            urls.Add(GitHubSyncEngine.BuildRawFileUrl(GitHubSyncEngine.RemoteUpdaterPath, mirrorMode, customMirrorPrefix, true));
+            labels.Add(GitHubSyncEngine.MirrorLabel(mirrorMode));
+            if (mirrorMode != 0)
             {
-                urls.Add(meta.DownloadUrl);
-                labels.Add("指定地址");
-            }
-            else
-            {
-                urls.Add(GitHubSyncEngine.BuildRawFileUrl(filePath, mirrorMode, customMirrorPrefix, true));
-                labels.Add(GitHubSyncEngine.MirrorLabel(mirrorMode));
-                if (mirrorMode != 0)
-                {
-                    urls.Add(GitHubSyncEngine.BuildRawFileUrl(filePath, 0, "", true));
-                    labels.Add(GitHubSyncEngine.MirrorLabel(0));
-                }
+                urls.Add(GitHubSyncEngine.BuildRawFileUrl(GitHubSyncEngine.RemoteUpdaterPath, 0, "", true));
+                labels.Add(GitHubSyncEngine.MirrorLabel(0));
             }
 
             string tempExe = Path.Combine(Path.GetTempPath(), TempHelperPrefix + Guid.NewGuid().ToString("N") + ".exe");
@@ -348,7 +231,7 @@ namespace CS2ModUpdater
                     TryDelete(tempExe);
                     if (log != null) log("正在下载更新器（" + labels[i] + "）...");
                     await GitHubSyncEngine.DownloadToTempFileAsync(
-                        urls[i], tempExe, meta.Size, "CS2模组更新器.exe", 10, 80, progress, ct);
+                        urls[i], tempExe, meta.Size, "CS2模组更新器.exe", 10, 80, progress, ct, http).ConfigureAwait(false);
 
                     ct.ThrowIfCancellationRequested();
                     VerifyDownloadedUpdater(tempExe, meta, ct);
@@ -379,9 +262,10 @@ namespace CS2ModUpdater
         public static void VerifyDownloadedUpdater(string downloadedPath, UpdaterMeta meta, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
+            RequireOfficial(meta);
             FileInfo fi = new FileInfo(downloadedPath);
             if (!fi.Exists) throw new IOException("下载文件不存在");
-            if (meta.Size > 0 && fi.Length != meta.Size)
+            if (fi.Length != meta.Size)
             {
                 throw new IOException("更新器大小校验失败（期望 " + meta.Size + " 字节，实际 " + fi.Length + " 字节）");
             }
@@ -389,22 +273,12 @@ namespace CS2ModUpdater
             {
                 throw new IOException("下载内容不是有效的 Windows 可执行文件（可能镜像返回了错误页面）");
             }
-            if (!string.IsNullOrEmpty(meta.Sha256))
-            {
-                string actualSha256 = GitHubSyncEngine.ComputeSha256(downloadedPath, ct);
-                if (!string.Equals(actualSha256, meta.Sha256, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new IOException("更新器 SHA-256 校验失败（期望 " + ShortHash(meta.Sha256) + "，实际 " + ShortHash(actualSha256) + "）");
-                }
-            }
-            if (!string.IsNullOrEmpty(meta.GitBlobSha1))
-            {
-                string actualSha1 = GitHubSyncEngine.ComputeGitBlobSha1(downloadedPath, ct);
-                if (!string.Equals(actualSha1, meta.GitBlobSha1, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new IOException("更新器 SHA-1 校验失败（期望 " + ShortHash(meta.GitBlobSha1) + "，实际 " + ShortHash(actualSha1) + "）");
-                }
-            }
+            string actualSha256 = GitHubSyncEngine.ComputeSha256(downloadedPath, ct);
+            if (!string.Equals(actualSha256, meta.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("更新器 SHA-256 校验失败（期望 " + ShortHash(meta.Sha256) + "，实际 " + ShortHash(actualSha256) + "）");
+            string actualSha1 = GitHubSyncEngine.ComputeGitBlobSha1(downloadedPath, ct);
+            if (!string.Equals(actualSha1, meta.GitBlobSha1, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("更新器 Git SHA-1 校验失败。");
         }
 
         public static string QuoteArg(string arg)
@@ -441,7 +315,7 @@ namespace CS2ModUpdater
             return sb.ToString();
         }
 
-        public static void LaunchApplyUpdateHelper(string downloadedExePath, string targetExePath)
+        public static void LaunchApplyUpdateHelper(string downloadedExePath, string targetExePath, UpdaterMeta meta, CancellationToken ct)
         {
             int pid = Process.GetCurrentProcess().Id;
             ProcessStartInfo psi = new ProcessStartInfo();
@@ -451,7 +325,15 @@ namespace CS2ModUpdater
             psi.CreateNoWindow = true;
             string dir = Path.GetDirectoryName(targetExePath);
             if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir)) psi.WorkingDirectory = dir;
-            Process.Start(psi);
+            using (var guard = new FileStream(downloadedExePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                VerifyDownloadedUpdater(downloadedExePath, meta, ct);
+                ct.ThrowIfCancellationRequested();
+                using (var helper = Process.Start(psi))
+                {
+                    if (helper == null) throw new IOException("无法启动更新器替换进程。");
+                }
+            }
         }
 
         public static int RunApplyUpdateMode(string[] args)
@@ -626,14 +508,14 @@ namespace CS2ModUpdater
         {
             object val;
             if (!dict.TryGetValue(key, out val) || val == null) return "";
-            return val.ToString();
+            return val as string ?? "";
         }
 
         private static long GetLong(Dictionary<string, object> dict, string key)
         {
             object val;
             if (!dict.TryGetValue(key, out val) || val == null) return 0L;
-            return Convert.ToInt64(val);
+            return val is int || val is long ? Convert.ToInt64(val) : 0L;
         }
 
         private static void TryDelete(string path)

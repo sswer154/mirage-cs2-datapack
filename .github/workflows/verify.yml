@@ -1,0 +1,91 @@
+name: Release and regression checks
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      GIT_CONFIG_COUNT: "2"
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: "false"
+      GIT_CONFIG_KEY_1: core.longpaths
+      GIT_CONFIG_VALUE_1: "true"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate distribution and run every Python regression
+        shell: pwsh
+        run: |
+          python -m pip install --only-binary=:all: numpy==2.2.6 Pillow==11.3.0
+          if ($LASTEXITCODE) { throw 'Cannot install test dependencies' }
+          python -X utf8 工具/release_manifest.py --check-client
+          if ($LASTEXITCODE) { throw 'Release validation failed' }
+          python -X utf8 工具/check_challenge_shop.py --artifacts
+          if ($LASTEXITCODE) { throw 'Shop validation failed' }
+          python -X utf8 工具/check_spatial_audio.py
+          if ($LASTEXITCODE) { throw 'Positional audio validation failed' }
+          $tests = @(Get-ChildItem -LiteralPath 工具 -Recurse -Filter 'test*.py' -File)
+          if (!$tests.Count) { throw 'Missing Python regressions' }
+          foreach ($test in $tests) {
+              python -X utf8 $test.FullName -v
+              if ($LASTEXITCODE) { throw "Failed $($test.Name)" }
+          }
+      - name: Compile and self-test the updater offline
+        shell: pwsh
+        run: |
+          & ./源码/cs2-mod-updater/build.ps1
+          $exe = './源码/cs2-mod-updater/bin/CS2模组更新器.exe'
+          $process = Start-Process -FilePath $exe -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode) { throw "Updater self-test exited $($process.ExitCode)" }
+
+  gradle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14'
+          cache-disabled: true
+      - name: Verify TaCZ and NeoForge in runner temp
+        env:
+          TACZ_JAR_URL: ${{ vars.TACZ_JAR_URL }}
+        run: python .github/ci/dependencies.py
+      - name: Run check for all five modules
+        shell: bash
+        run: |
+          status=0
+          for project in cs2server cs2fairplay cs2ai cs2pve cs2footsteps; do
+            echo "::group::$project"
+            gradle --no-daemon --max-workers 2 --stacktrace -p "源码/$project" \
+              --init-script "$GITHUB_WORKSPACE/.github/ci/neoforge.gradle" \
+              "-PtaczJar=$TACZ_JAR" check || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"

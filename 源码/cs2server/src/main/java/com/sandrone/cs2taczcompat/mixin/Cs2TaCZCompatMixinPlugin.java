@@ -9,14 +9,14 @@ import net.neoforged.fml.loading.moddiscovery.ModFileInfo;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.slf4j.Logger;
-import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
+import com.sandrone.cs2grenade.OptionalMixinPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 import org.spongepowered.asm.service.MixinService;
 
 /**
  * Gates optional third-party network adapter mixins on mod presence, version match, and target bytecode signature (#603).
  */
-public final class Cs2TaCZCompatMixinPlugin implements IMixinConfigPlugin {
+public final class Cs2TaCZCompatMixinPlugin extends OptionalMixinPlugin {
     private static final Logger LOGGER = LogUtils.getLogger();
 
     @Override
@@ -30,7 +30,7 @@ public final class Cs2TaCZCompatMixinPlugin implements IMixinConfigPlugin {
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         if (!NebAdapter.MIXIN_CLASS.equals(mixinClassName)) {
-            return true;
+            return super.shouldApplyMixin(targetClassName, mixinClassName);
         }
         return checkNebTarget();
     }

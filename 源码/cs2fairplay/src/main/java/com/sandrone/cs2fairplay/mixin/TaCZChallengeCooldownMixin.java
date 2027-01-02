@@ -19,7 +19,7 @@ abstract class TaCZChallengeCooldownMixin {
     // TaCZ computes the burst-group cooldown inside a static lambda without the shooter.
     // Both branches unbox their result here with the shooter, mode and elapsed time still in scope.
     @ModifyExpressionValue(method = "getShootCoolDown(J)J", at = @At(value = "INVOKE",
-            target = "Ljava/lang/Long;longValue()J"), require = 2)
+            target = "Ljava/lang/Long;longValue()J"), require = 0)
     private long cs2fairplay$validateCooldown(long remaining, @Local FireMode mode, @Local(ordinal = 1) long elapsed) {
         return ChallengeGuns.rules(shooter).serverCooldown(remaining, elapsed, mode == FireMode.BURST);
     }

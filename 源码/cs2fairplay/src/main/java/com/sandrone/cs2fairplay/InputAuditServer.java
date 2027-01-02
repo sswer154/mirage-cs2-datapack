@@ -22,13 +22,11 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -46,12 +44,14 @@ public final class InputAuditServer {
     private static final Gson AIM_JSON = new Gson();
     private static final long MAX_EVIDENCE_BYTES = 16L * 1024 * 1024;
     private static final String EVIDENCE_SUFFIX = ".client-received.tsv";
-    private static final Map<UUID, Match> FINISHED = new LinkedHashMap<>();
+    private static final Map<UUID, AuditArchive> FINISHED = new LinkedHashMap<>();
     private static boolean uploadEnabled;
     private static VisibilityStudy.Mode visibilityMode = VisibilityStudy.Mode.FILTER;
     private static Match active;
     private static Match pendingReview;
-    private static final List<Match> PENDING_SEALS = new ArrayList<>();
+    private static final List<AuditArchive> PENDING_SEALS = new ArrayList<>();
+    private static final java.util.Set<CompletableFuture<Void>> FINALIZING =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final Map<UUID, Long> LAST_PLAYER_REPORT_MS = new HashMap<>();
     private static long lastTickNanoTime;
     private static double lastTickDurationMs = 50.0;
@@ -104,12 +104,19 @@ public final class InputAuditServer {
             } catch (IOException error) {
                 Cs2FairPlay.LOGGER.warn("Could not reserve CS2 audit seal for {}", name, error);
             }
+            AuditJournal.beginMatch(path);
             sealReserved = reserved;
             upload = uploadEnabled;
             start = server.getTickCount();
         }
 
         int tick(MinecraftServer server) { return server.getTickCount() - start; }
+
+        java.util.List<String> reviewFiles(UUID id, String name) {
+            var log = players.get(id);
+            String playerId = log != null ? log.playerId : AuditCompare.filePlayerId(name);
+            return AuditCompare.reviewFiles(path, id, playerId, upload && log != null);
+        }
 
         java.util.List<String> evidenceFiles() {
             return players.entrySet().stream()
@@ -131,10 +138,6 @@ public final class InputAuditServer {
         final AimTrace aim = new AimTrace();
         EvidenceReceipt evidence;
         int slot = -1;
-        ByteArrayOutputStream partial;
-        int total;
-        boolean comparing;
-        boolean complete;
         ServerPlayer connection;
     }
 
@@ -233,10 +236,8 @@ public final class InputAuditServer {
         }
     }
 
-    private static final java.nio.file.Path CONFIG_PATH = Cs2ConfigLayout.prepare("cs2fairplay-visibility.json");
-
     private static java.nio.file.Path visibilityConfig() {
-        return CONFIG_PATH;
+        return Cs2ConfigLayout.prepare("cs2fairplay-visibility.json");
     }
 
     @SubscribeEvent
@@ -320,8 +321,8 @@ public final class InputAuditServer {
             lastTickDurationMs = (nowNanos - lastTickNanoTime) / 1_000_000.0;
         }
         lastTickNanoTime = nowNanos;
-        sealPending(false);
         var server = event.getServer();
+        sealPending(server);
         if (active == null) {
             if (auditSessionActive(server)) begin(server);
             if (active == null) return;
@@ -447,25 +448,21 @@ public final class InputAuditServer {
                 var log = active.players.get(player.getUUID());
                 if (log != null && log.connection == player) closePlayer(player.getServer(), active, log);
             }
-            for (var match : FINISHED.values()) {
-                var log = match.players.get(player.getUUID());
-                if (log != null) log.partial = null;
-            }
+            for (var archive : FINISHED.values()) archive.disconnected(player.getUUID());
         }
     }
 
     @SubscribeEvent
     public static void login(PlayerEvent.PlayerLoggedInEvent event) {
-        if (event.getEntity() instanceof ServerPlayer player && channel(player, AuditWire.Finish.TYPE)) {
-            for (var match : FINISHED.values()) {
-                var log = match.players.get(player.getUUID());
-                if (match.upload && log != null) {
-                    if (log.complete && channel(player, AuditWire.Ack.TYPE)) {
-                        PacketDistributor.sendToPlayer(player, new AuditWire.Finish(match.id, match.name, true));
-                        PacketDistributor.sendToPlayer(player, new AuditWire.Ack(match.id));
-                    } else if (!log.comparing) {
-                        PacketDistributor.sendToPlayer(player, new AuditWire.Finish(match.id, match.name, true));
-                    }
+        if (event.getEntity() instanceof ServerPlayer player && channel(player, AuditWire.Finish.TYPE)
+                && channel(player, AuditWire.Ack.TYPE)) {
+            for (var archive : FINISHED.values()) {
+                UUID id = player.getUUID();
+                if (archive.completed(id)) {
+                    sendReceipt(archive, player);
+                } else if (archive.mayResume(id, player.server.getTickCount())) {
+                    archive.online(id);
+                    PacketDistributor.sendToPlayer(player, new AuditWire.Finish(archive.id, archive.name, true));
                 }
             }
         }
@@ -499,7 +496,7 @@ public final class InputAuditServer {
         if (match == null) return;
         active = null;
         pendingReview = match;
-        PENDING_SEALS.add(match);
+        var archive = archive(match, server);
         if (match.admission != null) {
             match.admission.close();
             match.admission = null;
@@ -512,8 +509,11 @@ public final class InputAuditServer {
         match.timeline.write(match.path, match.start);
         match.screening.write(match.path, match.start, MatchReview.loadConfig());
         if (match.upload) {
-            FINISHED.put(match.id, match);
-            if (FINISHED.size() > FINISHED_LIMIT) FINISHED.remove(FINISHED.keySet().iterator().next());
+            FINISHED.put(match.id, archive);
+            if (FINISHED.size() > FINISHED_LIMIT) {
+                var oldest = FINISHED.remove(FINISHED.keySet().iterator().next());
+                finalizeArchive(oldest); // Close admission now, but still poll any accepted saves.
+            }
         }
         for (var entry : match.players.entrySet()) {
             UUID id = entry.getKey();
@@ -523,34 +523,53 @@ public final class InputAuditServer {
             closeAim(log);
             closeEvidence(server, match, log);
             log.connection = null;
-            writeStatus(match, id, log.playerId, match.upload ? "status=awaiting_client" : "status=upload_disabled");
+            String status = match.upload ? "status=awaiting_client\n" : "status=upload_disabled\n";
+            AuditJournal.report(AuditCompare.file(match.path, id, log.playerId, ".review.txt"), () -> status);
             var player = server.getPlayerList().getPlayer(id);
-            if (player != null && channel(player, AuditWire.Finish.TYPE)) {
-                PacketDistributor.sendToPlayer(player, new AuditWire.Finish(match.id, match.name, match.upload));
-            }
+            boolean online = player != null && channel(player, AuditWire.Finish.TYPE);
+            if (match.upload) archive.expect(id, log.playerId, online && channel(player, AuditWire.Ack.TYPE));
+            if (online) PacketDistributor.sendToPlayer(player, new AuditWire.Finish(match.id, match.name, match.upload));
         }
     }
 
-    private static void sealPending(boolean synchronous) {
-        for (var match : PENDING_SEALS) {
-            if (!match.sealReserved) continue;
-            Runnable seal = () -> {
-                try {
-                    AuditIntegrity.seal(match.anchors, match.path);
-                } catch (IOException | GeneralSecurityException | RuntimeException error) {
-                    Cs2FairPlay.LOGGER.warn("Could not finalize CS2 audit seal for {}", match.name, error);
-                }
-            };
-            if (synchronous) seal.run();
-            else Util.ioPool().execute(seal);
+    private static AuditArchive archive(Match match, MinecraftServer server) {
+        var archive = new AuditArchive(match.id, match.path, match.anchors, match.sealReserved, server.getTickCount());
+        PENDING_SEALS.add(archive);
+        return archive;
+    }
+
+    private static void finalizeArchive(AuditArchive archive) {
+        if (archive.closing()) return;
+        var task = archive.finish();
+        FINALIZING.add(task);
+        task.whenComplete((unused, error) -> {
+            FINALIZING.remove(task);
+            if (error != null) LogUtils.getLogger().warn("CS2 audit {} left unsealed", archive.name, error);
+        });
+    }
+
+    private static void sendReceipt(AuditArchive archive, ServerPlayer player) {
+        if (player == null || !channel(player, AuditWire.Finish.TYPE) || !channel(player, AuditWire.Ack.TYPE)) return;
+        archive.sendReceipt((id, name) -> PacketDistributor.sendToPlayer(player, new AuditWire.Finish(id, name, true)),
+                id -> PacketDistributor.sendToPlayer(player, new AuditWire.Ack(id)));
+    }
+
+    private static void sealPending(MinecraftServer server) {
+        var iterator = PENDING_SEALS.iterator();
+        while (iterator.hasNext()) {
+            var archive = iterator.next();
+            if (!archive.advance(server.getTickCount(),
+                    id -> sendReceipt(archive, server.getPlayerList().getPlayer(id)))) continue;
+            finalizeArchive(archive);
+            // Sealing proceeds independently. Only unfinished receipt delivery needs another tick.
+            if (!archive.pendingReceipts()) iterator.remove();
         }
-        PENDING_SEALS.clear();
     }
 
     @SubscribeEvent
     public static void stopped(ServerStoppedEvent event) {
-        sealPending(true);
         if (active != null) {
+            archive(active, event.getServer());
             if (active.admission != null) active.admission.close();
             if (active.visibility != null) active.visibility.finish(active.tick(event.getServer()), false);
             active.timeline.tick(event.getServer().getTickCount() + 100);
@@ -562,6 +581,9 @@ public final class InputAuditServer {
                 if (log.evidence != null) log.evidence.close(active.tick(event.getServer()), round(event.getServer()));
             }
         }
+        for (var archive : PENDING_SEALS) finalizeArchive(archive);
+        PENDING_SEALS.clear();
+        AuditArchive.awaitShutdown(FINALIZING, 5000);
         active = null;
         FINISHED.clear();
         LAST_PLAYER_REPORT_MS.clear();
@@ -581,7 +603,7 @@ public final class InputAuditServer {
         if (match != null) return match;
         if (active != null) return active;
         match = new Match(server);
-        PENDING_SEALS.add(match);
+        archive(match, server);
         return match;
     }
 
@@ -814,43 +836,8 @@ public final class InputAuditServer {
     }
 
     static void upload(ServerPlayer player, AuditWire.Part part) {
-        Match match = FINISHED.get(part.match());
-        if (match == null || !match.upload || !channel(player, AuditWire.Ack.TYPE)) return;
-        PlayerLog log = match.players.get(player.getUUID());
-        if (log == null || log.comparing) return;
-        if (log.complete) {
-            PacketDistributor.sendToPlayer(player, new AuditWire.Ack(match.id));
-            return;
-        }
-        if (part.total() <= 0 || part.total() > AuditWire.MAX_FILE || part.bytes().length == 0
-                || part.offset() < 0 || part.bytes().length > part.total() - part.offset()) return;
-        if (part.offset() == 0) {
-            log.partial = new ByteArrayOutputStream();
-            log.total = part.total();
-        }
-        if (log.partial == null || log.total != part.total() || log.partial.size() != part.offset()) return;
-        log.partial.writeBytes(part.bytes());
-        if (log.partial.size() != log.total) return;
-        byte[] bytes = log.partial.toByteArray();
-        log.partial = null;
-        log.comparing = true;
-        UUID id = player.getUUID();
-        MinecraftServer server = player.getServer();
-        CompletableFuture.supplyAsync(() -> AuditCompare.save(match.path, id, log.playerId, bytes)).thenAccept(ok -> server.execute(() -> {
-            log.comparing = false;
-            log.complete = ok;
-            ServerPlayer connected = server.getPlayerList().getPlayer(id);
-            if (ok && connected != null && channel(connected, AuditWire.Ack.TYPE)) {
-                PacketDistributor.sendToPlayer(connected, new AuditWire.Ack(match.id));
-            }
-        }));
-    }
-
-    private static void writeStatus(Match match, UUID id, String playerId, String status) {
-        try {
-            Files.writeString(AuditCompare.file(match.path, id, playerId, ".review.txt"), status + "\n");
-        } catch (IOException e) {
-            LogUtils.getLogger().warn("Could not write CS2 audit status for {}", id, e);
-        }
+        var archive = FINISHED.get(part.match());
+        if (archive == null || !channel(player, AuditWire.Ack.TYPE)) return;
+        archive.accept(player.getUUID(), part.offset(), part.total(), part.bytes(), player.server.getTickCount());
     }
 }

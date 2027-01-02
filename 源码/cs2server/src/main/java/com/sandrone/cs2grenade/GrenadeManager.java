@@ -1974,6 +1974,11 @@ public final class GrenadeManager {
         }
     }
 
+    static boolean canSpreadFire(int remainingNodes, int sincePlacement) {
+        // igniteFire has already placed the initial patch. No live node means no source of spread.
+        return remainingNodes > 0 && sincePlacement >= 20;
+    }
+
     private static void tickFires() {
         if (FIRE_ZONES.isEmpty() || serverRef == null) {
             return;
@@ -1997,14 +2002,14 @@ public final class GrenadeManager {
                 fireZone.extinguished.add(node.pos);
                 return true;
             });
-            if (fireZone.nodes.isEmpty() && now - fireZone.startTick > 20) {
+            if (canSpreadFire(fireZone.nodes.size(), now - fireZone.lastPlaceTick)) {
+                GrenadeManager.placeFire(fireZone, radius);
+                fireZone.lastPlaceTick = now;
+            }
+            if (fireZone.nodes.isEmpty()) {
                 GrenadeManager.extinguish(fireZone);
                 dead.add(fireZone);
                 continue;
-            }
-            if (fireZone.nodes.isEmpty() || now - fireZone.lastPlaceTick >= 20) {
-                GrenadeManager.placeFire(fireZone, radius);
-                fireZone.lastPlaceTick = now;
             }
             if (elapsed % 2 == 0) {
                 emitFireParticles(fireZone, radius, elapsed);

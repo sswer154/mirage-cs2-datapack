@@ -22,6 +22,8 @@ record RaidDoorWire(boolean active) implements CustomPacketPayload {
     }
 
     static void sync(ServerPlayer player, boolean active) {
+        // Enter and exit both reset the local goggles. The current kit grants them afterwards.
+        RaidVisionRelay.permit(player, false);
         if (player.connection != null && player.connection.isAcceptingMessages()
                 && NetworkRegistry.hasChannel(player.connection, TYPE.id())) {
             PacketDistributor.sendToPlayer(player, new RaidDoorWire(active));

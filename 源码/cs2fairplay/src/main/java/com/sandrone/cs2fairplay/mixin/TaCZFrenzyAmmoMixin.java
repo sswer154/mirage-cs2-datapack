@@ -14,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.At;
 abstract class TaCZFrenzyAmmoMixin {
     @Shadow(remap = false) @Final private LivingEntity shooter;
 
-    @ModifyReturnValue(method = "consumesAmmoOrNot", at = @At("RETURN"))
+    @ModifyReturnValue(method = "consumesAmmoOrNot", at = @At("RETURN"), require = 0)
     private boolean cs2fairplay$frenzyNoAmmoConsume(boolean original) {
         return original && !ChallengeGuns.rules(shooter).noAmmoConsume();
     }

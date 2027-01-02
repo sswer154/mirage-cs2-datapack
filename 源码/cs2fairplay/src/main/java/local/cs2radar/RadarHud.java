@@ -40,7 +40,25 @@ final class RadarHud {
     private static TeamRadar.Frame frame = TeamRadar.Frame.OFF;
     private static DynamicTexture texture;
     private static ClientLevel scannedLevel;
-    private static int scanX, scanY, scanZ, lastScanTick;
+    private static final TextureState raster = new TextureState();
+
+    static final class TextureState {
+        private double x, z;
+        private float yaw;
+        private boolean ready;
+
+        boolean update(double nextX, double nextZ, float nextYaw, boolean dirty) {
+            double dx = nextX - x, dz = nextZ - z;
+            // Both thresholds keep the projection error below a pixel at the rim.
+            if (ready && !dirty && dx * dx + dz * dz < 0.25 * 0.25
+                    && Math.abs(Mth.wrapDegrees(nextYaw - yaw)) < 0.6f) return false;
+            x = nextX;
+            z = nextZ;
+            yaw = nextYaw;
+            ready = true;
+            return true;
+        }
+    }
 
     static void register(IEventBus bus) {
         bus.addListener((RegisterGuiLayersEvent e) -> e.registerAboveAll(ID, RadarHud::draw));
@@ -89,15 +107,8 @@ final class RadarHud {
             texture = new DynamicTexture(TEX_SIZE, TEX_SIZE, false);
             mc.getTextureManager().register(ID, texture);
         }
-        if (scannedLevel != mc.level || scanY != by || Math.abs(bx - scanX) >= 1
-                || Math.abs(bz - scanZ) >= 1 || now < lastScanTick || now - lastScanTick >= 10) {
-            scanX = bx;
-            scanY = by;
-            scanZ = bz;
-            terrain.scan(mc.level, bx, by, bz);
-            scannedLevel = mc.level;
-            lastScanTick = now;
-        }
+        boolean changed = terrain.scan(mc.level, bx, by, bz, now, scannedLevel != mc.level);
+        scannedLevel = mc.level;
 
         float partial = time.getGameTimeDeltaPartialTick(false);
         var origin = view.getPosition(partial);
@@ -106,9 +117,11 @@ final class RadarHud {
         double cosYaw = Math.cos(yawRad);
         double sinYaw = Math.sin(yawRad);
 
-        // Rasterize smooth heading-up terrain + FOV cone + circular rim every frame.
-        terrain.renderRotated(texture.getPixels(), RADIUS, SCALE, origin.x, origin.z, yawRad);
-        texture.upload();
+        // Markers still interpolate every frame, independently of the terrain texture.
+        if (raster.update(origin.x, origin.z, yawDeg, changed)) {
+            terrain.renderRotated(texture.getPixels(), RADIUS, SCALE, origin.x, origin.z, yawRad);
+            texture.upload();
+        }
 
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();

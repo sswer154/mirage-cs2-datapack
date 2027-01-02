@@ -3,12 +3,11 @@ package com.sandrone.cs2footsteps.audio;
 import com.sandrone.cs2footsteps.Cs2Footsteps;
 import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import java.io.IOException;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.sounds.JOrbisAudioStream;
+import net.minecraft.client.sounds.SoundEngineExecutor;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.phys.Vec3;
@@ -19,28 +18,42 @@ public final class Pipeline {
     private static final Pipeline INSTANCE = new Pipeline();
     private static volatile boolean enabled = Boolean.parseBoolean(System.getProperty("cs2footsteps.pipeline", "true"));
     private static final boolean DIAGNOSTICS = Boolean.getBoolean("cs2footsteps.audioDiagnostics");
-    private static final int MAX_SOURCES = 16;
-    private static final int MAX_PENDING = 32;
     private static final int MAX_SAMPLES = 4_000_000;
     private static final long CACHE_SAMPLES = 8_000_000L;
 
-    private final ArrayDeque<Task> pending = new ArrayDeque<>();
-    private final ConcurrentLinkedQueue<Runnable> controls = new ConcurrentLinkedQueue<>();
+    // The decoder owns the sample cache. Only SoundEngineExecutor touches active and OpenAL.
+    private final ArrayList<Task> pending = new ArrayList<>();
     private final LinkedHashMap<ResourceLocation, Pcm> cache = new LinkedHashMap<>(32, .75f, true);
     private final ArrayList<Voice> active = new ArrayList<>();
     private long cachedSamples;
+    private volatile SoundEngineExecutor executor;
     private Thread thread;
-    private volatile boolean ready;
-    private volatile long gameContext;
+    private Task decoding;
     private volatile boolean paused;
 
     private record Pcm(float[] data, int rate, int channels) {}
+    private record Prepared(short[] data, int rate, int channels) {}
     public record Layer(ResourceLocation clip, float gain) {}
     private record Task(ResourceLocation event, SoundSource category, ResourceLocation clip, float baseGain, java.util.List<Layer> additions,
                         Vec3 position, boolean relative,
-                        float gain, float pitch, double cutoff, double direct, double reflections, double roomSize, int priority, Runnable fallback,
-                        float maxDistance) {}
+                        float gain, float pitch, double cutoff, double direct, double reflections, double roomSize, double priority,
+                        Runnable fallback, float maxDistance, Ticket ticket) {
+        void finish() { if (ticket != null) ticket.state = Ticket.State.FINISHED; }
+    }
     private record Voice(int source, int buffer, Task task) {}
+
+    /** One footstep, including its queue and decode time. A deliberate stop never requests vanilla replay. */
+    public static final class Ticket {
+        private enum State { LIVE, FAILED, FINISHED }
+        private volatile State state = State.LIVE;
+        public boolean failed() { return state == State.FAILED; }
+        public boolean finished() { return state == State.FINISHED; }
+
+        public void stop() {
+            state = State.FINISHED;
+            INSTANCE.stop(task -> task.ticket == this, false);
+        }
+    }
 
     private Pipeline() {}
 
@@ -49,190 +62,172 @@ public final class Pipeline {
     public static void setEnabled(boolean value) {
         enabled = value;
         if (value) INSTANCE.start();
-        else INSTANCE.stop(null, null);
+        else INSTANCE.stopAll();
     }
 
-    public boolean available() { return ready; }
+    public boolean available() { return executor != null && enabled && !paused; }
 
-    // Minecraft owns the context, listener and master gain. Only our voices belong to this worker.
-    public synchronized void attach() {
-        if (thread != null) return;
-        gameContext = ALC10.alcGetCurrentContext();
+    public synchronized void attach(SoundEngineExecutor soundExecutor) {
+        executor = soundExecutor;
+        paused = false;
         start();
     }
 
     private synchronized void start() {
-        if (!enabled || thread != null || gameContext == 0) return;
+        if (!enabled || thread != null || executor == null) return;
         thread = new Thread(this::run, "cs2-audio");
         thread.setDaemon(true);
         thread.start();
     }
 
-    public boolean play(ResourceLocation event, SoundSource source, ResourceLocation clip, Vec3 position, boolean relative,
-                        float gain, float pitch, double cutoff, double direct, double reflections, int priority, Runnable fallback) {
-        return play(event, source, clip, position, relative, gain, pitch, cutoff, direct, reflections, 0.55, priority, fallback);
-    }
-
-    public boolean play(ResourceLocation event, SoundSource source, ResourceLocation clip, Vec3 position, boolean relative,
-                        float gain, float pitch, double cutoff, double direct, double reflections, double roomSize, int priority, Runnable fallback) {
-        return playLayers(event, source, clip, 1, java.util.List.of(), position, relative, gain, pitch,
-                cutoff, direct, reflections, roomSize, priority, fallback, 0);
-    }
-
-    public boolean playLayers(ResourceLocation event, SoundSource source, ResourceLocation clip, java.util.List<Layer> additions,
-                              Vec3 position, boolean relative, float gain, float pitch, double cutoff, double direct,
-                              double reflections, int priority, Runnable fallback) {
-        return playLayers(event, source, clip, 1, additions, position, relative, gain, pitch, cutoff, direct,
-                reflections, priority, fallback);
+    public boolean playStep(ResourceLocation event, ResourceLocation clip, Vec3 position, boolean relative, float gain,
+                            float pitch, Acoustics.Mix mix, double priority, Ticket ticket) {
+        return enqueue(new Task(event, SoundSource.PLAYERS, clip, 1, java.util.List.of(), position, relative, gain, pitch,
+                mix.cutoff(), relative ? 1 : mix.direct(), mix.reflections(), mix.roomSize(), priority, null, 0, ticket));
     }
 
     public boolean playLayers(ResourceLocation event, SoundSource source, ResourceLocation clip, float baseGain,
                               java.util.List<Layer> additions, Vec3 position, boolean relative, float gain, float pitch,
-                              double cutoff, double direct, double reflections, int priority, Runnable fallback) {
-        return playLayers(event, source, clip, baseGain, additions, position, relative, gain, pitch,
-                cutoff, direct, reflections, 0.55, priority, fallback, 0);
-    }
-
-    public boolean playLayers(ResourceLocation event, SoundSource source, ResourceLocation clip, float baseGain,
-                              java.util.List<Layer> additions, Vec3 position, boolean relative, float gain, float pitch,
-                              double cutoff, double direct, double reflections, int priority, Runnable fallback,
+                              double cutoff, double direct, double reflections, double roomSize, double priority, Runnable fallback,
                               float maxDistance) {
-        return playLayers(event, source, clip, baseGain, additions, position, relative, gain, pitch,
-                cutoff, direct, reflections, 0.55, priority, fallback, maxDistance);
+        return enqueue(new Task(event, source, clip, baseGain, java.util.List.copyOf(additions), position, relative,
+                gain, pitch, cutoff, direct, reflections, roomSize, priority, fallback, maxDistance, null));
     }
 
-    public boolean playLayers(ResourceLocation event, SoundSource source, ResourceLocation clip, float baseGain,
-                              java.util.List<Layer> additions, Vec3 position, boolean relative, float gain, float pitch,
-                              double cutoff, double direct, double reflections, double roomSize, int priority, Runnable fallback,
-                              float maxDistance) {
+    private boolean enqueue(Task task) {
         synchronized (pending) {
-            if (!ready || !enabled || paused || pending.size() >= MAX_PENDING) {
-                diagnostic("fallback", event, clip, "unavailable, paused or queue full");
-                return false;
+            if (!available()) return false;
+            int index = AudioPriority.slot(pending, AudioPriority.MAX_PENDING, task.priority, Task::priority);
+            if (index == AudioPriority.REJECT) {
+                // A budget rejection is handled, not an invitation to bypass the budget via vanilla.
+                task.finish();
+                return true;
             }
-            pending.add(new Task(event, source, clip, baseGain, java.util.List.copyOf(additions), position, relative,
-                    gain, pitch, cutoff, direct, reflections, roomSize, priority, fallback, maxDistance));
+            if (index >= 0) pending.remove(index).finish();
+            pending.add(task);
+            pending.notifyAll();
             return true;
         }
     }
 
     public void stop(ResourceLocation event, SoundSource category) {
+        stop(task -> (event == null || event.equals(task.event)) && (category == null || category == task.category), false);
+    }
+
+    // Vanilla stopAll flushes (and drops) queued sound tasks. Release our sources before that barrier.
+    public void stopAll() {
+        stop(task -> true, true);
+    }
+
+    private void stop(java.util.function.Predicate<Task> matches, boolean awaitRelease) {
         synchronized (pending) {
-            pending.removeIf(task -> matches(task, event, category));
-            if (ready) controls.add(() -> {
-                for (int index = active.size() - 1; index >= 0; index--) {
-                    if (matches(active.get(index).task, event, category)) release(index);
-                }
-            });
-        }
-    }
-
-    private static boolean matches(Task task, ResourceLocation event, SoundSource category) {
-        return (event == null || event.equals(task.event)) && (category == null || category == task.category);
-    }
-
-    public void shutdown() {
-        Thread worker;
-        synchronized (this) {
-            gameContext = 0;
-            ready = false;
-            worker = thread;
-            if (worker == null) return;
-            worker.interrupt();
-        }
-        // SoundEngine must not destroy the context until our sources and buffers have been released.
-        boolean interrupted = false;
-        while (worker.isAlive()) {
-            try {
-                worker.join();
-            } catch (InterruptedException e) {
-                interrupted = true;
+            for (int i = pending.size() - 1; i >= 0; --i) {
+                if (matches.test(pending.get(i))) pending.remove(i).finish();
+            }
+            if (decoding != null && matches.test(decoding)) {
+                decoding.finish();
+                decoding = null;
+                pending.notifyAll();
             }
         }
-        if (interrupted) Thread.currentThread().interrupt();
+        var sound = executor;
+        if (sound == null) return;
+        Runnable releaseMatches = () -> {
+            for (int i = active.size() - 1; i >= 0; --i) {
+                if (matches.test(active.get(i).task)) release(i);
+            }
+        };
+        if (awaitRelease) sound.submit(releaseMatches).join();
+        else sound.execute(releaseMatches);
+    }
+
+    public synchronized void shutdown() {
+        if (executor == null) return;
+        paused = true;
+        if (thread != null) {
+            thread.interrupt();
+            boolean interrupted = false;
+            while (thread.isAlive()) {
+                try {
+                    thread.join();
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+            if (interrupted) Thread.currentThread().interrupt();
+            thread = null;
+        }
+        stopAll();
+        executor = null;
+        cache.clear();
+        cachedSamples = 0;
     }
 
     public void pause(boolean value) {
         paused = value;
-        if (ready) controls.add(() -> {
+        synchronized (pending) { pending.notifyAll(); }
+        var sound = executor;
+        if (sound != null) sound.execute(() -> {
             for (var voice : active) {
-                if (value) AL10.alSourcePause(voice.source);
-                else AL10.alSourcePlay(voice.source);
+                int state = AL10.alGetSourcei(voice.source, AL10.AL_SOURCE_STATE);
+                if (value && state == AL10.AL_PLAYING) AL10.alSourcePause(voice.source);
+                else if (!value && state == AL10.AL_PAUSED) AL10.alSourcePlay(voice.source);
             }
         });
     }
 
     public void updateVolumes() {
-        if (ready) controls.add(() -> {
+        var sound = executor;
+        if (sound != null) sound.execute(() -> {
             for (var voice : active) AL10.alSourcef(voice.source, AL10.AL_GAIN, volume(voice.task));
         });
     }
 
+    public void tick() {
+        var sound = executor;
+        if (sound != null && enabled && !paused) sound.execute(this::reclaim);
+    }
+
     private static float volume(Task task) {
-        var options = Minecraft.getInstance().options;
-        float category = task.category == SoundSource.MASTER ? 1 : options.getSoundSourceVolume(task.category);
+        float category = task.category == SoundSource.MASTER ? 1
+                : Minecraft.getInstance().options.getSoundSourceVolume(task.category);
         return Math.clamp(task.gain * category, 0, 1);
     }
 
     private void run() {
         try {
-            long context = gameContext;
-            if (context == 0 || ALC10.alcGetCurrentContext() != context) return;
-            AL.getCapabilities(); // A context local to another thread cannot be shared. Fall back to vanilla.
-            ready = true;
             while (!Thread.currentThread().isInterrupted()) {
-                Runnable control;
-                while ((control = controls.poll()) != null) control.run();
-                reclaim();
                 Task task;
                 synchronized (pending) {
-                    task = paused ? null : pending.poll();
-                }
-                if (task == null) {
-                    Thread.sleep(4);
-                    continue;
+                    while (paused || pending.isEmpty() || decoding != null) pending.wait();
+                    task = pending.remove(AudioPriority.next(pending, Task::priority));
+                    decoding = task;
                 }
                 try {
-                    render(task);
-                } catch (Exception | LinkageError error) {
-                    diagnostic("fallback", task.event, task.clip, error.toString());
-                    fallback(task);
+                    var pcm = prepare(task);
+                    executor.execute(() -> playPrepared(task, pcm));
+                } catch (Exception | LinkageError failure) {
+                    synchronized (pending) {
+                        if (decoding == task) {
+                            decoding = null;
+                            fallback(task, failure);
+                        }
+                    }
                 }
             }
         } catch (InterruptedException shutdown) {
             Thread.currentThread().interrupt();
-        } catch (RuntimeException | LinkageError failure) {
-            Cs2Footsteps.LOGGER.warn("CS2 audio device stopped; using Minecraft audio", failure);
-        } finally {
-            synchronized (pending) {
-                ready = false;
-                if (!Thread.currentThread().isInterrupted()) for (var task : pending) fallback(task);
-                pending.clear();
-            }
-            while (!active.isEmpty()) release(active.size() - 1);
-            controls.clear();
-            cache.clear();
-            cachedSamples = 0;
-            synchronized (this) {
-                thread = null;
-            }
         }
     }
 
-    private static void fallback(Task task) {
-        if (task.fallback != null) Minecraft.getInstance().execute(task.fallback);
+    private static void fallback(Task task, Throwable failure) {
+        diagnostic("fallback", task.event, task.clip, failure.toString());
+        if (task.ticket != null) {
+            if (!task.ticket.finished()) task.ticket.state = Ticket.State.FAILED;
+        } else if (task.fallback != null) Minecraft.getInstance().execute(task.fallback);
     }
 
-    private void render(Task task) throws IOException {
-        int index = -1;
-        if (active.size() >= MAX_SOURCES) {
-            index = 0;
-            for (int i = 1; i < active.size(); i++) if (active.get(i).task.priority < active.get(index).task.priority) index = i;
-            if (active.get(index).task.priority > task.priority) {
-                diagnostic("limited", task.event, task.clip, "higher-priority sounds already playing");
-                return;
-            }
-        }
+    private Prepared prepare(Task task) throws IOException {
         var pcm = sample(task.clip);
         if (!task.additions.isEmpty()) {
             var layers = new ArrayList<Pcm>();
@@ -249,23 +244,46 @@ public final class Pipeline {
             }
             if (layers.size() > 1) pcm = mixLayers(layers, gains);
         }
-        var prepared = process(pcm, task.relative, task.cutoff, task.direct, task.reflections, task.roomSize);
+        var mixed = process(pcm, task.relative, task.cutoff, task.direct, task.reflections, task.roomSize);
+        var samples = new short[mixed.data.length];
+        for (int i = 0; i < samples.length; i++) samples[i] = (short)(Math.clamp(mixed.data[i], -1f, 1f) * 32767f);
+        return new Prepared(samples, mixed.rate, mixed.channels);
+    }
+
+    /** SoundEngineExecutor only. Validate the source before committing to the single play call. */
+    private void playPrepared(Task task, Prepared prepared) {
+        synchronized (pending) {
+            if (decoding != task) return;
+            decoding = null;
+            pending.notifyAll();
+        }
+        if (!available() || task.ticket != null && task.ticket.finished()) {
+            task.finish();
+            return;
+        }
+        reclaim();
+        int index = AudioPriority.slot(active, AudioPriority.MAX_SOURCES, task.priority, voice -> voice.task.priority);
+        if (index == AudioPriority.REJECT) {
+            task.finish();
+            return;
+        }
         if (index >= 0) release(index);
         int buffer = 0;
         int source = 0;
+        boolean submitted = false;
         boolean playing = false;
         try {
-            AL10.alGetError();
             buffer = AL10.alGenBuffers();
+            if (buffer == 0) throw new IOException("OpenAL buffer unavailable");
             var data = MemoryUtil.memAllocShort(prepared.data.length);
             try {
-                for (var v : prepared.data) data.put((short)(Math.clamp(v, -1f, 1f) * 32767f));
-                data.flip();
+                data.put(prepared.data).flip();
                 AL10.alBufferData(buffer, prepared.channels == 2 ? AL10.AL_FORMAT_STEREO16 : AL10.AL_FORMAT_MONO16, data, prepared.rate);
             } finally {
                 MemoryUtil.memFree(data);
             }
             source = AL10.alGenSources();
+            if (source == 0) throw new IOException("OpenAL source unavailable");
             AL10.alSourcei(source, AL10.AL_BUFFER, buffer);
             AL10.alSourcef(source, AL10.AL_GAIN, volume(task));
             AL10.alSourcef(source, AL10.AL_PITCH, Math.clamp(task.pitch, .25f, 4f));
@@ -281,11 +299,18 @@ public final class Pipeline {
             } else {
                 AL10.alSourcef(source, AL10.AL_ROLLOFF_FACTOR, 0);
             }
+            // Never consume the context's shared error flag. Only this source can tell us if it is ready.
+            if (AL10.alGetSourcei(source, AL10.AL_BUFFER) != buffer
+                    || AL10.alGetBufferi(buffer, AL10.AL_SIZE) <= 0) throw new IOException("OpenAL rejected PCM");
+            if (task.ticket != null && task.ticket.finished()) return;
+            submitted = true;
             AL10.alSourcePlay(source);
-            if (AL10.alGetError() != AL10.AL_NO_ERROR) throw new IOException("OpenAL rejected source");
             active.add(new Voice(source, buffer, task));
             playing = true;
             diagnostic("play", task.event, task.clip, prepared.rate + " Hz / " + prepared.channels + " ch");
+        } catch (IOException | RuntimeException | LinkageError failure) {
+            if (!submitted) fallback(task, failure);
+            else if (!playing) task.finish();
         } finally {
             if (!playing) {
                 if (source != 0) AL10.alDeleteSources(source);
@@ -397,6 +422,7 @@ public final class Pipeline {
 
     private void release(int index) {
         var voice = active.remove(index);
+        voice.task.finish();
         AL10.alSourceStop(voice.source);
         AL10.alDeleteSources(voice.source);
         AL10.alDeleteBuffers(voice.buffer);

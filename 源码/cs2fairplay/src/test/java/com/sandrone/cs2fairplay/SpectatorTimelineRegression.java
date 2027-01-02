@@ -20,6 +20,7 @@ public final class SpectatorTimelineRegression {
         testPerFrameCache();
         testRateLimiter();
         testU16TickWrapAround();
+        SpectatorPoseRegression.run();
         System.out.println("SpectatorTimelineRegression passed (quantization, V3 wire, batching, jitter buffer, wrap, revision)");
     }
 

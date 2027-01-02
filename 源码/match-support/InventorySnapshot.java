@@ -100,8 +100,7 @@ abstract class InventorySnapshot {
         var comparable = item.copy();
         comparable.remove("Slot");
         if (!normalized.equals(comparable)) {
-            LOGGER.warn("背包物品 {} 存在无害 NBT 规范化差异，已按结构化校验继续恢复（原始={}，规范化={}）",
-                    expectedId, comparable, normalized);
+            LOGGER.warn("背包物品 {} x{} 存在 NBT 规范化差异，按结构化校验继续恢复", expectedId, expectedCount);
         }
         return stack;
     }
@@ -161,7 +160,8 @@ abstract class InventorySnapshot {
         return inventory;
     }
 
-    static Contents prepare(ServerPlayer player, CompoundTag snapshot, boolean legacy) throws ReflectiveOperationException {
+    static Contents prepare(ServerPlayer player, CompoundTag snapshot, boolean legacy, GameType targetMode)
+            throws ReflectiveOperationException {
         if (snapshot == null || !(snapshot.get("Items") instanceof ListTag items))
             throw new IllegalStateException("缺少入场背包，保留现有物品");
         if (!legacy && !complete(snapshot)) throw new IllegalStateException("背包快照字段不完整");
@@ -184,8 +184,13 @@ abstract class InventorySnapshot {
         var normalizedCarried = menu.carried().saveOptional(registries);
         var normalizedCraft = new ArrayList<Tag>(menu.craft().length);
         for (var stack : menu.craft()) normalizedCraft.add(stack.saveOptional(registries));
-        return new Contents(inventory, menu, new ChallengeSlots(player, snapshot),
-                normalizedItems, normalizedCarried, List.copyOf(normalizedCraft));
+        var slots = new ChallengeSlots(player, snapshot, targetMode);
+        if (slots.stage(inventory)) normalizedItems = inventory.save(new ListTag());
+        return new Contents(inventory, menu, slots, normalizedItems, normalizedCarried, List.copyOf(normalizedCraft));
+    }
+
+    static Contents prepare(ServerPlayer player, CompoundTag snapshot, boolean legacy) throws ReflectiveOperationException {
+        return prepare(player, snapshot, legacy, snapshot == null ? null : GameType.byId(snapshot.getInt("mode")));
     }
 
     static void isolateMenuAndSlots(ServerPlayer player, ChallengeSlots slots) throws ReflectiveOperationException {
@@ -236,6 +241,7 @@ abstract class InventorySnapshot {
         }
         if (contents.slots == null) return; // Pre-upgrade records only contain Items and Selected.
         contents.slots.verify(player);
+        contents.slots.verifyVisible(inventory);
         var carried = player.inventoryMenu.getCarried();
         if (!sameItemAndCount(contents.menu.carried(), carried))
             throw new IllegalStateException("返还光标物品核对失败");

@@ -29,6 +29,7 @@ public final class HuntConfig {
             if (id.contains("rpg") || id.contains("m320") || id.contains("gl_") || id.contains("launcher")) return LAUNCHER;
             if (id.contains("m870") || id.contains("aa12") || id.contains("m1014") || id.contains("spas")
                     || id.contains("db_short") || id.contains("db_long") || id.contains("shotgun") || id.contains("saiga")) return SHOTGUN;
+            if (id.contains("smg")) return SMG; // "smg" also contains "mg".
             if (id.contains("m249") || id.contains("rpk") || id.contains("pkm")
                     || id.contains("evolys") || id.contains("minigun") || id.contains("mg")) return MG;
             if (id.contains("awp") || id.contains("awm") || id.contains("m95") || id.contains("m107")

@@ -47,7 +47,7 @@ namespace CS2ModUpdater
 
     public static partial class GitHubSyncEngine
     {
-        public const string AppVersion = "1.3.3";
+        public const string AppVersion = "1.4.0";
         public const string RepoOwner = "sswer154";
         public const string RepoName = "mirage-cs2-datapack";
         public const string Branch = "master";
@@ -66,6 +66,8 @@ namespace CS2ModUpdater
         {
             HttpClientHandler handler = new HttpClientHandler();
             handler.UseProxy = true;
+            // An official metadata request must stay on the pinned HTTPS origin.
+            handler.AllowAutoRedirect = false;
             handler.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
             HttpClient client = new HttpClient(handler);
             client.Timeout = TimeSpan.FromSeconds(45);
@@ -84,12 +86,26 @@ namespace CS2ModUpdater
             }
         }
 
+        internal static bool ValidMirrorPrefix(string value)
+        {
+            Uri uri;
+            return !string.IsNullOrWhiteSpace(value) && value.IndexOf('\\') < 0
+                && Uri.TryCreate(value.Trim(), UriKind.Absolute, out uri)
+                && uri.Scheme == Uri.UriSchemeHttps && !string.IsNullOrEmpty(uri.Host)
+                && uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0;
+        }
+
         public static string BuildDownloadUrl(string rawUrl, int mirrorMode, string customPrefix)
         {
             string prefix = "";
             if (mirrorMode == 1) prefix = "https://ghfast.top/";
             else if (mirrorMode == 2) prefix = "https://gh-proxy.com/";
-            else if (mirrorMode == 3) prefix = customPrefix == null ? "" : customPrefix.Trim();
+            else if (mirrorMode == 3)
+            {
+                if (!ValidMirrorPrefix(customPrefix))
+                    throw new ArgumentException("请填写有效的 HTTPS 镜像前缀，不要包含登录信息、查询参数或片段。");
+                prefix = customPrefix.Trim();
+            }
 
             if (string.IsNullOrEmpty(prefix)) return rawUrl;
             if (!prefix.EndsWith("/")) prefix = prefix + "/";
@@ -139,60 +155,54 @@ namespace CS2ModUpdater
             string customMirrorPrefix,
             CancellationToken ct)
         {
-            using (CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            bool primaryNotFound = false;
+            string primaryErr = null;
+            AnnouncementResult primary = await TryFetchRawTextAsync(
+                RemoteAnnouncementPath, mirrorMode, customMirrorPrefix, ct,
+                delegate(bool notFound, string err)
+                {
+                    primaryNotFound = notFound;
+                    primaryErr = err;
+                }).ConfigureAwait(false);
+            if (primary != null) return primary;
+
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string localText = TryReadLocalAnnouncement(baseDir);
+            if (primaryNotFound && localText != null)
             {
-                timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
-                CancellationToken token = timeoutCts.Token;
-
-                bool primaryNotFound = false;
-                string primaryErr = null;
-                AnnouncementResult primary = await TryFetchRawTextAsync(
-                    RemoteAnnouncementPath, mirrorMode, customMirrorPrefix, token,
-                    delegate(bool notFound, string err)
-                    {
-                        primaryNotFound = notFound;
-                        primaryErr = err;
-                    });
-                if (primary != null) return primary;
-
-                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-                string localText = TryReadLocalAnnouncement(baseDir);
-                if (primaryNotFound && localText != null)
+                return new AnnouncementResult
                 {
-                    return new AnnouncementResult
-                    {
-                        Content = localText,
-                        SourceLabel = "本地预览",
-                        IsLocalFallback = true
-                    };
-                }
-
-                if (primaryNotFound)
-                {
-                    string fbErr = null;
-                    AnnouncementResult fallback = await TryFetchRawTextAsync(
-                        FallbackAnnouncementPath, mirrorMode, customMirrorPrefix, token,
-                        delegate(bool notFound, string err) { fbErr = err; });
-                    if (fallback != null)
-                    {
-                        fallback.SourceLabel = fallback.SourceLabel + "（README）";
-                        return fallback;
-                    }
-                    if (!string.IsNullOrEmpty(fbErr)) primaryErr = fbErr;
-                }
-
-                if (localText != null)
-                {
-                    return new AnnouncementResult
-                    {
-                        Content = localText,
-                        SourceLabel = "本地缓存",
-                        IsLocalFallback = true
-                    };
-                }
-
-                throw new IOException("无法拉取更新公告：" + (string.IsNullOrEmpty(primaryErr) ? "网络连接失败" : primaryErr));
+                    Content = localText,
+                    SourceLabel = "本地预览",
+                    IsLocalFallback = true
+                };
             }
+
+            if (primaryNotFound)
+            {
+                string fbErr = null;
+                AnnouncementResult fallback = await TryFetchRawTextAsync(
+                    FallbackAnnouncementPath, mirrorMode, customMirrorPrefix, ct,
+                    delegate(bool notFound, string err) { fbErr = err; }).ConfigureAwait(false);
+                if (fallback != null)
+                {
+                    fallback.SourceLabel = fallback.SourceLabel + "（README）";
+                    return fallback;
+                }
+                if (!string.IsNullOrEmpty(fbErr)) primaryErr = fbErr;
+            }
+
+            if (localText != null)
+            {
+                return new AnnouncementResult
+                {
+                    Content = localText,
+                    SourceLabel = "本地缓存",
+                    IsLocalFallback = true
+                };
+            }
+
+            throw new IOException("无法拉取更新公告：" + (string.IsNullOrEmpty(primaryErr) ? "网络连接失败" : primaryErr));
         }
 
         private static async Task<AnnouncementResult> TryFetchRawTextAsync(
@@ -216,10 +226,12 @@ namespace CS2ModUpdater
                 string url = BuildRawFileUrl(repoPath, mode, customMirrorPrefix, true);
                 try
                 {
+                    using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
                     using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, url))
                     {
+                        timeout.CancelAfter(TimeSpan.FromSeconds(7));
                         req.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
-                        using (HttpResponseMessage resp = await Client.SendAsync(req, ct))
+                        using (HttpResponseMessage resp = await Client.SendAsync(req, timeout.Token).ConfigureAwait(false))
                         {
                             if (resp.StatusCode == HttpStatusCode.NotFound)
                             {
@@ -228,7 +240,7 @@ namespace CS2ModUpdater
                                 continue;
                             }
                             resp.EnsureSuccessStatusCode();
-                            byte[] bytes = await resp.Content.ReadAsByteArrayAsync();
+                            byte[] bytes = await resp.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
                             string text = Encoding.UTF8.GetString(bytes);
                             if (text.Length > 0 && text[0] == '\uFEFF') text = text.Substring(1);
                             if (!string.IsNullOrWhiteSpace(text))
@@ -246,15 +258,12 @@ namespace CS2ModUpdater
                 }
                 catch (OperationCanceledException)
                 {
-                    if (ct.IsCancellationRequested)
-                    {
-                        lastErr = "请求超时";
-                        break;
-                    }
-                    throw;
+                    ct.ThrowIfCancellationRequested();
+                    lastErr = "请求超时";
                 }
                 catch (Exception ex)
                 {
+                    ct.ThrowIfCancellationRequested();
                     lastErr = ex.Message;
                 }
             }
@@ -265,9 +274,14 @@ namespace CS2ModUpdater
 
         public static string EncodeRepoPath(string repoPath)
         {
-            string[] parts = repoPath.Split(new char[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+            if (string.IsNullOrEmpty(repoPath) || repoPath.IndexOfAny(new[] { '\\', '%', '?', '#' }) >= 0)
+                throw new ArgumentException("仓库路径无效。");
+            string[] parts = repoPath.Split('/');
             for (int i = 0; i < parts.Length; i++)
             {
+                if (parts[i].Length == 0 || parts[i] == "." || parts[i] == ".."
+                    || parts[i] != parts[i].Trim() || parts[i].IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                    throw new ArgumentException("仓库路径无效。");
                 parts[i] = Uri.EscapeDataString(parts[i]);
             }
             return string.Join("/", parts);
@@ -500,7 +514,7 @@ namespace CS2ModUpdater
                         int fileBase = basePercent + i * spanPercent / needDownload.Count;
                         int fileSpan = Math.Max(1, spanPercent / needDownload.Count);
                         if (log != null) log("正在下载 " + entry.Name + " (" + FormatBytes(entry.Size) + ")...");
-                        await DownloadAndVerifyAsync(mirrorMode, customMirrorPrefix, Path.Combine(stage, entry.Name), entry, fileBase, fileSpan, progress, log, ct);
+                        await DownloadAndVerifyAsync(mirrorMode, customMirrorPrefix, Path.Combine(stage, entry.Name), entry, fileBase, fileSpan, progress, log, ct).ConfigureAwait(false);
                         incoming.Add(entry.Name);
                     }
                     // Recheck unchanged files as well. A local file may have
@@ -677,15 +691,73 @@ namespace CS2ModUpdater
                 }
                 if (failed.Count > 0)
                     throw new IOException("回退未完成，请从 " + backup + " 恢复 " + string.Join(", ", failed.ToArray()), original);
+                RemoveEmptyBackup(backup, log);
                 throw new IOException("文件替换失败，已回退，请关闭游戏后重试。" + original.Message, original);
             }
-            if (saved.Count > 0 && log != null) log("旧文件已备份到 " + backup);
             if (saved.Count == 0)
             {
-                try { Directory.Delete(backup); }
-                catch (IOException) { }
+                RemoveEmptyBackup(backup, log);
+                return null;
             }
-            return saved.Count > 0 ? backup : null;
+            if (log != null) log("旧文件已备份到 " + backup);
+            try
+            {
+                // Only a completed transaction gets a marker. Keep older unmarked
+                // folders, failed rollbacks and any directory the player modified.
+                File.WriteAllLines(Path.Combine(backup, ".complete"), saved.ToArray(), new UTF8Encoding(false));
+                var previous = new List<DirectoryInfo>();
+                foreach (var folder in new DirectoryInfo(dir).GetDirectories(".cs2-backup-*"))
+                {
+                    Guid id;
+                    if (folder.FullName == Path.GetFullPath(backup)
+                        || !Guid.TryParseExact(folder.Name.Substring(".cs2-backup-".Length), "N", out id)
+                        || CompletedBackup(folder) == null) continue;
+                    previous.Add(folder);
+                }
+                previous.Sort((a, b) => b.LastWriteTimeUtc.CompareTo(a.LastWriteTimeUtc));
+                // Keep the new snapshot and its most recent predecessor.
+                for (int i = 1; i < previous.Count; i++)
+                {
+                    var folder = previous[i];
+                    var names = CompletedBackup(folder);
+                    if (names == null) continue;
+                    string marker = Path.Combine(folder.FullName, ".complete");
+                    File.Delete(marker);
+                    foreach (string name in names)
+                        File.Delete(Path.Combine(folder.FullName, name + ".bak"));
+                    folder.Delete(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (log != null) log("文件已更新，无法轮转历史备份。" + ex.Message);
+            }
+            return backup;
+        }
+
+        private static string[] CompletedBackup(DirectoryInfo folder)
+        {
+            folder.Refresh();
+            if (!folder.Exists || (folder.Attributes & FileAttributes.ReparsePoint) != 0) return null;
+            var files = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var file in folder.GetFileSystemInfos())
+            {
+                if ((file.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0) return null;
+                files.Add(file.Name);
+            }
+            if (!files.Remove(".complete") || files.Count == 0) return null;
+            var marker = new FileInfo(Path.Combine(folder.FullName, ".complete"));
+            if (marker.Length > 65536) return null;
+            var names = File.ReadAllLines(marker.FullName);
+            foreach (string name in names)
+                if (!files.Remove(name + ".bak")) return null;
+            return files.Count == 0 ? names : null;
+        }
+
+        private static void RemoveEmptyBackup(string path, Action<string> log)
+        {
+            try { Directory.Delete(path, false); }
+            catch (Exception ex) { if (log != null) log("空备份目录待清理。" + ex.Message); }
         }
 
         internal static async Task DownloadToTempFileAsync(
@@ -696,8 +768,34 @@ namespace CS2ModUpdater
             int fileBase,
             int fileSpan,
             Action<SyncProgress> progress,
-            CancellationToken ct)
+            CancellationToken ct,
+            HttpClient http = null)
         {
+            // Each candidate gets a fresh inactivity deadline. Large packs may take
+            // longer than eight seconds in total as long as data keeps arriving.
+            using (var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                attempt.CancelAfter(TimeSpan.FromSeconds(8));
+                try
+                {
+                    await DownloadOnceAsync(http ?? Client, url, tempPath, fallbackTotal, displayName,
+                        fileBase, fileSpan, progress, attempt).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (attempt.IsCancellationRequested || ex is OperationCanceledException)
+                        throw new IOException("下载超时。", ex);
+                    throw;
+                }
+            }
+        }
+
+        private static async Task DownloadOnceAsync(HttpClient http, string url, string tempPath,
+            long fallbackTotal, string displayName, int fileBase, int fileSpan, Action<SyncProgress> progress,
+            CancellationTokenSource attempt)
+        {
+            CancellationToken ct = attempt.Token;
             if (File.Exists(tempPath)) File.Delete(tempPath);
             object abortLock = new object();
             bool requestFinished = false;
@@ -717,7 +815,7 @@ namespace CS2ModUpdater
             {
                 try
                 {
-                    HttpResponseMessage resp = await Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+                    HttpResponseMessage resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
                     lock (abortLock)
                     {
                         activeResp = resp;
@@ -725,21 +823,22 @@ namespace CS2ModUpdater
                     ct.ThrowIfCancellationRequested();
                     resp.EnsureSuccessStatusCode();
                     long total = resp.Content.Headers.ContentLength.HasValue ? resp.Content.Headers.ContentLength.Value : fallbackTotal;
-                    Stream netStream = await resp.Content.ReadAsStreamAsync();
+                    Stream netStream = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false);
                     lock (abortLock)
                     {
                         activeStream = netStream;
                     }
                     ct.ThrowIfCancellationRequested();
-                    using (FileStream fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                    using (FileStream fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                     {
                         byte[] buffer = new byte[65536];
                         long copied = 0;
                         int read;
                         int lastPct = -1;
-                        while ((read = await netStream.ReadAsync(buffer, 0, buffer.Length, ct)) > 0)
+                        while ((read = await netStream.ReadAsync(buffer, 0, buffer.Length, ct).ConfigureAwait(false)) > 0)
                         {
                             ct.ThrowIfCancellationRequested();
+                            attempt.CancelAfter(TimeSpan.FromSeconds(8));
                             if (fallbackTotal > 0 && copied + read > fallbackTotal)
                                 throw new IOException("下载内容超过文件清单大小。");
                             fs.Write(buffer, 0, read);
@@ -796,7 +895,7 @@ namespace CS2ModUpdater
                 {
                     int mode = attempt == 1 ? mirrorMode : 0;
                     string url = BuildDownloadUrl(entry.DownloadUrl, mode, customPrefix);
-                    await DownloadToTempFileAsync(url, tempPath, entry.Size, entry.Name, fileBase, fileSpan, progress, ct);
+                    await DownloadToTempFileAsync(url, tempPath, entry.Size, entry.Name, fileBase, fileSpan, progress, ct).ConfigureAwait(false);
 
                     ct.ThrowIfCancellationRequested();
                     if (!MatchesEntry(tempPath, entry, ct))
@@ -828,7 +927,7 @@ namespace CS2ModUpdater
                 }
                 if (attempt < 3)
                 {
-                    if (attempt != 1 || mirrorMode == 0) await Task.Delay(1200 * attempt, ct);
+                    if (attempt != 1 || mirrorMode == 0) await Task.Delay(1200 * attempt, ct).ConfigureAwait(false);
                 }
             }
 

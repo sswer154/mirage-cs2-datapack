@@ -16,8 +16,8 @@ scoreboard players set #target cs2_score_t 13
 scoreboard players set #half cs2_bomb_state 0
 scoreboard players set #ot cs2_bomb_state 0
 scoreboard players set #ot_half cs2_bomb_state 0
-scoreboard players set #bomb cs2_bomb_state 0
-scoreboard players set #bomb_timer cs2_bomb_timer 0
+function cs2:bomb/clear
+scoreboard players set #c4_sfx cs2_sfx 0
 scoreboard players set #site cs2_site 0
 scoreboard players set #winner cs2_counts 0
 scoreboard players set #reason cs2_counts 0
@@ -26,10 +26,7 @@ scoreboard players set #ot_money_reset cs2_counts 0
 scoreboard players set #solo cs2_counts 0
 scoreboard players set #train_hold cs2_counts 0
 scoreboard players set #hud_tick cs2_const 0
-scoreboard players set #blink cs2_blink 0
-scoreboard players set #blink_on cs2_blink 0
 bossbar set cs2:round visible false
-bossbar set cs2:bomb visible false
 function cs2:econ/reset
 function cs2:panel/reset
 

@@ -2,6 +2,7 @@
   "required": true,
   "minVersion": "0.8",
   "package": "com.sandrone.cs2ai.mixin",
+  "plugin": "com.sandrone.cs2ai.OptionalMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "mixins": ["BotDeathLogMixin", "RaidPlayerSaveMixin", "RaidReturnDataMixin", "RaidAtmosphereMixin"],
   "server": ["TaCZSoundMixin", "RaidBulletAccess", "GrenadeProfileAccess", "GrenadeSoundMixin", "RaidBlastSoundMixin", "ChallengeVoiceMixin"],

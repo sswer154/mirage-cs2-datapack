@@ -1,6 +1,10 @@
 package com.sandrone.scorchwing;
 
+import com.sandrone.cs2pve.fx.PveEffects;
+import java.util.HashSet;
+import java.util.List;
 import net.minecraft.core.particles.DustParticleOptions;
+import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
@@ -29,27 +33,35 @@ final class Signals {
     void sound(Vec3 p,SoundEvent sound,float pitch){
         level.playSound(null,p.x,p.y,p.z,sound,SoundSource.HOSTILE,2.4F,pitch);
     }
+    static PveEffects frame(ServerLevel level) {
+        Campaign campaign=Rainport.current(level);
+        return PveEffects.frame(campaign==null?level:campaign,level,()->{
+            if(Rainport.current(level)!=campaign)return List.of();
+            if(campaign!=null)return campaign.observers();
+            var viewers=new HashSet<>(Arena.players(level));
+            for(ServerPlayer p:level.players()){
+                if(p.isSpectator() && p.getCamera() instanceof ServerPlayer watched && Arena.participant(watched))
+                    viewers.add(p);
+            }
+            return viewers;
+        });
+    }
+    static void particles(ServerLevel level,ParticleOptions type,double x,double y,double z,int count,
+                          double dx,double dy,double dz,double speed) {
+        frame(level).cloud(null,type,x,y,z,count,dx,dy,dz,speed);
+    }
     void point(Vec3 p,DustParticleOptions color) {
-        var campaign=Rainport.current(level);
-        for (ServerPlayer viewer:level.players()){
-            if(viewer.distanceToSqr(p)<64*64 && (campaign==null || campaign.member(viewer)))
-                level.sendParticles(viewer,color,true,p.x,p.y,p.z,1,0,0,0,0);
-        }
+        frame(level).point(p,color);
     }
     void line(Vec3 a,Vec3 b,DustParticleOptions color,double spacing){
-        int n=Math.max(1,(int)Math.ceil(a.distanceTo(b)/spacing));
-        for(int i=0;i<=n;i++)point(a.lerp(b,(double)i/n),color);
+        frame(level).line(null,a,b,color,spacing,color!=WHITE && color!=CYAN);
     }
     void ring(Vec3 center,double r,DustParticleOptions color,int n,double rotate,boolean dashed) {
-        for(int i=0;i<n;i++){
-            if(dashed && i%6>=3)continue;
-            double a=rotate+i*Math.PI*2/n;
-            point(center.add(Math.cos(a)*r,0,Math.sin(a)*r),color);
-        }
+        frame(level).ring(null,center,r,color,n,rotate,dashed,color!=WHITE && color!=CYAN);
     }
     void burst(Vec3 center){
-        level.sendParticles(ParticleTypes.EXPLOSION,center.x,center.y+.6,center.z,3,1,.3,1,0);
-        level.sendParticles(ParticleTypes.FLAME,center.x,center.y+.3,center.z,24,.8,.4,.8,.13);
+        particles(level,ParticleTypes.EXPLOSION,center.x,center.y+.6,center.z,3,1,.3,1,0);
+        particles(level,ParticleTypes.FLAME,center.x,center.y+.3,center.z,24,.8,.4,.8,.13);
         sound(center,SoundEvents.GENERIC_EXPLODE.value(),.9F);
     }
     void bounds(AABB box,DustParticleOptions color) {

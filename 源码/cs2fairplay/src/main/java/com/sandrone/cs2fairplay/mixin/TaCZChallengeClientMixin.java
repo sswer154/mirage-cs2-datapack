@@ -15,13 +15,13 @@ abstract class TaCZChallengeClientMixin {
     @Shadow(remap = false) @Final private LocalPlayer player;
 
     @ModifyExpressionValue(method = "doShoot", at = @At(value = "INVOKE",
-            target = "Lcom/tacz/guns/resource/pojo/data/gun/GunData;getBurstShootInterval()J"))
+            target = "Lcom/tacz/guns/resource/pojo/data/gun/GunData;getBurstShootInterval()J"), require = 0)
     private long cs2fairplay$localBurstStep(long millis) {
         return ChallengeGuns.rules(player).burstInterval(millis);
     }
 
     @ModifyExpressionValue(method = "getCoolDown", at = @At(value = "INVOKE",
-            target = "Lcom/tacz/guns/resource/pojo/data/gun/BurstData;getMinInterval()D"))
+            target = "Lcom/tacz/guns/resource/pojo/data/gun/BurstData;getMinInterval()D"), require = 0)
     private double cs2fairplay$localBurstGroup(double seconds) {
         return ChallengeGuns.rules(player).burstSeconds(seconds);
     }

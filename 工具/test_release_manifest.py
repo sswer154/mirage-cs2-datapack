@@ -5,7 +5,8 @@ import json
 import unittest
 from zipfile import ZipFile
 
-from release_manifest import PACK, ROOT, client_manifest, local_files, validate, verify_links
+from release_manifest import (PACK, ROOT, UPDATER, UPDATER_ENGINE, UPDATER_FILES, client_manifest,
+                              local_files, validate, verify_links, verify_updater)
 
 
 class ReleaseChecks(unittest.TestCase):
@@ -59,6 +60,28 @@ class ReleaseChecks(unittest.TestCase):
         self.assertEqual(text, client_manifest(validate(self.files), self.files))
         self.assertEqual(text, (ROOT / "更新器/client-manifest.json").read_text(encoding="utf-8"),
                          "同步更新器清单后再发布")
+    def test_updater_release_guard(self):
+        snapshot = client_manifest(validate(self.files), self.files).encode("utf-8")
+        files = {name: (ROOT / "更新器" / name).read_bytes() for name in UPDATER_FILES}
+        engine = (ROOT / UPDATER_ENGINE).read_bytes()
+        verify_updater(snapshot, engine, files)
+        key = "updater-version.json"
+        meta = json.loads(files[key])
+        for name, bad in {"version": "0.0.0", "file": "../other.exe", "size": float(meta["size"]),
+                          "sha256": "0" * 64, "git_blob_sha1": "0" * 40}.items():
+            invalid = files | {key: json.dumps(meta | {name: bad}).encode("utf-8")}
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
+                verify_updater(snapshot, engine, invalid)
+        with self.assertRaisesRegex(ValueError, "客户端清单"):
+            verify_updater(snapshot, engine, files | {"client-manifest.json": b"{}"})
+        # Matching EXE hashes and an appended current snapshot cannot disguise
+        # a stale resource in the CLR resources section.
+        exe = files[UPDATER].replace(snapshot, b" " * len(snapshot), 1) + snapshot
+        meta.update(size=len(exe), sha256=hashlib.sha256(exe).hexdigest(),
+                    git_blob_sha1=hashlib.sha1(b"blob %d\x00" % len(exe) + exe).hexdigest())
+        with self.assertRaisesRegex(ValueError, "内嵌清单"):
+            verify_updater(snapshot, engine, files | {key: json.dumps(meta).encode("utf-8"), UPDATER: exe})
+
     def test_missing_side(self):
         bad = self.files.copy()
         del bad[self.jar]

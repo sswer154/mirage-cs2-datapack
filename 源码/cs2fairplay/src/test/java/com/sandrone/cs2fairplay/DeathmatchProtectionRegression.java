@@ -39,6 +39,17 @@ public final class DeathmatchProtectionRegression {
             check(stream != null, "Deathmatch.class must be readable");
             new ClassReader(stream).accept(node, ClassReader.SKIP_FRAMES);
         }
+        Set<String> acquire = new HashSet<>(), release = new HashSet<>();
+        for (var method : node.methods) {
+            for (var op : method.instructions) {
+                if (op instanceof MethodInsnNode call) {
+                    if ("retainSpawnChunks".equals(call.name)) acquire.add(method.name);
+                    if ("releaseSpawnChunks".equals(call.name)) release.add(method.name);
+                }
+            }
+        }
+        check(acquire.equals(Set.of("start")) && release.equals(Set.of("finish")),
+                "spawn tickets belong to the match, never an individual respawn");
         Set<String> syncedMethods = new HashSet<>();
         for (var method : node.methods) {
             for (var op : method.instructions) {

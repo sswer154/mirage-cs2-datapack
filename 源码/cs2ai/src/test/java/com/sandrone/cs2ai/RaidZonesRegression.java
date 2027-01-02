@@ -6,6 +6,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.HashMap;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.core.BlockPos;
 import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.world.phys.AABB;
@@ -65,9 +68,32 @@ public final class RaidZonesRegression {
                 var bounds = zone.bounds().move(offset);
                 var bottom = offset.add(3.5, 92, 66.5);
                 var posts = new java.util.HashSet<Vec3>();
-                check(!bounds.contains(bottom) && RaidCrewStairs.at(delta, bounds.inflate(1), 0) == null, "no wider activation");
+                var simple = RaidDoorRegression.grid(java.util.Map.of());
+                var cells = new HashMap<BlockPos, BlockState>();
+                for (int z = 65; z <= 67; z++) {
+                    cells.put(delta.offset(-3, 92, z), Blocks.SPRUCE_SLAB.defaultBlockState());
+                    cells.put(delta.offset(3, 95, z), Blocks.SPRUCE_SLAB.defaultBlockState());
+                }
+                var rebuilt = RaidDoorRegression.grid(cells);
+                var eastPosts = new java.util.HashSet<Vec3>();
+                check(!bounds.contains(bottom) && RaidCrewStairs.at(simple, delta, bounds.inflate(1), 0) == null, "no wider activation");
                 for (int i = 0; i < 5; i++) {
-                    var stairs = RaidCrewStairs.at(delta, bounds, i);
+                    var east = RaidCrewStairs.at(rebuilt, delta, bounds, i);
+                    var lower = offset.add(-5.5, 92, 66.5);
+                    check(east.eastTop() && eastPosts.add(east.post()) && bounds.contains(east.post())
+                            && east.post().x >= offset.x + 6.5 && east.post().x < offset.x + 8, "five east approaches");
+                    check(east.contains(lower) && !east.contains(offset.add(6, 92, 66))
+                            && !east.contains(offset.add(-6, 92, 70)), "rebuilt landing only on the west");
+                    check(east.pursue(true, true, RaidPairs.Duty.SEARCH, lower)
+                            && !east.pursue(false, true, RaidPairs.Duty.SEARCH, lower)
+                            && !east.pursue(true, true, RaidPairs.Duty.HOLD, lower), "rebuilt search roles");
+                    check(east.waypoint(offset.add(-5.5, 96, 66.5), lower).equals(east.post())
+                            && east.waypoint(lower, east.post()).equals(east.post()), "east approach and return");
+                    for (double x = east.post().x; x >= offset.x + 3; x -= .25) {
+                        var committed = new Vec3(x, east.post().y, east.post().z);
+                        check(east.waypoint(committed, lower).equals(lower), "no turn back at east lip");
+                    }
+                    var stairs = RaidCrewStairs.at(simple, delta, bounds, i);
                     check(posts.add(stairs.post()) && bounds.contains(stairs.post()), "separate upper posts");
                     check(stairs.post().x <= offset.x - 5.5 && stairs.post().x >= offset.x - 7.5,
                             "return target clears final slab and stops before upper wall");
@@ -145,7 +171,6 @@ public final class RaidZonesRegression {
     }
 
     private static void spawnEquipment() {
-        RaidDoorRegression.bootstrap();
         var registries = VanillaRegistries.createLookup();
         int[] tiers = {0, 4, 4, 5, 6, 5, 6, 0, 4, 0, 5, 5, 5, 4, 5};
         int[] helmets = {0, 24, 24, 32, 39, 32, 39, 0, 24, 0, 32, 32, 32, 24, 32};
@@ -172,13 +197,23 @@ public final class RaidZonesRegression {
         var box = new AABB(-2, 68, -2, 3, 72, 3);
         var start = new Vec3(.5, 68, .5);
         var across = start.add(2, 0, 0);
-        check(BotNavigation.bendFallback(start, box, p -> p.x != 1.5, across::equals) == null,
+        var flat = RaidDoorRegression.grid(java.util.Map.of());
+        check(BotNavigation.bendFallback(flat, start, box, p -> p.x != 1.5, across::equals) == null,
                 "occupied point cannot displace a bot through the wall");
-        check(BotNavigation.bendFallback(start, box, p -> true, p -> p.y != 68) == null, "no deck change");
-        check(BotNavigation.bendFallback(start, box.move(-2, 0, 0), p -> true, across::equals) == null,
+        check(BotNavigation.bendFallback(flat, start, box, p -> true, p -> p.y != 68) == null, "no deck change");
+        check(BotNavigation.bendFallback(flat, start, box.move(-2, 0, 0), p -> true, across::equals) == null,
                 "stay in the assigned zone");
-        check(across.equals(BotNavigation.bendFallback(start, box, p -> true, across::equals)),
+        check(across.equals(BotNavigation.bendFallback(flat, start, box, p -> true, across::equals)),
                 "free spot on a connected deck");
+        var base = BlockPos.containing(start);
+        var slab = Blocks.SPRUCE_SLAB.defaultBlockState();
+        var path = RaidDoorRegression.grid(java.util.Map.of(base, slab, base.east(), slab, base.east(2), slab));
+        var target = across.add(0, .5, 0);
+        check(target.equals(BotNavigation.bendFallback(path, start.add(0, .5, 0), box,
+                p -> BotNavigation.hasFooting(path, p), target::equals)), "connected lower slab fallback");
+        var gap = RaidDoorRegression.grid(java.util.Map.of(base, slab, base.east(2), slab));
+        check(BotNavigation.bendFallback(gap, start.add(0, .5, 0), box, p -> true, target::equals) == null,
+                "bend fallback never crosses between decks to reach a slab");
     }
 
     private static void shift(com.google.gson.JsonElement node, BlockPos offset) {
@@ -260,6 +295,7 @@ public final class RaidZonesRegression {
     }
 
     public static void main(String[] args) throws Exception {
+        RaidDoorRegression.bootstrap();
         bendFallback();
         RaidHitEligibilityRegression.verify();
         spawnEquipment();

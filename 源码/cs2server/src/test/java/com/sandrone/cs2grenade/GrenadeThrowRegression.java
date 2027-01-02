@@ -8,6 +8,11 @@ import com.sandrone.cs2grenade.GrenadeThrowPayload.ThrowStrength;
 import io.netty.buffer.Unpooled;
 import java.util.Set;
 import net.minecraft.resources.ResourceLocation;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.MethodInsnNode;
+import org.objectweb.asm.tree.VarInsnNode;
 
 public final class GrenadeThrowRegression {
     private static int checks;
@@ -163,10 +168,52 @@ public final class GrenadeThrowRegression {
         check(!GrenadeThrowAuthority.worldInteractRecent(51, 50), "negative delta");
     }
 
-    public static void main(String[] args) {
+    private static ClassNode readClass(Class<?> type) throws java.io.IOException {
+        var node = new ClassNode();
+        try (var stream = type.getResourceAsStream(type.getSimpleName() + ".class")) {
+            new ClassReader(stream).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        }
+        return node;
+    }
+
+    private static void blastChecks() throws java.io.IOException {
+        // ServerLevel and connected players require a live server. Check the compiled packet path and
+        // the actual arguments passed to DamageSource, including the raid overload with an origin.
+        var burst = readClass(GrenadeAudio.class).methods.stream()
+                .filter(m -> m.name.equals("burst")).findFirst().orElseThrow();
+        int sends = 0;
+        for (var op : burst.instructions) {
+            if (!(op instanceof MethodInsnNode call)) continue;
+            check(!call.name.equals("playSound"), "no global broadcast from the listener loop");
+            if (call.name.equals("send") && call.owner.endsWith("ServerGamePacketListenerImpl")) sends++;
+        }
+        check(sends == 1, "one direct packet send per audible listener");
+        int constructors = 0;
+        for (var method : readClass(GrenadeExplosionDamageSource.class).methods) {
+            for (var op : method.instructions) {
+                if (!(op instanceof MethodInsnNode call) || !call.name.equals("<init>")
+                        || !call.owner.equals("net/minecraft/world/damagesource/DamageSource")) continue;
+                var cause = call.getPrevious();
+                if (call.desc.contains("Vec3")) cause = cause.getPrevious();
+                for (var arg : java.util.List.of(cause, cause.getPrevious())) {
+                    check(arg instanceof VarInsnNode load && load.getOpcode() == Opcodes.ALOAD && load.var == 2,
+                            "same thrower for direct and causing entity");
+                }
+                constructors++;
+            }
+        }
+        check(constructors == 2, "both HE paths tested");
+        for (int tick = 0; tick <= 140; ++tick) {
+            check(!GrenadeManager.canSpreadFire(0, tick), "extinguished fire cannot restart at " + tick);
+            check(GrenadeManager.canSpreadFire(1, tick) == (tick >= 20), "surviving fire keeps its cadence");
+        }
+    }
+
+    public static void main(String[] args) throws java.io.IOException {
         codecChecks();
         jsonAndSpeedChecks();
         authorityChecks();
+        blastChecks();
         System.out.println("GrenadeThrowRegression passed " + checks);
     }
 }

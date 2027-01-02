@@ -321,7 +321,7 @@ final class Encounter {
                     Vec3 core=boss.part("core");
                     if(PortHints.forLevel(level).otherAttackRings())
                         fx.ring(core,.85,Signals.CYAN,12,age*.12,false);
-                    level.sendParticles(ParticleTypes.CLOUD,core.x,core.y,core.z,4,.4,.35,.4,.03);
+                    Signals.particles(level,ParticleTypes.CLOUD,core.x,core.y,core.z,4,.4,.35,.4,.03);
                 }
                 if(age>=duration)recover();
             }

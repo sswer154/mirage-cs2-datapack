@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(targets = "com.tacz.guns.util.AttachmentDataUtils", remap = false)
 abstract class TaCZHuntMagMixin {
     @Inject(method = "getAmmoCountWithAttachment(Lnet/minecraft/world/item/ItemStack;Lcom/tacz/guns/resource/pojo/data/gun/GunData;)I",
-            at = @At("RETURN"), cancellable = true, remap = false)
+            at = @At("RETURN"), cancellable = true, remap = false, require = 0)
     private static void cs2fairplay$huntMagCapacity(ItemStack gunItem, GunData gunData,
                                                     CallbackInfoReturnable<Integer> cir) {
         int original = cir.getReturnValueI();

@@ -21,10 +21,14 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 public final class InputAuditClient {
+    private record Request(Path file, int tick) {}
+    private record Closed(CompletableFuture<Void> drained, int tick) {}
     private static final ArrayDeque<UUID> QUEUE = new ArrayDeque<>();
-    private static final Map<UUID, Path> AUTHORIZED = new HashMap<>();
+    private static final Map<UUID, Request> AUTHORIZED = new HashMap<>();
+    private static final Map<UUID, Closed> WRITES = new HashMap<>();
     private static final ClientEvidence EVIDENCE = new ClientEvidence();
     private static AuditJournal journal;
     private static AuditWire.Clock clock;
@@ -86,7 +90,8 @@ public final class InputAuditClient {
         if (!Files.isRegularFile(file)) {
             file = auditDirectory().resolve(event.name() + "-" + event.match() + ".client.tsv");
         }
-        if (event.upload() && Files.isRegularFile(file) && AUTHORIZED.putIfAbsent(event.match(), file) == null) {
+        if (event.upload() && Files.isRegularFile(file)
+                && AUTHORIZED.putIfAbsent(event.match(), new Request(file, localTick)) == null) {
             if (sending == null && QUEUE.isEmpty()) {
                 var id = Minecraft.getInstance().getUser().getProfileId();
                 nextUpload = localTick + 20 + Math.floorMod(id.hashCode(), 61);
@@ -96,12 +101,12 @@ public final class InputAuditClient {
     }
 
     static void ack(AuditWire.Ack event) {
-        Path file = AUTHORIZED.remove(event.match());
-        if (file == null) return;
+        var request = AUTHORIZED.remove(event.match());
+        if (request == null) return;
         QUEUE.remove(event.match());
         if (sending != null && sending.match.equals(event.match())) sending = null;
         try {
-            Files.deleteIfExists(file);
+            Files.deleteIfExists(request.file());
         } catch (IOException e) {
             LogUtils.getLogger().warn("Could not remove acknowledged local CS2 input audit", e);
         }
@@ -119,6 +124,16 @@ public final class InputAuditClient {
     @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
         localTick++;
+        if (localTick % 200 == 0) {
+            // An unacknowledged or failed upload retains its local file, but need not keep
+            // paths and exception traces in memory after the server's receipt window.
+            AUTHORIZED.values().removeIf(request -> localTick - request.tick() >= AuditArchive.WINDOW);
+            QUEUE.removeIf(id -> !AUTHORIZED.containsKey(id));
+            if (sending != null && !AUTHORIZED.containsKey(sending.match)) sending = null;
+            WRITES.entrySet().removeIf(e -> e.getValue().drained().isDone()
+                    && (!e.getValue().drained().isCompletedExceptionally()
+                    || localTick - e.getValue().tick() >= AuditArchive.WINDOW && !AUTHORIZED.containsKey(e.getKey())));
+        }
         var mc = Minecraft.getInstance();
         if (inGame(mc)) {
             if (journal != null && localTick % 5 == 0) recordLegacy("move", InputAuditServer.sample(mc.player));
@@ -136,10 +151,17 @@ public final class InputAuditClient {
     private static void sendNext() {
         if (localTick - nextUpload < 0) return;
         if (sending == null && !QUEUE.isEmpty()) {
+            var write = WRITES.get(QUEUE.getFirst());
+            if (write != null && !write.drained().isDone()) return;
+            if (write != null && write.drained().isCompletedExceptionally()) {
+                AUTHORIZED.remove(QUEUE.removeFirst());
+                return;
+            }
             UUID id = QUEUE.removeFirst();
             try {
-                Path path = AUTHORIZED.get(id);
-                if (path == null) return;
+                var request = AUTHORIZED.get(id);
+                if (request == null) return;
+                Path path = request.file();
                 if (Files.size(path) <= AuditWire.MAX_FILE) sending = new Upload(id, Files.readAllBytes(path));
             } catch (IOException e) {
                 LogUtils.getLogger().warn("Could not read local CS2 input audit", e);
@@ -228,7 +250,12 @@ public final class InputAuditClient {
     }
 
     private static void closeRecording() {
-        if (journal != null) journal.close();
+        if (journal != null) {
+            // A reconnect can append to the same file before its original writer has closed.
+            WRITES.merge(clock.match(), new Closed(journal.drained(), localTick), (previous, current) ->
+                    new Closed(CompletableFuture.allOf(previous.drained(), current.drained()), current.tick()));
+            journal.close();
+        }
         journal = null;
         clock = null;
     }

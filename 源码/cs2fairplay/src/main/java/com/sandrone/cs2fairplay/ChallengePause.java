@@ -34,7 +34,7 @@ final class ChallengePause {
             board.getOrCreatePlayerScore(net.minecraft.world.scores.ScoreHolder.forNameOnly("#exp_paused"), objective)
                     .set(paused ? 1 : 0);
             board.getOrCreatePlayerScore(net.minecraft.world.scores.ScoreHolder.forNameOnly("#exp_skipped"), objective)
-                    .set(window.serverDeadline(0));
+                    .set(window.serverDeadline(0, server.getTickCount()));
         }
         if (!paused) return;
         for (var level : server.getAllLevels()) for (var mob : level.getAllEntities()) {

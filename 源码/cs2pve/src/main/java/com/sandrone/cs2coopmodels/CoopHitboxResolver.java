@@ -82,8 +82,10 @@ public final class CoopHitboxResolver {
     }
 
     public static Optional<Vec3> clip(AABB envelope, AABB head, Vec3 start, Vec3 end) {
+        AABB torso = torso(envelope, head);
+        if (head.contains(start) || torso.contains(start)) return Optional.of(start);
         Optional<Vec3> upper = head.clip(start, end);
-        Optional<Vec3> lower = torso(envelope, head).clip(start, end);
+        Optional<Vec3> lower = torso.clip(start, end);
         if (upper.isEmpty()) return lower;
         if (lower.isEmpty()) return upper;
         return start.distanceToSqr(upper.get()) <= start.distanceToSqr(lower.get()) ? upper : lower;

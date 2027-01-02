@@ -311,7 +311,7 @@ final class RaidZones {
                     bot.brain.setExpeditionBounds(zone.bounds);
                     bot.configureRaid(config, partySize);
                     if (ROOMS.equals(zone.id) && point.role.blackFox()) {
-                        bot.raid.crew = RaidCrewStairs.at(origin, zone.bounds, index);
+                        bot.raid.crew = RaidCrewStairs.at(level, origin, zone.bounds, index);
                     }
                     if ("BotZoneWedge".equals(zone.id) && point.role.blackFox()) {
                         bot.brain.setRaidApproachLimit(chainApproach);

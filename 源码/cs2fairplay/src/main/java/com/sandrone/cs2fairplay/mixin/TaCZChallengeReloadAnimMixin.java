@@ -33,7 +33,7 @@ abstract class TaCZChallengeReloadAnimMixin {
         return ChallengeGuns.rules(player).reloadScale();
     }
 
-    @ModifyVariable(method = "updateProgress(J)V", at = @At("HEAD"), argsOnly = true, remap = false)
+    @ModifyVariable(method = "updateProgress(J)V", at = @At("HEAD"), argsOnly = true, remap = false, require = 0)
     private long cs2fairplay$scaleReloadProgress(long delta) {
         if (animation != null && ChallengeGunRules.isReloadAnimation(animation.name)) {
             return ChallengeGunRules.scaleAnimationDelta(delta, cs2fairplay$reloadScale());
@@ -43,7 +43,7 @@ abstract class TaCZChallengeReloadAnimMixin {
 
     @Inject(method = "update(Z)V", at = @At(value = "FIELD",
             target = "Lcom/tacz/guns/api/client/animation/ObjectAnimationRunner;transitionProgressNs:J",
-            opcode = Opcodes.PUTFIELD, shift = At.Shift.AFTER), remap = false)
+            opcode = Opcodes.PUTFIELD, shift = At.Shift.AFTER), remap = false, require = 0)
     private void cs2fairplay$scaleReloadTransition(boolean blend, CallbackInfo ci, @Local(ordinal = 2) long delta) {
         if (delta <= 0L) return;
         boolean reloadTransition = (animation != null && ChallengeGunRules.isReloadAnimation(animation.name))

@@ -201,9 +201,13 @@ public final class HuntWire {
         }
 
         private static TelegraphBatchPayload decode(ByteBuf in) {
-            int n = Math.clamp(ByteBufCodecs.VAR_INT.decode(in), 0, 32);
+            int n = ByteBufCodecs.VAR_INT.decode(in);
+            if (n < 0 || n > 32) throw new IllegalArgumentException("Hunt telegraph count");
             List<HuntTelegraph> list = new ArrayList<>(n);
-            for (int i = 0; i < n; i++) list.add(HuntTelegraph.read(in));
+            for (int i = 0; i < n; i++) {
+                HuntTelegraph t = HuntTelegraph.read(in);
+                if (t.validForDraw()) list.add(t);
+            }
             return new TelegraphBatchPayload(list);
         }
 

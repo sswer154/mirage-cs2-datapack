@@ -13,6 +13,8 @@ function cs2:econ/round_end
 function cs2:stats/round_highlights
 cs2history round_end
 cs2stats round_end
+# 统计和经济读取安包状态之后才清除已安放的 C4，保留结算期补安包。
+execute if score #bomb cs2_bomb_state matches 3 run function cs2:bomb/clear
 
 # 只切换存活玩家；阵亡玩家保持观战，直到下一回合初始化。
 gamemode adventure @a[scores={cs2_inmatch=1,cs2_team=1..2,cs2_alive=1}]

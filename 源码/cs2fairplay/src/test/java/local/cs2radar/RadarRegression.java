@@ -18,6 +18,31 @@ public final class RadarRegression {
     }
 
     public static void main(String[] args) {
+        var scan = new RadarTerrain.Schedule();
+        var covered = new java.util.BitSet();
+        int batches = 0;
+        for (int tick = 0; tick < 40; tick++) {
+            if (!scan.advance(tick, false, -17, 60, 14)) continue;
+            check(scan.end - scan.first <= 11, "bounded columns per tick");
+            check(!scan.advance(tick, false, -17, 60, 14), "no repeated scan within frame burst");
+            covered.set(scan.first, scan.end);
+            batches++;
+        }
+        check(covered.cardinality() == RadarTerrain.SAMPLE_SIZE && batches == 9, "idle scan coverage");
+        check(scan.advance(40, false, -17, 60, 14) && !scan.reset, "idle refresh");
+        check(scan.advance(41, false, 500, 60, 14) && scan.x == 500, "teleport recenters");
+        check(scan.advance(42, false, 500, 64, 14) && scan.reset, "new floor");
+        check(scan.advance(42, true, 500, 64, 14) && scan.reset, "new dimension");
+        check(scan.advance(1, false, 500, 64, 14) && scan.reset, "clock rollback");
+        var raster = new RadarHud.TextureState();
+        check(raster.update(5, 4, 179.9f, false), "initial raster");
+        for (int i = 0; i < 1000; i++) check(!raster.update(5, 4, -179.9f, false), "idle yaw wrap");
+        check(!raster.update(5.2, 4, 179.9f, false) && raster.update(5.3, 4, 179.9f, false), "movement threshold");
+        check(raster.update(5.3, 4, -179.2f, false), "heading threshold");
+        check(raster.update(5.3, 4, -179.2f, true), "terrain changed");
+        int uploads = 0;
+        for (int i = 0; i < 1000; i++) if (raster.update(i * 0.05, 0, 0, false)) uploads++;
+        check(uploads > 150 && uploads <= 201, "continuous walk upload budget");
         // 1. Mode filtering: PvP only (Bomb + DM), strictly exclude PvE (Challenge phase 9 + Icebreaker).
         check("cs2_t".equals(MatchRadar.resolveSide(3, 1, 0, "cs2_t", false)), "bomb T active");
         check("cs2_ct".equals(MatchRadar.resolveSide(4, 1, 0, "cs2_ct", false)), "bomb CT active");

@@ -1,5 +1,6 @@
 package com.sandrone.scorchwing;
 
+import static com.sandrone.scorchwing.PortReturn.ORIGINAL;
 import java.util.*;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
@@ -11,7 +12,6 @@ import net.minecraft.world.phys.Vec3;
 
 /** Seats, downed players and checkpoint wallets belong to one run, never to a scoreboard team. */
 abstract class CampaignTeam {
-    private static final String ORIGINAL="cs2scorchwing:campaign_mode";
     static final String MEMBER_TAG="cs2_rainport_member";
     static final String DOWN_TAG="cs2_rainport_down";
 
@@ -89,7 +89,7 @@ abstract class CampaignTeam {
         return !p.isRemoved()&&p.serverLevel()==world&&p.distanceToSqr(at)<=.25;
     }
     static void returnToPort(ServerPlayer p){
-        if(!PortKit.isolated(p))return;
+        if(!PortKit.isolated(p)||!p.isAlive())return;
         var at=PortKit.entryPoint(p);
         if(at==null){
             // Missing legacy entry point, airborne start or a blocked return location.
@@ -107,8 +107,16 @@ abstract class CampaignTeam {
         p.removeTag(MEMBER_TAG);
         applyDownedPose(p,null);
         var n=p.getPersistentData();
+        // A forced death can race the last teammate leaving. Vanilla need not
+        // copy a dead player's inventory, so consume this record on the new entity.
+        if(PortKit.isolated(p)&&!p.isAlive()){
+            n.putBoolean(PortReturn.DEFERRED,true);
+            return;
+        }
         if(!PortKit.leave(p)||!n.contains(ORIGINAL))return;
-        p.setGameMode(GameType.byId(n.getInt(ORIGINAL)));n.remove(ORIGINAL);
+        var mode=GameType.byId(n.getInt(ORIGINAL));
+        if(p.gameMode.getGameModeForPlayer()!=mode)p.setGameMode(mode);
+        n.remove(ORIGINAL);
         p.setHealth(p.getMaxHealth());p.clearFire();
         p.removeEffect(MobEffects.MOVEMENT_SLOWDOWN);p.removeEffect(MobEffects.BLINDNESS);
         n.remove("cs2scorchwing:winch_release");

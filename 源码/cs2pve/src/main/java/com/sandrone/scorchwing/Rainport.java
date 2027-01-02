@@ -9,6 +9,7 @@ import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
@@ -35,6 +36,16 @@ final class Rainport {
         bus.addListener(Rainport::unload);
         bus.addListener(Rainport::login);
         bus.addListener(Rainport::logout);
+        bus.addListener(EventPriority.LOWEST,Rainport::respawn);
+        bus.addListener((PlayerEvent.Clone event)->{
+            if(!(event.getOriginal() instanceof ServerPlayer original)
+                    ||!(event.getEntity() instanceof ServerPlayer replacement)
+                    ||!original.getUUID().equals(replacement.getUUID()))return;
+            PortReturn.copy(original.getPersistentData(),replacement.getPersistentData());
+            if(!PortKit.isolated(replacement))return;
+            for(String tag:List.of(CampaignTeam.MEMBER_TAG,CampaignTeam.DOWN_TAG))
+                if(original.getTags().contains(tag))replacement.addTag(tag);
+        });
         bus.addListener(PortAdmission::command);
         bus.addListener((PlayerEvent.PlayerChangedDimensionEvent e)->{
             var id=e.getEntity().getUUID();
@@ -111,12 +122,17 @@ final class Rainport {
             return say(s,"已加入准备队伍 "+queue.size()+"/4，管理员使用 /rainport start 开战。");
         }));
         root.then(Commands.literal("leave").executes(ctx->{
-            var s=ctx.getSource();var p=s.getPlayerOrException();var l=s.getLevel();
+            var s=ctx.getSource();var p=s.getPlayerOrException();
             unqueue(p.getUUID());
-            var c=current(l);
+            // The campaign is owned by the overworld even if a respawn placed the player elsewhere.
+            var c=current(p.server.overworld());
             if(c!=null && c.leave(p)){
                 PortScenery.hide(c,p);
                 say(s,"已退出本局，队伍人数档位保持不变。");
+            }
+            else if(PortKit.isolated(p)){
+                CampaignTeam.returnToPort(p);
+                CampaignTeam.restoreMode(p);
             }
             else say(s,"已退出准备队伍。");
             return 1;
@@ -212,7 +228,7 @@ final class Rainport {
             return fail(s,error.getRawMessage().getString());
         }
         var c=new Campaign(l,team,diff,balance);
-        var entries=new LinkedHashMap<ServerPlayer,PortKit.Bag>();
+        var entries=new LinkedHashMap<ServerPlayer,PortKit.Admission>();
         try{
             for(var p:team)entries.put(p,PortKit.prepare(p));
             for(var e:entries.entrySet())PortKit.enter(e.getKey(),e.getValue());
@@ -290,25 +306,42 @@ final class Rainport {
     }
     private static void logout(PlayerEvent.PlayerLoggedOutEvent event){
         if(event.getEntity() instanceof ServerPlayer p){
-            var l=p.serverLevel();
             unqueue(p.getUUID());
             PortAtmosphere.cancelHold(p.getUUID());
-            var c=current(l);
+            var c=current(p.server.overworld());
             if(c!=null){PortScenery.hide(c,p);c.disconnected(p);}
+        }
+    }
+    private static void respawn(PlayerEvent.PlayerRespawnEvent event){
+        if(!(event.getEntity() instanceof ServerPlayer p)||!PortKit.isolated(p))return;
+        if(p.getPersistentData().getBoolean(PortReturn.DEFERRED)){
+            CampaignTeam.returnToPort(p);
+            CampaignTeam.restoreMode(p);
+            return;
+        }
+        // InventoryFree can reduce the unlocked count on death. This listener
+        // runs after its respawn handling and changes only the campaign slots.
+        var c=current(p.server.overworld());
+        if(c!=null&&c.member(p)&&!PortKit.ensureLoadoutSlots(p)){
+            c.leave(p);
+            PortScenery.hide(c,p);
         }
     }
     private static void login(PlayerEvent.PlayerLoggedInEvent event){
         if(event.getEntity() instanceof ServerPlayer p){
-            var level=p.serverLevel();
-            var c=current(level);
-            // Joining a shared server neither inspects port chunks nor touches a visitor.
+            // A respawn can put this connection outside the world owning its seat.
+            // Release that seat before returning gear or the next retry can overwrite it.
+            var c=current(p.server.overworld());
             if(c!=null&&c.member(p)){
-                // The new connection may no longer have the mod. Never reapply its combat inventory.
-                if(ShopWire.supported(p))c.rejoin(p);
+                boolean present=p.serverLevel()==c.level&&PortKit.isolated(p);
+                boolean supported=present&&ShopWire.supported(p);
+                if(supported&&PortKit.ensureLoadoutSlots(p))c.rejoin(p);
                 else{
                     c.leave(p);
                     PortScenery.hide(c,p);
-                    p.sendSystemMessage(Component.literal("§e当前客户端不支持雨夜临港，已退出本局。"));
+                    p.sendSystemMessage(Component.literal(present&&!supported
+                            ?"§e当前客户端不支持雨夜临港，已退出本局。"
+                            :"§e无法恢复雨夜临港入场状态，已退出本局。"));
                 }
             }else if(PortKit.isolated(p)){
                 CampaignTeam.returnToPort(p);

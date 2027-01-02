@@ -80,13 +80,32 @@ final class ChallengeReconnectRegression {
         check(row.expireDowned(clock.now(login + 1)) && !row.expireDowned(clock.now(login + 2))
                 && row.deaths == 1, "bleed continues and counts one death");
         check(row.healthAcrossWave(1, 20, 24) == 0, "normally dead players still respawn next wave");
-        check(clock.serverDeadline(until + 100) == login + 101, "shop publishes real server deadline");
+        check(clock.serverDeadline(until + 100, login) == login + 101, "shop publishes real server deadline");
         clock.disconnect(who, 2, 2000);
         check(!clock.paused() && clock.expired(4399).isEmpty() && clock.expired(4400).contains(who),
                 "personal timeout while another player is online");
         clock.checkRoster(1, 4100);
-        check(clock.paused() && !clock.reconnect(who, 4400), "last teammate left, earlier deadline wins");
+        check(clock.paused() && clock.reconnect(who, 4400), "last teammate left, personal timeout frozen");
         clock.clear();
+        var ally = UUID.randomUUID();
+        for (int base : new int[]{1000, Integer.MAX_VALUE - 2100}) {
+            clock.disconnect(who, 2, base);
+            clock.disconnect(ally, 2, base + 2000);
+            check(clock.paused() && clock.expired(base + 2600).isEmpty()
+                    && clock.now(base + 2600) == base + 2000
+                    && clock.serverDeadline(base + 2400, base + 2600) == base + 3000,
+                    "100 s personal + 30 s team pause keeps 20 s of individual time");
+            check(clock.reconnect(ally, base + 2600) && !clock.paused()
+                    && clock.expired(base + 2999).isEmpty()
+                    && clock.expired(base + 3000).equals(java.util.List.of(who))
+                    && !clock.reconnect(who, base + 3000), "timeout after exactly 120 active seconds");
+            clock.remove(who, base + 3000);
+            clock.disconnect(ally, 1, base + 3100);
+            clock.remove(ally, base + 3200);
+            check(!clock.paused() && clock.now(base + 3201) == base + 2501,
+                    "last offline seat removed during a second pause");
+            clock.clear();
+        }
         clock.disconnect(who, 1, 4800);
         check(clock.reconnect(who, 5000), "first pause");
         clock.disconnect(who, 1, 5100);

@@ -10,6 +10,7 @@ import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.WeakHashMap;
 import java.util.Map;
 import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
@@ -30,9 +31,9 @@ public final class RoundBloodDecals {
     private static final ResourceLocation MAP_STORAGE = ResourceLocation.fromNamespaceAndPath("cs2", "map");
     private static final Map<Face, Mark> ROUND = new HashMap<>();
     private static final Map<Face, Mark> PENDING = new HashMap<>();
-    private static final Map<MinecraftServer, LinkedHashMap<Face, Mark>> DEATHMATCH = new HashMap<>();
-    private static final Map<MinecraftServer, Map<Bucket, LinkedHashMap<Face, Mark>>> PVE = new HashMap<>();
-    private static final Map<MinecraftServer, java.util.EnumSet<Bucket>> ACTIVE_PVE = new HashMap<>();
+    private static final Map<MinecraftServer, LinkedHashMap<Face, Mark>> DEATHMATCH = new WeakHashMap<>();
+    private static final Map<MinecraftServer, Map<Bucket, LinkedHashMap<Face, Mark>>> PVE = new WeakHashMap<>();
+    private static final Map<MinecraftServer, java.util.EnumSet<Bucket>> ACTIVE_PVE = new WeakHashMap<>();
     private static final int FACES_PER_TICK = 16;
 
     enum Bucket {
@@ -111,7 +112,9 @@ public final class RoundBloodDecals {
         try {
             byte[] applied = Access.INSTANCE.pixels(before.face);
             if (applied == null || Arrays.equals(applied, before.original)) return;
-            var server = before.face.level.getServer();
+            var level = before.face.level();
+            if (level == null) return;
+            var server = level.getServer();
             var marks = before.bucket == Bucket.DEATHMATCH
                     ? DEATHMATCH.computeIfAbsent(server, s -> new LinkedHashMap<>())
                     : before.bucket.pve()
@@ -139,12 +142,14 @@ public final class RoundBloodDecals {
     }
 
     static void clean(MinecraftServer server) {
+        if (Access.INSTANCE == null) return;
         boundary(server, "ROUND", server.getPlayerList().getPlayers().stream()
                 .filter(MatchFairPlay::participant).toList());
     }
 
     /** Also called by the optional raid and campaign modules, on the server thread. */
     public static void boundary(MinecraftServer server, String mode, java.util.Collection<ServerPlayer> players) {
+        if (Access.INSTANCE == null) return;
         Bucket bucket = Bucket.valueOf(mode);
         Map<Face, Mark> marks;
         if (bucket == Bucket.ROUND) marks = ROUND;
@@ -157,9 +162,11 @@ public final class RoundBloodDecals {
         if (marks != null) {
             marks.entrySet().removeIf(entry -> {
                 Face face = entry.getKey();
-                if (face.level.getServer() != server) return false;
+                var level = face.level();
+                if (level == null) return true;
+                if (level.getServer() != server) return false;
                 restoreWhenLoaded(entry.getValue());
-                scan.add(face.level, new ChunkPos(face.pos), 0);
+                scan.add(level, new ChunkPos(face.pos), 0);
                 return true;
             });
         }
@@ -272,6 +279,7 @@ public final class RoundBloodDecals {
     }
 
     static void tickPve(MinecraftServer server) {
+        if (Access.INSTANCE == null) return;
         var active = java.util.EnumSet.noneOf(Bucket.class);
         if (MatchFairPlay.state(server, "#state", "cs2_state") == 9) active.add(Bucket.CHALLENGE);
         for (var player : server.getPlayerList().getPlayers()) {
@@ -280,7 +288,7 @@ public final class RoundBloodDecals {
             if (player.getTags().contains("cs2_hunt_member")
                     || player.getPersistentData().contains("cs2hunt:entry_inventory")) active.add(Bucket.HUNT);
         }
-        var previous = ACTIVE_PVE.put(server, active);
+        var previous = active.isEmpty() ? ACTIVE_PVE.remove(server) : ACTIVE_PVE.put(server, active);
         if (previous != null) {
             for (var bucket : previous) {
                 if (!active.contains(bucket)) endPve(server, bucket);
@@ -329,7 +337,9 @@ public final class RoundBloodDecals {
         if (PENDING.isEmpty()) return;
         PENDING.entrySet().removeIf(entry -> {
             var face = entry.getKey();
-            if (face.level != level || !new ChunkPos(face.pos).equals(chunk.getPos())) return false;
+            var owner = face.level();
+            if (owner == null) return true;
+            if (owner != level || !new ChunkPos(face.pos).equals(chunk.getPos())) return false;
             restore(chunk, entry.getValue());
             return true;
         });
@@ -342,10 +352,15 @@ public final class RoundBloodDecals {
         var pve = PVE.remove(server);
         if (pve != null) pve.values().forEach(map -> map.values().forEach(RoundBloodDecals::restoreWhenLoaded));
         ACTIVE_PVE.remove(server);
-        PENDING.keySet().removeIf(face -> face.level.getServer() == server);
+        PENDING.keySet().removeIf(face -> {
+            var owner = face.level();
+            return owner == null || owner.getServer() == server;
+        });
     }
 
     private static void restore(LevelChunk chunk, Mark mark) {
+        var level = mark.face.level();
+        if (level == null) return;
         try {
             Access access = Access.INSTANCE;
             Object holder = access.holder(chunk);
@@ -373,7 +388,7 @@ public final class RoundBloodDecals {
                 chunk.setUnsaved(true);
                 var packet = (CustomPacketPayload) access.update.newInstance(chunk.getPos(),
                         access.face.newInstance(mark.face.pos, Direction.UP), top);
-                PacketDistributor.sendToPlayersTrackingChunk(mark.face.level, chunk.getPos(), packet);
+                PacketDistributor.sendToPlayersTrackingChunk(level, chunk.getPos(), packet);
             }
             Cs2FairPlay.debug("cMagic blood cleared at {} (bucket={})", mark.face.pos, mark.bucket);
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
@@ -394,8 +409,29 @@ public final class RoundBloodDecals {
         return restored;
     }
 
-    private record Face(ServerLevel level, BlockPos pos) {
+    // Strong level references in the values would keep the weak server keys alive.
+    private static final class Face {
+        private final java.lang.ref.WeakReference<ServerLevel> owner;
+        private final BlockPos pos;
+        private final int hash;
+
+        Face(ServerLevel level, BlockPos pos) {
+            owner = new java.lang.ref.WeakReference<>(level);
+            this.pos = pos;
+            hash = 31 * System.identityHashCode(level) + pos.hashCode();
+        }
+
+        ServerLevel level() { return owner.get(); }
+        @Override public int hashCode() { return hash; }
+        @Override public boolean equals(Object other) {
+            if (this == other) return true;
+            var level = level();
+            return other instanceof Face that && level != null && level == that.level() && pos.equals(that.pos);
+        }
+
         LevelChunk loadedChunk() {
+            var level = level();
+            if (level == null) return null;
             var chunk = new ChunkPos(pos);
             return level.getChunkSource().getChunkNow(chunk.x, chunk.z);
         }
@@ -411,7 +447,8 @@ public final class RoundBloodDecals {
         @SuppressWarnings("unchecked")
         static Access load() {
             try {
-                if (!net.neoforged.fml.ModList.get().isLoaded("cmagic")) return null;
+                var mods = net.neoforged.fml.ModList.get();
+                if (mods == null || !mods.isLoaded("cmagic")) return null;
                 var attachments = Class.forName(CMAGIC + "world.data.CMagicAttachments");
                 var attachment = (Supplier<AttachmentType<Object>>) attachments.getField("DECAL_LAYER_HOLDER").get(null);
                 var holder = Class.forName(CMAGIC + "data.render.decal.DecalLayerHolder");
@@ -439,7 +476,7 @@ public final class RoundBloodDecals {
 
         void pop(Object holder, Face target) throws ReflectiveOperationException {
             try {
-                pop.invokeExact(holder, target.level, target.pos, Direction.UP);
+                pop.invokeExact(holder, target.level(), target.pos, Direction.UP);
             } catch (Throwable failure) {
                 if (failure instanceof Error error) throw error;
                 throw new ReflectiveOperationException("cMagic could not remove its decal layer", failure);

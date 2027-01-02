@@ -226,7 +226,7 @@ final class Attacks {
                 Vec3 d=facing.yRot((float)Math.toRadians(theta));
                 Vec3 end=edge(l,mouth,d,!diving);
                 fx.line(mouth,end,i==2?RED:FIRE,1.08);
-                l.sendParticles(ParticleTypes.FLAME,end.x,end.y,end.z,5,.4,.21,.4,.025);
+                Signals.particles(l,ParticleTypes.FLAME,end.x,end.y,end.z,5,.4,.21,.4,.025);
             }
         }
         if((age-28)%10==0){
@@ -257,7 +257,7 @@ final class Attacks {
                     double start=Math.min(2,range);
                     Vec3 at=onDeck(f.origin.add(d.scale(start+l.random.nextDouble()*(range-start))));
                     if(fight.arena.inside(at)&&visible(l,f.origin,at))
-                        l.sendParticles(ParticleTypes.FLAME,at.x,at.y,at.z,2,.21,.12,.21,.012);
+                        Signals.particles(l,ParticleTypes.FLAME,at.x,at.y,at.z,2,.21,.12,.21,.012);
                 }
             }
             if((f.expiry-now)%20!=0 || f.expiry-now==60)continue;
@@ -273,7 +273,7 @@ final class Attacks {
                     double a=l.random.nextDouble()*Math.PI*2;
                     double r=1.5+l.random.nextDouble()*(rb.radius-1.5);
                     Vec3 at=onDeck(rb.center.add(Math.cos(a)*r,0,Math.sin(a)*r));
-                    if(fight.arena.inside(at))l.sendParticles(ParticleTypes.FLAME,at.x,at.y,at.z,1,.18,.12,.18,.01);
+                    if(fight.arena.inside(at))Signals.particles(l,ParticleTypes.FLAME,at.x,at.y,at.z,1,.18,.12,.18,.01);
                 }
             }
             if((rb.expiry-now)%16!=0)continue;
@@ -290,7 +290,7 @@ final class Attacks {
         if(age!=20)return;
         flashes++;
         fx.sound(at,SoundEvents.WARDEN_SONIC_BOOM,1.55f);
-        l.sendParticles(ParticleTypes.FLASH,at.x,at.y,at.z,1,0,0,0,0);
+        Signals.particles(l,ParticleTypes.FLASH,at.x,at.y,at.z,1,0,0,0,0);
         for(ServerPlayer p:Arena.players(l)){
             Vec3 to=at.subtract(p.getEyePosition());
             if(hittable(p)&&to.lengthSqr()<=22*22 && p.getLookAngle().dot(to.normalize())>0 &&
@@ -327,10 +327,8 @@ final class Attacks {
                     fx.line(p,p.add(0,1,0),moving?FIRE:WHITE,.35);
                 }
                 if(!moving){
-                    double u=(age-BossRules.LOCK)/30d;
-                    Vec3 tracer=boss.part("engine_l").lerp(p,u).add(0,11*4*u*(1-u),0);
-                    l.sendParticles(ParticleTypes.FLAME,tracer.x,tracer.y,tracer.z,8,.13,.13,.13,.05);
-                    l.sendParticles(ParticleTypes.SMOKE,tracer.x,tracer.y,tracer.z,4,.18,.18,.18,.025);
+                    Signals.frame(l).missile(boss.part("engine_l"),p,age-BossRules.LOCK,
+                            BossRules.IMPACT-BossRules.LOCK,true);
                 }
             }
         }
@@ -404,11 +402,8 @@ final class Attacks {
                     boolean late=b.impact-age<=10;
                     fx.ring(b.target,BossRules.BARRAGE_RADIUS,late?RED:FIRE,28,age*.07,!late);
                 }
-                double u=Math.clamp((age-b.spawned)/(double)BossRules.BARRAGE_LOCK,0d,1d);
                 if(age%2==0){
-                    Vec3 tracer=boss.position().lerp(b.target,u).add(0,5*4*u*(1-u),0);
-                    l.sendParticles(ParticleTypes.FLAME,tracer.x,tracer.y,tracer.z,3,.1,.1,.1,.02);
-                    l.sendParticles(ParticleTypes.SMOKE,tracer.x,tracer.y,tracer.z,2,.12,.12,.12,.015);
+                    Signals.frame(l).missile(boss.position(),b.target,age-b.spawned,BossRules.BARRAGE_LOCK,false);
                 }
             }else{
                 fx.burst(b.target);
@@ -481,8 +476,8 @@ final class Attacks {
                 if(hit)break;
                 b.pos=next;
             }
-            l.sendParticles(ParticleTypes.SONIC_BOOM,b.pos.x,b.pos.y,b.pos.z,1,0,0,0,0);
-            l.sendParticles(ParticleTypes.FLAME,b.pos.x,b.pos.y,b.pos.z,2,.12,.12,.12,.01);
+            Signals.particles(l,ParticleTypes.SONIC_BOOM,b.pos.x,b.pos.y,b.pos.z,1,0,0,0,0);
+            Signals.particles(l,ParticleTypes.FLAME,b.pos.x,b.pos.y,b.pos.z,2,.12,.12,.12,.01);
             if(hit || --b.life<=0){
                 fx.burst(impact);
                 for(ServerPlayer p:players){
@@ -506,8 +501,8 @@ final class Attacks {
             for(Arena.Pillar pil:fight.arena.PILLARS){
                 Vec3 feet=pil.feet().add(0,.15,0);
                 if(showRings)fx.ring(feet,BossRules.PILLAR_BURN_RADIUS,age>22?RED:FIRE,28,age*.08,age<=22);
-                l.sendParticles(ParticleTypes.LAVA,feet.x,feet.y+.5,feet.z,4,1.2,.4,1.2,0);
-                l.sendParticles(ParticleTypes.FLAME,feet.x,feet.y+.4,feet.z,6,1.6,.5,1.6,.02);
+                Signals.particles(l,ParticleTypes.LAVA,feet.x,feet.y+.5,feet.z,4,1.2,.4,1.2,0);
+                Signals.particles(l,ParticleTypes.FLAME,feet.x,feet.y+.4,feet.z,6,1.6,.5,1.6,.02);
             }
         }
         if(age==34){
@@ -542,7 +537,7 @@ final class Attacks {
         }
         if(age<46 && age%4==0){
             Vec3 head=boss.part("head");
-            l.sendParticles(ParticleTypes.SOUL_FIRE_FLAME,head.x,head.y,head.z,8,.5,.4,.5,.03);
+            Signals.particles(l,ParticleTypes.SOUL_FIRE_FLAME,head.x,head.y,head.z,8,.5,.4,.5,.03);
             if(PortHints.forLevel(l).otherAttackRings())fx.ring(onDeck(boss.position()),3.2,VIOLET,20,age*.12,true);
         }
         if(age==46){
@@ -581,7 +576,7 @@ final class Attacks {
                     Vec3 d=inward.yRot((float)Math.toRadians(i*9));
                     Vec3 end=edge(l,mouth,d,false);
                     fx.line(mouth,end,i==0?RED:FIRE,.95);
-                    l.sendParticles(ParticleTypes.FLAME,end.x,end.y,end.z,4,.35,.2,.35,.02);
+                    Signals.particles(l,ParticleTypes.FLAME,end.x,end.y,end.z,4,.35,.2,.35,.02);
                 }
             }
             if((age-18)%6==0){

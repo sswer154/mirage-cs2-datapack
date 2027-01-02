@@ -91,7 +91,7 @@ final class PortFrag {
                     if(touch!=null){direct=mob;end=touch;}
                 }
             }
-            l.sendParticles(ParticleTypes.SMOKE,end.x,end.y,end.z,3,.04,.04,.04,.005);
+            Signals.particles(l,ParticleTypes.SMOKE,end.x,end.y,end.z,3,.04,.04,.04,.005);
             if(direct!=null||hit.getType()==HitResult.Type.BLOCK){
                 if(direct==null)end=end.add(Vec3.atLowerCornerOf(hit.getDirection().getNormal()).scale(.04));
                 detonate(l,p,end,gun,direct);
@@ -156,7 +156,7 @@ final class PortFrag {
             }else f.at=to;
             f.velocity=f.velocity.scale(.98).add(0,-.049,0);
             if(!f.marker.isRemoved())f.marker.setPos(f.at);
-            l.sendParticles(ParticleTypes.CRIT,f.at.x,f.at.y,f.at.z,3,.035,.035,.035,.01);
+            Signals.particles(l,ParticleTypes.CRIT,f.at.x,f.at.y,f.at.z,3,.035,.035,.035,.01);
             if(++f.age>=FUSE_TICKS){f.discard();it.remove();detonate(l,p,f.at);}
             else if(f.age>=20 && f.age%4==0)new Signals(l).ring(f.at,1.3,Signals.FIRE,10,0,false);
         }

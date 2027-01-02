@@ -27,7 +27,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 
 final class SpectatorGunRenderer {
@@ -37,15 +36,13 @@ final class SpectatorGunRenderer {
     private static boolean adapterLoaded;
     private static Object posedDisplay;
     private static final Map<String, Clip> clips = new HashMap<>();
-    private static AbstractClientPlayer actor;
-    private static int actorSlot = -1;
+    private static SpectatorPlayback.Weapon posedWeapon;
     private static long idleStart = System.nanoTime();
     private static final SpectatorPlayback.ShotTracker shots = new SpectatorPlayback.ShotTracker();
-    private static AbstractClientPlayer shotActor;
-    private static Object shotGunId;
-    private static int shotSlot = -1;
+    private static SpectatorPlayback.Weapon shotWeapon;
     private static final float[] activeShots = new float[SpectatorPlayback.ShotTracker.MAX_ACTIVE];
     private static MeleeSwing meleeSwing;
+    private static boolean ignoreSwing;
     private static float previousAim;
     private static float currentAim;
     private static int aimTick;
@@ -138,6 +135,11 @@ final class SpectatorGunRenderer {
         reset();
     }
 
+    static void unequipped() {
+        // A knife or empty hand breaks continuity even if the same gun returns.
+        if (posedWeapon != null || shotWeapon != null || meleeSwing != null) rebind();
+    }
+
     static void observeMotion(SpectatorFov.ObservedMotion sample) {
         observed = sample;
         observedAt = System.nanoTime();
@@ -145,13 +147,19 @@ final class SpectatorGunRenderer {
 
     static void onObservedAction(AbstractClientPlayer target, byte kind) {
         if (target == null || !loadAdapter()) return;
+        SpectatorHands.beforeAction(target);
         ItemStack stack = target.getMainHandItem();
         if (!adapter.gun.isInstance(stack.getItem())) return;
         try {
             switch (kind) {
                 case SpectatorFov.ACTION_FIRE -> recordShot(target, stack, SpectatorPlayback.ShotSource.SERVER_ACTION);
-                case SpectatorFov.ACTION_MELEE -> meleeSwing = new MeleeSwing(target, System.nanoTime());
+                case SpectatorFov.ACTION_MELEE -> {
+                    var weapon = new SpectatorPlayback.Weapon(target, target.getInventory().selected,
+                            adapter.gunId.invoke(stack.getItem(), stack));
+                    meleeSwing = new MeleeSwing(weapon, System.nanoTime(), meleeName(stack));
+                }
                 case SpectatorFov.ACTION_RELOAD, SpectatorFov.ACTION_DRAW -> {
+                    meleeSwing = null;
                     // A server notice can follow the matching first-person sample by a network tick.
                     if (observedSequence < 0) action = null;
                     lastDrawRemaining = 0;
@@ -162,8 +170,8 @@ final class SpectatorGunRenderer {
         }
     }
 
-    private static boolean isReloading(AbstractClientPlayer target) throws ReflectiveOperationException {
-        if (observed != null && observed.target() == target.getId()) {
+    private static boolean isReloading(AbstractClientPlayer target, int gun) throws ReflectiveOperationException {
+        if (observed != null && observed.target() == target.getId() && observed.motion().gun() == gun) {
             long age = System.nanoTime() - observedAt;
             if (age >= 0 && age < 500_000_000L && ChallengeGunRules.isReloadAnimation(observed.motion().clip())) {
                 return true;
@@ -177,26 +185,25 @@ final class SpectatorGunRenderer {
     private static void recordShot(AbstractClientPlayer target, ItemStack stack, SpectatorPlayback.ShotSource source)
             throws ReflectiveOperationException {
         if (!adapter.gun.isInstance(stack.getItem())) return;
+        SpectatorHands.beforeAction(target);
         // Late fire/sound packets must not interrupt an already-started reload animation.
-        if (isReloading(target)) return;
+        Object id = adapter.gunId.invoke(stack.getItem(), stack);
+        if (isReloading(target, id.hashCode())) return;
         if (source == SpectatorPlayback.ShotSource.SOUND_FALLBACK
                 && ((long) adapter.state.draw.invoke(target) > 0
                     || (boolean) adapter.state.bolt.invoke(target)
                     || action != null)) {
             return;
         }
-        Object id = adapter.gunId.invoke(stack.getItem(), stack);
         bindShotWeapon(target, id);
         shots.record(source, System.nanoTime());
     }
 
     private static void bindShotWeapon(AbstractClientPlayer target, Object id) {
         int slot = target.getInventory().selected;
-        if (shotActor != target || shotSlot != slot || !Objects.equals(shotGunId, id)) {
+        if (shotWeapon == null || !shotWeapon.matches(target, slot, id)) {
             shots.clear();
-            shotActor = target;
-            shotSlot = slot;
-            shotGunId = id;
+            shotWeapon = new SpectatorPlayback.Weapon(target, slot, id);
         }
     }
 
@@ -312,8 +319,7 @@ final class SpectatorGunRenderer {
         lastPoseSeconds = 0f;
         posedDisplay = null;
         clips.clear();
-        actor = null;
-        actorSlot = -1;
+        posedWeapon = null;
         observedSequence = -1;
         stride.reset();
         sightSwitch.reset();
@@ -324,10 +330,9 @@ final class SpectatorGunRenderer {
         lastRenderNanos = 0L;
         if (adapter != null && adapter.hitMarker != null) adapter.hitMarker.clear();
         shots.clear();
-        shotActor = null;
-        shotGunId = null;
-        shotSlot = -1;
+        shotWeapon = null;
         meleeSwing = null;
+        ignoreSwing = false;
         action = null;
         lastDrawRemaining = 0;
         previousAim = 0;
@@ -347,7 +352,15 @@ final class SpectatorGunRenderer {
         }
     }
 
-    private record MeleeSwing(AbstractClientPlayer actor, long start) {}
+    private record MeleeSwing(SpectatorPlayback.Weapon weapon, long start, String clip) {}
+
+    private static String meleeName(ItemStack stack) {
+        try {
+            return SpectatorTaCZPose.melee(stack);
+        } catch (LinkageError ignored) {
+            return "melee_stock";
+        }
+    }
 
     private record SoundCue(double time, ResourceLocation sound) {}
     private record Clip(Object pose, float duration, List<SoundCue> sounds) {}
@@ -500,22 +513,23 @@ final class SpectatorGunRenderer {
             if (viewModel == null) return false;
             var observedGunId = (ResourceLocation) gunId.invoke(stack.getItem(), stack);
             bindShotWeapon(target, observedGunId);
-            if (meleeSwing != null && meleeSwing.actor != target) {
+            int slot = target.getInventory().selected;
+            if (meleeSwing != null && !meleeSwing.weapon.matches(target, slot, observedGunId)) {
                 meleeSwing = null;
             }
             boolean aimingBlocked = ProneClient.blocksWatchedHands(target);
             float syncedAim = FairPlayClient.observedAim(target);
             boolean hasSyncedAim = !aimingBlocked && Float.isFinite(syncedAim);
             float aim = aimingBlocked ? 0f : (hasSyncedAim ? syncedAim : state.aim(target));
-            boolean switchedGun = posedDisplay != data || actor != target || actorSlot != target.getInventory().selected;
-            boolean continuousView = !switchedGun && actor == target;
+            boolean switchedGun = posedDisplay != data || posedWeapon == null
+                    || !posedWeapon.matches(target, slot, observedGunId);
             if (switchedGun) {
                 clearTransition();
                 lastPoseClip = null;
                 lastPoseSeconds = 0f;
                 clips.clear();
                 posedDisplay = data;
-                actorSlot = target.getInventory().selected;
+                posedWeapon = shotWeapon;
                 idleStart = System.nanoTime();
                 action = null;
                 observedSequence = -1;
@@ -528,14 +542,13 @@ final class SpectatorGunRenderer {
                 movementWeight = 1f;
                 lastDrawRemaining = 0;
             }
-            if (actor != target || switchedGun || target.tickCount > aimTick + 1) {
+            if (switchedGun || target.tickCount > aimTick + 1) {
                 previousAim = aim;
             } else if (target.tickCount != aimTick) {
                 previousAim = currentAim;
             }
             aimTick = target.tickCount;
             currentAim = aim;
-            actor = target;
             Clip idle = clip(data, "static_idle");
             if (idle == null) idle = clip(data, "idle");
             var skin = (ResourceLocation) texture.invoke(data);
@@ -551,7 +564,11 @@ final class SpectatorGunRenderer {
             pose.pushPose();
             try {
                 restorePose.invoke(viewModel);
-                boolean fullAction = animateAction(target, stack, data, observedGunId.hashCode(), continuousView);
+                boolean fullAction = animateAction(target, stack, data, observedGunId.hashCode(), !switchedGun);
+                // Ignore the rest of a vanilla swing already represented by another track
+                // or started with the previous weapon, including later render passes.
+                if (!target.swinging) ignoreSwing = false;
+                else if (switchedGun || fullAction || shots.hasActive() || meleeSwing != null) ignoreSwing = true;
                 if (fullAction) {
                     shots.clearActiveShotsOnly();
                 } else {
@@ -574,13 +591,16 @@ final class SpectatorGunRenderer {
                     } else if (animation == null) {
                         shots.clearActiveShotsOnly();
                     }
-                    float swing = target.getAttackAnim(partialTick);
+                    // A pack without a melee clip still keeps its grip. Never rotate both
+                    // arms to follow a vanilla swing or a stale swing from another weapon.
                     if (meleeSwing != null) {
                         float elapsed = (System.nanoTime() - meleeSwing.start) / 300_000_000f;
-                        if (elapsed < 1f) swing = Math.max(swing, elapsed);
+                        if (elapsed < 1f) pose.translate(0f, 0f, SpectatorPlayback.meleeThrust(elapsed));
                         else meleeSwing = null;
+                    } else if (!ignoreSwing && target.swinging
+                            && target.swingingArm == net.minecraft.world.InteractionHand.MAIN_HAND) {
+                        pose.translate(0f, 0f, SpectatorPlayback.meleeThrust(target.getAttackAnim(partialTick)));
                     }
-                    pose.mulPose(Axis.XP.rotationDegrees(-35f * Mth.sin(Mth.PI * swing)));
                 }
                 boolean hasRunClip = firstClip(data, "run", "sprint") != null;
                 boolean striding = animateStride(target, hands, data, fullAction || shots.hasActive(), smoothAim, partialTick);
@@ -744,6 +764,7 @@ final class SpectatorGunRenderer {
                     if (exact == null && animation != null && animation.has(data, motion.clip()))
                         exact = clip(data, motion.clip());
                     if (exact != null) {
+                        meleeSwing = null;
                         if (observedSequence >= 0 && observedSequence != motion.sequence()) action = null;
                         observedSequence = motion.sequence();
                         boolean isReload = ChallengeGunRules.isReloadAnimation(motion.clip());
@@ -784,26 +805,24 @@ final class SpectatorGunRenderer {
                 }
                 // TaCZ FEEDING counts down to insertion, not the end of the whole reload.
                 long remaining = finishing ? (long) state.remaining.invoke(reload) : -1;
-                sampleAction(target, data, reloadClip, remaining, primary, reloadScale, continuousView);
-                return true;
+                return sampleAction(target, data, reloadClip, remaining, primary, reloadScale, continuousView);
             }
             long drawing = (long) state.draw.invoke(target);
             if (drawing > 0) {
                 if (drawing > lastDrawRemaining + 100) action = null;
                 lastDrawRemaining = drawing;
-                sampleAction(target, data, firstClip(data, "draw", "put_away"), drawing, "draw", 1f, false);
-                return true;
+                return sampleAction(target, data, clip(data, "draw"), drawing, "draw", 1f, false);
             }
             lastDrawRemaining = 0;
             if ((boolean) state.bolt.invoke(target)) {
                 var bolt = optics.scoped(stack) ? firstClip(data, "bolt_scope", "bolt", "bolt_action")
                         : firstClip(data, "bolt", "bolt_action", "bolt_hammer");
-                sampleAction(target, data, bolt, -1, "bolt", 1f, false);
-                return true;
+                return sampleAction(target, data, bolt, -1, "bolt", 1f, false);
             }
             long meleeCd = state.melee != null ? (long) state.melee.invoke(target) : 0L;
             if (meleeCd > 0 || meleeSwing != null) {
-                Clip meleeClip = firstClip(data, "melee_bayonet_1", "melee_stock", "melee_push", "melee");
+                String preferred = meleeSwing == null ? meleeName(stack) : meleeSwing.clip;
+                Clip meleeClip = firstClip(data, preferred, "melee_stock", "melee_push", "melee");
                 if (meleeSwing != null && meleeClip != null) {
                     float elapsed = (System.nanoTime() - meleeSwing.start) / 1_000_000_000.0f;
                     if (elapsed <= meleeClip.duration) {
@@ -812,8 +831,7 @@ final class SpectatorGunRenderer {
                     }
                     meleeSwing = null;
                 } else if (meleeCd > 0 && meleeClip != null) {
-                    sampleAction(target, data, meleeClip, meleeCd, "melee_stock", 1f, false);
-                    return true;
+                    return sampleAction(target, data, meleeClip, meleeCd, preferred, 1f, false);
                 }
             }
             action = null;
@@ -821,18 +839,19 @@ final class SpectatorGunRenderer {
             return false;
         }
 
-        private void sampleAction(AbstractClientPlayer target, Object data, Clip clip, long remaining,
-                                  String soundKey, float speed, boolean allowCatchup) throws ReflectiveOperationException {
+        private boolean sampleAction(AbstractClientPlayer target, Object data, Clip clip, long remaining,
+                                     String soundKey, float speed, boolean allowCatchup) throws ReflectiveOperationException {
             if (clip == null) {
                 action = null;
                 clipCatchup.reset();
-                return;
+                return false;
             }
             long now = System.nanoTime();
             float scale = Float.isFinite(speed) && speed > 0f ? speed : 1f;
             float at = action == clip ? SpectatorPlayback.elapsedActionSeconds(now, actionStart, scale)
                     : remaining < 0 ? 0 : Math.max(0, clip.duration - remaining / 1000f * scale);
             sampleClip(target, data, clip, Math.min(at, clip.duration), soundKey, scale, allowCatchup);
+            return true;
         }
 
         private void sampleClip(AbstractClientPlayer target, Object data, Clip clip, float at, String soundKey,
@@ -1106,6 +1125,15 @@ final class SpectatorGunRenderer {
             Object prototype = animations.get(name);
             if (prototype == null) return null;
             Object pose = copy.newInstance(prototype);
+            if (SpectatorFov.Motion.supported(name)) {
+                Object idle = animations.get("static_idle");
+                if (idle == null) idle = animations.get("idle");
+                try {
+                    SpectatorTaCZPose.completeGrip(pose, idle);
+                } catch (LinkageError | UnsupportedOperationException ignored) {
+                    return null; // Keep rendering the grip on incompatible animation APIs.
+                }
+            }
             bind.invoke(pose, listeners.get(animationController));
             return new Clip(pose, (float) length.invoke(pose), sounds(data, prototype));
         }

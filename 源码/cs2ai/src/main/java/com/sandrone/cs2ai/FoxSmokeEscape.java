@@ -75,7 +75,14 @@ final class FoxSmokeEscape {
             leaving = compact = false;
             return false;
         }
+        // A sentry can be pushed down before the normal combat tick grants the
+        // return path. Admit only the flight/landing the unit is already on.
+        var stairs = bot.raid.crew;
+        if (stairs != null && stairs.contains(bot.position())) bot.brain.crewRoute(stairs);
         if (!leaving) {
+            // Patrol-only exclusions do not apply to an evacuation. The chain
+            // door approach remains blocked by insideRaidNode and inArea.
+            bot.brain.clearRoamAvoidance();
             leaving = true;
             bot.cancelMedical(now);
             bot.cancelBackpackUse();

@@ -45,6 +45,9 @@ public final class FootstepRegression {
 
     public static void main(String[] args) throws Exception {
         verifySneakClips();
+        check(ClientFootsteps.metalStep(new String("block.chain.step"))
+                && !ClientFootsteps.metalStep("block.stone.step"), "custom chain uses content equality");
+        com.sandrone.cs2footsteps.audio.AudioRegression.run();
         var remote = standing();
         check(!remote.takeoff(41, 80.14, true), "wait for enough rise");
         check(remote.takeoff(42, 80.28, true), "interpolated jump still audible");

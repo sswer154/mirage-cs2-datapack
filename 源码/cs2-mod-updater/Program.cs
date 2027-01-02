@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Net;
+using System.Net.Http;
+using System.Web.Script.Serialization;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -22,9 +24,9 @@ namespace CS2ModUpdater
         {
             try
             {
-                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | (SecurityProtocolType)768 | SecurityProtocolType.Tls;
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288; // TLS 1.3
             }
-            catch
+            catch (NotSupportedException)
             {
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             }
@@ -367,6 +369,7 @@ namespace CS2ModUpdater
             File.Move(fp + ".part", fp);
             Assert(sync(true).ToRemoveOld == 3 && sync(false).RemovedOld == 3, "Preview and cleanup agree");
             Assert(File.Exists(third) && sync(true).ToRemoveOld == 0, "Keep unrelated tracked JAR and converge");
+            int before = Directory.GetDirectories(dir, ".cs2-backup-*").Length;
             string stage = Path.Combine(dir, "rollback");
             using (FileStream locked = new FileStream(pve, FileMode.Open, FileAccess.Read, FileShare.None))
             {
@@ -386,6 +389,20 @@ namespace CS2ModUpdater
             }
             catch (IOException) { rolledBack = true; }
             Assert(rolledBack && File.ReadAllText(manifest) == original && File.Exists(pve), "Restore on failed install");
+            Assert(Directory.GetDirectories(dir, ".cs2-backup-*").Length == before, "No empty rollback backups");
+            string partial = Directory.CreateDirectory(Path.Combine(dir, ".cs2-backup-" + Guid.NewGuid().ToString("N"))).FullName;
+            File.WriteAllText(Path.Combine(partial, "recover.jar.bak"), "keep");
+            string first = null;
+            for (int i = 0; i < 4; i++)
+            {
+                File.WriteAllText(Path.Combine(stage, GitHubSyncEngine.ModsManifestName), i.ToString());
+                string backup = GitHubSyncEngine.CommitStage(dir, stage,
+                    new List<string> { GitHubSyncEngine.ModsManifestName }, new List<string>(), null);
+                if (i == 0) first = backup;
+                Directory.SetLastWriteTimeUtc(backup, DateTime.UtcNow.AddMinutes(i + 1));
+            }
+            Assert(Directory.GetDirectories(dir, ".cs2-backup-*").Length == 3 && !Directory.Exists(first)
+                && File.Exists(Path.Combine(partial, "recover.jar.bak")), "Keep two complete backups plus unresolved transactions");
         }
 
         private static long RunStalledDownloadCancelTest(string tempRoot)
@@ -553,14 +570,37 @@ namespace CS2ModUpdater
             Assert(SelfUpdateEngine.CompareVersion("1.10.0", "1.2.0") > 0, "CompareVersion minor 10 > 2");
             Assert(SelfUpdateEngine.CompareVersion("v1.1.9", "1.2.0") < 0, "CompareVersion downgrade check");
 
-            string metaJson = "\uFEFF{\"version\":\"1.3.0\",\"file\":\"更新器/CS2模组更新器.exe\",\"sha256\":\"AAAA\",\"git_blob_sha1\":\"bbbb\",\"size\":91648}";
-            UpdaterMeta meta = SelfUpdateEngine.ParseUpdaterMeta(metaJson);
-            Assert(meta != null && meta.Version == "1.3.0" && meta.Sha256 == "aaaa" && meta.GitBlobSha1 == "bbbb" && meta.Size == 91648,
-                "ParseUpdaterMeta");
-            Assert(!SelfUpdateEngine.NeedsSelfUpdate("aaaa", "xxxx", "1.2.0", meta), "Same SHA-256 should not update");
-            Assert(!SelfUpdateEngine.NeedsSelfUpdate("xxxx", "bbbb", "1.2.0", meta), "Same SHA-1 should not update");
-            Assert(SelfUpdateEngine.NeedsSelfUpdate("xxxx", "yyyy", "1.2.0", meta), "Newer version + different hash should update");
-            Assert(!SelfUpdateEngine.NeedsSelfUpdate("xxxx", "yyyy", "2.0.0", meta), "Older remote version must not downgrade");
+            string json = ReleaseJson(new string('A', 64), new string('b', 40), 91648);
+            var meta = SelfUpdateEngine.ParseUpdaterMeta("\uFEFF" + json);
+            Assert(meta.Version == "99.0.0" && meta.Size == 91648 && !meta.Official, "Parsed metadata alone is untrusted");
+            Assert(!SelfUpdateEngine.NeedsSelfUpdate(new string('a', 64), "1.2.0", meta), "Same SHA-256");
+            Assert(SelfUpdateEngine.NeedsSelfUpdate("xxxx", "1.2.0", meta), "New release");
+            Assert(!SelfUpdateEngine.NeedsSelfUpdate("xxxx", "100.0.0", meta), "No downgrade");
+            foreach (string bad in new[] {
+                json.Replace(meta.File, "../../../other/repo/main/evil.exe"),
+                json.Replace(meta.File, ""), json.Replace(meta.File, " " + meta.File),
+                json.Replace(new string('A', 64), ""), json.Replace(new string('b', 40), "x"),
+                json.Replace("91648", "91648.1"), json.Replace("99.0.0", "not a version") })
+            {
+                bool rejected = false;
+                try { SelfUpdateEngine.ParseUpdaterMeta(bad); }
+                catch (InvalidDataException) { rejected = true; }
+                Assert(rejected, "Invalid updater metadata");
+            }
+            foreach (string prefix in new[] { "", "http://mirror.invalid/", "file:///tmp", "https://user@mirror.invalid/", "https://mirror.invalid/#" })
+            {
+                bool rejected = false;
+                try { GitHubSyncEngine.BuildRawFileUrl(meta.File, 3, prefix, false); }
+                catch (ArgumentException) { rejected = true; }
+                Assert(rejected, "Invalid custom prefix");
+            }
+            foreach (string path in new[] { "../../../other/repo/main/evil.exe", @"dir\..\evil.exe", "%2e%2e/file", "/file", "dir//file" })
+            {
+                bool rejected = false;
+                try { GitHubSyncEngine.EncodeRepoPath(path); }
+                catch (ArgumentException) { rejected = true; }
+                Assert(rejected, "Invalid repository path");
+            }
 
             string badHtml = Path.Combine(tempRoot, "err.html");
             File.WriteAllText(badHtml, "<html>502 Bad Gateway</html>", new UTF8Encoding(false));
@@ -578,92 +618,69 @@ namespace CS2ModUpdater
             Assert(SelfUpdateEngine.QuoteArg(@"F:\幻梦奇谭\CS2 模组\更新器.exe") == "\"F:\\幻梦奇谭\\CS2 模组\\更新器.exe\"", "QuoteArg Unicode");
         }
 
+        private static string ReleaseJson(string sha256, string sha1, long size)
+        {
+            return new JavaScriptSerializer().Serialize(new { version = "99.0.0",
+                file = GitHubSyncEngine.RemoteUpdaterPath, sha256 = sha256, git_blob_sha1 = sha1, size = size });
+        }
+
         private static void RunSelfUpdateDownloadTests(string tempRoot)
         {
-            byte[] fakePe = new byte[24576];
-            fakePe[0] = (byte)'M';
-            fakePe[1] = (byte)'Z';
-            for (int i = 2; i < fakePe.Length; i++) fakePe[i] = (byte)(i % 251);
-            string refFile = Path.Combine(tempRoot, "ref_updater.exe");
-            File.WriteAllBytes(refFile, fakePe);
-            string expectedSha256 = GitHubSyncEngine.ComputeSha256(refFile);
-            string expectedSha1 = GitHubSyncEngine.ComputeGitBlobSha1(refFile);
-
-            TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
-            listener.Start();
-            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-            int requestCount = 0;
-
-            Task serverTask = Task.Run(delegate
+            string fake = Path.Combine(tempRoot, "fake.exe");
+            byte[] bytes = File.ReadAllBytes(fake);
+            string sha = GitHubSyncEngine.ComputeSha256(fake);
+            string json = ReleaseJson(sha, GitHubSyncEngine.ComputeGitBlobSha1(fake), bytes.Length);
+            string forged = json.Replace(sha, new string('0', 64));
+            var mock = new ListingHandler();
+            var ct = CancellationToken.None;
+            using (var http = new HttpClient(mock))
             {
-                try
+                const string origin = "raw.githubusercontent.com";
+                Func<UpdaterMeta> check = () => SelfUpdateEngine.CheckForUpdateAsync(1, "", ct, http).GetAwaiter().GetResult().RemoteMeta;
+                Func<UpdaterMeta, string> download = meta => SelfUpdateEngine.DownloadSelfUpdateAsync(
+                    meta, 1, "", null, null, ct, http).GetAwaiter().GetResult();
+                mock.Reply = uri => uri.Host == origin ? Response(503, "") : Response(200, forged);
+                bool rejected = false;
+                try { check(); }
+                catch (IOException) { rejected = true; }
+                Assert(rejected && mock.Requests.Count == 1 && mock.Requests[0].Host == origin, "Official failure cannot fall back to mirror metadata");
+                foreach (var metadata in new[] { json, forged })
                 {
-                    for (int n = 0; n < 2; n++)
+                    rejected = false;
+                    try { download(SelfUpdateEngine.ParseUpdaterMeta(metadata)); }
+                    catch (InvalidDataException) { rejected = true; }
+                    Assert(rejected && mock.Requests.Count == 1, "Untrusted metadata cannot trigger a binary request");
+                }
+                mock.Requests.Clear();
+                mock.Reply = uri => Response(200, uri.Host == origin ? json : forged);
+                var approved = check();
+                Assert(approved.Official && approved.Sha256 == sha && mock.Requests.Count == 1
+                    && mock.Requests[0].Scheme == "https" && mock.Requests[0].Host == origin
+                    && mock.Requests[0].AbsolutePath.EndsWith("/updater-version.json"), "Only official manifest is authoritative");
+                var tampered = (byte[])bytes.Clone();
+                tampered[333] = 1;
+                for (int scenario = 0; scenario < 3; scenario++)
+                {
+                    mock.Requests.Clear();
+                    mock.Reply = uri => new HttpResponseMessage(HttpStatusCode.OK) {
+                        Content = new ByteArrayContent(scenario == 2 || (scenario == 1 && uri.Host != origin) ? tampered : bytes)
+                    };
+                    string downloaded = null;
+                    try
                     {
-                        using (TcpClient client = listener.AcceptTcpClient())
-                        using (NetworkStream ns = client.GetStream())
-                        {
-                            byte[] reqBuf = new byte[4096];
-                            int rlen = ns.Read(reqBuf, 0, reqBuf.Length);
-                            string reqStr = Encoding.ASCII.GetString(reqBuf, 0, Math.Max(0, rlen));
-                            requestCount++;
-                            byte[] body = reqStr.Contains("/bad")
-                                ? Encoding.UTF8.GetBytes("<html>mirror error</html>")
-                                : fakePe;
-                            byte[] header = Encoding.ASCII.GetBytes(
-                                "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n");
-                            ns.Write(header, 0, header.Length);
-                            ns.Write(body, 0, body.Length);
-                            ns.Flush();
-                        }
+                        try { downloaded = download(approved); }
+                        catch (IOException) { if (scenario != 2) throw; }
+                        Assert(mock.Requests.Count == (scenario == 0 ? 1 : 2)
+                            && mock.Requests[0].Host == "ghfast.top" && (scenario == 0 || mock.Requests[1].Host == origin),
+                            "Mirror fallback selection");
+                        foreach (var request in mock.Requests)
+                            Assert(request.Scheme == "https" && Uri.UnescapeDataString(request.AbsolutePath).EndsWith("/" + approved.File),
+                                "Only fixed HTTPS executable URL");
+                        if (scenario == 2) Assert(downloaded == null, "Reject tampered executable even on direct route");
+                        else Assert(GitHubSyncEngine.ComputeSha256(downloaded) == sha, "Verified mirror or direct binary");
                     }
+                    finally { if (downloaded != null) File.Delete(downloaded); }
                 }
-                catch
-                {
-                }
-            });
-
-            string downloaded = null;
-            try
-            {
-                UpdaterMeta okMeta = new UpdaterMeta
-                {
-                    Version = "1.3.0",
-                    File = GitHubSyncEngine.RemoteUpdaterPath,
-                    Sha256 = expectedSha256,
-                    GitBlobSha1 = expectedSha1,
-                    Size = fakePe.Length,
-                    DownloadUrl = "http://127.0.0.1:" + port + "/ok.exe"
-                };
-                downloaded = SelfUpdateEngine.DownloadSelfUpdateAsync(okMeta, 0, "", null, null, CancellationToken.None).GetAwaiter().GetResult();
-                Assert(File.Exists(downloaded) && GitHubSyncEngine.ComputeSha256(downloaded) == expectedSha256, "Valid self-update download");
-
-                UpdaterMeta badMeta = new UpdaterMeta
-                {
-                    Version = "1.3.0",
-                    File = GitHubSyncEngine.RemoteUpdaterPath,
-                    Sha256 = expectedSha256,
-                    GitBlobSha1 = expectedSha1,
-                    Size = 0,
-                    DownloadUrl = "http://127.0.0.1:" + port + "/bad.exe"
-                };
-                bool rejectedBad = false;
-                try
-                {
-                    SelfUpdateEngine.DownloadSelfUpdateAsync(badMeta, 0, "", null, null, CancellationToken.None).GetAwaiter().GetResult();
-                }
-                catch (IOException)
-                {
-                    rejectedBad = true;
-                }
-                Assert(rejectedBad, "HTML/non-PE self-update response must be rejected");
-                Assert(requestCount == 2, "Expected 2 local HTTP requests");
-            }
-            finally
-            {
-                try { if (!string.IsNullOrEmpty(downloaded) && File.Exists(downloaded)) File.Delete(downloaded); } catch { }
-                try { listener.Stop(); } catch { }
-                try { serverTask.Wait(1000); } catch { }
             }
         }
 

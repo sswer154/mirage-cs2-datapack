@@ -6,10 +6,7 @@ function cs2:practice/cleanup
 cs2audit_lifecycle finish
 cs2history abort
 cs2stats abort
-execute if score #boom_armed cs2_counts matches 1.. run stopsound @a player cs2:c4.explosion
 function cs2:match/reset
-function cs2:bomb/clear
-scoreboard players set #c4_sfx cs2_sfx 0
 kill @e[type=item,tag=cs2_util_projectile]
 kill @e[type=marker,tag=cs2_smoke]
 kill @e[type=marker,tag=cs2_fire]

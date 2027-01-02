@@ -42,19 +42,23 @@ final class RefreshRegression {
         check(!RoundBloodDecals.blood(new byte[1024], List.of()), "transparent");
         var file = Files.createTempFile("journal-regression", ".tsv");
         try {
-            try (var journal = new AuditJournal(file)) {
+            var journal = new AuditJournal(file);
+            try (journal) {
                 for (int i = 0; i < 12000; i++) {
                     journal.write(i, 1, "sample", "复测");
                     if (i % 40 == 0) journal.flush();
                 }
             }
+            journal.drained().get(5, java.util.concurrent.TimeUnit.SECONDS);
             var lines = Files.readAllLines(file);
             check(lines.size() == 12000, "audit drain");
             for (int i = 0; i < lines.size(); i++) check(lines.get(i).equals(i + "\t1\tsample\t复测"), "audit order");
-            try (var journal = new AuditJournal(file, Files.size(file) + 65)) {
-                journal.write(5, 2, "oversize", "invalid");
-                journal.write(6, 2, "duplicate", "invalid");
+            var limited = new AuditJournal(file, Files.size(file) + 65);
+            try (limited) {
+                limited.write(5, 2, "oversize", "invalid");
+                limited.write(6, 2, "duplicate", "invalid");
             }
+            limited.drained().get(5, java.util.concurrent.TimeUnit.SECONDS);
             check(Files.readAllLines(file).size() == 12001 && Files.readString(file).endsWith("limit\tcap\n"), "cap");
         } finally { Files.deleteIfExists(file); }
         System.out.println("RefreshRegression passed");

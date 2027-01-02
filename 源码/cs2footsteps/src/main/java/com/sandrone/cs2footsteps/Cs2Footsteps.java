@@ -33,6 +33,7 @@ public final class Cs2Footsteps {
     }
 
     private static void tick(ClientTickEvent.Post event) {
+        Pipeline.get().tick();
         ClientFootsteps.tick();
     }
 }

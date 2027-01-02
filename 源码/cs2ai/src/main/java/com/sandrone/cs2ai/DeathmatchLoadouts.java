@@ -201,8 +201,22 @@ final class DeathmatchLoadouts {
         return result;
     }
 
+    // The player shop stays complete. Exclude known sniper IDs even when an
+    // alternate resource pack lists them under a different category.
+    private static final java.util.Set<String> SNIPERS = FALLBACK.stream()
+            .filter(entry -> entry.category() == 3).map(Entry::gunId).collect(java.util.stream.Collectors.toSet());
+
+    static boolean botWeapon(int category, String id) {
+        return category != 3 && id != null && !SNIPERS.contains(id) && !"tacz:awm".equals(id);
+    }
+
+    private static boolean eligible(Entry entry) {
+        return botWeapon(entry.category(), entry.gunId());
+    }
+
     static List<Entry> filterPool(List<Entry> pool, int category) {
         if (pool == null || pool.isEmpty()) return List.of();
+        pool = pool.stream().filter(DeathmatchLoadouts::eligible).toList();
         if (category == 6) {
             return pool.stream().filter(Entry::secondary).toList();
         }
@@ -232,7 +246,7 @@ final class DeathmatchLoadouts {
 
         ItemStack secondaryStack = ItemStack.EMPTY;
         if (category != 6) {
-            var sidearms = loaded.stream().filter(Entry::secondary).toList();
+            var sidearms = filterPool(loaded, 6);
             if (!sidearms.isEmpty()) {
                 var sideEntry = sidearms.get(random.nextInt(sidearms.size()));
                 var builtSide = buildGun(sideEntry, registries);
@@ -250,10 +264,10 @@ final class DeathmatchLoadouts {
                 builtPrimary.emptyReloadTicks(), builtPrimary.tacticalReloadTicks(), secondaryStack, style, weaponSight);
     }
 
-    private static boolean isGunLoaded(String gunId) {
+    static boolean isGunLoaded(String gunId) {
         var id = ResourceLocation.tryParse(gunId);
-        return id != null && TimelessAPI.getCommonGunIndex(id)
-                .map(idx -> !idx.getGunData().getFireModeSet().isEmpty())
+        return id != null && botWeapon(0, id.toString()) && TimelessAPI.getCommonGunIndex(id)
+                .map(idx -> !"sniper".equalsIgnoreCase(idx.getType()) && !idx.getGunData().getFireModeSet().isEmpty())
                 .orElse(false);
     }
 

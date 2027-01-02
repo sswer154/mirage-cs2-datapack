@@ -111,7 +111,8 @@ public final class Cs2AiClient {
                 RaidVisionClient.playing(raidDoors);
             }));
             RaidVisionWire.register(event, (payload, context) -> context.enqueueWork(() ->
-                    RaidVisionClient.permission(payload.active())));
+                    RaidVisionClient.permission(payload.active())), (payload, context) -> context.enqueueWork(() ->
+                    RaidVisionClient.observe(payload)));
             RaidSceneWire.register(event, (payload, context) -> context.enqueueWork(() -> {
                 if (payload.data().getBoolean("terminal")) {
                     RaidVoteHud.playing(false);

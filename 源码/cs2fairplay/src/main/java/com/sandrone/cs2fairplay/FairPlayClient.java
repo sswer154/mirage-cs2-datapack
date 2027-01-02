@@ -157,7 +157,6 @@ public final class FairPlayClient {
             SpectatorFlashClient.clear();
             VIEW_TIMELINE.clearAll();
             SpectatorCamera.TRACK.clear();
-            SpectatorGunRenderer.forgetMotion();
         }
         if (endingView && !activeMatch) {
             var mc = Minecraft.getInstance();
@@ -422,7 +421,7 @@ public final class FairPlayClient {
 
     private static void resetObservedPose() {
         SpectatorCamera.TRACK.clear();
-        SpectatorGunRenderer.rebind();
+        SpectatorHands.rebind();
     }
 
     static void acceptAction(SpectatorFov.Action action) {

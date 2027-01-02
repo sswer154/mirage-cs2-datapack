@@ -394,11 +394,7 @@ final class VisibilityStudy {
         if (restore) restoreAll(tick, "study_finished");
         motions.clear();
         journal.write(tick, round, "summary", stats());
-        journal.close();
-        try {
-            Files.move(pendingFile, pendingFile.resolveSibling(FILE));
-        } catch (IOException error) {
-            Cs2FairPlay.LOGGER.warn("Could not finalize CS2 visibility study {}", pendingFile, error);
-        }
+        var file = pendingFile;
+        journal.closeThen(() -> Files.move(file, file.resolveSibling(FILE)));
     }
 }

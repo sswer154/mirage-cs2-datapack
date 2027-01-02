@@ -19,6 +19,7 @@ import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.pathfinder.Node;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.level.pathfinder.PathFinder;
@@ -164,7 +165,7 @@ final class BotNavigation {
             double dx = Math.abs(mob.getX() - (next.getX() + half));
             boolean expedition = mob instanceof TrainingBot bot && bot.mode == TrainingBot.Mode.EXPEDITION;
             // Use the same landing height as PathNavigation.tick / MoveControl, including lower slabs.
-            double height = expedition ? getGroundY(Vec3.atBottomCenterOf(next)) : next.getY();
+            double height = expedition ? landing(next).y : next.getY();
             double dy = Math.abs(mob.getY() - height);
             double dz = Math.abs(mob.getZ() - (next.getZ() + half));
             boolean hasFollowing = path.getNextNodeIndex() + 1 < path.getNodeCount();
@@ -173,10 +174,8 @@ final class BotNavigation {
                 // move controller must retain the node long enough to jump or walk over the edge.
                 boolean skip = false;
                 if (hasFollowing && dx <= .68 && dz <= .68 && dy <= .55) {
-                    var after = Vec3.atBottomCenterOf(path.getNodePos(path.getNextNodeIndex() + 1));
-                    double afterY = getGroundY(after);
-                    skip = Math.abs(afterY - height) <= .55
-                            && segmentClear(mob.position(), new Vec3(after.x, afterY, after.z));
+                    var after = landing(path.getNodePos(path.getNextNodeIndex() + 1));
+                    skip = Math.abs(after.y - height) <= .55 && segmentClear(mob.position(), after);
                 }
                 // Stopping .55 blocks short of the last node can leave the bot just inside the cloud.
                 if (canAdvance(dx, dy, dz, !hasFollowing, skip)
@@ -237,8 +236,7 @@ final class BotNavigation {
         }
 
         private Vec3 landing(BlockPos pos) {
-            Vec3 feet = Vec3.atBottomCenterOf(pos);
-            return new Vec3(feet.x, getGroundY(feet), feet.z);
+            return BotNavigation.landing(level, pos);
         }
 
         boolean smokeSafe(Path path) {
@@ -383,24 +381,24 @@ final class BotNavigation {
         if (fireDanger(level, start)) {
             // A bot already inside needs a path that ends outside, even if it crosses
             // more than one disconnected patch while getting out.
-            return !fireDanger(level, Vec3.atBottomCenterOf(path.getEndNode().asBlockPos()));
+            return !fireDanger(level, landing(level, path.getEndNode().asBlockPos()));
         }
         for (int i = path.getNextNodeIndex(); i < path.getNodeCount(); i++) {
-            if (fireDanger(level, Vec3.atBottomCenterOf(path.getNode(i).asBlockPos()))) return false;
+            if (fireDanger(level, landing(level, path.getNode(i).asBlockPos()))) return false;
         }
         return true;
     }
 
-    static boolean roamSafePath(Predicate<Vec3> excluded, Vec3 start, Path path, boolean requireExit) {
+    static boolean roamSafePath(BlockGetter level, Predicate<Vec3> excluded, Vec3 start, Path path, boolean requireExit) {
         if (path == null || path.getNodeCount() == 0) return false;
         boolean outside = !excluded.test(start);
         int from = Math.max(0, path.getNextNodeIndex());
         for (int i = from; i < path.getNodeCount(); i++) {
-            boolean blocked = excluded.test(Vec3.atBottomCenterOf(path.getNode(i).asBlockPos()));
+            boolean blocked = excluded.test(landing(level, path.getNode(i).asBlockPos()));
             if (outside && blocked) return false;
             if (!blocked) outside = true;
         }
-        return !requireExit || !excluded.test(Vec3.atBottomCenterOf(path.getEndNode().asBlockPos()));
+        return !requireExit || !excluded.test(landing(level, path.getEndNode().asBlockPos()));
     }
 
     static boolean standable(TrainingBot bot, Vec3 point) {
@@ -418,6 +416,55 @@ final class BotNavigation {
         return level.hasChunkAt(feet) && level.getWorldBorder().isWithinBounds(feet)
                 && doorType(level, feet, level.getBlockState(feet), true) != PathType.BLOCKED
                 && level.getFluidState(feet).isEmpty() && hasFooting(level, point);
+    }
+
+    // Match PathNavigation.getGroundY. A node over a lower slab is stored half a
+    // block above the feet. Fire, smoke, exclusion areas and pose need the same Y.
+    static Vec3 landing(BlockGetter level, BlockPos node) {
+        double y = level.getBlockState(node.below()).isAir() ? node.getY()
+                : WalkNodeEvaluator.getFloorLevel(level, node);
+        return new Vec3(node.getX() + .5, y, node.getZ() + .5);
+    }
+
+    static final double STEP = .5625;
+
+    // Direct strafes have no path nodes. Require support in the centre column,
+    // then account for a raised tread under the leading or trailing edge of the
+    // footprint. The caller tests the complete entity box at the resulting height.
+    static Vec3 stepSurface(BlockGetter level, Vec3 aim) {
+        int cx = (int) Math.floor(aim.x), cz = (int) Math.floor(aim.z);
+        double top = tread(level, aim, cx, cz);
+        if (!Double.isFinite(top)) return null;
+        int x0 = (int) Math.floor(aim.x - .2999999), x1 = (int) Math.floor(aim.x + .2999999);
+        int z0 = (int) Math.floor(aim.z - .2999999), z1 = (int) Math.floor(aim.z + .2999999);
+        for (int x = x0; x <= x1; x++) {
+            for (int z = z0; z <= z1; z++) {
+                if (x != cx || z != cz) top = Math.max(top, tread(level, aim, x, z));
+            }
+        }
+        return new Vec3(aim.x, top, aim.z);
+    }
+
+    private static double tread(BlockGetter level, Vec3 aim, int x, int z) {
+        int low = (int) Math.floor(aim.y - STEP - 1.0e-6);
+        for (int y = (int) Math.floor(aim.y + STEP - 1.0e-6); y >= low; y--) {
+            var pos = new BlockPos(x, y, z);
+            if (level instanceof Level world && !world.hasChunkAt(pos)) break;
+            var state = level.getBlockState(pos);
+            if (state.isAir()) continue;
+            double height = y + 1;
+            if (state.getBlock() instanceof StairBlock || state.getBlock() instanceof SlabBlock) {
+                height = Double.NEGATIVE_INFINITY;
+                for (var box : state.getCollisionShape(level, pos).toAabbs()) {
+                    if (x + box.maxX > aim.x - .2999999 && x + box.minX < aim.x + .2999999
+                            && z + box.maxZ > aim.z - .2999999 && z + box.minZ < aim.z + .2999999) {
+                        height = Math.max(height, y + box.maxY);
+                    }
+                }
+            } else if (!state.isFaceSturdy(level, pos, Direction.UP)) continue;
+            if (Math.abs(height - aim.y) <= STEP) return height;
+        }
+        return Double.NEGATIVE_INFINITY;
     }
 
     static boolean hasFooting(BlockGetter level, Vec3 point) {
@@ -452,7 +499,7 @@ final class BotNavigation {
         Predicate<Vec3> fits = point -> supported(level, point)
                 && level.getWorldBorder().isWithinBounds(bot.getBoundingBox().move(point.subtract(bot.position())))
                 && !level.getBlockCollisions(bot, bot.getBoundingBox().move(point.subtract(bot.position()))).iterator().hasNext();
-        return fits.test(requested) || nearby(requested, fits) != null;
+        return fits.test(requested) || nearbySpawn(level, requested, null, fits) != null;
     }
 
     private static boolean vacant(TrainingBot bot, Vec3 point) {
@@ -462,17 +509,40 @@ final class BotNavigation {
     }
 
     static Vec3 spawnPosition(TrainingBot bot, Vec3 requested) {
-        return vacant(bot, requested) ? requested : nearby(requested, p -> vacant(bot, p));
+        return spawnPosition(bot, requested, null);
+    }
+
+    static Vec3 spawnPosition(TrainingBot bot, Vec3 requested, AABB bounds) {
+        if ((bounds == null || bounds.contains(requested)) && vacant(bot, requested)) return requested;
+        return nearbySpawn(bot.level(), requested, bounds, p -> vacant(bot, p));
+    }
+
+    // A lower slab occupies the feet cell. Resolve its surface before checking
+    // distance, zone and occupancy. Never synthesize a half-height point in air.
+    private static Vec3 spawnCell(BlockGetter level, BlockPos cell) {
+        if (level instanceof Level world && !world.hasChunkAt(cell)) return null;
+        var point = Vec3.atBottomCenterOf(cell);
+        var state = level.getBlockState(cell);
+        return state.getBlock() instanceof SlabBlock && state.getValue(SlabBlock.TYPE) == SlabType.BOTTOM
+                ? point.add(0, .5, 0) : point;
+    }
+
+    static Vec3 nearbySpawn(BlockGetter level, Vec3 point, AABB bounds, Predicate<Vec3> allowed) {
+        return nearby(point, cell -> spawnCell(level, cell), candidate ->
+                candidate.y <= point.y + 1 && (bounds == null || bounds.contains(candidate)) && allowed.test(candidate));
     }
 
     static Vec3 bendSpawn(TrainingBot bot, Vec3 requested, AABB bounds) {
         if (vacant(bot, requested)) return requested;
-        return bendFallback(requested, bounds, p -> blockStandable(bot, p), p -> vacant(bot, p));
+        return bendFallback(bot.level(), requested, bounds, p -> blockStandable(bot, p), p -> vacant(bot, p));
     }
 
     // Only walk cardinal edges on the same deck. A radial search can cross a bulkhead or take a stair.
-    static Vec3 bendFallback(Vec3 requested, AABB bounds, Predicate<Vec3> passable, Predicate<Vec3> free) {
+    static Vec3 bendFallback(BlockGetter level, Vec3 requested, AABB bounds,
+                             Predicate<Vec3> passable, Predicate<Vec3> free) {
         var origin = BlockPos.containing(requested);
+        var start = spawnCell(level, origin);
+        if (start == null) return null;
         var queue = new java.util.ArrayDeque<BlockPos>();
         var seen = new java.util.HashSet<BlockPos>();
         queue.add(origin);
@@ -482,8 +552,9 @@ final class BotNavigation {
             for (var dir : Direction.Plane.HORIZONTAL) {
                 var next = here.relative(dir);
                 if (!seen.add(next)) continue;
-                var point = Vec3.atBottomCenterOf(next);
-                if (point.distanceToSqr(requested) > 6.25 || !bounds.contains(point) || !passable.test(point)) continue;
+                var point = spawnCell(level, next);
+                if (point == null || point.y != start.y || point.distanceToSqr(requested) > 6.25
+                        || !bounds.contains(point) || !passable.test(point)) continue;
                 if (free.test(point)) return point;
                 queue.addLast(next);
             }
@@ -492,10 +563,14 @@ final class BotNavigation {
     }
 
     static Vec3 nearby(Vec3 point, Predicate<Vec3> allowed) {
+        return nearby(point, Vec3::atBottomCenterOf, allowed);
+    }
+
+    private static Vec3 nearby(Vec3 point, Function<BlockPos, Vec3> surface, Predicate<Vec3> allowed) {
         var centre = BlockPos.containing(point);
         return BlockPos.betweenClosedStream(centre.offset(-2, -1, -2), centre.offset(2, 1, 2))
-                .map(Vec3::atBottomCenterOf)
-                .filter(candidate -> candidate.distanceToSqr(point) <= 6.25)
+                .map(surface)
+                .filter(candidate -> candidate != null && candidate.distanceToSqr(point) <= 6.25)
                 .sorted(Comparator.comparingDouble(candidate -> candidate.distanceToSqr(point)))
                 .filter(allowed).findFirst().orElse(null);
     }

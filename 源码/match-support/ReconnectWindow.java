@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** Real server ticks bound each absence. Game deadlines and rankings only count active ticks. */
+/** The team timeout uses real ticks. Personal absences and game deadlines use active ticks. */
 final class ReconnectWindow {
     static final int PERSONAL = 120 * 20, TEAM = 60 * 20;
     private final Map<UUID, Integer> absent = new LinkedHashMap<>();
@@ -13,7 +13,7 @@ final class ReconnectWindow {
     private boolean paused;
 
     void disconnect(UUID id, int roster, int tick) {
-        absent.putIfAbsent(id, tick);
+        absent.putIfAbsent(id, now(tick));
         checkRoster(roster, tick);
     }
 
@@ -28,28 +28,35 @@ final class ReconnectWindow {
     boolean offline(UUID id) { return absent.containsKey(id); }
     boolean paused() { return paused; }
     int now(int tick) { return (paused ? pausedAt : tick) - skipped; }
-    int serverDeadline(int gameTick) { return gameTick + skipped; }
+    int serverDeadline(int gameTick, int tick) { return gameTick + (tick - now(tick)); }
 
     boolean teamExpired(int tick) { return paused && tick - pausedAt >= TEAM; }
 
     List<UUID> expired(int tick) {
         if (absent.isEmpty()) return List.of();
-        return absent.entrySet().stream().filter(e -> tick - e.getValue() >= PERSONAL)
+        int current = now(tick);
+        return absent.entrySet().stream().filter(e -> current - e.getValue() >= PERSONAL)
                 .map(Map.Entry::getKey).toList();
     }
 
     boolean reconnect(UUID id, int tick) {
         var start = absent.get(id);
-        if (start == null || tick - start >= PERSONAL || teamExpired(tick)) return false;
+        if (start == null || now(tick) - start >= PERSONAL || teamExpired(tick)) return false;
         absent.remove(id);
-        if (paused) {
-            skipped += tick - pausedAt;
-            paused = false;
-        }
+        resume(tick);
         return true;
     }
 
-    void remove(UUID id) { absent.remove(id); }
+    void remove(UUID id, int tick) {
+        if (absent.remove(id) != null && absent.isEmpty()) resume(tick);
+    }
+
+    private void resume(int tick) {
+        if (!paused) return;
+        skipped += tick - pausedAt;
+        pausedAt = 0;
+        paused = false;
+    }
 
     void clear() {
         absent.clear();

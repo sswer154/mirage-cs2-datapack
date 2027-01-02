@@ -22,6 +22,8 @@ scoreboard players set #blink cs2_blink 0
 scoreboard players set #blink_on cs2_blink 0
 scoreboard players set @s cs2_carrier 0
 clear @s minecraft:nautilus_shell[minecraft:custom_data={cs2_bomb:1b}]
+# 结算期补安包只保留经济和统计，不再放置模型、播放音效或启动引爆。
+execute unless score #state cs2_state matches 4 run return run function cs2:bomb/clear
 # 安放瞬间清零拆弹进度，并对齐 sneak_time 基线，避免把安放前的潜行时间算进拆弹
 scoreboard players set @a[team=cs2_ct] cs2_defuse 0
 execute as @a run scoreboard players operation @s cs2_sneak_prev = @s cs2_sneak

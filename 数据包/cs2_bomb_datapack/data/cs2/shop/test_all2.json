@@ -811,18 +811,6 @@
       "commands": []
     },
     {
-      "slot": 45,
-      "display": {
-        "id": "minecraft:black_stained_glass_pane",
-        "count": 1,
-        "components": {
-          "minecraft:hide_tooltip": {}
-        }
-      },
-      "name": "",
-      "commands": []
-    },
-    {
       "slot": 46,
       "display": {
         "id": "minecraft:black_stained_glass_pane",

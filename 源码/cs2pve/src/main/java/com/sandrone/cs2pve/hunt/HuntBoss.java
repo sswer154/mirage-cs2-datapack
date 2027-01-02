@@ -34,6 +34,7 @@ public final class HuntBoss {
     public static final String BOSS_TAG = "cs2_hunt_boss";
 
     private final HuntBossDef def;
+    private final BlockPos spawnPos;
     private final HuntBossActor entity;
     private final HuntBossPart.Rig rig;
     private final ServerBossEvent bar;
@@ -61,18 +62,26 @@ public final class HuntBoss {
     private HuntDestructibleManager pillarManager;
     private int vulnerableMarkTicks;
     private int recoveryTicks;
-    private int twinDownTicks = -1;
+    private final TwinLink<HuntBoss> twinLink = new TwinLink<>();
     private Vec3 lastInside;
 
     public HuntBoss(ServerLevel level, HuntBossDef def, BlockPos spawnPos, HuntDifficulty diff, int playerCount) {
+        this(level, def, spawnPos, diff, playerCount, false);
+    }
+
+    private HuntBoss(ServerLevel level, HuntBossDef def, BlockPos spawnPos, HuntDifficulty diff, int playerCount,
+                     boolean revived) {
         this.def = def;
+        this.spawnPos = spawnPos.immutable();
         float scale = diff.bossHpScale(playerCount);
         maxHp = def.baseHp() * scale;
-        hp = maxHp;
+        hp = revived ? maxHp * .5f : maxHp;
+        phase2 = revived && hp <= maxHp * def.enragePct();
         rig = new HuntBossPart.Rig(def.parts(), scale);
         Kind kind = def.id().equals("crimson_archon") ? Kind.ARCHON : Kind.BUTCHER;
         lastInside = Vec3.atBottomCenterOf(spawnPos);
-        entity = new HuntBossActor(level, kind, rig, lastInside, 0f, kind.width, kind.height, 0);
+        entity = new HuntBossActor(level, kind, rig, lastInside, 0f, kind.width, kind.height, flags());
+        if (revived) entity.setHealth(entity.getMaxHealth() * .5f);
         entity.addTag(BOSS_TAG);
         entity.addTag("cs2_hunt_boss_id:" + def.id());
         entity.getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(def.moveSpeed());
@@ -81,7 +90,8 @@ public final class HuntBoss {
         entity.getAttribute(Attributes.STEP_HEIGHT).setBaseValue(0.0);
         if (!level.addFreshEntity(entity)) throw new IllegalStateException("Failed to spawn Hunt boss " + def.id());
         bar = new ServerBossEvent(Component.literal("§4" + def.name()),
-                BossEvent.BossBarColor.RED, BossEvent.BossBarOverlay.NOTCHED_10);
+                phase2 ? BossEvent.BossBarColor.PURPLE : BossEvent.BossBarColor.RED, BossEvent.BossBarOverlay.NOTCHED_10);
+        bar.setProgress(hp / maxHp);
     }
 
     public HuntBossDef def() { return def; }
@@ -417,25 +427,35 @@ public final class HuntBoss {
         recover(session);
     }
 
-    /** Twin-boss synchronization hook (ready for Map C twin encounter). */
-    public void tickTwinLink(HuntBoss twin, HuntSession session) {
-        if (def.twinId().isEmpty() || twin == null) return;
-        if (isAlive() && !twin.isAlive()) {
-            if (twinDownTicks < 0) twinDownTicks = def.twinReviveTicks();
-            twinDownTicks--;
-            if (twinDownTicks == 0) {
-                twin.reviveHalf();
-                session.broadcast("§c[Boss] 双子共鸣！" + twin.def.name() + " 以 50% 生命复活！");
-                twinDownTicks = -1;
+    /** A single attempt per downed actor, even if recovery is refused. A replacement has a new identity. */
+    static final class TwinLink<T> {
+        private T downed;
+        private int remaining;
+
+        boolean ready(T fallen, int delay) {
+            if (fallen != downed) {
+                downed = fallen;
+                remaining = Math.max(1, delay);
             }
-        } else {
-            twinDownTicks = -1;
+            return fallen != null && remaining > 0 && --remaining == 0;
         }
     }
 
-    private void reviveHalf() {
-        hp = maxHp * 0.5f;
-        entity.setHealth(hp);
+    public void tickTwinLink(HuntBoss twin, HuntSession session) {
+        if (twin == null) return;
+        // Only the first boss needs to declare the pair in the map definition.
+        int delay;
+        if (def.twinId().equals(twin.def.id())) delay = def.twinReviveTicks();
+        else if (twin.def.twinId().equals(def.id())) delay = twin.def.twinReviveTicks();
+        else return;
+        if (twinLink.ready(isAlive() && !twin.isAlive() ? twin : null, delay)
+                && session.reviveTwin(twin)) {
+            session.broadcast("§c[Boss] 双子共鸣！" + twin.def.name() + " 以 50% 生命复活！");
+        }
+    }
+
+    HuntBoss reviveHalf(ServerLevel level, HuntDifficulty diff, int playerCount) {
+        return new HuntBoss(level, def, spawnPos, diff, playerCount, true);
     }
 
     public void kill() {

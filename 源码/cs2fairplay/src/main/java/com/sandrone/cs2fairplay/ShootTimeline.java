@@ -6,7 +6,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -441,14 +440,7 @@ final class ShootTimeline {
         }
         Report report = new Report(SCHEMA, "server_shoot_diagnostics",
                 directory.getFileName().toString(), auditStartGameTick, MAX_ANOMALIES_PER_PLAYER, summaries);
-        try {
-            Files.writeString(directory.resolve(FILE), JSON.toJson(report) + "\n",
-                    StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
-        } catch (java.nio.file.FileAlreadyExistsException ignored) {
-            // Keep first finalized timeline immutable for AuditIntegrity sealing.
-        } catch (IOException error) {
-            Cs2FairPlay.LOGGER.warn("Could not write CS2 shoot timeline {}", directory, error);
-        }
+        AuditJournal.report(directory.resolve(FILE), () -> JSON.toJson(report) + "\n");
     }
 
     static Report read(Path directory) {

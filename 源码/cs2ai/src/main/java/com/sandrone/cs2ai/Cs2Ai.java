@@ -30,7 +30,6 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.coordinates.Vec3Argument;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -571,7 +570,7 @@ public final class Cs2Ai {
         ServerLevel level = source.getLevel();
         BlockPos floor = BlockPos.containing(pos).below();
         if (!level.hasChunkAt(floor) || !level.getWorldBorder().isWithinBounds(floor)
-                || !level.getBlockState(floor).isFaceSturdy(level, floor, Direction.UP)) {
+                || !BotNavigation.hasFooting(level, pos)) {
             return fail(source, "请选择已加载、脚下有地面的出生点。");
         }
 
@@ -586,12 +585,14 @@ public final class Cs2Ai {
         if (dmSelection == null && category > 0) weapon = ResourceLocation.parse(switch (category) {
             case 1 -> "tacz:m4a1";
             case 2 -> "tacz:ump45";
-            case 3 -> "tacz:awm";
+            case 3 -> "tacz:m4a1";
             case 4 -> "tacz:m870";
             case 5 -> "tacz:m249";
             default -> "tacz:glock_17";
         });
-        if (weapon == null) weapon = TEST_GUN;
+        // Neither a missing shop entry nor a configured training rifle may reintroduce a sniper.
+        if (weapon == null || (matchSlot >= 0 && dmSelection == null
+                && !DeathmatchLoadouts.isGunLoaded(weapon.toString()))) weapon = TEST_GUN;
         ItemStack storedGun = ItemStack.EMPTY;
         net.minecraft.nbt.CompoundTag equipment = null;
         if (!unarmed && preview != null && !preview.loadouts().isEmpty()) {
@@ -674,7 +675,7 @@ public final class Cs2Ai {
                     }
                 }
             }
-            weaponSight = category == 3 ? 1.2 : category == 6 || weapon.equals(TEST_GUN) ? .9 : 1;
+            weaponSight = category == 6 || weapon.equals(TEST_GUN) ? .9 : 1;
         }
         if (!unarmed && stack.isEmpty()) return fail(source, "无法创建训练枪械。");
         var bot = new TrainingBot(level, profile, stack, magazine, bolt, emptyReloadTicks, tacticalReloadTicks, pos,
@@ -686,7 +687,7 @@ public final class Cs2Ai {
         if (preview == null || matchSlot == -2 || matchSlot == -3) {
             var spawn = raidZone != null && raidZone.id().equals("BotZoneKorr_t2")
                     ? BotNavigation.bendSpawn(bot, pos, raidZone.bounds())
-                    : BotNavigation.spawnPosition(bot, pos);
+                    : BotNavigation.spawnPosition(bot, pos, raidZone == null ? null : raidZone.bounds());
             if (spawn == null) {
                 // The server's match_spawn command returns -1 for temporary occupancy, 0 for failure.
                 if (matchSlot >= 0 && BotNavigation.hasSpawnGround(bot, pos)) return -1;

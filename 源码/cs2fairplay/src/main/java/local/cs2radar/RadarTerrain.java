@@ -31,32 +31,90 @@ final class RadarTerrain {
     static final byte RAMP = -5;
     // Walkable floor offsets stored as [-2..+2].
 
-    private final byte[] cells = new byte[SAMPLE_SIZE * SAMPLE_SIZE];
+    private static final int[] OFFSETS = {0, 1, -1, 2, -2};
+    private static final int ROWS = 11;
+    private static final int BANDS = (SAMPLE_SIZE + ROWS - 1) / ROWS;
+    private final Schedule schedule = new Schedule();
+    private byte[] cells = new byte[SAMPLE_SIZE * SAMPLE_SIZE];
+    private byte[] scratch = new byte[cells.length];
     private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-    private int originX, originY, originZ;
+    private int originX, originZ;
 
-    /** Refresh the world-aligned floor slice cache around (cx, cy, cz). */
-    void scan(ClientLevel level, int cx, int cy, int cz) {
-        originX = cx;
-        originY = cy;
-        originZ = cz;
-        int left = cx - SAMPLE_RANGE;
-        int top = cz - SAMPLE_RANGE;
-        for (int czChunk = top >> 4; czChunk <= (top + SAMPLE_SIZE - 1) >> 4; czChunk++) {
+    /** One center-out band per game tick. Idle maps are checked every two seconds. */
+    static final class Schedule {
+        int x, y, z, first, end;
+        boolean reset;
+        private boolean valid;
+        private int lastTick, startTick, band;
+
+        boolean advance(int now, boolean levelChanged, int cx, int cy, int cz) {
+            if (valid && !levelChanged && now == lastTick) return false;
+            reset = !valid || levelChanged || now < lastTick || cy != y;
+            valid = true;
+            lastTick = now;
+            int moved = Math.max(Math.abs(cx - x), Math.abs(cz - z));
+            if (reset || moved >= 5 || band == BANDS && (moved >= 3 || now - startTick >= 40)) {
+                x = cx;
+                y = cy;
+                z = cz;
+                startTick = now;
+                band = 0;
+            }
+            if (band == BANDS) return false;
+            int distance = (band + 1) / 2;
+            first = (BANDS / 2 + (band % 2 == 0 ? distance : -distance)) * ROWS;
+            end = Math.min(first + ROWS, SAMPLE_SIZE);
+            band++;
+            return true;
+        }
+    }
+
+    private void recenter(int x, int z, boolean reset) {
+        java.util.Arrays.fill(scratch, UNKNOWN);
+        int dx = x - originX, dz = z - originZ;
+        int width = SAMPLE_SIZE - Math.abs(dx);
+        if (!reset && width > 0) {
+            for (int row = Math.max(0, -dz); row < Math.min(SAMPLE_SIZE, SAMPLE_SIZE - dz); row++) {
+                System.arraycopy(cells, (row + dz) * SAMPLE_SIZE + Math.max(0, dx),
+                        scratch, row * SAMPLE_SIZE + Math.max(0, -dx), width);
+            }
+        }
+        var previous = cells;
+        cells = scratch;
+        scratch = previous;
+        originX = x;
+        originZ = z;
+    }
+
+    /** ClientLevel access stays on the client thread and never requests missing chunks. */
+    boolean scan(ClientLevel level, int cx, int cy, int cz, int now, boolean levelChanged) {
+        if (!schedule.advance(now, levelChanged, cx, cy, cz)) return false;
+        boolean changed = schedule.reset || schedule.x != originX || schedule.z != originZ;
+        if (changed) recenter(schedule.x, schedule.z, schedule.reset);
+        int left = originX - SAMPLE_RANGE;
+        int top = originZ - SAMPLE_RANGE;
+        int first = top + schedule.first;
+        int end = top + schedule.end;
+        for (int czChunk = first >> 4; czChunk <= (end - 1) >> 4; czChunk++) {
             for (int cxChunk = left >> 4; cxChunk <= (left + SAMPLE_SIZE - 1) >> 4; cxChunk++) {
                 LevelChunk chunk = level.getChunkSource().getChunk(cxChunk, czChunk, ChunkStatus.FULL, false);
                 int startX = Math.max(left, cxChunk * 16);
                 int endX = Math.min(left + SAMPLE_SIZE, cxChunk * 16 + 16);
-                int startZ = Math.max(top, czChunk * 16);
-                int endZ = Math.min(top + SAMPLE_SIZE, czChunk * 16 + 16);
+                int startZ = Math.max(first, czChunk * 16);
+                int endZ = Math.min(end, czChunk * 16 + 16);
                 for (int z = startZ; z < endZ; z++) {
                     int rowOffset = (z - top) * SAMPLE_SIZE - left;
                     for (int x = startX; x < endX; x++) {
-                        cells[rowOffset + x] = chunk == null ? UNKNOWN : sample(chunk, level, x, cy, z);
+                        byte next = chunk == null ? UNKNOWN : sample(chunk, level, x, schedule.y, z);
+                        if (cells[rowOffset + x] != next) {
+                            cells[rowOffset + x] = next;
+                            changed = true;
+                        }
                     }
                 }
             }
         }
+        return changed;
     }
 
     /**
@@ -196,8 +254,7 @@ final class RadarTerrain {
      */
     private byte sample(LevelChunk chunk, ClientLevel level, int x, int y, int z) {
         // Order prioritizes same level, then gentle step up/down (stairs/ramps), then +/-2 ledges.
-        int[] offsets = {0, 1, -1, 2, -2};
-        for (int dy : offsets) {
+        for (int dy : OFFSETS) {
             int feetY = y + dy;
             BlockState below = stateAt(chunk, x, feetY - 1, z);
             BlockState feet = stateAt(chunk, x, feetY, z);

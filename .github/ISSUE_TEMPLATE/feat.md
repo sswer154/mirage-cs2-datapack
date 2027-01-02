@@ -14,8 +14,12 @@ labels: enhancement
 
 ## 影响范围
 - [ ] 数据包
-- [ ] 模组 cs2grenade
-- [ ] 模组 cs2shop
+- [ ] 模组 cs2ai
+- [ ] 模组 cs2fairplay
+- [ ] 模组 cs2footsteps
+- [ ] 模组 cs2pve
+- [ ] 模组 cs2server
+- [ ] 更新器 cs2-mod-updater
 - [ ] 资源包
 
 ## 验收方式

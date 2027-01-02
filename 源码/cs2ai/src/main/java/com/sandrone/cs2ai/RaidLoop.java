@@ -1699,7 +1699,7 @@ public final class RaidLoop {
         var expired = reconnect.expired(tick);
         if (expired.isEmpty()) return;
         for (var id : expired) {
-            reconnect.remove(id);
+            reconnect.remove(id, tick);
             var m = squad.remove(id);
             if (m == null) continue;
             // The personal reconnect and bleed timers can both end on this tick.
@@ -1771,7 +1771,7 @@ public final class RaidLoop {
         if (closing) return;
         var m = squad.remove(p.getUUID());
         if (m == null) return;
-        reconnect.remove(m.id);
+        reconnect.remove(m.id, p.server.getTickCount());
         m.cancel();
         if (run == null) {
             RaidOwnership.release(p);
