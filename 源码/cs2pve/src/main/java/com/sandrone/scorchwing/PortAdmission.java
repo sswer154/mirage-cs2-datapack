@@ -64,7 +64,9 @@ final class PortAdmission {
 
     static boolean busy(ServerPlayer p){
         var tags=p.getTags();
-        if(tags.contains("cs2_raid_member")||tags.contains("cs2_icebreaker"))return true;
+        if(tags.contains("cs2_raid_member")||tags.contains("cs2_icebreaker")
+                ||tags.contains("cs2_terminal_member")||tags.contains("cs2_terminal")
+                ||tags.contains("cs2_hunt_member")||p.getPersistentData().contains("cs2hunt:entry_inventory"))return true;
         var team=p.getTeam();
         if(team!=null&&(team.getName().startsWith("cs2dm_")
                 ||List.of("cs2_t","cs2_ct","cs2_cast").contains(team.getName())))return true;

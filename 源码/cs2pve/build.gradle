@@ -3,11 +3,21 @@ plugins {
     id 'net.neoforged.gradle.userdev' version '7.1.39'
 }
 
-version = '1.1.13'
+version = '1.1.15'
 group = 'com.sandrone.cs2pve'
 
 ext.cs2ConfigPackages = ['com.sandrone.cs2coopmodels']
 apply from: '../cs2-config-layout.gradle'
+
+// Compile into Rainport's package so this mod can restore gear with or without the other game modes.
+tasks.named('generateCs2ConfigLayout', Sync) {
+    from(file('../match-support')) {
+        include 'InventorySnapshot.java', 'ChallengeSlots.java'
+        filteringCharset = 'UTF-8'
+        filter { line -> line.replace('package cs2_inventory_package;', 'package com.sandrone.scorchwing;') }
+        into('com/sandrone/scorchwing')
+    }
+}
 
 base {
     archivesName = 'cs2pve'
@@ -36,9 +46,10 @@ repositories {
 
 def taczJar = providers.gradleProperty('taczJar').orElse(providers.environmentVariable('TACZ_JAR'))
         .getOrElse('../../模组/mods/服务端模组/tacz-neoforge-1.21.1-1.1.8-hotfix-r6.jar')
+def fairplayApi = fileTree(dir: '../../模组/mods/服务端模组', include: 'cs2fairplay-*.jar').singleFile
 dependencies {
     compileOnly files(taczJar)
-    compileOnly files('../../模组/mods/服务端模组/cs2fairplay-0.8.11.jar')
+    compileOnly files(fairplayApi)
     implementation 'net.neoforged:neoforge:21.1.250'
 }
 
@@ -67,11 +78,16 @@ def scorchwingRegression = tasks.register('scorchwingRegression', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'com.sandrone.scorchwing.ScorchwingRegression'
 }
+def rainportInventoryRegression = tasks.register('rainportInventoryRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.scorchwing.PortReturnRegression'
+}
 def terminalClearBridgeRegression = tasks.register('terminalClearBridgeRegression', JavaExec) {
     dependsOn testClasses
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'com.sandrone.cs2pve.TerminalClearBridgeRegression'
 }
 tasks.named('check') {
-    dependsOn coopRegression, huntRegression, scorchwingRegression, terminalClearBridgeRegression
+    dependsOn coopRegression, huntRegression, scorchwingRegression, rainportInventoryRegression, terminalClearBridgeRegression
 }

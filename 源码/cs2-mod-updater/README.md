@@ -13,7 +13,13 @@
 - 首次运行时自动读取 `META-INF/neoforge.mods.toml` 的 `modId`，清理同 `modId` 的旧版冲突 JAR
 - 支持 GitHub 直连、`ghfast.top`、`gh-proxy.com` 与自定义镜像前缀，自动继承系统代理
 
-## 1.3.3 发布清单与线路回退
+## 1.4.0 自更新与取消
+
+自更新只从仓库的官方 HTTPS 地址读取版本信息。镜像仅传输指定路径的 EXE，并按官方清单校验长度、SHA-256 和 Git Blob SHA-1。启动替换程序前再次校验。官方源不可用时暂停自更新，仍可同步模组。当前采用官方源核实的过渡方案，尚未部署独立代码签名。自定义镜像需使用 HTTPS，连接只允许 TLS 1.2 及以上。
+
+拒绝更新器升级或所在目录只读时，本次启动不再自动提示。仍可点右上角按钮手动重试。关窗会等待同步取消或当前目录替换完成。每个目录保留最近两次完整备份，不自动删除未标记的旧备份、回退失败的备份或包含额外文件的目录。
+
+## 发布清单与线路回退
 
 界面、启动修复和 `--check` 共用清单读取逻辑。正常同步只取一次静态 JSON，不消耗 GitHub 目录 API 配额。程序只允许客户端目录中的文件，下载 URL 由固定仓库和已验证路径拼出。清单和下载地址均带缓存参数。
 
@@ -23,10 +29,18 @@
 
 ### 后续发布
 
-1. 在仓库根目录运行 `python -X utf8 工具/release_manifest.py --client-manifest 更新器/client-manifest.json`，和客户端 JAR 或资源包一起提交。用 `sync.ps1` 同步时会自动生成和暂存清单。
-2. 运行 `python -X utf8 工具/release_manifest.py --check-client` 和 `python -X utf8 工具/test_release_manifest.py`。合入此前开发的模组分支时，也要重新生成并校验清单，避免继续分发旧版。
-3. 发布新版更新器时，使用同一次构建的 EXE、版本信息和客户端清单。仅改分发文件时，旧 EXE 收到与内置版本不同的镜像清单，需要访问官方源确认。要让只能访问镜像的玩家也能收到新模组，请同步重建并发布更新器。
-4. 切换合包时保留 1.3.3 或更高版本的源码与自更新入口，并按下方顺序发布。
+在五个模组和资源包准备好后，从仓库根目录运行以下命令。构建脚本先从分发文件生成清单，再将其嵌入 EXE 并校验三件发布文件。同步时运行的根目录脚本也会按需重编。
+
+```powershell
+& ./源码/cs2-mod-updater/build.ps1
+foreach ($name in @('CS2模组更新器.exe', 'updater-version.json', 'client-manifest.json')) {
+    Copy-Item -LiteralPath (Join-Path './源码/cs2-mod-updater/bin' $name) -Destination (Join-Path './更新器' $name) -Force
+}
+python -X utf8 工具/release_manifest.py --check-client
+python -X utf8 工具/test_release_manifest.py
+```
+
+涉及客户端分发文件的变更，须带上同次构建的 EXE、版本信息和客户端清单。发布校验直接读取托管资源，阻止旧内嵌清单和新分发文件混用。
 
 ## 1.3.2 启动时修复混装
 

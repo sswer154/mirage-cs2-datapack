@@ -118,7 +118,7 @@ final class AuditIntegrity {
     }
 
     private static boolean isEvidence(String name) {
-        return name.endsWith(".server.tsv") || name.endsWith(".client-received.tsv")
+        return name.endsWith(".server.tsv") || name.endsWith(".client-received.tsv") || name.endsWith(AuditCompare.UPLOAD)
                 || name.equals(ModAdmission.FILE) || name.equals(VisibilityStudy.FILE)
                 || name.equals(MatchReview.FILE) || name.equals(ShootTimeline.FILE)
                 || name.equals(ReviewScreening.FILE);

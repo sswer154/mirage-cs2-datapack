@@ -78,6 +78,11 @@ final class RaidLightingRegression {
         System.out.println("Raid lighting: 260 blackout, 188 additional, 3 circuits, translation, recovery and scene OK");
     }
 
+    public static void main(String[] args) {
+        vision();
+        System.out.println("RaidLightingRegression vision passed");
+    }
+
     private static void vision() {
         for (int key : new int[]{49, 50, 51, 65, 66, 67, 68, 71, 72, 73, 76, 78, 80, 81, 83, 84, 256, 293})
             check(RaidVision.debugChord(key), "vanilla debug chord " + key);
@@ -86,7 +91,26 @@ final class RaidLightingRegression {
         view.permit(true);
         view.toggle(true);
         check(!view.playing() && !view.enabled(true), "spectator never inherits goggles");
+        var owner = java.util.UUID.randomUUID();
+        var camera = new RaidVisionWire.View(17, owner);
+        var wire = io.netty.buffer.Unpooled.buffer();
+        try {
+            RaidVisionWire.View.CODEC.encode(wire, camera);
+            RaidVisionWire.Switch.CODEC.encode(wire, new RaidVisionWire.Switch(true));
+            view.observe(RaidVisionWire.View.CODEC.decode(wire), 50);
+            check(RaidVisionWire.Switch.CODEC.decode(wire).on() && !wire.isReadable(), "switch and view codec");
+        } finally {
+            wire.release();
+        }
+        check(view.observed(true, 17, owner, 51) && !view.available(), "observer receives light only");
+        check(!view.observed(false, 17, owner, 51), "free camera and third person");
+        check(!view.observed(true, 18, owner, 51) && !view.observed(true, 17, java.util.UUID.randomUUID(), 51), "rebind");
+        check(!view.observed(true, 17, owner, 150), "lost channel expires");
+        view.observe(RaidVisionWire.View.OFF, 151);
+        check(!view.observed(true, 17, owner, 151), "owner disabled");
+        view.observe(camera, 152);
         view.playing(true);
+        check(!view.observed(true, 17, owner, 153), "new match clears view");
         view.toggle(true);
         check(view.playing() && !view.enabled(true), "participant debug restriction does not grant goggles");
         view.permit(true);

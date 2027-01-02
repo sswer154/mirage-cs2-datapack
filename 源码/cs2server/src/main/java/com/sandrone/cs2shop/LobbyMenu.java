@@ -871,7 +871,7 @@ final class LobbyMenu {
     }
 
     private static String raidLeaveHint(ServerPlayer player) {
-        return player.getTags().contains("cs2_terminal_member")
+        return RaidSeat.terminal(player)
                 ? "请先用 /cs2terminal leave 退出终点站" : "请先用 /cs2raid leave 退出破冰船";
     }
 
@@ -1205,10 +1205,21 @@ final class LobbyMenu {
         return LobbyPickerAccess.open(player, title, options);
     }
 
+    static boolean canEditBots(int state, boolean operator) {
+        return state == 0 || state == 7 || state == 8 && operator;
+    }
+
     private static int bot(ServerPlayer player, String action, String id) {
         var server = player.server;
         var source = player.createCommandSourceStack();
-        boolean deathmatch = state(server) == 8;
+        int phase = state(server);
+        boolean deathmatch = phase == 8;
+        // Check the original player before any roster mutation or elevated command.
+        if (!canEditBots(phase, source.hasPermission(2)) || rainportActive(server)) {
+            return LobbyMaps.reply(source, deathmatch
+                    ? "死斗进行中，只有管理员可以增删 Bot 或调整难度。"
+                    : "比赛进行中，暂时无法调整 Bot。", 0);
+        }
         if ("add".equals(action)) {
             int side;
             try { side = Integer.parseInt(id); } catch (NumberFormatException error) { return 0; }

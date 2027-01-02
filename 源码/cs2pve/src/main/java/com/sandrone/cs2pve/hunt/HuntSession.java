@@ -102,6 +102,7 @@ public final class HuntSession {
     private final Set<UUID> shopping = new HashSet<>();
     private final List<HuntBoss> bosses = new ArrayList<>();
     private final Set<HuntBoss> defeated = new HashSet<>();
+    private final Set<Integer> rewardedBossSlots = new HashSet<>();
     private final int startPlayerCount;
     private int elapsedTicks;
     private boolean prompted;
@@ -602,7 +603,22 @@ public final class HuntSession {
         String mvpMsg = mvp == null ? "" : " | 首领战 MVP §e" + mvp.name + "§f（"
                 + String.format("%.1f%%", stats.bossWindowSharePct(mvp.uuid)) + "）";
         broadcast("§6§l[首领击破] §a" + boss.def().name() + " 已被消灭！" + mvpMsg);
-        rewardSquadCoins(600);
+        if (rewardedBossSlots.add(bosses.indexOf(boss))) rewardSquadCoins(600);
+    }
+
+    boolean reviveTwin(HuntBoss fallen) {
+        int slot = bosses.indexOf(fallen);
+        if (ended || slot < 0 || !defeated.contains(fallen) || livingMembers().isEmpty()) return false;
+        HuntBoss replacement = fallen.reviveHalf(level, difficulty, startPlayerCount);
+        if (!replacement.isAlive()) {
+            replacement.kill();
+            throw new IllegalStateException("双子首领复活失败 " + fallen.def().name());
+        }
+        bosses.set(slot, replacement);
+        defeated.remove(fallen);
+        replacement.syncBar(observers());
+        syncHudImmediate();
+        return true;
     }
 
     public boolean onPillarBroken(String pillarId) {
@@ -809,14 +825,14 @@ public final class HuntSession {
                     stats.dpsSharePct(p.getUUID()),
                     ps.attackLv, ps.healthLv, ps.handlingLv, ps.logisticsLv,
                     timer, isInSafehouse(p)));
-            HuntWire.sendTelegraphs(p, tele);
+            HuntEffects.telegraphs(this,p,tele);
             if (elapsedTicks % 20 == 0 && HuntBossWire.connected(p) && !p.connection.hasChannel(HuntWire.HudPayload.TYPE)) {
                 p.displayClientMessage(Component.literal("§6" + title + " §f" + objectiveText()), true);
             }
         }
         for (var p : observers()) {
             if (!memberIds.contains(p.getUUID())) {
-                HuntWire.sendTelegraphs(p, tele);
+                HuntEffects.telegraphs(this,p,tele);
             }
         }
     }
@@ -874,6 +890,7 @@ public final class HuntSession {
         for (var b : bosses) b.kill();
         bosses.clear();
         defeated.clear();
+        rewardedBossSlots.clear();
     }
 
     public void leave(ServerPlayer p) {

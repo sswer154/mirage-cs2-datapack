@@ -191,7 +191,7 @@ final class WaveDirector {
         else mob.getLookControl().setLookAt(target,180,90);
         if(!level.addFreshEntity(mob))return false;
         active.add(new Member(mob,unit));
-        level.sendParticles(ParticleTypes.POOF,at.x,at.y+.4,at.z,6,.25,.3,.25,.02);
+        Signals.particles(level,ParticleTypes.POOF,at.x,at.y+.4,at.z,6,.25,.3,.25,.02);
         return true;
     }
 
@@ -282,6 +282,6 @@ final class WaveDirector {
         mob.teleportTo(pad.x,pad.y,pad.z);
         member.previous=pad;
         member.stuck=0;
-        l.sendParticles(ParticleTypes.POOF,pad.x,pad.y+.5,pad.z,7,.3,.4,.3,.01);
+        Signals.particles(l,ParticleTypes.POOF,pad.x,pad.y+.5,pad.z,7,.3,.4,.3,.01);
     }
 }

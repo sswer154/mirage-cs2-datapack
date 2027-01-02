@@ -6,7 +6,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -403,14 +402,9 @@ final class ReviewScreening {
                 flagged,
                 List.copyOf(cases),
                 droppedCases);
-        try {
-            Files.writeString(directory.resolve(FILE), JSON.toJson(report) + "\n",
-                    StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
-        } catch (java.nio.file.FileAlreadyExistsException ignored) {
-            // Preserve first sealed screening report.
-        } catch (IOException error) {
-            Cs2FairPlay.LOGGER.warn("Could not write CS2 screening review {}", directory, error);
-        }
+        // Keep the optional penetration audit hook at this stable serialization call.
+        var encoded = JSON.toJson(report) + "\n";
+        AuditJournal.report(directory.resolve(FILE), () -> encoded);
     }
 
     static Report read(Path directory) {

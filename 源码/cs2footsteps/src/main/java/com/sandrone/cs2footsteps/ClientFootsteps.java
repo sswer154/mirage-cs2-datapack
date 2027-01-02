@@ -4,6 +4,9 @@ import com.sandrone.cs2fairplay.FootstepSound;
 import com.sandrone.cs2fairplay.FootstepWire;
 import com.sandrone.cs2fairplay.FootstepWire.Kind;
 import com.sandrone.cs2fairplay.SilentWalkClient;
+import com.sandrone.cs2footsteps.audio.Acoustics;
+import com.sandrone.cs2footsteps.audio.AudioPriority;
+import com.sandrone.cs2footsteps.audio.Pipeline;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
@@ -206,14 +209,34 @@ public final class ClientFootsteps {
     );
 
 
-    private static final int MAX_REMOTE_VOICES = 12;
-    private static final int MAX_REMOTE_PER_PLAYER = 2;
     private static final ArrayList<Voice> playing = new ArrayList<>();
     private static final ArrayList<Voice> pending = new ArrayList<>();
 
-    private record Voice(FootstepSound sound, LivingEntity player, double priority, int start, Kind kind) {
+    private record Voice(FootstepSound sound, LivingEntity player, double priority, int start, Kind kind,
+                         ResourceLocation clip, Vec3 origin, float gain, float pitch, Pipeline.Ticket ticket)
+            implements AudioPriority.Step {
         boolean muted() {
             return kind.mutedBySilentWalk() && SilentWalkClient.silent(player);
+        }
+
+        void stop() {
+            if (ticket != null) ticket.stop();
+            else Minecraft.getInstance().getSoundManager().stop(sound);
+        }
+
+        Voice vanilla(int now) {
+            Minecraft.getInstance().getSoundManager().play(sound);
+            return new Voice(sound, player, priority, now, kind, clip, origin, gain, pitch, null);
+        }
+
+        Voice start(ClientLevel level, int now) {
+            var camera = Minecraft.getInstance().gameRenderer.getMainCamera();
+            var pipeline = Pipeline.get();
+            if (camera.isInitialized() && pipeline.available() && pipeline.playStep(sound.getLocation(), clip, origin,
+                    priority >= AudioPriority.LOCAL, gain, pitch, Acoustics.mix(level, camera, origin), priority, ticket)) {
+                return this;
+            }
+            return vanilla(now);
         }
     }
 
@@ -237,7 +260,7 @@ public final class ClientFootsteps {
         LocalPlayer localPlayer = mc.player;
         if (lastLevel != level || lastLocalPlayer != localPlayer) {
             STATES.clear();
-            playing.forEach(voice -> mc.getSoundManager().stop(voice.sound()));
+            playing.forEach(Voice::stop);
             playing.clear();
             pending.clear();
             lastLevel = level;
@@ -252,13 +275,18 @@ public final class ClientFootsteps {
                 || !(entity instanceof Player) && !replacesFootsteps(entity));
         int now = localPlayer.tickCount;
         var manager = mc.getSoundManager();
-        playing.removeIf(voice -> {
+        for (int i = playing.size() - 1; i >= 0; --i) {
+            var voice = playing.get(i);
             if (!replacesFootsteps(voice.player()) || voice.muted()) {
-                manager.stop(voice.sound());
-                return true;
+                voice.stop();
+                playing.remove(i);
+            } else if (voice.ticket != null) {
+                if (voice.ticket.finished()) playing.remove(i);
+                else if (voice.ticket.failed()) playing.set(i, voice.vanilla(now));
+            } else if (now - voice.start() > 2 && !manager.isActive(voice.sound())) {
+                playing.remove(i);
             }
-            return now - voice.start() > 2 && !manager.isActive(voice.sound());
-        });
+        }
         for (Player p : players) {
             if (!replacesFootsteps(p)) {
                 STATES.remove(p);
@@ -280,22 +308,12 @@ public final class ClientFootsteps {
         }
         pending.sort(Comparator.comparingDouble(Voice::priority).reversed());
         for (var voice : pending) {
-            // The optional audio pipeline can return a fallback after a policy has been revoked.
             if (voice.player().level() != level || !replacesFootsteps(voice.player()) || voice.muted()) continue;
-            if (voice.player() != localPlayer) {
-                long sourceVoices = playing.stream().filter(active -> active.player() == voice.player()).count();
-                long remoteVoices = playing.stream().filter(active -> active.player() != localPlayer).count();
-                if (sourceVoices >= MAX_REMOTE_PER_PLAYER || remoteVoices >= MAX_REMOTE_VOICES) {
-                    var weakest = playing.stream().filter(active -> active.player() != localPlayer
-                                    && (sourceVoices < MAX_REMOTE_PER_PLAYER || active.player() == voice.player()))
-                            .min(Comparator.comparingDouble(Voice::priority)).orElse(null);
-                    if (weakest == null || weakest.priority() >= voice.priority()) continue;
-                    manager.stop(weakest.sound());
-                    playing.remove(weakest);
-                }
-            }
-            manager.play(voice.sound());
-            playing.add(voice);
+            int slot = AudioPriority.remoteSlot(playing, voice);
+            if (slot == AudioPriority.REJECT) continue;
+            if (slot >= 0) playing.remove(slot).stop();
+            // Reserve a single slot across decode, playback and pre-start fallback.
+            playing.add(voice.start(level, now));
         }
         pending.clear();
     }
@@ -459,27 +477,20 @@ public final class ClientFootsteps {
         double distance = camera.isInitialized() ? camera.getPosition().distanceTo(origin) : 0;
         int range = FootstepWire.localDistance(kind);
         if (!ownStep && distance >= range) return;
-        double priority = ownStep ? 2 : finalGain * (1 - distance / range);
+        double priority = AudioPriority.footstep(ownStep, p instanceof Player,
+                ownStep ? 0 : finalGain * (1 - distance / range));
         float vanillaGain = finalGain;
         if (!ownStep && camera.isInitialized()) {
             vanillaGain *= occlusion(level, p, camera.getPosition(), origin);
             vanillaGain *= (float)com.sandrone.cs2footsteps.audio.OcclusionModel.heightVolume(p.getY() - camera.getPosition().y);
         }
-        var original = new Voice(new FootstepSound(sound, Mth.clamp(vanillaGain, .06f, 1f), pitch,
-                p, level.getRandom().nextLong(), kind), p, priority, mc.player.tickCount, kind);
-        var pipeline = com.sandrone.cs2footsteps.audio.Pipeline.get();
-        if (camera.isInitialized() && pipeline.available() && com.sandrone.cs2footsteps.audio.Pipeline.enabled()) {
-            var mix = com.sandrone.cs2footsteps.audio.Acoustics.mix(level, camera, origin);
-            String clip = clipPath(mat.id, state, variant);
-            double distanceRatio = Math.clamp(distance / range, 0, 1);
-            float heard = ownStep ? finalGain : (float)(finalGain * (1 - distanceRatio * distanceRatio)
-                    * com.sandrone.cs2footsteps.audio.OcclusionModel.heightVolume(p.getY() - camera.getPosition().y));
-            if (pipeline.play(sound.getLocation(), net.minecraft.sounds.SoundSource.PLAYERS,
-                    ResourceLocation.fromNamespaceAndPath(Cs2Footsteps.MODID, clip), origin, ownStep,
-                    Mth.clamp(heard, 0, 1), pitch, mix.cutoff(), ownStep ? 1 : mix.direct(), mix.reflections(), mix.roomSize(), 0,
-                    () -> { if (mc.level == level) pending.add(original); })) return;
-        }
-        pending.add(original);
+        double ratio = ownStep ? 0 : Math.clamp(distance / range, 0, 1);
+        float heard = ownStep ? finalGain : (float)(finalGain * (1 - ratio * ratio)
+                * com.sandrone.cs2footsteps.audio.OcclusionModel.heightVolume(p.getY() - camera.getPosition().y));
+        var clip = ResourceLocation.fromNamespaceAndPath(Cs2Footsteps.MODID, clipPath(mat.id, state, variant));
+        pending.add(new Voice(new FootstepSound(sound, Mth.clamp(vanillaGain, .06f, 1f), pitch,
+                p, level.getRandom().nextLong(), kind), p, priority, mc.player.tickCount, kind,
+                clip, origin, Mth.clamp(heard, 0, 1), pitch, new Pipeline.Ticket()));
     }
 
     private static float movingGain(String state, double speed) {
@@ -637,7 +648,11 @@ public final class ClientFootsteps {
         if (step.contains("glass")) return new MatInfo("whole_glass", 1.0f, 1.0f);
         if (step.contains("wool") || step.contains("cloth")) return new MatInfo("fabric", 1.0f, 1.0f);
         if (step.contains("snow")) return new MatInfo("snow", 1.0f, 1.0f);
-        if (step.contains("metal") || step == "block.chain.step") return new MatInfo("metal", 1.0f, 1.0f);
+        if (metalStep(step)) return new MatInfo("metal", 1.0f, 1.0f);
         return new MatInfo("stone", 1.0f, 1.0f);
+    }
+
+    static boolean metalStep(String step) {
+        return step.contains("metal") || "block.chain.step".equals(step);
     }
 }

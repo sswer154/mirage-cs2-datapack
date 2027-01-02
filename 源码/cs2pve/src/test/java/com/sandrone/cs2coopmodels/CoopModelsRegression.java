@@ -283,9 +283,13 @@ public final class CoopModelsRegression {
                 check(CoopHitboxResolver.contactBounds(head).contains(entry), "hit on each exposed face " + side);
             }
             Vec3 center = feet.add(0, p.scale(), 0);
+            check(CoopHitboxResolver.clip(body, head, eye, center).orElseThrow().equals(eye), "point blank head");
+            check(CoopHitboxResolver.clip(body, head, center, eye).orElseThrow().equals(center), "point blank torso");
+            check(CoopHitboxResolver.clip(body, head, center, center).orElseThrow().equals(center), "stationary hit");
             Vec3 torso = CoopHitboxResolver.clip(body, head, center.add(0, 0, 5), center).orElseThrow();
             check(!CoopHitboxResolver.contactBounds(head).contains(torso), "torso contact kept");
             Vec3 gap = eye.add(.27 * p.scale(), 0, 0);
+            check(CoopHitboxResolver.clip(body, head, gap, gap.add(0, 0, 5)).isEmpty(), "no gap-start contact");
             check(CoopHitboxResolver.clip(body, head, gap.add(0, 0, 5), gap).isEmpty(), "no phantom shoulder");
         }
         CoopProfile legacy = new CoopProfile("boss", 1, .6f, 1.95f, 1.74f,

@@ -1,10 +1,12 @@
 package com.sandrone.scorchwing;
 
+import static com.sandrone.scorchwing.PortReturn.ENTRY;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.core.registries.Registries;
@@ -20,9 +22,8 @@ import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.CustomModelData;
 import net.minecraft.world.item.enchantment.Enchantments;
 
-/** One isolated vanilla inventory per participant. The entry copy is durable across disconnects. */
+/** The entry inventory outlives the replaceable in-campaign bags used by shops and checkpoints. */
 public final class PortKit {
-    private static final String ENTRY="cs2scorchwing:entry_inventory";
     private static final String KIND="cs2scorchwing:slot";
     private static final Item[][] ARMOR={
         {Items.LEATHER_BOOTS,Items.LEATHER_LEGGINGS,Items.LEATHER_CHESTPLATE,Items.LEATHER_HELMET},
@@ -117,16 +118,45 @@ public final class PortKit {
                 && p.inventoryMenu.getCraftSlots().isEmpty() && !p.isUsingItem();
     }
     static boolean isolated(ServerPlayer p){return p.getPersistentData().contains(ENTRY);}
-    static Bag prepare(ServerPlayer p){
+    record Admission(CompoundTag data, ChallengeSlots slots){}
+
+    static Admission prepare(ServerPlayer p){
         if(isolated(p)||!clearHands(p))throw new IllegalStateException("请先关闭容器，清空合成栏和鼠标物品并停止使用物品。");
-        Bag bag=Bag.read(p);bag.decode(p);return bag;
+        try{
+            var snapshot=new CompoundTag();
+            InventorySnapshot.captureItems(p,snapshot);
+            var contents=InventorySnapshot.prepare(p,snapshot,false);
+            var data=PortReturn.encode(snapshot);
+            data.putDouble("x",p.getX());data.putDouble("y",p.getY());data.putDouble("z",p.getZ());
+            return new Admission(data,contents.slots());
+        }catch(ReflectiveOperationException|LinkageError failure){
+            throw new IllegalStateException("无法核对入场背包",failure);
+        }
     }
-    static void enter(ServerPlayer p,Bag bag){
-        var data=new CompoundTag();data.put("items",bag.items());data.putInt("selected",bag.selected());
-        // Keep the original position in the same durable record as the inventory.
-        data.putDouble("x",p.getX());data.putDouble("y",p.getY());data.putDouble("z",p.getZ());
-        p.getPersistentData().put(ENTRY,data);
-        new Bag(new ListTag(),0).apply(p);
+    static void enter(ServerPlayer p,Admission admission){
+        if(isolated(p))throw new IllegalStateException("上次入场背包尚未返还");
+        p.getPersistentData().put(ENTRY,admission.data());
+        try{
+            // Remove hidden originals before any mode change can move them into a campaign bag.
+            InventorySnapshot.clear(p,admission.slots());
+            if(!ensureLoadoutSlots(p))throw new IllegalStateException("战役背包格数不足");
+            p.getInventory().selected=0;
+            p.getInventory().setChanged();
+            InventorySnapshot.sync(p);
+        }catch(ReflectiveOperationException|LinkageError failure){
+            throw new IllegalStateException("无法隔离入场背包",failure);
+        }
+    }
+    static boolean ensureLoadoutSlots(ServerPlayer p){
+        if(!PortReturn.managesSlots(p.getPersistentData()))return true;
+        try{
+            // initial() and swap() place the two reserve boxes at indices 9 and 10.
+            ChallengeSlots.ensureAvailable(p,GameType.ADVENTURE,11);
+            return true;
+        }catch(ReflectiveOperationException|RuntimeException|LinkageError failure){
+            com.mojang.logging.LogUtils.getLogger().error("Rainport inventory capacity failed for {}",p.getUUID(),failure);
+            return false;
+        }
     }
     static Vec3 entryPoint(ServerPlayer p){
         var data=p.getPersistentData().getCompound(ENTRY);
@@ -145,16 +175,23 @@ public final class PortKit {
         var body=new AABB(point.x-.3,point.y,point.z-.3,point.x+.3,point.y+1.8,point.z+.3);
         return level.noCollision(p,body)?point:null;
     }
+    private static void restore(ServerPlayer p,CompoundTag snapshot,boolean legacy) throws ReflectiveOperationException{
+        if(legacy){
+            // Old entries never isolated the attachment. Do not clear it.
+            new Bag((ListTag)snapshot.get("Items"),snapshot.getInt("Selected")).apply(p);
+            return;
+        }
+        // Decode and plan against the saved mode, never the current spectator capacity.
+        var contents=InventorySnapshot.prepare(p,snapshot,false);
+        InventorySnapshot.clear(p,contents.slots());
+        InventorySnapshot.setMode(p,GameType.byId(snapshot.getInt("mode")));
+        InventorySnapshot.write(p,contents,snapshot);
+    }
     static boolean leave(ServerPlayer p){
-        if(!isolated(p))return true;
-        var data=p.getPersistentData().getCompound(ENTRY);
         try{
-            if(!(data.get("items") instanceof ListTag items)||!data.contains("selected",Tag.TAG_INT))
-                throw new IllegalStateException("无效的背包备份");
-            new Bag(items,data.getInt("selected")).apply(p);
-            p.getPersistentData().remove(ENTRY);
+            PortReturn.restore(p.getPersistentData(),(snapshot,legacy)->restore(p,snapshot,legacy));
             return true;
-        }catch(RuntimeException failure){
+        }catch(ReflectiveOperationException|RuntimeException|LinkageError failure){
             com.mojang.logging.LogUtils.getLogger().error("Unrestored Rainport entry inventory for {}",p.getUUID(),failure);
             p.connection.disconnect(Component.literal("原背包无法完整还原，备份仍在。请让管理员恢复入场时的物品模组与枪包后重新登录。"));
             return false;

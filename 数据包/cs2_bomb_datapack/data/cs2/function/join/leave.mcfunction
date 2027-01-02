@@ -1,5 +1,6 @@
 scoreboard players reset @s cs2_leave
 scoreboard players enable @s cs2_leave
+execute unless function cs2:player/mode_free run return 0
 cs2lobby clear_seat
 execute if entity @s[team=cs2dm_lobby_t] run return run cs2dm leave
 execute if entity @s[team=cs2dm_lobby_ct] run return run cs2dm leave

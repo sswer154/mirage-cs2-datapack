@@ -13,28 +13,28 @@ config = "cs2taczcompat.mixins.json"
 
 [[mods]]
 modId = "cs2server"
-version = "1.0.11"
+version = "1.0.13"
 displayName = "CS2 Server Core"
 description = "Unified server-only bundle containing CS2 Shop GUI, CS2 Grenade, and CS2 TaCZ Compatibility."
 displayTest = "IGNORE_SERVER_VERSION"
 
 [[mods]]
 modId = "cs2shop"
-version = "0.4.25"
+version = "0.4.27"
 displayName = "CS2 Shop GUI"
 description = "Server-side chest GUI shop and lobby controller."
 displayTest = "IGNORE_SERVER_VERSION"
 
 [[mods]]
 modId = "cs2grenade"
-version = "0.3.12"
+version = "0.3.14"
 displayName = "CS2 Grenade"
 description = "Server-side CS2 grenades and C4 objective physics."
 displayTest = "IGNORE_SERVER_VERSION"
 
 [[mods]]
 modId = "cs2taczcompat"
-version = "0.1.4"
+version = "0.1.5"
 displayName = "CS2 TaCZ Compatibility"
 description = "Server-side TaCZ moving-target hit queries, fire notification snapshot and NEB channel bypass."
 displayTest = "IGNORE_SERVER_VERSION"

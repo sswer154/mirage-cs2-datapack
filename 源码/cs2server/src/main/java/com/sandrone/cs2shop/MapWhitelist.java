@@ -12,7 +12,6 @@ import net.minecraft.server.MinecraftServer;
 /** 地图编辑与删除白名单，存放在 config/cs2/cs2map-whitelist.json，改完执行 /cs2map whitelist reload。 */
 final class MapWhitelist {
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
-    private static final Path FILE = Cs2ConfigLayout.prepare("cs2map-whitelist.json");
     private static final Set<String> EDITOR = new HashSet<>();
     private static final Set<String> DELETE = new HashSet<>();
     private static boolean loaded;
@@ -27,14 +26,15 @@ final class MapWhitelist {
         EDITOR.clear();
         DELETE.clear();
         try {
-            if (!Files.exists(FILE)) {
+            Path path = file();
+            if (!Files.exists(path)) {
                 var root = new JsonObject();
                 root.add("editor", JSON.toJsonTree(java.util.List.of()));
                 root.add("delete", JSON.toJsonTree(java.util.List.of()));
-                Files.createDirectories(FILE.getParent());
-                Files.writeString(FILE, JSON.toJson(root));
+                Files.createDirectories(path.getParent());
+                Files.writeString(path, JSON.toJson(root));
             }
-            var root = JSON.fromJson(Files.readString(FILE), JsonObject.class);
+            var root = JSON.fromJson(Files.readString(path), JsonObject.class);
             if (root != null) {
                 if (root.has("editor")) root.getAsJsonArray("editor").forEach(id -> EDITOR.add(id.getAsString().toLowerCase()));
                 if (root.has("delete")) root.getAsJsonArray("delete").forEach(id -> DELETE.add(id.getAsString().toLowerCase()));
@@ -57,5 +57,5 @@ final class MapWhitelist {
         return DELETE.contains(player.getUUID().toString().toLowerCase());
     }
 
-    static Path file() { return FILE; }
+    static Path file() { return Cs2ConfigLayout.prepare("cs2map-whitelist.json"); }
 }

@@ -68,6 +68,7 @@ final class RaidCombat {
     private final RaidRoam roam = new RaidRoam();
     private final RaidPatrol patrol = new RaidPatrol();
     private final FoxShelter shelter = new FoxShelter();
+    private final FoxSmokeEscape smokeEscape = new FoxSmokeEscape();
     private boolean awake;
     RaidCrewStairs crew;
     Vec3 bendExit;
@@ -81,6 +82,12 @@ final class RaidCombat {
     private final Map<UUID, Integer> retaliation = new HashMap<>();
     private int nextEscort, watchUntil;
     private Vec3 watchPost, casualty;
+
+    // Encounter cleanup must not erase a pursuit or a duel in progress.
+    boolean engaged(int now) {
+        return target != null || duel.engaged(now) || suppression.active() || busyAfterLoss(now)
+                || bot.treating() || bot.hurtTime > 0 || bot.lastServerShotTick >= now - 10;
+    }
 
     boolean busyAfterLoss(int now) {
         return now < watchUntil || investigation.searching(now) || incomingDirection(now) != null;
@@ -103,7 +110,8 @@ final class RaidCombat {
     }
 
     boolean dangerous(Vec3 point, int now) {
-        return bot.raidMatch != null && role.blackFox() && bot.raidMatch.orders(zoneId).dangerous(point, now);
+        return role.blackFox() && (BotNavigation.smoky(bot, point)
+                || bot.raidMatch != null && bot.raidMatch.orders(zoneId).dangerous(point, now));
     }
 
     private boolean crossingShot;
@@ -146,8 +154,12 @@ final class RaidCombat {
         return standaloneBoss;
     }
 
+    private TerminalEscape escape;
+
     void opening(List<Vec3> path) {
-        roam.opening(path);
+        if (faction == RaidFaction.CIVILIAN && bot.raidMatch != null && bot.raidMatch.terminal)
+            escape = new TerminalEscape(path);
+        else roam.opening(path, bot.raidMatch != null && bot.raidMatch.terminal && role.blackFox());
     }
 
     void setPatrolPoints(List<Vec3> points) {
@@ -273,11 +285,14 @@ final class RaidCombat {
     }
 
     private boolean inside(ServerPlayer player) {
-        return inZone(player.getTags(), zoneId) && bot.brain.withinExpeditionBounds(player.position());
+        return (inZone(player.getTags(), zoneId) || bot.brain.terminalPost() != null)
+                && bot.brain.withinExpeditionBounds(player.position());
     }
 
     // Limit pursuit to legal feet positions. The firing ray still aims at the actual observation.
     Vec3 pursuit(Vec3 point) {
+        if (bot.brain.terminalPost() != null)
+            return bot.brain.terminalPost().pursuit(bot.position(), point);
         var area = bot.brain.expeditionBounds();
         if (point == null || area == null || area.contains(point)) return point;
         if (crew != null && crew.contains(point)) {
@@ -848,6 +863,27 @@ final class RaidCombat {
     }
 
     void tick(int now, List<TrainingBot> peers) {
+        if (escape != null) {
+            escape.tick(bot, now);
+            return;
+        }
+        authorizedAt = -1;
+        if (dormant()) return;
+        if (role.painkiller()) {
+            bot.removeEffect(MobEffects.MOVEMENT_SLOWDOWN);
+            bot.removeEffect(MobEffects.DIG_SLOWDOWN);
+        }
+        if (role.regenPer40Ticks() > 0 && now % 40 == 0 && bot.isAlive() && bot.getHealth() < bot.getMaxHealth()) {
+            bot.heal(role.regenPer40Ticks());
+        }
+        if ((now & 63) == 0) spent.keySet().removeIf(key -> now - key.tick > 200);
+        if ((now & 63) == 0) retaliation.values().removeIf(until -> now >= until);
+        if (role.blackFox() && bot.raidMatch != null) bot.brain.observeRaidSmoke(now);
+        if (role.blackFox() && smokeEscape.tick(bot, now)) {
+            shelter.clear();
+            // Do not interrupt(): suppression retains the fixed incoming bearing and its original expiry.
+            return;
+        }
         fight(now, peers);
         if (bot.raidMatch != null && bossAi == null) tactics.travelPace(bot, now);
     }
@@ -907,18 +943,7 @@ final class RaidCombat {
     }
 
     private void fight(int now, List<TrainingBot> peers) {
-        authorizedAt = -1;
-        if (dormant()) return;
-        if (role.painkiller()) {
-            bot.removeEffect(MobEffects.MOVEMENT_SLOWDOWN);
-            bot.removeEffect(MobEffects.DIG_SLOWDOWN);
-        }
-        if (role.regenPer40Ticks() > 0 && now % 40 == 0 && bot.isAlive() && bot.getHealth() < bot.getMaxHealth()) {
-            bot.heal(role.regenPer40Ticks());
-        }
-        if ((now & 63) == 0) spent.keySet().removeIf(key -> now - key.tick > 200);
         boolean blind = blinded();
-        if ((now & 63) == 0) retaliation.values().removeIf(until -> now >= until);
         if (pierGuard && !bot.raidMatch.guard.covers()) {
             guardPost(now, blind);
             return;
@@ -1093,7 +1118,17 @@ final class RaidCombat {
         }
         boolean watching = fox && now < watchUntil && target == null && searching && !investigation.searching(now);
         boolean searchPause = !contact && searching && target == null && clue == null && investigation.dwelling(now);
-        boolean idle = roaming && searching && clue == null && !searchPause && target == null && !watching;
+        // Follow the outdoor route for a report or noise at the pump. A
+        // straight investigation can stall against the tanks and expire
+        // before reaching cover. Keep its evidence and original deadline.
+        var sector = bot.brain.terminalPost();
+        Vec3 pumpLead = target != null ? lastSeen : clue == null ? null : investigation.evidence(now);
+        boolean advanceToPump = sector != null && searching && !visible && early == null
+                && roam.openingPending() && !bot.treating() && incomingDirection(now) == null
+                && sector.approachPump(bot.position(), pumpLead);
+        if (advanceToPump) clue = null;
+        boolean patrolMove = advanceToPump
+                || roaming && searching && clue == null && !searchPause && target == null && !watching;
         if (bot.raidMatch != null && role == BotRole.KNIGHT && searching && now >= nextEscort
                 && (observed || clue != null)) {
             nextEscort = now + 60;
@@ -1111,9 +1146,9 @@ final class RaidCombat {
         }
         // Arrival clears the waypoint before the patrol dwell ends. Release patrol-only
         // restrictions even then, before tactics can issue a combat or evasion order.
-        if (!idle) stopRoaming();
+        if (!patrolMove) stopRoaming();
         if (bot.raidMatch != null && (early != null || watching)) tactics.readyWeapon(bot, now);
-        boolean permit = tactics.tick(bot, role, zoneId, blind || clue != null ? null : target,
+        boolean permit = tactics.tick(bot, role, zoneId, blind || clue != null || advanceToPump ? null : target,
                 lastSeen, visible, now, duty, exit, early != null, patrolShot);
         if (blind || tactics.evading()) {
             interrupt();
@@ -1151,13 +1186,14 @@ final class RaidCombat {
             }
             return;
         }
-        if (clue != null || searchPause || target == null) {
+        if (clue != null || searchPause || target == null || advanceToPump) {
             boolean walking = false;
-            if (tactics.canPatrol(now) && (idle || clue != null || searchPause)) {
+            if (tactics.canPatrol(now) && (patrolMove || clue != null || searchPause)) {
                 boolean hadGoal = roam.goal() != null;
                 boolean roamingMove = clue == null && !searchPause;
                 boolean returning = roamingMove && crew != null && crew.contains(bot.position());
                 var waypoint = clue != null ? clue : searchPause ? null : returning ? crew.post() : roam.next(bot, now);
+                if (bot.brain.watchingSmoke(now)) return;
                 if (fox && clue != null && duty == RaidPairs.Duty.SEARCH && !descending(clue)
                         && (crew == null || !crew.contains(clue))) {
                     var board = bot.raidMatch.orders(zoneId);
@@ -1219,7 +1255,8 @@ final class RaidCombat {
         bot.setYRot(yaw);
         bot.setYHeadRot(yaw);
         bot.setXRot(pitch);
-        bot.aimWeapon((visible || crossingShot || guard != null) && !bot.isReloading() && !bot.isSprinting(), now);
+        bot.aimWeapon((visible || crossingShot || guard != null || bot.brain.watchingSmoke(now))
+                && !bot.isReloading() && !bot.isSprinting(), now);
         if (!permit || now < nextShot || !crossingShot && (!visible || !aim.ready(now))) return;
         if (fox && !RaidSuppression.safe(bot, peers, bot.getEyePosition(), point)) return;
         if (!crossingShot && !clear(point)) {

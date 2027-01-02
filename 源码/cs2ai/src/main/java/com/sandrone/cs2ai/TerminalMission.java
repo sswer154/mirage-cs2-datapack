@@ -1,6 +1,7 @@
 package com.sandrone.cs2ai;
 
-import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,7 +31,7 @@ final class TerminalMission {
         OFFICE("刷卡进入 D3", "gate"),
         SAFE("进入第二安全室", null),
         CHARGE("油库重门 · SZ-1、力量或双人推门", "charge"),
-        HEAVY("开启油库重门", "gate"),
+        HEAVY("在重门小门安放 SZ-1", "gate"),
         TOOLS("取得工具包", "toolset"),
         POWER("修复蓝色电箱", "panel"),
         DRAIN("泵站 · 启动排水", "pump"),
@@ -50,14 +51,17 @@ final class TerminalMission {
     private final Map<UUID, String> lockers = new HashMap<>();
     private final TerminalProps props;
     private boolean meshOpen;
-    private final List<String> panels = new ArrayList<>();
+    private final List<String> panels;
+    final TerminalSearch search;
+    private final TerminalGates gates;
+    private final Set<UUID> reading = new HashSet<>(), onDeck = new HashSet<>();
     private final Map<String, Display.ItemDisplay> models = new HashMap<>();
     private final Map<UUID, Integer> lastUse = new HashMap<>(), crouch = new HashMap<>();
     private final int totalPanels;
     private Step step = Step.KEY;
-    private int drainStart = -1, depart = -1, assistedUntil;
+    private int drainStart = -1, drainedThrough, assistedUntil;
     private UUID assistant;
-    private boolean issued;
+    private UUID caseSerial;
     private ItemStack pendingCase = ItemStack.EMPTY;
 
     TerminalMission(TerminalRun run) {
@@ -67,27 +71,24 @@ final class TerminalMission {
         props = new TerminalProps(run);
         spareKey = "key" + (1 + level.random.nextInt(3));
         charge = "sz" + (1 + level.random.nextInt(6));
-        var free = new ArrayList<String>();
-        var options = new ArrayList<String>();
-        for (int i = 1; i <= 10; i++) {
-            free.add("locker" + i);
-            options.add("ep" + i);
-        }
+        var free = new java.util.ArrayList<String>();
+        for (int i = 1; i <= 10; i++) free.add("locker" + i);
         for (var member : run.campaign.roster())
             lockers.put(member.id, free.remove(level.random.nextInt(free.size())));
-        // The pump lobby opens with the fuel gate. The submerged safe remains sealed.
-        totalPanels = run.campaign.size() == 1 ? 1 : 1 + level.random.nextInt(3);
-        while (panels.size() < totalPanels)
-            panels.add(options.remove(level.random.nextInt(options.size())));
+        panels = TerminalSearch.failures(run.campaign.size(), level.random::nextInt);
+        totalPanels = panels.size();
+        search = new TerminalSearch(site.groups, site.armoryCardPercent, level.random::nextInt);
+        gates = new TerminalGates(run);
     }
 
     String locker(TerminalCampaign.Seat member) { return lockers.get(member.id); }
 
     Step step() { return step; }
     boolean reached(Step target) { return step.ordinal() >= target.ordinal(); }
-    boolean boarding() { return depart >= 0; }
+    boolean preparing() { return gates.preparing(); }
+    boolean boarding() { return gates.boarding(); }
     boolean refused() { return run.encounters.zones.guard.refused(); }
-    int timeLeft() { return boarding() ? depart - run.ticks : site.ticks - run.ticks; }
+    int timeLeft() { return gates.timeLeft(); }
 
     private void next(Step target) {
         step = target;
@@ -99,7 +100,7 @@ final class TerminalMission {
     String goal() {
         return switch (step) {
             case KEY -> "body";
-            case UNLOCK -> "cage";
+            case UNLOCK -> "armory_lock";
             case LOADOUT -> "gear";
             case CARD -> "card";
             case OFFICE -> "d3";
@@ -118,17 +119,22 @@ final class TerminalMission {
     }
 
     private String personal(TerminalCampaign.Seat member) {
+        if (canCollectAid(member) && near(member.player, "aid", 3)) return "aid";
         if (canCollect(member) && near(member.player, "rations", 3)) return "rations";
         if (reached(Step.LOADOUT) && !member.equipped) return locker(member);
         if (step == Step.TOOLS) return List.of("kit", "kit2", "kit3").stream().min(
                 java.util.Comparator.comparingDouble(k -> site.feet(k).distanceToSqr(member.player.position()))).orElseThrow();
-        if (!issued && member.kit.alpha && member.equipped && step == Step.CARD
+        if (caseSerial == null && member.kit.alpha && member.equipped && (step == Step.CARD || step == Step.OFFICE)
                 && near(member.player, "alpha1", 9)) return "alpha1";
         return goal();
     }
 
     private boolean canCollect(TerminalCampaign.Seat seat) {
         return !seat.fallen && !seat.equipped && !seat.rations.claimed();
+    }
+
+    private boolean canCollectAid(TerminalCampaign.Seat seat) {
+        return !seat.fallen && !seat.equipped && !seat.rations.aidClaimed();
     }
 
     private static boolean auto(Step step) {
@@ -144,24 +150,41 @@ final class TerminalMission {
         int left = Math.max(0, (timeLeft() + 19) / 20);
         String clock = "%02d:%02d".formatted(left / 60, left % 60);
         if (s.equipped && step == Step.CHARGE && (player.hasEffect(net.minecraft.world.effect.MobEffects.DAMAGE_BOOST) || assistant != null && assistedUntil >= run.ticks)) k = "heavy";
-        if (step == Step.KEY && !k.equals("rations"))
+        if (step == Step.BOARD && near(player, "exit", 12)) {
+            return site.aboard(player.position()) ? "§e" + clock + "  §a已登船 · 留在绿框内等待撤离"
+                    : "§c" + clock + "  §f未登船 · 进入甲板绿框";
+        }
+        if (gates.armed()) return "§c" + clock + "  SZ-1 起爆倒计时 " + gates.fuseSeconds() + " 秒 · 撤至掩体";
+        if (s.rations.nextFullNotice > run.ticks && !player.canEat(false)) return "§e" + clock + "  §f饥饿值已满";
+        var desk = TerminalBriefing.desk(site, player, null);
+        if (desk != null) {
+            boolean fault = (step == Step.POWER || step == Step.TOOLS) && panels.contains("ep1");
+            return "§e" + clock + "  §f" + TerminalBriefing.hint(desk, fault, step == Step.POWER);
+        }
+        if (step == Step.KEY && preparing() && !k.equals("rations") && !k.equals("aid"))
+            return "§e" + clock + "  §f整备补给 · " + ((TerminalGates.READY - run.ticks + 19) / 20) + " 秒后放行";
+        if (step == Step.LOADOUT && s.equipped && !search.hasCard() && near(player, "card", 3.25))
+            return "§e" + clock + "  §f搜查取款机上的武器箱 · 右键或潜行";
+        if (search.canSearch(player, null))
+            return "§e" + clock + "  §f搜取黑狐门禁卡 · 右键地面或潜行";
+        if (step == Step.KEY && !k.equals("rations") && !k.equals("aid"))
             return "§e" + clock + "  §f" + step.label + " · 右键或潜行";
-        if (k.startsWith("locker")) return "§e" + clock + "  §f搜查个人装备柜 · 右键或潜行";
-        if (step == Step.CHARGE && !meshOpen && near(player, "mesh", 3))
+        if (k.startsWith("locker")) return "§e" + clock + "  §f搜查领装室铁柜 · 右键或潜行";
+        if (step == Step.LOADOUT && s.equipped && k.equals("gear")) {
+            String label = waitingForGear() ? "等待队友领装" : "装备已领取";
+            return "§e" + clock + "  §f" + label + (s.rations.pending() ? " · 补给待入包" : "");
+        }
+        if (reached(Step.CHARGE) && !meshOpen && near(player, "mesh", 3))
             return "§e" + clock + "  §f拆开铁网 · 右键或潜行";
-        if ((step == Step.POWER || step == Step.TOOLS) && near(player, "diagram", 2)
-                && panels.stream().noneMatch(key -> near(player, key, 2)))
-            return "§e" + clock + "  §f查看泵站线路图 · 右键或潜行";
-        if (step == Step.BOARD && site.aboard(player.position()))
-            return "§e" + clock + "  §f留在船上，等待撤离";
         String label = switch (k) {
             case "rations" -> "领取桌上口粮";
-            case "heavy" -> Step.HEAVY.label;
+            case "heavy" -> step == Step.CHARGE ? "推开油库重门" : Step.HEAVY.label;
             case "alpha1" -> "携带 Alpha-1";
-            case "gear" -> s.equipped ? "等待队友领装" : Step.LOADOUT.label;
+            case "aid" -> "领取急救物资";
             default -> step.label;
         };
-        if (s.equipped && step == Step.POWER) label += " " + (totalPanels - panels.size()) + "/" + totalPanels;
+        if (s.equipped && step == Step.POWER) label = "维修 " + TerminalBriefing.location(k)
+                + " " + (totalPanels - panels.size()) + "/" + totalPanels;
         if (s.equipped && step == Step.DRAIN && drainStart >= 0) label = "排水中";
 
         var delta = site.feet(k).subtract(player.position());
@@ -169,9 +192,11 @@ final class TerminalMission {
         int angle = Math.floorMod((int) Math.round((Math.toDegrees(Math.atan2(-delta.x, delta.z))
                 - player.getYRot()) / 45), 8);
         String dir = "↑↗→↘↓↙←↖".substring(angle, angle + 1);
-        String tip = d <= 3 && (!auto(step) || !k.equals(goal())) && drainStart < 0 ? "右键或潜行" : dir + " " + d + "m";
-        if (s.equipped && step == Step.LOADOUT || d <= 1 && auto(step)) tip = "";
-        if (s.rations.pending()) tip += " · 口粮待入包";
+        String tip = dir + " " + d + "m";
+        if (d <= 3 && (!auto(step) || !k.equals(goal())) && drainStart < 0)
+            tip = k.startsWith("ep") ? "右键红灯" : "右键或潜行";
+        if (d <= 1 && auto(step)) tip = "";
+        if (s.rations.pending()) tip += " · 补给待入包";
         if (!pendingCase.isEmpty() && s.equipped) tip = "腾出一格接收证据箱";
         return (boarding() ? "§c" : "§e") + clock + "  §f" + label + "  §b" + tip;
     }
@@ -181,15 +206,18 @@ final class TerminalMission {
     }
 
     private boolean touches(ServerPlayer player, String k, BlockPos hit) {
+        if (k.equals("heavy") && step == Step.CHARGE && hit != null)
+            return gates.nearGate(player) && TerminalGates.push(site.point(k), hit);
         if (!near(player, k, 3.25)) return false;
         var target = site.point(k);
+        if (k.startsWith("locker") && !TerminalGates.facesLocker(site, k, player.position())) return false;
         if (hit != null) {
             if ((k.equals("body") || k.equals("key1") || k.equals("key2")) && hit.equals(target.below())) return true;
-            if (k.equals("mesh") && hit.getX() == target.getX() && Math.abs(hit.getZ() - target.getZ()) <= 1
-                    && hit.getY() >= target.getY() && hit.getY() <= target.getY() + 2) return true;
-            if (k.equals("heavy")) return hit.getX() == target.getX() && Math.abs(hit.getZ() - target.getZ()) <= 4
-                    && hit.getY() >= target.getY() && hit.getY() <= target.getY() + 4;
-            if (k.equals("d3") && hit.getX() == target.getX() - 1) hit = hit.east();
+            if (k.equals("mesh")) return site.meshPanel(hit);
+            if (k.equals("d3")) return TerminalGates.reader(site, hit);
+            if (k.equals("card")) return TerminalGates.leaf(target, hit) || TerminalGates.leaf(target.west(), hit);
+            if (k.equals("heavy") || k.equals("armory_lock") || k.equals("evac") || k.startsWith("locker")
+                    || k.startsWith("ep")) return TerminalGates.leaf(target, hit);
             return hit.getX() == target.getX() && hit.getZ() == target.getZ()
                     && hit.getY() >= target.getY() && hit.getY() <= target.getY() + 2;
         }
@@ -216,19 +244,23 @@ final class TerminalMission {
                             1, .025, .025, .025, 0);
             }
         }
-        if (step == Step.TOOLS || step == Step.POWER) targets.put("diagram", "panel");
+        if (search.drop() != null) targets.put("pocket", "card");
+        if (step == Step.LOADOUT && !search.hasCard()
+                && run.campaign.roster().stream().anyMatch(s -> s.standing() && s.equipped))
+            targets.put("card", "card");
         if (step == Step.TOOLS) {
             targets.put("kit2", "toolset");
             targets.put("kit3", "toolset");
         }
-        if (step.art != null && drainStart < 0) targets.put(goal(), step.art);
+        if (step.art != null && drainStart < 0 && !gates.armed()) targets.put(goal(), step.art);
         if (step == Step.CHARGE) targets.put("heavy", "gate");
         if (step == Step.POWER) panels.forEach(k -> targets.put(k, "panel"));
         for (var member : run.campaign.roster()) {
+            if (canCollectAid(member)) targets.put("aid", "medkit");
             if (canCollect(member)) targets.put("rations", "rations");
             if (member.fallen || !reached(Step.LOADOUT)) continue;
 
-            if (!issued && member.kit.alpha && member.equipped) targets.put("alpha1", "alpha1");
+            if (caseSerial == null && member.kit.alpha && member.equipped) targets.put("alpha1", "alpha1");
         }
         models.entrySet().removeIf(e -> {
             if (targets.containsKey(e.getKey()) && e.getValue().isAlive()) return false;
@@ -236,15 +268,20 @@ final class TerminalMission {
             return true;
         });
         targets.forEach((k, art) -> {
-            var p = site.point(k);
-            if (run.campaign.roster().stream().noneMatch(s -> s.standing() && near(s.player, k, 60))) return;
+            boolean pocket = k.equals("pocket");
+            var p = pocket ? search.drop() : site.point(k);
+            if (run.campaign.roster().stream().noneMatch(s -> s.standing()
+                    && s.player.position().distanceToSqr(p.getCenter()) <= 60 * 60)) return;
             if (!level.hasChunkAt(p)) return;
             if (!models.containsKey(k)) {
                 var model = new Display.ItemDisplay(EntityType.ITEM_DISPLAY, level) {
                     @Override public boolean shouldBeSaved() { return false; }
                 };
-                Vec3 origin = switch (art) {
-                    case "gate", "panel", "pump", "evac", "pier_key" -> site.feet(k).add(0, 1.35, 0);
+                Vec3 origin = pocket ? search.sprite() : switch (art) {
+                    case "gate", "panel", "pump", "evac" -> site.feet(k).add(0, 1.35, 0);
+                    // Above the safe instead of the narrow standing cell in front of its dial.
+                    case "pier_key" -> Vec3.atBottomCenterOf(p).add(.12, 1.91, 0);
+                    case "card" -> Vec3.atBottomCenterOf(p).add(-.5, 1.92, 0);
                     default -> Vec3.atBottomCenterOf(p).add(0, 1.42, 0);
                 };
                 model.setPos(origin);
@@ -257,7 +294,8 @@ final class TerminalMission {
             if (sprite != null) {
                 sprite.setYRot((run.ticks * 2) % 360);
                 for (var s : run.campaign.roster()) {
-                    if (s.standing() && (!k.equals("rations") || canCollect(s)) && near(s.player, k, 16))
+                    if (s.standing() && (!k.equals("rations") || canCollect(s))
+                            && (!k.equals("aid") || canCollectAid(s)) && s.player.position().distanceToSqr(p.getCenter()) <= 16 * 16)
                         level.sendParticles(s.player, ParticleTypes.END_ROD, false, sprite.getX(), sprite.getY() + .48,
                                 sprite.getZ(), 1, .04, .02, .04, .005);
                 }
@@ -275,7 +313,7 @@ final class TerminalMission {
     }
 
     void keepCase(ItemStack stack) {
-        if (!TerminalItems.isAlpha1Case(stack) || !run.id.equals(TerminalItems.serial(stack, TerminalItems.ALPHA1_RUN))) return;
+        if (!TerminalItems.matchesAlpha1Case(stack, run.id, caseSerial)) return;
         pendingCase = stack.copyWithCount(1);
         stack.setCount(0);
     }
@@ -286,15 +324,17 @@ final class TerminalMission {
         keepCase(p.containerMenu.getCarried());
         for (int i = 1; i <= 4; i++) keepCase(p.inventoryMenu.getSlot(i).getItem());
         crouch.remove(p.getUUID());
+        reading.remove(p.getUUID());
+        onDeck.remove(p.getUUID());
         if (p.getUUID().equals(assistant)) assistant = null;
     }
 
     private boolean claimCase(TerminalCampaign.Seat s) {
         var player = s.player;
-        if (!s.kit.alpha || issued || !s.equipped) return false;
+        if (!s.kit.alpha || caseSerial != null || !s.equipped) return false;
         if (player.getInventory().getFreeSlot() < 0) return notice(player, "请腾出一格背包领取 Alpha-1");
         pendingCase = TerminalAccess.createAlpha1CaseForRun(level.getServer(), run.id);
-        issued = true;
+        caseSerial = TerminalItems.serial(pendingCase, TerminalItems.ALPHA1_SERIAL);
         transferIfPossible(s);
         updateModels();
         return true;
@@ -305,28 +345,11 @@ final class TerminalMission {
         return true;
     }
 
-    private String panelLocation(String k) {
-        return switch (k) {
-            case "ep1" -> "泵房门旁";
-            case "ep2" -> "油库重门北侧";
-            case "ep3" -> "二号货仓北侧";
-            case "ep4" -> "一号货仓南侧";
-            case "ep5" -> "货仓通道";
-            case "ep6" -> "行政楼前";
-            case "ep7" -> "军械库南侧";
-            case "ep8" -> "行政楼东路";
-            case "ep9" -> "铁道旁";
-            case "ep10" -> "检查站南侧";
-            default -> throw new IllegalArgumentException(k);
-        };
-    }
-
     private boolean canOpen(TerminalCampaign.Seat s) {
-        if (step == Step.HEAVY) return true;
         if (s.player.hasEffect(net.minecraft.world.effect.MobEffects.DAMAGE_BOOST)) return true;
         if (assistant != null && !assistant.equals(s.id) && assistedUntil >= run.ticks
                 && run.campaign.roster().stream().anyMatch(t -> t.standing() && t.id.equals(assistant)
-                && near(t.player, "heavy", 3.25))) return true;
+                && gates.nearGate(t.player))) return true;
         assistant = s.id;
         assistedUntil = run.ticks + 100;
         notice(s.player, "使用 SZ-1、饮用力量药水或请队友在 5 秒内协助推门");
@@ -337,33 +360,87 @@ final class TerminalMission {
         return run.campaign.roster().stream().anyMatch(s -> s.standing() && !s.equipped);
     }
 
+    private void afterLoadout() {
+        next(search.hasCard() ? Step.OFFICE : Step.CARD);
+    }
+
+    private void card() {
+        search.collect();
+        if (step == Step.CARD) next(Step.OFFICE);
+        else {
+            run.broadcast("已取得门禁卡 · 领装后可直接前往 D3");
+            updateModels();
+        }
+    }
+
+    private void fuelOpen() {
+        assistant = null;
+        site.open(level, "pump_gate");
+        next(Step.TOOLS);
+    }
+
+    private boolean manualDoor(ServerPlayer p, BlockPos hit) {
+        if (hit == null || p.getEyePosition().distanceToSqr(hit.getCenter()) > 4.5 * 4.5) return false;
+        if (gates.reopen(p, hit)) return true;
+        if (reached(Step.LOADOUT) && TerminalGates.leaf(site.point("armory_lock"), hit)
+                || reached(Step.SAFE) && site.innerDoor(hit)) {
+            site.toggle(level, hit);
+            return true;
+        }
+        return false;
+    }
+
     boolean use(TerminalCampaign.Seat s, BlockPos clicked) {
         var p = s.player;
         if (!s.standing() || p.containerMenu != p.inventoryMenu || !run.campaign.active()) return false;
         if (run.ticks < lastUse.getOrDefault(s.id, -1)) return false;
+        if (p.level() != level) return false;
+        if (manualDoor(p, clicked)) {
+            lastUse.put(s.id, run.ticks + 6);
+            return true;
+        }
+        var desk = TerminalBriefing.desk(site, p, clicked);
+        if (desk != null) {
+            TerminalBriefing.read(p, desk, panels);
+            lastUse.put(s.id, run.ticks + 8);
+            if (p.isShiftKeyDown()) reading.add(s.id);
+            return true;
+        }
+        if (search.canSearch(p, clicked) || step == Step.LOADOUT && s.equipped && !search.hasCard()
+                && touches(p, "card", clicked)) {
+            lastUse.put(s.id, run.ticks + 8);
+            card();
+            return true;
+        }
+        if (clicked != null && !reached(Step.OFFICE) && touches(p, "d3", clicked))
+            return notice(p, search.hasCard() ? "等待队友领装" : "需要黑狐门禁卡");
         String k = goal();
+        if (canCollectAid(s) && touches(p, "aid", clicked)) {
+            if (!s.rations.collectAid(p)) return false;
+            lastUse.put(s.id, run.ticks + 6);
+            updateModels();
+            return true;
+        }
         if (canCollect(s) && touches(p, "rations", clicked)) {
             if (!s.rations.collect(p)) return false;
             lastUse.put(s.id, run.ticks + 6);
             updateModels();
             return true;
         }
+        if (preparing()) return false;
         if (step == Step.KEY && touches(p, spareKey, clicked)) k = spareKey;
-        if (step == Step.UNLOCK && touches(p, "cage_side", clicked)) k = "cage_side";
         if (reached(Step.LOADOUT) && !s.equipped && touches(p, locker(s), clicked)) {
             lastUse.put(s.id, run.ticks + 6);
             p.stopUsingItem();
             s.rations.exchange(p, s.order);
             s.equipped = true;
             run.vision(s);
-            if (s.kit.alpha) TerminalCampaign.tell(p, "在左侧木桌领取 Alpha-1，需一格背包");
-            if (step == Step.LOADOUT && !waitingForGear()) {
-                site.open(level, "armory_rear");
-                next(Step.CARD);
-            } else updateModels();
+            if (s.kit.alpha) TerminalCampaign.tell(p, "在窗边木桌领取 Alpha-1，需一格背包");
+            if (step == Step.LOADOUT && !waitingForGear()) afterLoadout();
+            else updateModels();
             return true;
         }
-        if (s.equipped && !issued && s.kit.alpha && touches(p, "alpha1", clicked)) {
+        if (s.equipped && caseSerial == null && s.kit.alpha && touches(p, "alpha1", clicked)) {
             lastUse.put(s.id, run.ticks + 8);
             return claimCase(s);
         }
@@ -373,23 +450,26 @@ final class TerminalMission {
             level.playSound(null, site.point("mesh"), SoundEvents.IRON_DOOR_OPEN, SoundSource.BLOCKS, 1, .8f);
             return true;
         }
+        if (gates.armed()) return false;
         if (step == Step.CHARGE && touches(p, "heavy", clicked)) k = "heavy";
         if (step == Step.TOOLS) {
             if (touches(p, "kit2", clicked)) k = "kit2";
             else if (touches(p, "kit3", clicked)) k = "kit3";
         }
         if (step == Step.POWER || step == Step.TOOLS) {
+            // EP01 and the reading desk share a wall. Never infer an attempt
+            // to repair from a loose proximity check around the pump room.
             String fault = null;
-            for (var panel : panels) if (touches(p, panel, clicked)) { fault = panel; break; }
-            if (fault != null) k = fault;
-            else if (touches(p, "diagram", clicked)) {
-                lastUse.put(s.id, run.ticks + 40);
-                String list = panels.stream().map(this::panelLocation).collect(java.util.stream.Collectors.joining("、"));
-                p.sendSystemMessage(Component.literal("泵站断路 · " + list));
-                return true;
+            for (var panel : panels) {
+                if (clicked == null && (!near(p, panel, 1.25) || reading.contains(s.id))) continue;
+                if (touches(p, panel, clicked)) { fault = panel; break; }
             }
+            if (fault != null) k = fault;
+            else if (step == Step.POWER) return false;
         }
-        if (auto(step) || !touches(p, k, clicked)) return false;
+        // "gear" anchors the display only. Searching the wrong spot must not
+        // consume the next locker interaction or report nonexistent teammates.
+        if (step == Step.LOADOUT || auto(step) || !touches(p, k, clicked)) return false;
         lastUse.put(s.id, run.ticks + 8);
         if (k.startsWith("ep")) {
             if (step == Step.TOOLS && level.random.nextInt(10) != 0) {
@@ -410,33 +490,29 @@ final class TerminalMission {
         switch (step) {
             case KEY -> next(Step.UNLOCK);
             case UNLOCK -> {
-                site.release(level, "cage");
+                site.unlockArmory(level);
                 level.playSound(null, site.point(k), SoundEvents.IRON_DOOR_OPEN, SoundSource.BLOCKS, 1, 1);
                 next(Step.LOADOUT);
             }
-            case LOADOUT -> { return notice(p, "等待队友领取装备"); }
-            case CARD -> next(Step.OFFICE);
+            case CARD -> card();
             case OFFICE -> {
+                if (!search.hasCard()) return notice(p, "需要黑狐门禁卡");
                 site.open(level, k);
                 next(Step.SAFE);
             }
-            case CHARGE, HEAVY -> {
+            case HEAVY -> gates.plant();
+            case CHARGE -> {
                 if (!k.equals("heavy")) next(Step.HEAVY);
                 else if (canOpen(s)) {
-                    if (step == Step.HEAVY) {
-                        level.playSound(null, site.point(k), SoundEvents.GENERIC_EXPLODE.value(), SoundSource.BLOCKS, 1, 1);
-                        level.sendParticles(ParticleTypes.EXPLOSION, site.point(k).getX() + .5, site.point(k).getY() + 1,
-                                site.point(k).getZ() + .5, 4, .4, .7, 1, 0);
-                    }
                     site.open(level, "heavy");
-                    site.open(level, "pump_gate");
-                    next(Step.TOOLS);
+                    fuelOpen();
                 }
             }
             case TOOLS -> next(Step.POWER);
             case DRAIN -> {
                 if (drainStart >= 0) return true;
                 drainStart = run.ticks;
+                drainedThrough = 0;
                 site.pump(level, 0);
                 updateModels();
             }
@@ -445,9 +521,7 @@ final class TerminalMission {
                 next(Step.YARD);
             }
             case EVAC -> {
-                site.open(level, k);
-                depart = run.ticks + site.boardingTicks;
-                run.broadcast("§c检票口已开启 · 请全员登船");
+                gates.admit();
                 next(Step.RAMP);
             }
             default -> { return false; }
@@ -460,14 +534,14 @@ final class TerminalMission {
             run.campaign.finish(false, false, "行动超时");
             return;
         }
-        if (step == Step.LOADOUT && !waitingForGear()) {
-            site.open(level, "armory_rear");
-            next(Step.CARD);
-        }
+        gates.dispatch();
+        if (gates.detonate()) fuelOpen();
+        gates.checkpoint();
+        if (step == Step.LOADOUT && !waitingForGear()) afterLoadout();
         if (drainStart >= 0) {
-            int age = run.ticks - drainStart;
-            if (age <= 48 && age > 0) site.pump(level, age);
-            if (age >= 48) {
+            drainedThrough = TerminalGates.drainThrough(drainedThrough, run.ticks - drainStart,
+                    age -> site.pump(level, age));
+            if (drainedThrough == TerminalGates.DRAIN_TICKS) {
                 drainStart = -1;
                 next(Step.PIER);
             }
@@ -481,19 +555,23 @@ final class TerminalMission {
             survivors++;
             transferIfPossible(s);
             var p = s.player;
-            if (!site.aboard(p.position())) allAboard = false;
+            boolean aboard = boarding() && site.aboard(p.position());
+            if (!aboard) allAboard = false;
             if (step == Step.SAFE && near(p, "second", 4)) next(Step.CHARGE);
             // Any of the seven sally gates leads to an eligible yard approach.
             if (step == Step.YARD && (site.zone(p.blockPosition()) >= 8 || near(p, "evac", 8))) next(Step.EVAC);
-            boolean atRamp = step == Step.RAMP && (near(p, "ramp", 6) || site.aboard(p.position()));
+            boolean atRamp = step == Step.RAMP && (site.dock(p.position()) || aboard);
             if ((atRamp || step == Step.BOARD) && refused()) {
                 run.campaign.finish(false, false, TerminalGuard.Response.REFUSE.notice);
                 return;
             }
             if (atRamp) next(Step.BOARD);
+            if (aboard ? onDeck.add(s.id) : onDeck.remove(s.id)) notice(p, status(p));
+            if (!p.isShiftKeyDown()) reading.remove(s.id);
             boolean personalPickup = !s.equipped && reached(Step.LOADOUT)
-                    || !issued && s.kit.alpha && s.equipped && near(p, "alpha1", 3.25);
-            if (p.isShiftKeyDown() && !p.isUsingItem() && (personalPickup || !auto(step) && !boarding())) {
+                    || caseSerial == null && s.kit.alpha && s.equipped && near(p, "alpha1", 3.25);
+            if (p.isShiftKeyDown() && !p.isUsingItem() && !reading.contains(s.id)
+                    && (personalPickup || !auto(step) || TerminalBriefing.desk(site, p, null) != null)) {
                 int held = crouch.merge(s.id, 1, Integer::sum);
                 if (held % 15 == 0) use(s, null);
             } else crouch.remove(s.id);

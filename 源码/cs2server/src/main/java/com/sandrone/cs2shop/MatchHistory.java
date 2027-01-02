@@ -361,33 +361,22 @@ final class MatchHistory extends SavedData {
             boolean topDefuse = snap != null && snap.getBoolean("TopDefuse");
             long clutchDefuses = snap == null ? 0 : snap.getLong("ClutchDefuses");
 
-            var match = new Totals(
-                    1, entry.kills, entry.deaths, entry.roundWins, entry.roundLosses, topKills ? 1 : 0,
-                    grenadeKills, meleeKills, headshotKills, firstKills, firstDeaths,
-                    multi2k, multi3k, multi4k, ace,
-                    c1a, c1w, c2a, c2w, c3a, c3w, c4a, c4w,
-                    totalDamage, roundsPlayed, teamKills, weapons, tkVictims,
-                    topGrenade ? 1 : 0, topMelee ? 1 : 0, topHeadshot ? 1 : 0,
-                    topFirstKill ? 1 : 0, topMultiKill ? 1 : 0, topClutch ? 1 : 0,
-                    topAdr ? 1 : 0, topTk ? 1 : 0, allRounder ? 1 : 0, topSniper ? 1 : 0,
-                    topPlant ? 1 : 0, topDefuse ? 1 : 0, snap == null ? 0 : snap.getLong("BotKills"),
-                    matchWinner > 0 && finalSide == matchWinner ? 1 : 0,
-                    matchWinner > 0 && finalSide > 0 && finalSide != matchWinner ? 1 : 0,
-                    matchWinner == 0 && finalSide > 0 ? 1 : 0, clutchDefuses);
-            Mode recordedMode = Mode.read(LobbyMenu.mode(server).id);
-            var details = new CompoundTag();
-            if (snap != null) for (String key : List.of("Respawns", "AliveSeconds", "LongestLife")) {
-                if (snap.contains(key)) details.put(key, snap.get(key).copy());
-            }
-            data.record(playerId, recordedMode, match, LobbyRules.name(server), LobbyRules.standard(server), details);
-            if (recordedMode == Mode.BOMB) data.lastBombMatches.put(playerId, new LastMatch(
+            var resultStats = new LastMatch(
                     entry.kills, entry.deaths, entry.roundWins, entry.roundLosses,
                     grenadeKills, meleeKills, headshotKills, firstKills, firstDeaths,
                     multi2k, multi3k, multi4k, ace,
                     c1a, c1w, c2a, c2w, c3a, c3w, c4a, c4w,
                     totalDamage, roundsPlayed, teamKills, weapons, tkVictims,
                     topKills, topGrenade, topMelee, topHeadshot, topFirstKill,
-                    topMultiKill, topClutch, topAdr, topTk, allRounder, topSniper, topPlant, topDefuse, clutchDefuses));
+                    topMultiKill, topClutch, topAdr, topTk, allRounder, topSniper, topPlant, topDefuse, clutchDefuses);
+            var match = resultStats.settle(matchWinner, finalSide, snap == null ? 0 : snap.getLong("BotKills"));
+            Mode recordedMode = Mode.read(LobbyMenu.mode(server).id);
+            var details = new CompoundTag();
+            if (snap != null) for (String key : List.of("Respawns", "AliveSeconds", "LongestLife")) {
+                if (snap.contains(key)) details.put(key, snap.get(key).copy());
+            }
+            data.record(playerId, recordedMode, match, LobbyRules.name(server), LobbyRules.standard(server), details);
+            if (recordedMode == Mode.BOMB) data.lastBombMatches.put(playerId, resultStats);
         }
         int recorded = data.participants.size();
         data.reset(false);
@@ -700,6 +689,24 @@ final class MatchHistory extends SavedData {
         double adr() {
             long denom = roundsPlayed > 0 ? roundsPlayed : (roundWins + roundLosses);
             return denom > 0 ? totalDamage / denom : 0.0;
+        }
+
+        Totals settle(int matchWinner, int finalSide, long botKills) {
+            return new Totals(
+                    1, kills, deaths, roundWins, roundLosses, topKills ? 1 : 0,
+                    grenadeKills, meleeKills, headshotKills, firstKills, firstDeaths,
+                    multi2k, multi3k, multi4k, ace,
+                    clutch1v1Attempts, clutch1v1Wins, clutch1v2Attempts, clutch1v2Wins,
+                    clutch1v3Attempts, clutch1v3Wins, clutch1v4PlusAttempts, clutch1v4PlusWins,
+                    totalDamage, roundsPlayed, teamKills, weapons, tkVictims,
+                    topGrenade ? 1 : 0, topMelee ? 1 : 0, topHeadshot ? 1 : 0,
+                    topFirstKill ? 1 : 0, topMultiKill ? 1 : 0, topClutch ? 1 : 0,
+                    topAdr ? 1 : 0, topTk ? 1 : 0, allRounder ? 1 : 0, topSniper ? 1 : 0,
+                    topPlant ? 1 : 0, topDefuse ? 1 : 0,
+                    matchWinner > 0 && finalSide == matchWinner ? 1 : 0,
+                    matchWinner > 0 && finalSide > 0 && finalSide != matchWinner ? 1 : 0,
+                    matchWinner == 0 && finalSide > 0 ? 1 : 0,
+                    clutchDefuses, botKills);
         }
 
         static LastMatch load(CompoundTag row) {

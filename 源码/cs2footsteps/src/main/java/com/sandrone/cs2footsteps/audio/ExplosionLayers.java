@@ -45,6 +45,11 @@ public final class ExplosionLayers {
         return !controls(event) && profile(event, false) != null;
     }
 
+    public static double reflections(String name, ResourceLocation clip, double amount) {
+        return BlastHistory.kind(name) != null && (name.contains("_indoor")
+                || clip.getPath().startsWith(ROOT + "base/indoor/")) ? 0 : amount;
+    }
+
     public static String band(boolean indoor, double distance) {
         if (distance < 20) return "close";
         return indoor || distance < 40 ? "mid" : "far";
@@ -87,7 +92,9 @@ public final class ExplosionLayers {
         if (base == null && other == null) return null;
 
         String primary = base != null ? bands.base : bands.other;
-        float otherGain = base != null && other != null ? bands.otherGain : 0;
+        // The indoor recordings already contain a room response. Keep a single onset, even
+        // in the transition band, using the other recording only if the preferred one is missing.
+        float otherGain = !indoor && base != null && other != null ? bands.otherGain : 0;
         float baseGain = 1 - otherGain;
         var additions = new ArrayList<Pipeline.Layer>();
         if (otherGain > 0) add(additions, other, otherGain);

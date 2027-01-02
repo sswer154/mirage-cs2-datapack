@@ -19,6 +19,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTimePacket;
 import net.minecraft.server.level.ServerLevel;
@@ -59,6 +60,7 @@ import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.EntityTickEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.network.payload.ClientboundCustomSetTimePayload;
 
 /** One physical ship per overworld. All transitions, including menu callbacks, run on its server thread. */
 public final class RaidLoop {
@@ -456,7 +458,7 @@ public final class RaidLoop {
     static boolean paused() { return reconnect.paused(); }
 
     private static int command(ServerPlayer p, String action) {
-        if (p.getTags().contains(TerminalCampaign.MEMBER)) {
+        if (p.getTags().contains(TerminalCampaign.MEMBER) || p.getTags().contains(TerminalCampaign.PLAYING)) {
             p.sendSystemMessage(Component.literal("请先用 /cs2terminal leave 退出终点站"));
             return 0;
         }
@@ -1271,6 +1273,33 @@ public final class RaidLoop {
         return new ClientboundSetTimePacket(gameTime, 18000L, false);
     }
 
+    // NeoForge's negotiated clock bypasses the vanilla time packet on join
+    // and on regular world synchronizations. One packet may be shared by
+    // several viewers, so only replace it for the player in this encounter.
+    private static ClientboundCustomSetTimePayload customTime(Packet<?> packet) {
+        return packet instanceof ClientboundCustomPayloadPacket custom
+                && custom.payload() instanceof ClientboundCustomSetTimePayload time ? time : null;
+    }
+
+    public static Packet<?> midnightPacket(Packet<?> packet) {
+        if (packet instanceof ClientboundSetTimePacket time) return midnightPacket(time.getGameTime());
+        var time = customTime(packet);
+        if (time == null) return packet;
+        // Unlike the signed vanilla encoding, the custom payload has an explicit daylight flag.
+        return new ClientboundCustomPayloadPacket(new ClientboundCustomSetTimePayload(
+                time.gameTime(), 18000L, false, 0f, time.dayTimePerTick()));
+    }
+
+    private static Packet<?> worldTime(ServerPlayer player, ServerLevel level) {
+        boolean daylight = level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT);
+        if (player.connection.hasChannel(ClientboundCustomSetTimePayload.TYPE)) {
+            return new ClientboundCustomPayloadPacket(new ClientboundCustomSetTimePayload(
+                    level.getGameTime(), level.getDayTime(), daylight,
+                    level.getDayTimeFraction(), level.getDayTimePerTick()));
+        }
+        return new ClientboundSetTimePacket(level.getGameTime(), level.getDayTime(), daylight);
+    }
+
     static boolean rescuing(ServerPlayer player) {
         var m = squad.get(player.getUUID());
         return run != null && m != null && m.player == player && m.up() && m.target != null && m.target.bleed > 0;
@@ -1313,7 +1342,7 @@ public final class RaidLoop {
     }
 
     static boolean isAtmospherePacket(Packet<?> packet) {
-        if (packet instanceof ClientboundSetTimePacket) return true;
+        if (packet instanceof ClientboundSetTimePacket || customTime(packet) != null) return true;
         if (packet instanceof ClientboundGameEventPacket gameEvent) {
             var type = gameEvent.getEvent();
             return type == ClientboundGameEventPacket.START_RAINING
@@ -1331,7 +1360,7 @@ public final class RaidLoop {
 
     public static boolean interceptAtmospherePacket(ServerPlayer player, Packet<?> packet) {
         return sendingAtmosphere != player && isAtmospherePacket(packet)
-                && (ownsAtmosphere(player) || player != null && player.getTags().contains(TerminalCampaign.PLAYING));
+                && (ownsAtmosphere(player) || TerminalCampaign.ownsAtmosphere(player));
     }
 
     static void syncRaidAtmosphere(ServerPlayer player, boolean active, boolean snow) {
@@ -1344,8 +1373,9 @@ public final class RaidLoop {
         var prev = sendingAtmosphere;
         sendingAtmosphere = player;
         try {
+            var time = worldTime(player, lvl);
+            player.connection.send(active ? midnightPacket(time) : time);
             if (active) {
-                player.connection.send(midnightPacket(lvl.getGameTime()));
                 player.connection.send(new ClientboundGameEventPacket(
                         rain ? ClientboundGameEventPacket.START_RAINING : ClientboundGameEventPacket.STOP_RAINING, 0.0F));
                 player.connection.send(new ClientboundGameEventPacket(
@@ -1354,9 +1384,6 @@ public final class RaidLoop {
                         ClientboundGameEventPacket.THUNDER_LEVEL_CHANGE, 0.0F));
                 RaidAtmosphereWire.sync(player, snow);
             } else {
-                player.connection.send(new ClientboundSetTimePacket(
-                        lvl.getGameTime(), lvl.getDayTime(),
-                        lvl.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT)));
                 boolean raining = lvl.isRaining();
                 player.connection.send(new ClientboundGameEventPacket(
                         raining ? ClientboundGameEventPacket.START_RAINING : ClientboundGameEventPacket.STOP_RAINING, 0.0F));
@@ -1458,7 +1485,7 @@ public final class RaidLoop {
             Member followed = p.getCamera() instanceof ServerPlayer cam ? squad.get(cam.getUUID()) : null;
             boolean castingRaid = followed != null
                     || p.getTags().contains("cs2_raid_casting");
-            if (!castingRaid) continue;
+            if (!castingRaid || TerminalCampaign.ownsAtmosphere(p)) continue;
             currentViewers.add(p.getUUID());
             syncScene(p, false, snow);
             if (atmosphereViewers.add(p.getUUID())) {
@@ -1474,7 +1501,8 @@ public final class RaidLoop {
             if (currentViewers.contains(id)) continue;
             viewerIt.remove();
             var departed = level.getServer().getPlayerList().getPlayer(id);
-            if (departed != null) syncRaidAtmosphere(departed, false, false);
+            if (departed != null && !TerminalCampaign.ownsAtmosphere(departed))
+                syncRaidAtmosphere(departed, false, false);
         }
     }
 
@@ -1671,7 +1699,7 @@ public final class RaidLoop {
         var expired = reconnect.expired(tick);
         if (expired.isEmpty()) return;
         for (var id : expired) {
-            reconnect.remove(id);
+            reconnect.remove(id, tick);
             var m = squad.remove(id);
             if (m == null) continue;
             // The personal reconnect and bleed timers can both end on this tick.
@@ -1743,7 +1771,7 @@ public final class RaidLoop {
         if (closing) return;
         var m = squad.remove(p.getUUID());
         if (m == null) return;
-        reconnect.remove(m.id);
+        reconnect.remove(m.id, p.server.getTickCount());
         m.cancel();
         if (run == null) {
             RaidOwnership.release(p);
@@ -1810,7 +1838,7 @@ public final class RaidLoop {
                 restoreParty(returning);
                 for (var id : new ArrayList<>(atmosphereViewers)) {
                     var viewer = level.getServer().getPlayerList().getPlayer(id);
-                    if (viewer != null) {
+                    if (viewer != null && !TerminalCampaign.ownsAtmosphere(viewer)) {
                         syncRaidAtmosphere(viewer, false, false);
                         viewer.displayClientMessage(Component.empty(), true);
                     }

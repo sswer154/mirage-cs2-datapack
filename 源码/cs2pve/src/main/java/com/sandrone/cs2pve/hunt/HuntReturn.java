@@ -26,7 +26,8 @@ final class HuntReturn {
 
     static boolean canEnter(ServerPlayer p) {
         var tags = p.getTags();
-        if (tags.contains("cs2_raid_member") || tags.contains("cs2_icebreaker") || tags.contains("cs2_terminal_member")
+        if (tags.contains("cs2_raid_member") || tags.contains("cs2_icebreaker")
+                || tags.contains("cs2_terminal_member") || tags.contains("cs2_terminal")
                 || tags.contains("cs2_rainport_member") || p.getPersistentData().contains("cs2scorchwing:entry_inventory"))
             return false;
         if (pending(p) || tags.contains(HuntSession.MEMBER_TAG)

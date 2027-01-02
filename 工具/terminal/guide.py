@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 from build import DEST, SCHEM, harbor, make_plan, read_schem
 from PIL import Image, ImageDraw, ImageFont
+from plan import POINTS
 from walk import TOUCH, audit
 from world import LOW, D, W
 
@@ -152,7 +153,7 @@ def draw(folder, fontfile, out):
         pen.text(point, s, font=f, fill=fill, anchor=anchor)
 
     pen.rectangle((X, 40, X + 10, 101), fill=OCHRE)
-    label((X + 32, 69), "终点站  2.1    /    雨夜港区", 45)
+    label((X + 32, 69), "终点站  2.2    /    雨夜港区", 45)
     label((X + 680, 72), "TERMINAL    /    11 步战役演练", 25, "#a5caca")
     label(
         (X + width, 72),
@@ -203,6 +204,21 @@ def draw(folder, fontfile, out):
         pen.ellipse(
             (px - r, pz - r, px + r, pz + r), fill=MINT if k == "exit" else PAPER, outline=INK, width=3
         )
+    # Short callouts for the nine cabinets outside the rehearsal path.
+    # EP02 already has its own route marker. Point to the actual cabinets,
+    # not their interaction cells or the coordinates of a particular server.
+    for i, dx, dz in (
+        (1, -21, 1), (3, 23, 10), (4, 13, 19), (5, -8, -22), (6, -18, 14),
+        (7, -24, 4), (8, -19, -12), (9, 20, 5), (10, 21, 5),
+    ):
+        x, _, z = POINTS[f"ep{i}"]
+        ax, az = xy(x, z)
+        u, v = xy(x + dx, z + dz)
+        pen.line((ax, az, u, v), INK, width=5)
+        pen.line((ax, az, u, v), "#96d8ff", width=2)
+        pen.rectangle((ax - 5, az - 5, ax + 5, az + 5), fill="#96d8ff", outline=INK, width=2)
+        pen.rounded_rectangle((u - 31, v - 16, u + 31, v + 16), 5, fill=INK, outline="#96d8ff")
+        label((u, v - 1), f"EP{i:02d}", 19, "#96d8ff", "mm")
     for key, u, v, title in LABELS:
         tx, tz = xy(u, v)
         n = 0 if key == "spawn" else ids[key]
@@ -238,7 +254,7 @@ def draw(folder, fontfile, out):
         label((a + (32 if i == 2 else 68), yy), text, 23)
     label(
         (X + width, yy),
-        "出生点  910  65  375        图示为 1 号钥匙点、3 号炸药点与故障电箱 EP02",
+        "出生点  910  65  375        独立试玩示例用 1 号钥匙、3 号炸药和 EP02",
         22,
         "#b1cfcf",
         "rm",

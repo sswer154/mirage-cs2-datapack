@@ -200,9 +200,9 @@ public final class PortMob extends PortActor {
         if(fuse%4==0)fx.ring(position().add(0,.12,0),explosive?5:3,explosive?Signals.RED:Signals.FIRE,26,0,false);
         if(explosive && fuse%(fuse<=16 ? 4 : 9)==0){
             fx.sound(position(),SoundEvents.TRIPWIRE_CLICK_ON,1.45f);
-            l.sendParticles(ParticleTypes.ELECTRIC_SPARK,getX(),getY()+1,getZ(),12,.28,.22,.28,.06);
+            Signals.particles(l,ParticleTypes.ELECTRIC_SPARK,getX(),getY()+1,getZ(),12,.28,.22,.28,.06);
         }
-        if(!explosive&&fuse%3==0)l.sendParticles(ParticleTypes.DRIPPING_LAVA,getX(),getY()+.9,getZ(),8,.4,.1,.4,.02);
+        if(!explosive&&fuse%3==0)Signals.particles(l,ParticleTypes.DRIPPING_LAVA,getX(),getY()+.9,getZ(),8,.4,.1,.4,.02);
         if(--fuse==0){
             Vec3 at=position();
             discard();

@@ -9,6 +9,18 @@ public final class DeathmatchTeamRegression {
     }
 
     static void run() {
+        var data = new net.minecraft.nbt.CompoundTag();
+        for (var tag : List.of("cs2_raid_member", "cs2_icebreaker", "cs2_terminal_member", "cs2_terminal",
+                "cs2_rainport_member", "cs2_hunt_member")) {
+            check(ModeOwnership.occupied(java.util.Set.of(tag), data), "protect " + tag);
+        }
+        for (var key : List.of("cs2scorchwing:entry_inventory", "cs2hunt:entry_inventory")) {
+            data.put(key, new net.minecraft.nbt.CompoundTag());
+            check(ModeOwnership.occupied(java.util.Set.of(), data), "pending return after tag loss " + key);
+            data.remove(key);
+            check(!ModeOwnership.occupied(java.util.Set.of(), data), "release " + key);
+        }
+        check(!ModeOwnership.occupied(java.util.Set.of("cs2_terminal_casting"), data), "caster does not own a kit");
         var direct = new Deathmatch.EntryCheck(true, false, true, false, false, false, true, false, false);
         var lobby = new Deathmatch.EntryCheck(true, false, true, false, false, true, false, true, true);
         check(direct.problem() == null && lobby.problem() == null, "free or external team, lobby team with saved bag");

@@ -20,7 +20,7 @@ abstract class TaCZProneServerShootMixin {
     @Shadow(remap = false) @Final private LivingEntity shooter;
 
     @Inject(method = "shoot(Ljava/util/function/Supplier;Ljava/util/function/Supplier;JFZ)Lcom/tacz/guns/api/entity/ShootResult;",
-            at = @At("HEAD"), cancellable = true)
+            at = @At("HEAD"), cancellable = true, require = 0)
     private void cs2fairplay$blockShot(Supplier<?> pitch, Supplier<?> yaw, long timestamp, float charge,
                                      boolean charged, CallbackInfoReturnable<Object> ci) {
         if (shooter instanceof ServerPlayer player) {

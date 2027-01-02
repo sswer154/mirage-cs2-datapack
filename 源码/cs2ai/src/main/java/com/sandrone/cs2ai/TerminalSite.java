@@ -21,6 +21,8 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.core.Direction;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.LeverBlock;
@@ -31,7 +33,7 @@ import net.minecraft.world.phys.Vec3;
 final class TerminalSite {
     private static final ResourceLocation SITE = ResourceLocation.parse("cs2:terminal/site.json");
     private static final ResourceLocation PLAN = ResourceLocation.parse("cs2:terminal/campaign.json");
-    private static final String LAYOUT = "terminal-2.1";
+    private static final String LAYOUT = "terminal-2.2";
     private final Map<String, BlockPos> points = new LinkedHashMap<>();
     private final Map<String, BlockPos> approaches = new HashMap<>();
     private final Map<String, List<BlockPos>> gates = new LinkedHashMap<>();
@@ -39,11 +41,21 @@ final class TerminalSite {
     private final Map<BlockPos, String> original = new LinkedHashMap<>();
     private final Map<String, String> expected = new LinkedHashMap<>();
     private final List<BlockPos> pool, access, grilles = new ArrayList<>(), curtains = new ArrayList<>();
-    private final List<AABB> wire = new ArrayList<>();
+    private record Wire(AABB box, int lowZ, int lowY) {
+        boolean contains(Vec3 feet) {
+            if (!box.contains(feet)) return false;
+            // Five stairs, then the level landing. The space below the
+            // bridge is a separate lane, clear of the wire on the treads.
+            int top = lowY + Math.min(5, Math.abs((int) Math.floor(feet.z) - lowZ));
+            return feet.y >= top - 1 && feet.y < top + 1.5;
+        }
+    }
+    private final List<Wire> wire = new ArrayList<>();
     private final int[][] regions = new int[736][];
     private final BlockPos offset;
     final List<Group> groups = new ArrayList<>();
-    final int ticks, boardingTicks, cap;
+    final Map<String, List<TerminalFittings.Part>> fittings;
+    final int ticks, boardingTicks, cap, armoryCardPercent, scavSurgePercent;
     final List<TerminalBossSquad.Encounter> bosses;
     record Group(String id, String side, String zone, BlockPos center, List<BlockPos> spawn,
                  TerminalMission.Step phase, int radius, int delay, List<List<BlockPos>> paths) {
@@ -68,7 +80,13 @@ final class TerminalSite {
                 || offset.getY() < -116 || offset.getY() > 174) throw new IllegalArgumentException("终点站坐标超出主世界");
         ticks = bounded(plan, "minutes", 1, 180) * 1200;
         boardingTicks = bounded(plan, "boardingSeconds", 10, 600) * 20;
-        cap = bounded(plan, "actorCap", 10, 30);
+        cap = Math.min(26, bounded(plan, "actorCap", 10, 30));
+        var surge = plan.get("scavSurgePercent");
+        if (surge == null || !surge.isJsonPrimitive() || !surge.getAsJsonPrimitive().isNumber()
+                || !surge.getAsString().matches("[0-9]{1,3}"))
+            throw new IllegalArgumentException("请同步终点站战役数据包并检查 scavSurgePercent");
+        scavSurgePercent = bounded(plan, "scavSurgePercent", 0, 100);
+        armoryCardPercent = bounded(plan, "armoryCardPercent", 0, 100);
         var choices = new ArrayList<TerminalBossSquad.Encounter>();
         for (var row : plan.getAsJsonArray("bosses")) {
             choices.add(TerminalBossSquad.Encounter.valueOf(row.getAsString().toUpperCase(java.util.Locale.ROOT)));
@@ -79,14 +97,9 @@ final class TerminalSite {
         plan.getAsJsonObject("points").entrySet().forEach(e -> points.put(e.getKey(), pos(e.getValue())));
         plan.getAsJsonObject("approaches").entrySet().forEach(e -> approaches.put(e.getKey(), pos(e.getValue())));
         plan.getAsJsonObject("blocks").entrySet().forEach(e -> expected.put(e.getKey(), e.getValue().getAsString()));
-        // Terminal 2.1 has an empty tabletop three blocks north of the entry.
-        // Older placement packs have no ration marker. Never edit the adjacent barrel.
-        if (!points.containsKey("rations")) {
-            points.put("rations", point("spawn").north(3));
-            expected.put("rations", "spruce_planks");
-        }
-        approaches.putIfAbsent("rations", point("rations").south());
         plan.getAsJsonObject("gates").entrySet().forEach(e -> gates.put(e.getKey(), volume(e.getValue(), 45)));
+        fittings = TerminalFittings.parse(plan.getAsJsonObject("fittings"));
+        fittings.keySet().forEach(this::point);
         pool = volume(plan.get("pool"), 1960);
         access = volume(plan.get("access"), 9);
         for (var p : plan.getAsJsonArray("grilles")) {
@@ -94,9 +107,32 @@ final class TerminalSite {
             grilles.add(pos(p).above());
         }
         for (var curtain : plan.getAsJsonArray("curtains")) curtains.addAll(volume(curtain, 54));
+        // Only measured tread-to-tread transitions can change a fuel
+        // waypoint's height. A service stair carries no barbed wire.
+        var rises = new HashMap<BlockPos, BlockPos>();
+        for (var row : plan.getAsJsonArray("bundStairs")) {
+            var s = row.getAsJsonObject();
+            var start = pos(s.get("start"));
+            var end = pos(s.get("end"));
+            var delta = end.subtract(start);
+            if (bounded(s, "width", 1, 1) != 1 || local(start).getY() != 65 || delta.getY() != 3
+                    || Math.max(Math.abs(delta.getX()), Math.abs(delta.getZ())) != 4
+                    || Math.min(Math.abs(delta.getX()), Math.abs(delta.getZ())) != 0)
+                throw new IllegalArgumentException("罐区折返梯尺寸无效");
+            addSteps(rises, start, end);
+        }
+        if (rises.size() != 24 * 3) throw new IllegalArgumentException("罐区折返梯缺失");
         for (var row : plan.getAsJsonArray("wire")) {
             var s = row.getAsJsonObject();
-            wire.add(AABB.encapsulatingFullBlocks(pos(s.get("start")), pos(s.get("end"))).inflate(1.3, 0.5, 0.5));
+            var start = pos(s.get("start"));
+            var end = pos(s.get("end"));
+            int width = bounded(s, "width", 1, 5);
+            if (start.getX() != end.getX() || Math.abs(start.getZ() - end.getZ()) != 6
+                    || end.getY() - start.getY() != 5 || width != 3)
+                throw new IllegalArgumentException("过管梯的尺寸与铁丝网不匹配");
+            for (int i = 0; i < width; i++) addSteps(rises, start.east(i), end.east(i));
+            wire.add(new Wire(AABB.encapsulatingFullBlocks(start, end.east(width - 1)).inflate(0, .5, 0),
+                    start.getZ(), start.getY()));
         }
         var spans = new ArrayList<List<Integer>>();
         for (int z = 0; z < regions.length; z++) spans.add(new ArrayList<>());
@@ -119,7 +155,9 @@ final class TerminalSite {
             for (var route : g.getAsJsonArray("paths")) {
                 var path = new ArrayList<BlockPos>();
                 for (var waypoint : route.getAsJsonArray()) path.add(pos(waypoint));
-                if (path.isEmpty() || path.size() > 8) throw new IllegalArgumentException("终点站巡逻路径无效");
+                // The pier transfer patrol uses the last and third-to-last points.
+                if (path.isEmpty() || path.size() > 96 || path.size() < 3 && "pier".equals(g.get("id").getAsString()))
+                    throw new IllegalArgumentException("终点站巡逻路径无效");
                 paths.add(List.copyOf(path));
             }
             var group = new Group(g.get("id").getAsString(), g.get("faction").getAsString(), g.get("zone").getAsString(),
@@ -135,14 +173,29 @@ final class TerminalSite {
             for (int i = 0; i < paths.size(); i++) {
                 var from = spawns.get(i);
                 for (var to : paths.get(i)) {
-                    if (zone(to) != group.index() || from.distManhattan(to) > 10 || from.getY() != to.getY())
+                    boolean fuel = group.id().equals("fuel") && group.index() == 6;
+                    boolean stair = from.getY() != to.getY();
+                    boolean landing = fuel && (to.equals(rises.get(from)) || from.equals(rises.get(to)))
+                            || group.id().equals("armory") && group.index() == 2 && stair && officeStep(from, to)
+                            || group.id().equals("pier") && group.index() == 10 && Math.min(from.getX(), to.getX()) - offset.getX() == 125;
+                    if ((zone(to) != group.index() && !(fuel && zone(to) == 7))
+                            || from.distManhattan(to) > 10
+                            || stair && (!landing || from.distManhattan(to) != 2 || Math.abs(from.getY() - to.getY()) != 1))
                         throw new IllegalArgumentException("终点站巡逻路径断开 " + group.id());
                     from = to;
                 }
-                if (!from.equals(group.center())) throw new IllegalArgumentException("终点站巡逻终点无效 " + group.id());
+                if (!from.equals(group.center()) && !TerminalRoutes.authored(group.id()))
+                    throw new IllegalArgumentException("终点站巡逻终点无效 " + group.id());
+                if (TerminalRoutes.authored(group.id())) {
+                    var range = TerminalRoutes.bounds(this, group);
+                    if (!range.contains(spawns.get(i).getBottomCenter())
+                            || paths.get(i).stream().anyMatch(p -> !range.contains(p.getBottomCenter())))
+                        throw new IllegalArgumentException("终点站巡逻点越界 " + group.id());
+                }
             }
             groups.add(group);
         }
+        TerminalHorde.validate(groups);
         for (var entry : plan.getAsJsonObject("fixtures").entrySet()) {
             var cells = new ArrayList<BlockPos>();
             for (var row : entry.getValue().getAsJsonArray()) {
@@ -155,15 +208,20 @@ final class TerminalSite {
             if (cells.isEmpty()) throw new IllegalArgumentException("终点站机关为空");
             fixtures.put(entry.getKey(), List.copyOf(cells));
         }
-        if (!fixtures.keySet().equals(java.util.Set.of("seal", "cage", "mesh", "window", "crate", "table"))
-                || fixtures.get("cage").size() != 4 || fixtures.get("mesh").size() != 9)
+        if (!fixtures.keySet().equals(java.util.Set.of("start", "signal", "lobby", "side", "mesh", "window", "crate"))
+                || fixtures.get("lobby").size() != 4 || fixtures.get("mesh").size() != 9
+                || fixtures.get("side").size() != 2
+                || !fixtures.get("side").getLast().equals(fixtures.get("side").getFirst().above())
+                || fixtures.get("start").size() != 2 || fixtures.get("signal").size() != 1
+                || access.size() != 6 || wire.size() != 2)
             throw new IllegalArgumentException("终点站临时机关不完整");
-        for (var name : List.of("body", "cage", "cage_side", "mesh", "kit2", "kit3", "diagram")) point(name);
+        for (var name : List.of("aid", "rations", "body", "start", "reader", "mesh", "kit2", "kit3", "diagram", "workshop",
+                "armory_a", "armory_c", "note1", "note2", "note3", "note4")) point(name);
         for (int i = 1; i <= 10; i++) point("locker" + i);
         for (int i = 1; i <= 6; i++) point("sz" + i);
         for (int i = 1; i <= 10; i++) point("ep" + i);
         if (!point("spawn").equals(raw(site.get("anchor"))) || grilles.size() != 14 || curtains.size() != 108
-                || !gates.keySet().equals(java.util.Set.of("armory_lock", "armory_rear", "d3", "heavy", "pump_gate", "evac"))
+                || !gates.keySet().equals(java.util.Set.of("armory_lock", "d3", "heavy", "pump_gate", "evac", "evac_exit"))
                 || !points.keySet().containsAll(java.util.Set.of("spawn", "key1", "key2", "key3", "gear", "alpha1", "card",
                         "d3", "second", "kit", "drain", "pier_key", "fork", "ramp", "exit"))
                 || !points.keySet().containsAll(gates.keySet())
@@ -180,6 +238,26 @@ final class TerminalSite {
     private static BlockPos raw(JsonElement point) {
         var a = point.getAsJsonArray();
         return new BlockPos(a.get(0).getAsInt(), a.get(1).getAsInt(), a.get(2).getAsInt());
+    }
+
+    private boolean officeStep(BlockPos from, BlockPos to) {
+        var foot = local(from.getY() < to.getY() ? from : to);
+        var tread = local(from.getY() < to.getY() ? to : from);
+        if (foot.getY() != 65 || tread.getY() != 66 || foot.getZ() != tread.getZ()) return false;
+        if (foot.getZ() == 256 || foot.getZ() == 257) {
+            if (foot.getX() == 730 && tread.getX() == 731 || foot.getX() == 734 && tread.getX() == 733) return true;
+        }
+        return foot.getX() == 752 && tread.getX() == 753 && foot.getZ() >= 251 && foot.getZ() <= 252
+                || foot.getX() == 757 && tread.getX() == 756 && foot.getZ() >= 245 && foot.getZ() <= 257;
+    }
+
+    private static void addSteps(Map<BlockPos, BlockPos> rises, BlockPos start, BlockPos end) {
+        int dx = Integer.signum(end.getX() - start.getX());
+        int dz = Integer.signum(end.getZ() - start.getZ());
+        for (var p = start; p.getY() < end.getY(); p = p.offset(dx, 1, dz)) {
+            if (rises.put(p, p.offset(dx, 1, dz)) != null)
+                throw new IllegalArgumentException("终点站梯段重叠 " + p);
+        }
     }
 
     private BlockPos pos(JsonElement point) {
@@ -212,9 +290,22 @@ final class TerminalSite {
         return 0;
     }
 
+    BlockPos local(BlockPos p) { return p.subtract(offset); }
+    Vec3 local(Vec3 p) { return p.subtract(offset.getX(), offset.getY(), offset.getZ()); }
+    AABB bounds(double x, double y, double z, double u, double v, double w) {
+        return new AABB(x, y, z, u, v, w).move(offset);
+    }
+
+    boolean dock(Vec3 p) {
+        var q = local(p);
+        return q.x >= 317.50 && q.x < 331.86 && q.y >= 63.97 && q.y < 68.41
+                && q.z >= 655.07 && q.z < 660.87;
+    }
+
     boolean aboard(Vec3 p) {
         var to = feet("exit");
-        return p.distanceToSqr(to) <= 3.2 * 3.2 && p.y >= to.y - .25 && p.y < to.y + 2;
+        return p.x >= to.x - 2.5 && p.x < to.x + 2.5 && p.z >= to.z - 2.5 && p.z < to.z + 2.5
+                && p.y >= to.y - .25 && p.y < to.y + 2;
     }
 
     private static void check(ServerLevel level, BlockPos p, boolean ok) {
@@ -296,14 +387,15 @@ final class TerminalSite {
         changed.addAll(grilles);
         changed.addAll(access);
         changed.addAll(curtains);
-        int water = 0;
+        int low = 0, high = 0;
         for (var p : pool) {
-            if (p.getY() > offset.getY() + 59 && level.getBlockState(p).is(Blocks.WATER)) {
+            if (level.getBlockState(p).is(Blocks.WATER)) {
                 changed.add(p);
-                water++;
+                if (p.getY() == offset.getY() + 63) low++;
+                if (p.getY() == offset.getY() + 64) high++;
             }
         }
-        check(level, point("drain"), water == 711 && level.getBlockState(lamp()).is(Blocks.RED_CONCRETE)
+        check(level, point("drain"), low == 269 && high == 269 && level.getBlockState(lamp()).is(Blocks.RED_CONCRETE)
                 && level.getBlockState(lever()).is(Blocks.LEVER));
         changed.add(lever());
         changed.add(lamp());
@@ -328,18 +420,63 @@ final class TerminalSite {
 
     // All edits are in the durable rollback journal before the first block is touched.
     void dress(ServerLevel level) {
-        open(level, "armory_lock");
-        fixtures.forEach((kind, cells) -> {
-            var block = switch (kind) {
-                case "window" -> Blocks.AIR;
-                case "seal" -> Blocks.IRON_BLOCK;
-                case "table" -> Blocks.SPRUCE_PLANKS;
-                case "crate" -> Blocks.STRIPPED_SPRUCE_WOOD;
-                case "mesh", "cage" -> Blocks.IRON_BARS;
-                default -> throw new IllegalArgumentException(kind);
-            };
-            for (var p : cells) RaidWorld.write(level, p, block.defaultBlockState());
-        });
+        for (var p : fixtures.get("window")) RaidWorld.write(level, p, Blocks.AIR.defaultBlockState());
+        for (var p : fixtures.get("crate")) RaidWorld.write(level, p, Blocks.STRIPPED_SPRUCE_WOOD.defaultBlockState());
+        var bottom = point("start");
+        for (var p : fixtures.get("start")) {
+            RaidWorld.write(level, p, Blocks.IRON_DOOR.defaultBlockState().setValue(DoorBlock.FACING, Direction.WEST)
+                    .setValue(DoorBlock.HALF, p.equals(bottom) ? DoubleBlockHalf.LOWER : DoubleBlockHalf.UPPER));
+        }
+        RaidWorld.write(level, bottom.above(2), Blocks.RED_CONCRETE.defaultBlockState());
+    }
+
+    void dispatch(ServerLevel level) {
+        setDoors(level, fixtures.get("start"), true);
+        RaidWorld.write(level, point("start").above(2), Blocks.LIME_CONCRETE.defaultBlockState());
+    }
+
+    void unlockArmory(ServerLevel level) {
+        // Replace the locked core with one real, closable wooden leaf.
+        // Both halves are covered by the original gate journal entry.
+        for (var p : gates.get("armory_lock")) {
+            var state = Blocks.DARK_OAK_DOOR.defaultBlockState()
+                    .setValue(DoorBlock.FACING, Direction.EAST)
+                    .setValue(DoorBlock.HALF, p.equals(point("armory_lock")) ? DoubleBlockHalf.LOWER : DoubleBlockHalf.UPPER)
+                    .setValue(DoorBlock.OPEN, true);
+            RaidWorld.write(level, p, state);
+        }
+    }
+
+    boolean meshPanel(BlockPos pos) {
+        return fixtures.get("mesh").contains(pos);
+    }
+
+    boolean innerDoor(BlockPos pos) {
+        return fixtures.get("lobby").contains(pos) || fixtures.get("side").contains(pos);
+    }
+
+    void toggle(ServerLevel level, BlockPos pos) {
+        var state = level.getBlockState(pos);
+        if (!state.is(Blocks.DARK_OAK_DOOR) && !state.is(Blocks.SPRUCE_DOOR)
+                && !state.is(Blocks.WAXED_WEATHERED_COPPER_DOOR)) return;
+        var base = state.getValue(DoorBlock.HALF) == DoubleBlockHalf.UPPER ? pos.below() : pos;
+        setDoors(level, List.of(base, base.above()), !state.getValue(DoorBlock.OPEN));
+    }
+
+    private void setDoors(ServerLevel level, List<BlockPos> cells, boolean open) {
+        for (var p : cells) {
+            var state = level.getBlockState(p);
+            check(level, p, state.getBlock() instanceof DoorBlock);
+            RaidWorld.write(level, p, state.setValue(DoorBlock.OPEN, open));
+        }
+    }
+
+    void breach(ServerLevel level) {
+        var hatch = point("heavy");
+        for (var p : List.of(hatch, hatch.above())) {
+            check(level, p, gates.get("heavy").contains(p) && level.getBlockState(p).is(Blocks.CYAN_TERRACOTTA));
+            RaidWorld.write(level, p, Blocks.AIR.defaultBlockState());
+        }
     }
 
     void release(ServerLevel level, String kind) {
@@ -359,27 +496,37 @@ final class TerminalSite {
     }
 
     void open(ServerLevel level, String key) {
-        for (var p : gates.get(key)) {
-            if (key.equals("heavy")) RaidWorld.write(level, p, Blocks.AIR.defaultBlockState());
-            else RaidWorld.write(level, p, level.getBlockState(p).setValue(DoorBlock.OPEN, true));
-        }
+        if (key.equals("heavy")) {
+            for (var p : gates.get(key)) RaidWorld.write(level, p, Blocks.AIR.defaultBlockState());
+        } else setDoors(level, gates.get(key), true);
         if (key.equals("evac")) {
+            setDoors(level, gates.get("evac_exit"), true);
             for (var p : curtains) {
                 RaidWorld.write(level, p, (p.getY() < offset.getY() + 60 ? Blocks.WATER : Blocks.AIR).defaultBlockState());
             }
         }
     }
 
+    void reopenCheckpoint(ServerLevel level) {
+        setDoors(level, gates.get("evac"), true);
+        setDoors(level, gates.get("evac_exit"), true);
+    }
+
+    void closeCheckpoint(ServerLevel level) {
+        setDoors(level, gates.get("evac"), false);
+        setDoors(level, gates.get("evac_exit"), false);
+    }
+
     void pump(ServerLevel level, int age) {
         if (age == 0) {
             RaidWorld.write(level, lever(), level.getBlockState(lever()).setValue(LeverBlock.POWERED, true));
             RaidWorld.write(level, lamp(), Blocks.LIME_CONCRETE.defaultBlockState());
-        } else if (age % 12 == 0 && age <= 48) {
-            int y = offset.getY() + 64 - age / 12;
+        } else if (age == TerminalGates.LAYER_TICKS || age == TerminalGates.DRAIN_TICKS) {
+            int y = offset.getY() + (age == TerminalGates.LAYER_TICKS ? 64 : 63);
             for (var p : pool) {
                 if (p.getY() == y && level.getBlockState(p).is(Blocks.WATER)) RaidWorld.write(level, p, Blocks.AIR.defaultBlockState());
             }
-            if (age == 48) for (var p : access) RaidWorld.write(level, p, Blocks.AIR.defaultBlockState());
+            if (age == TerminalGates.DRAIN_TICKS) for (var p : access) RaidWorld.write(level, p, Blocks.AIR.defaultBlockState());
         }
     }
 

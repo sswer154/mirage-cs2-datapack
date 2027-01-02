@@ -129,18 +129,20 @@ final class PortHazards {
         return at.y<arena.Y-11 || arena.distance(at)<=ESCAPE_LANE;
     }
 
-    private static void drawFire(ServerLevel level, Signals fx, Zone fire, long now) {
+    private static void drawFire(ServerLevel level, Zone fire, long now) {
+        int mask = 0;
         for (int i = 0; i < 20; i++) {
             double angle = i * Math.PI / 10 + now * .025;
             Vec3 at = fire.at.add(FIRE * Math.cos(angle), .15, FIRE * Math.sin(angle));
             if (!fireLane(level,at) || !exposed(level, fire.at.add(0,.2,0), at)) continue;
-            fx.point(at, Signals.FIRE);
+            mask |= 1 << i;
             if (i % 4 == 0) {
                 Vec3 ember = fire.at.lerp(at, .2 + level.random.nextDouble() * .75);
                 if (fireLane(level,ember))
-                    level.sendParticles(ParticleTypes.FLAME, ember.x, ember.y+.12, ember.z, 3,.12,.06,.12,.02);
+                    Signals.particles(level,ParticleTypes.FLAME, ember.x, ember.y+.12, ember.z, 3,.12,.06,.12,.02);
             }
         }
+        Signals.frame(level).fireEdge(fire.at.add(0,.15,0),FIRE,Signals.FIRE,now*.025,mask);
     }
 
     private static void warn(ServerLevel level, Signals fx, Vec3 at, long left) {
@@ -158,8 +160,8 @@ final class PortHazards {
         }
         if (left <= 20 && left % 2 == 0) {
             double y = at.y + left * .8;
-            level.sendParticles(ParticleTypes.FLAME, at.x,y,at.z,6,.10,.20,.10,.025);
-            level.sendParticles(ParticleTypes.SMOKE, at.x,y+.65,at.z,4,.13,.35,.13,.015);
+            Signals.particles(level,ParticleTypes.FLAME, at.x,y,at.z,6,.10,.20,.10,.025);
+            Signals.particles(level,ParticleTypes.SMOKE, at.x,y+.65,at.z,4,.13,.35,.13,.015);
         }
     }
 
@@ -199,7 +201,7 @@ final class PortHazards {
         deck.lastBurn.values().removeIf(t -> now-t>=20);
         if (!deck.fires.isEmpty()) {
             if (now % 5 == 0) {
-                for (Zone fire : deck.fires) drawFire(level, fx, fire, now);
+                for (Zone fire : deck.fires) drawFire(level, fire, now);
             }
             for (Zone source : deck.fires) {
                 if ((source.until-now)%20 != 0) continue;

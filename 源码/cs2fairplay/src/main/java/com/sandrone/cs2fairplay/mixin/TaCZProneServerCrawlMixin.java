@@ -16,12 +16,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class TaCZProneServerCrawlMixin {
     @Shadow(remap = false) @Final private LivingEntity shooter;
 
-    @Inject(method = "crawl(Z)V", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "crawl(Z)V", at = @At("HEAD"), cancellable = true, require = 0)
     private void cs2fairplay$trackCrawlRequest(boolean down, CallbackInfo ci) {
         if (shooter instanceof ServerPlayer player && ProneServer.nativeRequest(player, down)) ci.cancel();
     }
 
-    @Inject(method = "tickCrawling()V", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "tickCrawling()V", at = @At("HEAD"), cancellable = true, require = 0)
     private void cs2fairplay$keepAuthoritativePose(CallbackInfo ci) {
         if (shooter instanceof ServerPlayer player && ProneServer.controlled(player)) ci.cancel();
     }

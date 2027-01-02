@@ -42,6 +42,7 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.scores.PlayerTeam;
 import net.minecraft.world.scores.ScoreHolder;
@@ -57,6 +58,7 @@ import net.neoforged.neoforge.event.entity.living.LivingExperienceDropEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerRespawnPositionEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.registries.DeferredRegister;
@@ -75,6 +77,11 @@ public final class Deathmatch {
     private static final TicketType<ChunkPos> BOT_CHUNK = TicketType.create("cs2_deathmatch_bot",
             Comparator.comparingLong(ChunkPos::toLong));
     private static final int BOT_TICKET_DISTANCE = 3;
+    // Keep a player spawn and its neighbours loaded for the lifetime of the
+    // match, independently of a moving bot ticket in the same chunk.
+    private static final TicketType<ChunkPos> SPAWN_CHUNK = TicketType.create("cs2_deathmatch_spawn",
+            Comparator.comparingLong(ChunkPos::toLong));
+    private static final int SPAWN_TICKET_DISTANCE = 2;
     private static final int BOT_START_TIMEOUT = 200;
     private static final ResourceLocation RULES = ResourceLocation.fromNamespaceAndPath("cs2", "deathmatch_rules");
     private static final String SHOP_SCORE = "cs2_dm_shop";
@@ -98,7 +105,8 @@ public final class Deathmatch {
     private List<Spawn> spawns = List.of();
     private final Map<UUID, BotSlot> liveBots = new HashMap<>();
     private final List<BotSlot> bots = new ArrayList<>();
-    private final Set<BotChunk> botChunks = new HashSet<>();
+    private final Set<MatchChunk> botChunks = new HashSet<>();
+    private final Set<MatchChunk> spawnChunks = new HashSet<>();
     private int initialSpawnDeadline;
     private boolean generatedBotRoster;
     private final ListTag botEvents = new ListTag();
@@ -153,6 +161,7 @@ public final class Deathmatch {
             if (event.getEntity() instanceof ServerPlayer player && player.hasData(RETURN_STATE)
                     && game(player.getServer()).infiniteGrenades) event.setCanceled(true);
         });
+        bus.addListener(Deathmatch::respawnPosition);
         bus.addListener((PlayerEvent.PlayerRespawnEvent event) -> {
             if (event.getEntity() instanceof ServerPlayer player) {
                 var deathmatch = game(player.getServer());
@@ -410,7 +419,8 @@ public final class Deathmatch {
             return fail(source, "请先加载支持死斗的数据包和商店模组。");
         }
         var points = points(server).stream().map(tag -> Spawn.read(server, (CompoundTag) tag))
-                .filter(Objects::nonNull).filter(point -> team == (point.side != null)).toList();
+                .filter(Objects::nonNull).filter(point -> team == (point.side != null))
+                .filter(Spawn::valid).toList();
         if (team && java.util.Arrays.stream(Side.values()).anyMatch(side -> points.stream().noneMatch(point -> point.side == side))) {
             return fail(source, "当前地图必须分别设置 T 和 CT 的团队死斗出生点。");
         }
@@ -501,6 +511,7 @@ public final class Deathmatch {
         var bombBar = server.getCustomBossEvents().get(ResourceLocation.fromNamespaceAndPath("cs2", "bomb"));
         if (bombBar != null) bombBar.removeAllPlayers();
         LobbyModeGate.consume(source);
+        retainSpawnChunks();
         for (var player : ready) enter(player, false);
         InputAuditServer.begin(server);
         for (int index = 0; index < totalBots; index++) {
@@ -771,14 +782,30 @@ public final class Deathmatch {
         }
     }
 
+    private void retainSpawnChunks() {
+        for (var spawn : spawns) {
+            var chunk = new MatchChunk(spawn.level, new ChunkPos(BlockPos.containing(spawn.position)));
+            if (spawnChunks.add(chunk)) chunk.level.getChunkSource().addRegionTicket(
+                    SPAWN_CHUNK, chunk.pos, SPAWN_TICKET_DISTANCE, chunk.pos);
+        }
+    }
+
+    private void releaseSpawnChunks() {
+        for (var chunk : spawnChunks) {
+            chunk.level.getChunkSource().removeRegionTicket(
+                    SPAWN_CHUNK, chunk.pos, SPAWN_TICKET_DISTANCE, chunk.pos);
+        }
+        spawnChunks.clear();
+    }
+
     private void updateBotChunks() {
-        var needed = new HashSet<BotChunk>();
+        var needed = new HashSet<MatchChunk>();
         for (var bot : bots) {
             if (bot.entity != null) {
-                needed.add(new BotChunk((ServerLevel) bot.entity.level(), bot.entity.chunkPosition()));
+                needed.add(new MatchChunk((ServerLevel) bot.entity.level(), bot.entity.chunkPosition()));
             } else if (bot.pendingSpawn != null) {
                 var spawn = bot.pendingSpawn;
-                needed.add(new BotChunk(spawn.level, new ChunkPos(BlockPos.containing(spawn.position))));
+                needed.add(new MatchChunk(spawn.level, new ChunkPos(BlockPos.containing(spawn.position))));
             }
         }
         // Add the new ticket before releasing the old one when a bot crosses a chunk boundary.
@@ -794,7 +821,7 @@ public final class Deathmatch {
         });
     }
 
-    private record BotChunk(ServerLevel level, ChunkPos pos) {}
+    private record MatchChunk(ServerLevel level, ChunkPos pos) {}
 
     private void botDeath(LivingEntity victim, DamageSource source) {
         var bot = liveBots.remove(victim.getUUID());
@@ -952,6 +979,27 @@ public final class Deathmatch {
         return tTotal <= ctTotal ? Side.T : Side.CT;
     }
 
+    // The vanilla respawn packet precedes PlayerRespawnEvent. Leaving its destination at
+    // world spawn streams the lobby for the whole countdown, then unloads it immediately.
+    private static void respawnPosition(PlayerRespawnPositionEvent event) {
+        if (event.isFromEndFight() || !(event.getEntity() instanceof ServerPlayer player)) return;
+        var server = player.getServer();
+        var match = GAMES.get(server);
+        if (match == null || match.finished(server.getTickCount())) return;
+        var entry = match.participant(player);
+        if (entry == null || entry.eliminated || entry.respawnSlot < 0 || entry.lastSpawn == null) return;
+
+        // Keep the view at the death site until the usual spawn selection runs. In the
+        // void, fall back to our last valid spawn, never reveal the next spawn early.
+        var level = entry.lastSpawn.level;
+        var at = player.blockPosition();
+        boolean loaded = level == player.level() && level.isInWorldBounds(at)
+                && level.getWorldBorder().isWithinBounds(at) && level.hasChunkAt(at);
+        var position = loaded ? player.position() : entry.lastSpawn.position;
+        event.setDimensionTransition(new DimensionTransition(level, position, Vec3.ZERO,
+                player.getYRot(), player.getXRot(), DimensionTransition.DO_NOTHING));
+    }
+
     private void respawn(ServerPlayer player) {
         var entry = participant(player);
         if (entry == null) {
@@ -962,7 +1010,11 @@ public final class Deathmatch {
             restore(player);
             return;
         }
-        if (entry.eliminated || entry.respawnAt - player.getServer().getTickCount() > 0) {
+        // PlayerList fires this event before the connection switches from the dead
+        // entity. Even with no countdown, let the normal end-of-tick path spawn
+        // the replacement once the connection can teleport the right player.
+        if (player.connection.player != player || entry.eliminated
+                || entry.respawnAt - player.getServer().getTickCount() > 0) {
             player.setGameMode(GameType.SPECTATOR);
         } else {
             spawn(player);
@@ -976,6 +1028,13 @@ public final class Deathmatch {
     private void spawn(ServerPlayer player, boolean entering) {
         var entry = participants.get(player.getUUID());
         var choices = spawns.stream().filter(point -> point.side == entry.side).toList();
+        // A very early death can precede asynchronous ticket propagation.
+        // Prefer an already ticking destination in that short window.
+        if (!entering && entry.respawns > 0) {
+            var loaded = choices.stream().filter(spawn -> spawn.level.isPositionEntityTicking(
+                    BlockPos.containing(spawn.position))).toList();
+            if (!loaded.isEmpty()) choices = loaded;
+        }
         var point = choices.get(player.getRandom().nextInt(choices.size()));
         entry.lastSpawn = point;
         int now = player.getServer().getTickCount();
@@ -992,6 +1051,9 @@ public final class Deathmatch {
         player.setGameMode(GameType.ADVENTURE);
         player.setCamera(player);
         point.teleport(player);
+        // This may run at the end of the server tick, after the connection captured
+        // its old position. The first move after the teleport must use the new origin.
+        player.connection.resetPosition();
         if (infiniteGrenades) {
             entry.shopOrigin = null;
             setScore(player.getServer(), player, SHOP_SCORE, 0);
@@ -1238,6 +1300,7 @@ public final class Deathmatch {
     }
 
     private static boolean restore(ServerPlayer player) {
+        if (ModeOwnership.occupied(player)) return false;
         if (!player.hasData(RETURN_STATE)) {
             syncProtectionTag(player, false);
             return true;
@@ -1296,6 +1359,7 @@ public final class Deathmatch {
     }
 
     private void cleanupDetachedPlayer(ServerPlayer player) {
+        if (ModeOwnership.occupied(player)) return;
         syncProtectionTag(player, false);
         // A waiting seat is not valid after logout, even if a new deathmatch has started.
         // Only an actual participant of the same running match keeps the temporary team.
@@ -1336,7 +1400,7 @@ public final class Deathmatch {
     }
 
     private static boolean restoreWaiting(ServerPlayer player) {
-        if (!player.isAlive() || MatchFairPlay.onTeam(player) || ModeOwnership.raid(player)
+        if (!player.isAlive() || MatchFairPlay.onTeam(player) || ModeOwnership.occupied(player)
                 || ChallengeMode.hasReturn(player)) return false;
         if (!teamOnly(player) && MatchInventory.restoreResult(player) == MatchInventory.RestoreResult.FAILED)
             return false;
@@ -1426,7 +1490,7 @@ public final class Deathmatch {
                       boolean returning, boolean lobby, boolean compatible, boolean lobbyReturn, boolean saved) {
         String problem() {
             if (!online) return "玩家已离线，请重新确认名单。";
-            if (otherMode) return "请先退出破冰船或合作挑战并完成背包返还。";
+            if (otherMode) return "请先退出当前模式并完成背包返还。";
             if (!alive) return "请先复活再参加死斗。";
             if (spectator) return "请先退出观战再参加死斗。";
             if (returning) return "上次死斗尚未完成返还，请先退出死斗或重新登录。";
@@ -1439,7 +1503,7 @@ public final class Deathmatch {
 
     private static String entryProblem(ServerPlayer player) {
         return new EntryCheck(!player.hasDisconnected() && player.server.getPlayerList().getPlayer(player.getUUID()) == player,
-                ModeOwnership.raid(player) || ChallengeMode.hasReturn(player), player.isAlive(), player.isSpectator(),
+                ModeOwnership.occupied(player) || ChallengeMode.hasReturn(player), player.isAlive(), player.isSpectator(),
                 player.hasData(RETURN_STATE), lobbyTeam(player), ActivityTeams.compatible(player),
                 player.hasData(LOBBY_RETURN), MatchInventory.hasSaved(player)).problem();
     }
@@ -1457,8 +1521,8 @@ public final class Deathmatch {
 
     private boolean prepareJoin(ServerPlayer player) {
         var source = player.createCommandSourceStack();
-        if (ModeOwnership.raid(player) || ChallengeMode.hasReturn(player)) {
-            fail(source, "请先退出破冰船或合作挑战并完成背包返还。");
+        if (ModeOwnership.occupied(player) || ChallengeMode.hasReturn(player)) {
+            fail(source, "请先退出当前模式并完成背包返还。");
             return false;
         }
         if (player.hasData(RETURN_STATE) && !running && !restore(player)) return false;
@@ -1792,16 +1856,8 @@ public final class Deathmatch {
                 var id = item.getKey();
                 var entry = item.getValue();
                 if (!config.enabled() || entry.occludedEvidence.size() < config.minEpisodes()) continue;
-                var files = new ArrayList<String>();
-                String playerId = AuditCompare.filePlayerId(entry.name);
-                for (String suffix : List.of(".server.tsv", ".client.tsv", ".review.txt")) {
-                    var path = AuditCompare.file(match.path, id, playerId, suffix);
-                    if (java.nio.file.Files.isRegularFile(path) || (match.upload && !suffix.equals(".server.tsv"))) {
-                        files.add(path.getFileName().toString());
-                    }
-                }
                 findings.add(new MatchReview.Subject(id, entry.name, "occluded_target_tracking",
-                        List.copyOf(entry.occludedEvidence), List.copyOf(files)));
+                        List.copyOf(entry.occludedEvidence), match.reviewFiles(id, entry.name)));
             }
             MatchReview.write(match.path, match.start, config, findings, match.evidenceFiles());
             match.timeline.write(match.path, match.start);
@@ -1984,6 +2040,7 @@ public final class Deathmatch {
     }
 
     private void finish(MinecraftServer server, boolean scoreMatch, boolean clearRoster) {
+        releaseSpawnChunks();
         var result = Component.literal(!scoreMatch ? modeName() + "已停止。"
                 : teams == null ? soloResult() : teams.result(ticketEnding));
         if (scoreMatch) {
@@ -2593,6 +2650,12 @@ public final class Deathmatch {
     }
 
     record Spawn(ServerLevel level, Vec3 position, float yaw, float pitch, Side side) {
+        boolean valid() {
+            var pos = BlockPos.containing(position);
+            return Double.isFinite(position.x) && Double.isFinite(position.y) && Double.isFinite(position.z)
+                    && !level.isOutsideBuildHeight(pos) && level.getWorldBorder().isWithinBounds(pos);
+        }
+
         static CompoundTag capture(ServerPlayer player) {
             var tag = new CompoundTag();
             tag.putString("dimension", player.level().dimension().location().toString());

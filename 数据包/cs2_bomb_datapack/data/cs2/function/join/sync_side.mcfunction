@@ -1,3 +1,4 @@
+execute unless function cs2:player/mode_free run return fail
 # 旧存档第一次遇到新流程时，按本场尚未记录换边处理。
 scoreboard players add @s cs2_side_epoch 0
 execute if score @s cs2_side_epoch = #swap cs2_side_epoch run return 0

@@ -1,0 +1,18 @@
+// Only the exact module verified by dependencies.py is resolved from this directory.
+gradle.beforeProject { project ->
+    project.repositories.mavenCentral()
+    project.repositories.maven {
+        name = 'NeoForgeDependencies'
+        url = 'https://maven.neoforged.net/releases'
+        content { includeGroupByRegex('net[.]neoforged([.].*)?') }
+    }
+    project.repositories.exclusiveContent {
+        forRepository {
+            project.repositories.maven {
+                name = 'verifiedNeoForge'
+                url = new File(System.getenv('NEOFORGE_MAVEN')).toURI()
+            }
+        }
+        filter { includeVersion('net.neoforged', 'neoforge', '21.1.250') }
+    }
+}

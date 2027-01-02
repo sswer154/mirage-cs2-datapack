@@ -23,13 +23,20 @@ final class DangerZone {
     private int refresh;
     private Area blast, fire;
     void observe(ServerLevel level, Vec3 feet, int now) {
-        if (now < refresh) return;
+        if (now < refresh) {
+            if (!smoke.isEmpty() && !GrenadeManager.hasActiveSmoke(level)) {
+                smoke.clear();
+                refresh = now;
+            }
+            return;
+        }
         refresh = now + 5;
         smoke.clear();
         for (var s : GrenadeManager.activeSmokeVolumes(level)) {
             Vec3 center = new Vec3(s.x(), s.y(), s.z());
-            if (s.remainingTicks() > 60 && feet.distanceToSqr(center) < 64 * 64)
-                smoke.add(new Area(Kind.SMOKE, center, s.radius(), now + s.remainingTicks() - 60));
+            // activeSmokeVolumes already applies the configured fade. This is only a soft route cost.
+            if (s.remainingTicks() > 0 && feet.distanceToSqr(center) < 64 * 64)
+                smoke.add(new Area(Kind.SMOKE, center, s.radius(), Math.min(refresh, now + s.remainingTicks())));
         }
     }
     void burning(Vec3 feet, int now) { fire = new Area(Kind.FIRE, feet, 1.5, now + 10); }
@@ -38,8 +45,12 @@ final class DangerZone {
                 new Area(Kind.BLAST, seen.position(), seen.radius(), now + Math.max(1, seen.ticks()));
     }
     double cost(Vec3 start, Vec3 end, int now) {
+        return cost(start, end, now, false);
+    }
+    double cost(Vec3 start, Vec3 end, int now, boolean smokeAlreadyAvoided) {
         double sum = blast == null ? 0 : blast.cost(start, end, now);
         if (fire != null) sum += fire.cost(start, end, now);
+        if (smokeAlreadyAvoided) return sum;
         for (var zone : smoke) sum += zone.cost(start, end, now);
         return sum;
     }

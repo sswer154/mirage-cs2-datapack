@@ -8,6 +8,8 @@ import sys
 import tomllib
 from zipfile import BadZipFile, ZipFile
 
+from release_manifest import project_version
+
 
 ROOT = Path(__file__).resolve().parents[1]
 PACK = ROOT / "数据包/cs2_bomb_datapack"
@@ -15,7 +17,6 @@ DATA = PACK / "data/cs2"
 PAGES = {"rifles": 1, "smg": 2, "sniper": 3, "dmr": 3, "shotguns": 4, "mg": 5, "pistols": 6}
 SLOTS = {f"A{i:02}": slot for i, slot in enumerate((10, 11, 12, 19, 20, 21, 28, 29, 30, 37, 38, 39), 1)}
 SLOTS.update(B01=14, B02=15)
-VERSIONS = {"cs2fairplay": "0.8.5", "cs2server": "1.0.5", "cs2pve": "1.1.7"}
 # 实测后定案的挑战商品表。运行时仍由数据包控制，展示名只从死斗分类页读取。
 STOCK = {
     "A01": ("m16", "M16A4（全息）", 1, 550),
@@ -134,13 +135,13 @@ def check_artifacts():
     class_pkgs = {"cs2fairplay": "cs2fairplay", "cs2pve": "cs2coopmodels", "cs2server": "cs2shop"}
     mixin_names = {"cs2fairplay": "cs2fairplay.mixins.json", "cs2pve": "cs2coopmodels.mixins.json", "cs2server": "cs2shop.mixins.json"}
     meta = "META-INF/neoforge.mods.toml"
-    for mod, version in VERSIONS.items():
+    for mod in classes:
         source = ROOT / "源码" / mod
-        build = (source / "build.gradle").read_text(encoding="utf-8-sig")
-        require(re.findall(r"""(?m)^version\s*=\s*['"]([^'"]+)['"]""", build) == [version],
-                f"{mod} Gradle 版本不符")
+        version = project_version((source / "build.gradle").read_bytes(), mod)
         name = f"{mod}-{version}.jar"
-        require(name in docs, f"合作挑战文档未列出 {name}")
+        # The guide also records older deployments. Only the build and JAR metadata
+        # describe the version being checked out.
+        require(mod in docs, f"合作挑战文档未说明 {mod}")
         for side in ("服务端模组", "客户端模组"):
             jars = list((mods / side).glob(f"{mod}*.jar"))
             wanted = [] if side == "客户端模组" and mod == "cs2server" else [name]
@@ -166,9 +167,14 @@ def check_artifacts():
                             for suffix in ("", "_glow", "_parts", "_parts_glow")}
                 expected.update(folder + f"boss_phase{i}_glow.png" for i in (1, 2, 3))
                 expected.add(folder + "effects.png")
+                # The bundled JAR shares this folder with Hunt. Keep the challenge
+                # minimum and compare the complete asset set with the module sources.
+                resources = source / "src/main/resources"
+                textures = {p.relative_to(resources).as_posix() for p in (resources / folder).rglob("*.png")}
+                require(expected <= textures, "源码缺少挑战敌人贴图")
                 names = [n for n in archive.namelist() if n.startswith(folder) and n.endswith(".png")]
-                require(set(names) == expected and len(names) == len(expected), "敌人贴图清单不一致")
-                for key in expected:
+                require(set(names) == textures and len(names) == len(textures), "敌人贴图清单不一致")
+                for key in textures:
                     data = archive.read(key)
                     require(data == (source / "src/main/resources" / key).read_bytes(), f"{key} 与源码不同")
                     require(data[:8] == bytes.fromhex("89504e470d0a1a0a") and

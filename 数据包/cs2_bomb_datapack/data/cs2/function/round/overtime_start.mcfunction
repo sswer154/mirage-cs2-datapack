@@ -8,7 +8,7 @@ scoreboard players operation #target cs2_score_t += ot_half_rounds cs2_cfg
 scoreboard players add #target cs2_score_t 1
 scoreboard players set #timer cs2_timer 200
 bossbar set cs2:round visible false
-execute unless score #bomb cs2_bomb_state matches 3 run bossbar set cs2:bomb visible false
+function cs2:bomb/clear
 function cs2:join/swap
 function cs2:round/swap_state
 function cs2:econ/overtime

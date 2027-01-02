@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.gradle.userdev' version '7.1.39'
 }
 
-version = '0.8.11'
+version = '0.8.14'
 group = 'com.sandrone.cs2fairplay'
 
 apply from: '../cs2-config-layout.gradle'
@@ -88,5 +88,13 @@ def radarRegression = tasks.register('radarRegression', JavaExec) {
     dependsOn testClasses
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'local.cs2radar.RadarRegression'
+}
+['AuditArchiveRegression', 'CompatibilityRegression', 'OptionalMixinRegression', 'ConfigLayoutRegression'].each { regression ->
+    def runRegression = tasks.register(regression.uncapitalize(), JavaExec) {
+        dependsOn testClasses
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass = "com.sandrone.cs2fairplay.${regression}"
+    }
+    tasks.named('check') { dependsOn runRegression }
 }
 tasks.named('check') { dependsOn radarRegression, challengeRegression, admissionRegression, syncAndJamRegression, observerRegistryRegression, spectatorTimelineRegression, pveHuntHookRegression, terminalClearBridgeRegression, deathmatchProtectionRegression }

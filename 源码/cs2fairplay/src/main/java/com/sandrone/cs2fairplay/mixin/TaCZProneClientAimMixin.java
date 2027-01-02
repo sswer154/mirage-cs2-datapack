@@ -16,7 +16,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 abstract class TaCZProneClientAimMixin {
     @Shadow(remap = false) @Final private LocalPlayer player;
 
-    @Inject(method = "aim(Z)V", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "aim(Z)V", at = @At("HEAD"), cancellable = true, require = 0)
     private void cs2fairplay$blockAim(boolean aim, CallbackInfo ci) {
         if (aim && ProneClient.blocksHands(player)) ci.cancel();
     }

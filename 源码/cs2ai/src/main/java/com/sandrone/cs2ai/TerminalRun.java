@@ -49,7 +49,7 @@ final class TerminalRun {
         com.sandrone.cs2grenade.GrenadeManager.terminalListener(encounters.zones::nearMiss);
         site.dress(level);
         mission.begin();
-        broadcast("§b搜查军械库门外的俄军遗体");
+        broadcast("§b整备补给 · 出口亮绿灯后出发");
     }
 
     void broadcast(String text) {
@@ -220,9 +220,13 @@ final class TerminalRun {
             beyond.remove(s.id);
             if (p.onGround() && !p.isInWater() && level.noCollision(p, p.getBoundingBox()))
                 safe.put(s.id, p.position());
-            if (site.barbed(p.position()) && ticks % 5 == 0)
-                p.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 12, 1, false, false, false));
+            if (ticks % 5 == 0) wire(p);
         }
+    }
+
+    void wire(net.minecraft.world.entity.LivingEntity actor) {
+        if (site.barbed(actor.position()))
+            actor.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 12, 1, false, false, false));
     }
 
     private void artillery(List<TerminalCampaign.Seat> live) {
@@ -284,13 +288,9 @@ final class TerminalRun {
                 live.add(s);
                 if (ticks % 10 == 0) s.rations.refill(p);
             }
-            if (ticks % 10 == 0) {
-                String label = repairing(s) ? "修补护甲中" : mission.status(p);
-                p.displayClientMessage(Component.literal(label), true);
-            }
         }
         if (live.isEmpty()) {
-            if (mission.boarding()) mission.tick();
+            if (mission.boarding() || mission.preparing()) mission.tick();
             return;
         }
         if (ticks == 20) {
@@ -305,6 +305,12 @@ final class TerminalRun {
         encounters.tick(live);
         artillery(live);
         mission.tick();
+        if (ticks % 10 == 0 && campaign.active()) {
+            for (var s : campaign.roster()) if (s.online()) {
+                String label = repairing(s) && !mission.boarding() ? "修补护甲中" : mission.status(s.player);
+                s.player.displayClientMessage(Component.literal(label), true);
+            }
+        }
     }
 
     void clear() {

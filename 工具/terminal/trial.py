@@ -6,7 +6,7 @@ import json
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from bounds import CURTAINS
-from plan import ACCESS, FAILURE, GATES, POINTS, RELAYS, SALLY, SHAFT
+from plan import ACCESS, FAILURE, GATES, MESH, POINTS, RELAYS, SALLY, SHAFT, SIDE_GATE, sump_span
 from walk import TOUCH
 from world import ANCHOR, HIGH, D, W
 
@@ -19,12 +19,12 @@ ACTIONS = [
     ("armory_lock", 2, "军械库 · 开锁"),
     ("gear", 2, "军械库储物柜 · 检查装备"),
     ("alpha1", 2, "木桌 · 取 Alpha-1 证据箱"),
-    ("card", 3, "穿过后门去海运楼 · 在倒地取款机旁取门卡"),
+    ("card", 3, "海运楼 · 在横放的蓝色取款机上取门卡"),
     ("d3", 4, "行政楼 D3 · 刷卡"),
     ("second", 4, "进入 D3 安全室"),
-    ("sz3", 5, "双仓库 · 取 SZ-1"),
+    ("sz3", 5, "仓外营地 · 搜索 SZ-1"),
     ("heavy", 5, "油库重门 · 使用 SZ-1"),
-    ("kit", 6, "穿过重门 · 到工作台取工具包"),
+    ("kit", 6, "穿过重门 · 到装甲车前的条纹路障取工具包"),
     (FAILURE, 7, "油库重门外 · 检修蓝色电箱 EP02"),
     ("drain", 8, "泵站 · 启动排水"),
     ("pier_key", 9, "下层保险箱 · 取码头钥匙"),
@@ -34,7 +34,7 @@ ACTIONS = [
     ("exit", 11, "全队登船 · 抵达绿色撤离区"),
 ]
 AUTO = {"second", "fork", "ramp", "exit"}
-CHOICES = {"key1": ["key1", "key2", "key3"], "sz3": [f"sz{i}" for i in range(1, 6)]}
+CHOICES = {"key1": ["key1", "key2", "key3"], "sz3": [f"sz{i}" for i in range(1, 7)]}
 DRAIN = 12
 DONE = len(ACTIONS) + 1
 FOLDER = "data/terminal_walk/function/"
@@ -95,7 +95,7 @@ def trial(b, paths):
         }
     )
     # A rehearsing player is recovered even if a test command put them past the seawall.
-    # The pump stairs, sump and insurance box at feet Y=60 are legitimate locations.
+    # The pump stairs, sump and insurance box at feet Y=63 are legitimate locations.
     sx, sy, sz = ANCHOR
     spawn = f"{sx + 0.5} {sy} {sz + 0.5}"
     safe = f"tp @s {spawn} 90 0"
@@ -174,13 +174,17 @@ def trial(b, paths):
             number("step", 0),
             number("pulse", 0),
             number("water", 0),
+            number("fuse", 0),
             number("time", 0),
         ],
     )
-    # The angled basin crosses four chunks. A diagonal pair alone may load before
+    # The angled basin spans six chunks. A diagonal pair alone may load before
     # the other corners. Never advance the level counter after a skipped fill.
     p, q = SHAFT
-    basin_ready = " ".join(f"if loaded {x} 60 {z}" for x in (p[0], q[0]) for z in (p[2], q[2]))
+    basin_ready = " ".join(
+        f"if loaded {x} {p[1]} {z}"
+        for x in (p[0], q[0]) for z in (p[2], 160, q[2])
+    )
     basin_ready += f" if loaded {pos(ACCESS[0])}"
     fn(
         "play",
@@ -192,6 +196,7 @@ def trial(b, paths):
             f"execute if score #pulse {obj} matches 10.. run function terminal_walk:display",
             score(f"16..{DONE - 1}", "function terminal_walk:countdown"),
             f"execute if score #water {obj} matches 1.. {basin_ready} run function terminal_walk:pump",
+            score("9", f"execute if score #fuse {obj} matches 1.. if loaded 494 65 270 run function terminal_walk:fuse"),
             score(f"{DONE}..", "function terminal_walk:rejoin"),
             f"execute as {members} at @s if dimension minecraft:overworld run function terminal_walk:nearby",
         ],
@@ -215,13 +220,31 @@ def trial(b, paths):
         ],
     )
     fn("timeout", [number("step", DONE + 1)])
-    # A distance selector only sees the current dimension. Count the
-    # global party separately, then count visitors on deck from its centre.
+    fn("fuse", [
+        f"scoreboard players remove #fuse {obj} 1",
+        f"execute if score #fuse {obj} matches 0 run function terminal_walk:breach",
+    ])
+    fn("breach", [
+        "fill 494 65 270 494 66 270 air",
+        f"particle minecraft:explosion 494.5 66 270.5 0 0 0 0 1 normal {members}",
+        f"playsound minecraft:entity.generic.explode block {members} 494.5 66 270.5 2",
+        number("step", 10),
+    ])
+    # Test player feet against the 5 x 5 painted deck, not a sphere or
+    # a selector that includes any player hitbox touching the boundary.
+    pack["data/terminal_walk/predicate/aboard.json"] = dump({
+        "condition": "minecraft:location_check",
+        "predicate": {"dimension": "minecraft:overworld", "position": {
+            "x": {"min": 321, "max": 325.999999},
+            "y": {"min": 65.75, "max": 67.999999},
+            "z": {"min": 672, "max": 676.999999},
+        }},
+    })
     fn(
         "boarding",
         [
             f"execute store result score #party {obj} if entity {members}",
-            f"execute store result score #aboard {obj} if entity @a[tag={TAG},gamemode=!spectator,distance=..3.2]",
+            f"execute store result score #aboard {obj} if entity @a[tag={TAG},gamemode=!spectator,predicate=terminal_walk:aboard]",
             f"execute if score #party {obj} = #aboard {obj} run function terminal_walk:take/exit",
         ],
     )
@@ -234,9 +257,9 @@ def trial(b, paths):
     fn("night", ["time set midnight", "weather rain 1d"])
     fn("day", ["time set 3500", "weather clear 1d"])
     pump = [f"scoreboard players add #water {obj} 1"]
-    for n, y in enumerate((63, 62, 61, 60), 1):
+    for n, y in enumerate((64, 63), 1):
         pump.append(
-            f"execute if score #water {obj} matches {n * 12} run fill {p[0]} {y} {p[2]} {q[0]} {y} {q[2]} air replace water"
+            f"execute if score #water {obj} matches {n * 24} run fill {p[0]} {y} {p[2]} {q[0]} {y} {q[2]} air replace water"
         )
     pump.extend(
         [
@@ -286,9 +309,8 @@ def trial(b, paths):
     fn("raise_curtains", lock)
     op = {
         "armory_lock": [block_gate("armory_lock")],
-        "gear": ["function terminal_walk:open_armory_rear"],
         "d3": [block_gate("d3")],
-        "heavy": [f"fill {pos(GATES['heavy'][0])} {pos(GATES['heavy'][1])} air"],
+        "heavy": [number("fuse", 100), say("炸药已安装，五秒后起爆。退到掩体后！")],
         FAILURE: [f"setblock {pos(panel)} lime_concrete", "function terminal_walk:open_pump_gate"],
         "drain": [
             number("water", 1),
@@ -298,13 +320,20 @@ def trial(b, paths):
         "pier_key": ["function terminal_walk:open_grilles"],
         "evac": [
             block_gate("evac"),
+            block_gate("evac_exit"),
+            f"execute as {members} at @s run playsound minecraft:block.bell.use player @s ~ ~ ~ 1 0.65",
             "function terminal_walk:lower_curtains",
             number("time", 3600),
             number("left", 180),
         ],
         "exit": ["function terminal_walk:finish"],
     }
-    near = []
+    mx, my, mz = MESH
+    cut = f"fill {mx - 1} {my} {mz} {mx + 1} {my + 2} {mz}"
+    near = [
+        f"execute if score #step {obj} matches 8.. positioned {mx + .5} {my} {mz + .5} "
+        f"if entity @s[distance=..2.5] if predicate terminal_walk:using if block {pos(MESH)} iron_bars run {cut} air",
+    ]
     # Keep the night unmarked unless a participant opts into their own trail.
     hints = [
         number("pulse", 0),
@@ -316,7 +345,7 @@ def trial(b, paths):
     # Reversed tests prevent two adjacent actions from being completed in a single pass.
     for i, (key, stage, label) in reversed(list(enumerate(ACTIONS, 1))):
         done = list(op.get(key, []))
-        if key != "drain":
+        if key not in ("drain", "heavy"):
             done.append(number("step", i + 1))
         done.append("playsound minecraft:block.note_block.chime player @s ~ ~ ~ 0.65 1.3")
         fn("take/" + key, done)
@@ -325,7 +354,10 @@ def trial(b, paths):
             test = f"execute if score #step {obj} matches {i}"
             if key == "drain":
                 test += f" if score #water {obj} matches 0"
-            test += f" positioned {x + 0.5} {y} {z + 0.5} if entity @s[distance=..1.8]"
+            if key == "heavy":
+                test += f" if score #fuse {obj} matches 0"
+            if key != "exit":
+                test += f" positioned {x + 0.5} {y} {z + 0.5} if entity @s[distance=..1.8]"
             if key == "drain":
                 near.append(
                     test
@@ -378,8 +410,9 @@ def trial(b, paths):
         ]
     )
     # Restore only rehearsal changes, once an affected area is loaded again after a restart.
-    for key in ("armory_lock", "d3", "evac", *RELAYS):
-        i = next(i for i, a in enumerate(ACTIONS, 1) if a[0] == key)
+    for key in ("armory_lock", "d3", "evac", "evac_exit", *RELAYS):
+        action = "evac" if key == "evac_exit" else key
+        i = next(i for i, a in enumerate(ACTIONS, 1) if a[0] == action)
         target = RELAYS.get(key, key)
         (x, y, z), (u, _, w) = GATES[target]
         if key in RELAYS:
@@ -410,7 +443,17 @@ def trial(b, paths):
         name = f"restore_heavy/{chunk}"
         assert b.at(x, y, start) != "air"
         fn(name, [restore(x, h, c) for h in range(y, v + 1) for c in range(start, end + 1)])
-        retry("..9", (x, y, start), "air", "function terminal_walk:" + name)
+        probe = 270 if start <= 270 <= end else start
+        retry("..9", (x, y, probe), "air", "function terminal_walk:" + name)
+    retry("..7", MESH, "air", f"{cut} iron_bars[east=true,west=true]")
+    # The lobby leaves can be opened independently by players. Restore
+    # the two halves of each on the next run before the card reader opens.
+    for x in (627, 628):
+        for y in (65, 66):
+            retry("..6", (x, y, 358), "spruce_door[open=true]", restore(x, y, 358))
+    x, y, z = SIDE_GATE
+    for h in (y, y + 1):
+        retry("..6", (x, h, z), "waxed_weathered_copper_door[open=true]", restore(x, h, z))
     retry("..11", panel, "lime_concrete", restore(*panel))
     hints.extend(
         [
@@ -424,7 +467,10 @@ def trial(b, paths):
         "refill",
         [
             f"fill {pos(ACCESS[0])} {pos(ACCESS[1])} iron_block",
-            f"fill {p[0]} 60 {p[2]} {pos(q)} water replace air",
+            # Fill only the one-metre strips originally under water. A
+            # whole bounding box would also flood the lower stair tread.
+            *[f"fill {sump_span(z)[0]} 63 {z} {sump_span(z)[1]} 64 {z} water replace air"
+              for z in range(q[2], p[2] - 1, -1)],
             restore(*indicator),
             restore(*lever),
         ],
@@ -469,6 +515,7 @@ def trial(b, paths):
             "execute unless data storage terminal_walk:state installed run function terminal_walk:init",
             number("step", 1),
             number("water", 0),
+            number("fuse", 0),
             number("time", 0),
             number("pulse", 9),
             f"tag @s add {TAG}",

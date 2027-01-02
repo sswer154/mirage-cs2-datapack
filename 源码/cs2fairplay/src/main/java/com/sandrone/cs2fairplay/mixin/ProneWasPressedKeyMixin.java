@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Pseudo
 @Mixin(targets = "net.mcreator.pronewaspressed.network.ProneMessage", remap = false)
 abstract class ProneWasPressedKeyMixin {
-    @Inject(method = "pressAction(Lnet/minecraft/world/entity/player/Player;II)V", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "pressAction(Lnet/minecraft/world/entity/player/Player;II)V", at = @At("HEAD"), cancellable = true, require = 0)
     private static void cs2fairplay$redirectKey(Player player, int event, int pressedMillis, CallbackInfo ci) {
         if (player == null || event != 0 && event != 1) return;
         boolean handled = player instanceof ServerPlayer server ? ProneServer.nativeRequest(server, event == 0)

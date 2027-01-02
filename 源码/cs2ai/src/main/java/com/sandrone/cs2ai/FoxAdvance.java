@@ -27,7 +27,7 @@ final class FoxAdvance {
         var feet = bot.position();
         var squad = bot.raidMatch.squads.get(bot.raid.zoneId);
         return choose(bot.getUUID(), feet, goal, next, now, bot.getHealth() <= .48 * bot.getMaxHealth(),
-                p -> board.crossesLoss(feet, p, now),
+                p -> BotNavigation.smoky(bot, p) || board.crossesLoss(feet, p, now),
                 p -> !bot.brain.wasRejected(p, now) && !bot.raid.dangerous(p, now)
                         && (squad == null || !squad.occupied(bot.getUUID(), p))
                         && RaidMovement.clear(bot, p) && RaidMovement.lane(bot, feet, p));

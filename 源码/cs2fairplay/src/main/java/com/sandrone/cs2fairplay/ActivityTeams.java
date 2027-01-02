@@ -40,7 +40,7 @@ public final class ActivityTeams {
         event.getDispatcher().register(Commands.literal("cs2team").requires(s -> s.hasPermission(2))
                 .then(Commands.literal("save").executes(c -> {
                     var player = c.getSource().getPlayerOrException();
-                    if (Deathmatch.hasPendingReturn(player) || ModeOwnership.raid(player)
+                    if (Deathmatch.hasPendingReturn(player) || ModeOwnership.occupied(player)
                             || ChallengeMode.hasReturn(player) || owner(team(player)) == Owner.DEATHMATCH) {
                         c.getSource().sendFailure(Component.literal("请先退出原对局并完成返还。"));
                         return 0;
@@ -60,6 +60,7 @@ public final class ActivityTeams {
     }
 
     private static boolean update(ServerPlayer player, Owner mode, boolean capture) {
+        if (ModeOwnership.occupied(player)) return false;
         try {
             var server = player.server;
             var board = server.getScoreboard();

@@ -69,10 +69,8 @@ final class MatchReview {
     private enum ViewMode { VERIFY_ONLY, SHOW, CASES, TIMELINE }
 
     private MatchReview() {}
-    private static final Path CONFIG_PATH = Cs2ConfigLayout.prepare("cs2fairplay-match-review.json");
-
     static Config loadConfig() {
-        Path file = CONFIG_PATH;
+        Path file = Cs2ConfigLayout.prepare("cs2fairplay-match-review.json");
         try {
             if (Files.notExists(file)) {
                 Files.writeString(file, JSON.toJson(DEFAULTS), StandardOpenOption.CREATE_NEW);
@@ -88,16 +86,9 @@ final class MatchReview {
     }
 
     static void write(Path directory, int auditStartGameTick, Config config, List<Subject> subjects, List<String> clientEvidenceFiles) {
-        try {
-            Files.writeString(directory.resolve(FILE),
-                    JSON.toJson(new Report(1, "manual_review_only", directory.getFileName().toString(), auditStartGameTick,
-                            config, subjects, clientEvidenceFiles)),
-                    StandardOpenOption.CREATE_NEW);
-        } catch (java.nio.file.FileAlreadyExistsException ignored) {
-            // A second settlement must not overwrite the first report.
-        } catch (IOException error) {
-            Cs2FairPlay.LOGGER.warn("Could not write CS2 match review {}", directory, error);
-        }
+        var report = new Report(1, "manual_review_only", directory.getFileName().toString(), auditStartGameTick,
+                config, List.copyOf(subjects), List.copyOf(clientEvidenceFiles));
+        AuditJournal.report(directory.resolve(FILE), () -> JSON.toJson(report));
     }
 
     static void register(RegisterCommandsEvent event) {

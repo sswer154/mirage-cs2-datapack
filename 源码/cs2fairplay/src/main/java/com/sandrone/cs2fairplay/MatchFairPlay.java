@@ -133,6 +133,7 @@ public final class MatchFairPlay {
 
     static final String PVE_CAST_TAG = "cs2_pve_casting";
     private static final String RAID_CAST_TAG = "cs2_raid_casting";
+    private static final String TERMINAL_CAST_TAG = "cs2_terminal_casting";
     private static final String RAINPORT_CAST_TAG = "cs2_rainport_casting";
 
     static int observerRevision(ServerPlayer viewer) {
@@ -174,7 +175,7 @@ public final class MatchFairPlay {
         if (team(player).equals("cs2_cast")) return true;
         // Unaffiliated spectators can opt into PvE only. A dead combatant never gains caster privileges.
         return !active(player.server) && !Deathmatch.inProgress(player.server)
-                && !ModeOwnership.raid(player) && !ModeOwnership.rainport(player) && !ModeOwnership.hunt(player)
+                && !ModeOwnership.occupied(player)
                 && !ChallengeMode.hasReturn(player)
                 && pveRunning(player.server, SpectatorRules.Arena.NONE);
     }
@@ -502,6 +503,7 @@ public final class MatchFairPlay {
     private static int checkJoin(CommandSourceStack source, String side) throws CommandSyntaxException {
         ServerPlayer player = source.getPlayerOrException();
         MinecraftServer server = source.getServer();
+        if (ModeOwnership.occupied(player)) return 0;
         if (formal(server)) return require(player);
         if (!active(server) || server.getPlayerList().getPlayers().stream()
                 .noneMatch(p -> p != player && participant(p) && !side.equals(team(p)))) return 1;
@@ -767,6 +769,9 @@ public final class MatchFairPlay {
             var hudArena = pveCast ? pveHudArena(server, player) : SpectatorRules.Arena.NONE;
             if (hudArena == SpectatorRules.Arena.RAID) player.addTag(RAID_CAST_TAG);
             else player.removeTag(RAID_CAST_TAG);
+            // A free camera with a PvE scoreboard has not opted in to the port's weather.
+            if (casting && hudArena == SpectatorRules.Arena.TERMINAL) player.addTag(TERMINAL_CAST_TAG);
+            else player.removeTag(TERMINAL_CAST_TAG);
             if (hudArena == SpectatorRules.Arena.RAINPORT) player.addTag(RAINPORT_CAST_TAG);
             else player.removeTag(RAINPORT_CAST_TAG);
             if (Cs2FairPlay.ready(player)) {
@@ -862,7 +867,7 @@ public final class MatchFairPlay {
     }
 
     public static boolean inPreparation(ServerPlayer player) {
-        return player.isAlive() && !player.isSpectator() && !ModeOwnership.raid(player)
+        return player.isAlive() && !player.isSpectator() && !ModeOwnership.occupied(player)
                 && state(player.getServer(), "#state", "cs2_state") == 2;
     }
 
@@ -1086,6 +1091,7 @@ public final class MatchFairPlay {
             SENT.remove(player);
             player.removeTag(PVE_CAST_TAG);
             player.removeTag(RAID_CAST_TAG);
+            player.removeTag(TERMINAL_CAST_TAG);
             player.removeTag(RAINPORT_CAST_TAG);
             REBINDS.remove(player.getUUID());
             ProneTaCZ.forget(player.getUUID());

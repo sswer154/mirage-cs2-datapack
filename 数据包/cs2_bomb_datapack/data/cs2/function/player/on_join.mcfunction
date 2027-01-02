@@ -1,7 +1,6 @@
 # 重连/中途加入
 function cs2:panel/enable_triggers
-execute if entity @s[tag=cs2_raid_member] run return 0
-execute if entity @s[tag=cs2_icebreaker] run return 0
+execute unless function cs2:player/mode_free run return 0
 execute if score @s cs2_dm matches 1 run return 0
 execute if score @s cs2_pve matches 1 run return 0
 execute if entity @s[team=cs2dm_lobby_t] run return 0

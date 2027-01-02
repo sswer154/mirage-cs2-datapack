@@ -9,6 +9,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.BossEvent;
+import net.minecraft.world.scores.ScoreHolder;
+import net.minecraft.world.scores.Scoreboard;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
@@ -117,6 +119,11 @@ public final class C4Defuse {
         }
     }
 
+    static void clearFinished(Scoreboard board) {
+        // Another CT may already have advanced their bar earlier in this server tick.
+        if (!CHANNELS.isEmpty() && !canDefuse(board)) clearAll();
+    }
+
     public static void clearAll() {
         for (Channel ch : CHANNELS.values()) {
             ch.bar.removePlayer(ch.player);
@@ -132,11 +139,26 @@ public final class C4Defuse {
         if (score(player, "cs2_team") != 2 || score(player, "cs2_alive") != 1) {
             return false;
         }
-        if (fake("#state", "cs2_state", player) != 4
-                || fake("#bomb_timer", "cs2_bomb_timer", player) <= 0) {
-            return false;
-        }
-        return nearBomb(player, 3.5);
+        return canDefuse(player.getScoreboard()) && nearBomb(player, 3.5);
+    }
+
+    static boolean canDefuse(Scoreboard board) {
+        return read(board, "#state", "cs2_state") == 4 && C4Objective.isPlanted(board)
+                && read(board, "#bomb_timer", "cs2_bomb_timer") > 0
+                && read(board, "#boom_armed", "cs2_counts") <= 0;
+    }
+
+    // Datapack tick precedes ServerTickEvent.Post. A -1 latch leaves exactly
+    // the final tick available for an existing channel, then expires once.
+    static boolean pendingExpiry(Scoreboard board) {
+        return read(board, "#boom_armed", "cs2_counts") == -1
+                && read(board, "#bomb_timer", "cs2_bomb_timer") == 1 && canDefuse(board);
+    }
+
+    private static int read(Scoreboard board, String name, String objective) {
+        var key = board.getObjective(objective);
+        var score = key == null ? null : board.getPlayerScoreInfo(ScoreHolder.forNameOnly(name), key);
+        return score == null ? 0 : score.value();
     }
 
     /** 右键方块/空气时穿透草丛等非固体植物直接对准拆弹。 */

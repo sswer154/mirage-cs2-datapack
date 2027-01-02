@@ -22,6 +22,10 @@ import net.neoforged.neoforge.attachment.AttachmentType;
 
 public final class SpectatorHands {
     private static RenderPlayer proxy;
+    private static final SpectatorPlayback.ViewBinding VIEW = new SpectatorPlayback.ViewBinding(() -> {
+        proxy = null;
+        SpectatorGunRenderer.rebind();
+    });
     private static RenderPlayer rendering;
     private static MultiBufferSource.BufferSource renderingBuffers;
     private static float scopeAim = Float.NaN;
@@ -52,12 +56,11 @@ public final class SpectatorHands {
 
     public static void render(Minecraft game, AbstractClientPlayer target, PoseStack pose,
                               MultiBufferSource.BufferSource buffers, float partialTick, boolean drawMain, boolean drawOff) {
-        if (proxy == null || proxy.target != target || proxy.connection != game.getConnection()) {
-            if (proxy != null) SpectatorGunRenderer.reset();
-            proxy = new RenderPlayer(game, target);
-        }
+        VIEW.bind(target, game.getConnection());
+        if (proxy == null) proxy = new RenderPlayer(game, target);
         ItemStack main = target.getMainHandItem();
         boolean holdingGun = SpectatorGunRenderer.isGun(main);
+        if (!holdingGun) SpectatorGunRenderer.unequipped();
         proxy.copyRenderState(partialTick, holdingGun);
         int light = game.getEntityRenderDispatcher().getPackedLightCoords(target, partialTick);
         rendering = proxy;
@@ -151,9 +154,16 @@ public final class SpectatorHands {
         return rendering != null && Float.isFinite(scopeAim) ? scopeAim : localAim;
     }
 
+    static void beforeAction(AbstractClientPlayer target) {
+        VIEW.bind(target, Minecraft.getInstance().getConnection());
+    }
+
+    static void rebind() {
+        VIEW.clear();
+    }
+
     static void reset() {
-        proxy = null;
-        SpectatorGunRenderer.reset();
+        rebind();
         ChallengeGuns.clearObservedClient();
     }
 
@@ -201,11 +211,12 @@ public final class SpectatorHands {
             this.bob = target.bob;
             this.yBodyRot = target.yBodyRot;
             this.yBodyRotO = target.yBodyRotO;
-            this.swinging = target.swinging;
-            this.swingTime = target.swingTime;
-            this.swingingArm = target.swingingArm;
-            this.attackAnim = target.attackAnim;
-            this.oAttackAnim = target.oAttackAnim;
+            // Gun arms follow the weapon bones. A second vanilla swing moves them out of the grip.
+            this.swinging = !holdingGun && target.swinging;
+            this.swingTime = holdingGun ? 0 : target.swingTime;
+            this.swingingArm = holdingGun ? InteractionHand.MAIN_HAND : target.swingingArm;
+            this.attackAnim = holdingGun ? 0f : target.attackAnim;
+            this.oAttackAnim = holdingGun ? 0f : target.oAttackAnim;
             setPose(target.getPose());
             setShiftKeyDown(target.isShiftKeyDown());
             setSprinting(target.isSprinting());

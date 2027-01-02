@@ -1,5 +1,12 @@
 pluginManagement {
     repositories {
+        // Clean builds must resolve the plugin marker and implementation without a developer cache.
+        maven {
+            name = 'NeoForgePlugins'
+            url = 'https://maven.neoforged.net/releases'
+            content { includeGroupByRegex('net[.]neoforged([.].*)?') }
+        }
+        mavenCentral()
         maven {
             name = 'CleanroomMC'
             url = 'https://maven.cleanroommc.com'

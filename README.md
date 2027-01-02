@@ -1,48 +1,53 @@
-# CS2 更新包（2026-12-15）
+# Mirage CS2 更新包 · 2027 年 1 月 2 日
 
-本次更新汇总自上一次正式更新（2026-12-10，`9b7ebbe`，见[#967](https://github.com/sswer154/mirage-cs2-datapack/issues/967)）之后合入 `master` 的全部内容，仓库对应 `ef7b04f`。较早功能见 [CHANGELOG.md](CHANGELOG.md) 和[数据包说明](数据包/cs2_bomb_datapack/README.md)，本次完整更新报告见[更新日志 #1099](https://github.com/sswer154/mirage-cs2-datapack/issues/1099)。
+**终点站 2.2 已上线。** 雨夜出发，穿过军械库和海运楼，恢复泵站供电，最后从 T9 登船。进服前请关闭游戏，用 [CS2 模组更新器 1.4.3](https://github.com/sswer154/mirage-cs2-datapack/raw/c2bda957fe3ea13f9e063c65a7c516c4c399a160/%E6%9B%B4%E6%96%B0%E5%99%A8/CS2%E6%A8%A1%E7%BB%84%E6%9B%B4%E6%96%B0%E5%99%A8.exe) 同步四个客户端模组和两个资源包。
 
-## 破冰船 · 黑狐突袭模式（V3-Doors）
+[玩家公告](更新公告.md) · [终点站路线图](地图/终点站/Terminal-导览.png) · [本次更新日志](https://github.com/sswer154/mirage-cs2-datapack/issues?q=is%3Aissue%20in%3Atitle%20%22%5B%E6%9B%B4%E6%96%B0%E6%97%A5%E5%BF%97%5D%EF%BC%882027-01-02%EF%BC%89%E6%9B%B4%E6%96%B0%22) · [安装文件](#安装文件)
 
-- 新增 1–4 人高难合作突袭模式：`/cs2raid join` 打开战前预算商店（1–4 人预算 `5200 / 4500 / 4200 / 4000`），`/cs2raid ready` 出击，完整覆盖七阶段门禁推进、20 秒倒地救援（2 分钟超时转观战）、50 分钟限时与 H 区 15 秒撤离，局后自动零残余复原地图门禁、门叶与物资桶。
-- 对接 `V3-Doors` 地图：支持普通配对双门短按开关（开 16t / 关 12t，切槽中断归零）与 Bot 单向推门、10 扇锁定刷卡铁门、7 组主线门禁、防当面刷怪预刷机制（阶段 2 预刷停机坪，阶段 3 预刷 U 型弯与锁链门）及 U 型弯纵深安全刷点。
-- 重构黑狐 AI 与投掷物：0.25–0.4 秒四级瞄准递增、精锐与 Wedge 4 格水平 360° 感知、Wedge 四级闪身与击倒后撤、AI 躲雷与投掷；新增催泪弹（黑暗视野，防毒面具免疫）、碰炸手雷与破冰船高伤窄范围手雷。
-- 实装动态穿甲护甲损耗与维修系统：全身四件套按剩余耐久动态折算有效护甲等级并同步放大穿透，商店与补给箱新增 10 秒维修套件，轮机房出口 2F 机库提供每人每局 1 次免费检修台；黑狐阵亡掉落 27 格尸体搜刮箱（含残耐久护甲与投掷物）。
-- 内置 5 兵种 64×64 专属战术皮肤与原生 3D 战术挂件层（肉鸽、骑士立体骷髅面甲、黑狐双滤罐防毒面具、精锐 GPNVG-18 四目夜视仪、Wedge 兜底外观）；Wedge 接入 YSM 2.6.5 渲染代理自动同步服务器自定义模型 `黑色酒狐.ysm`，并配备 20 组黑狐/Wedge/骑士语音事件接口（客户端另配本地 `Icebreaker-Voice-Pack.zip`）。
+本页汇总[上次正式更新 #1099](https://github.com/sswer154/mirage-cs2-datapack/issues/1099) 之后的变化。下载固定在[本次部署提交 c2bda957](https://github.com/sswer154/mirage-cs2-datapack/commit/c2bda957fe3ea13f9e063c65a7c516c4c399a160)。此前功能见[历史变更](CHANGELOG.md)和[数据包说明](数据包/cs2_bomb_datapack/README.md)。
 
-## CS2 风格 PvP 圆形小地图
+## 终点站的两条取卡路线
 
-- `CS2 Team Radar 2.1.0` 重写为左上角圆形 CS2 风格战术雷达（不开大地图、无缩放键、无烟雾圆圈），**仅服务 PvP（爆破与死斗）**，彻底排除潮汐合作与破冰船等 PvE 模式。
-- 视角跟随平滑旋转 + 半透明 FOV 视野锥 + 楼层自适应高对比平面图（楼梯/上坡与门洞清晰识别，墙体锐利描边）。
-- 爆破模式显示 `A` / `B` 包点字母、C4 携带者高亮 / 掉包标记（T 实时见，CT 目击共享）/ 已下包脉冲；服务端按真实视线、烟雾与闪光遮挡计算己方共享敌人红点与脱离视野后 2.5 秒淡出问号 `?`，队友支持 5 色朝向尖角、楼层高低差 `▲/▼` 与阵亡 `×` 标记。
-- `CS2 Fair Play 0.7.3` 在 `ModAdmission` 官方白名单中同步放行新版 `nearbyradar 2.1.0`（过渡期兼容 `2.0.1`），篡改或第三方小地图仍严格拦截。
+从 **当前模式 → 合作 PvE → 战术撤离 → 终点站** 进入，或输入 `/cs2terminal lobby`。1–3 人单命出击，每人消耗一张港口通行证。把破冰船船长室的当局通行证带出后，成功撤离的队员各得一张。也能用 1,500 点可用收藏品积分兑换一张，每人最多持有五张。
 
-## 合作挑战 · 潮汐实验室
+1. **先领急救，再去领装。** 战前有 36 格免费配装。全局限时 45 分钟，开局整备室的 15 秒也计时。领装前可在灯笼旁的桌上领取急救品，每人每局一次。到军械库后搜自己的装备柜。
+2. **在军械库留意门禁卡。** 每局有 25% 的机会由一名非领队黑狐携卡。搜到卡就能直奔 D3。没拿到则去海运楼 ATM 上的武器箱取卡。两条路线都要在 D3 刷卡。
+3. **过油库，查泵站。** SZ-1 引爆后只打开行人门。取炸药前也能靠力量效果或两人配合推开整门。从 EP01–05 中抽取故障点，单人或双人修一处，三人修两处。读线路图和修电箱分开操作。
+4. **先集合再检票。** 首次开门后改为 180 秒倒计时，重开门不会重置。跳板通向甲板，计时结束时所有幸存者都要站在 T9 的绿色集合区内。
 
-- 合作挑战 0.7.x 加入可配置波次成长、16 项含 TaCZ 双端加成的可抽选强化与四条流派羁绊、倒地救援、全员准备 3 秒开波（普通/强化休整 25/35 秒）、无尽/每周分榜、通用动态区域封锁七桥同步终端门禁及 `CS2 Coop Models 0.2.0` 十种特殊敌人外观与预警。
-- 潮汐补给站重排 14 件商品并支持七折换购与赠弹；开局改发 TaCZ 有限钻石弹药盒并软兼容 `InventoryFree` 锁格，竞技模式保留原无限盒与副手盾牌。
+十个区域重新校正了道路、室内陈设、门禁、楼梯和掩体。前三区每局计划安排 28–58 名游荡者，实际到场人数随路线和交火变化。军械库两组黑狐分走 A、C 两路，海运楼守军在小队接近时出动。全图任务单位同时最多 26 人，每 10 刻最多进场 8 人，各防区黑狐和首领编队有预留名额。
 
-## 爆破、死斗、Bot 与音效
+## 破冰船与其他合作玩法
 
-- 爆破商店同步 #395 的 45 款枪械与道具定价；爆破 C4 改为 20 HP 距离衰减、上下包点隔离与客户端动态冲击波效果。
-- 死斗击杀将玩家与 AI 分开统计并接入反作弊审核与模组准入审查；Bot 升级局部感知、听觉分发、分叉推进与卡角脱困。
-- `CS2 Footsteps 0.3.6` 强化室内早期反射、空间尺度混响并支持运行中热切换输出音频设备。
+- **破冰船** 新增夜视仪，默认按 J 切换，和防毒面具各需 300 分，二选一。实际出击队员锁定第一人称，禁用副手切换、调试组合键和 Xaero 大地图。黑狐会分路查点，精锐与 Wedge 跨区接敌后能继续跟踪目标。顶层搜索组可沿楼梯上下，留守组守住本层。
+- **烟幕与静步** 默认按住左 Alt 静步，站立速度为正常的 54%，不能疾跑。两张撤离图的黑狐会绕开烟幕，被烟笼罩时尝试撤出。一名队员遭到穿烟射击后，同组成员均可向威胁方向压制。
+- **0 号封锁线** 在合作 PvE 的推进战役与猎场分类中开放。1–4 人从三种专精中选择，穿过五幕 16 段地铁关卡。修复双子首领重复复活、贴身射击漏判和解说视野问题。
+- **雨夜临港与波次挑战** 增加灼翼天台终战，合并猎场与临港的同刻粒子消息。挑战手雷按投掷者结算伤害和赏金。跨模式入队与断线返回时先核对背包，避免任务物品带出或原装备被覆盖。
 
-## 安装产物
+## 对战和观战
 
-| 安装位置 | 文件 | 生效方式 |
-| --- | --- | --- |
-| 服务端数据包目录 | [cs2_bomb_datapack.zip](https://github.com/sswer154/mirage-cs2-datapack/raw/ef7b04f03d771dd681ab566bd570f896ed8865c5/%E6%95%B0%E6%8D%AE%E5%8C%85/cs2_bomb_datapack.zip) | 替换后执行 `/reload`，或随模组更新重启服务端 |
-| 服务端模组目录 | [CS2 AI 0.5.1](https://github.com/sswer154/mirage-cs2-datapack/raw/ef7b04f03d771dd681ab566bd570f896ed8865c5/%E6%A8%A1%E7%BB%84/mods/%E6%9C%8D%E5%8A%A1%E7%AB%AF%E6%A8%A1%E7%BB%84/cs2ai-0.5.1.jar)、[CS2 Fair Play 0.7.3](https://github.com/sswer154/mirage-cs2-datapack/raw/ef7b04f03d771dd681ab566bd570f896ed8865c5/%E6%A8%A1%E7%BB%84/mods/%E6%9C%8D%E5%8A%A1%E7%AB%AF%E6%A8%A1%E7%BB%84/cs2fairplay-0.7.3.jar)、[CS2 Grenade 0.3.0](https://github.com/sswer154/mirage-cs2-datapack/raw/ef7b04f03d771dd681ab566bd570f896ed8865c5/%E6%A8%A1%E7%BB%84/mods/%E6%9C%8D%E5%8A%A1%E7%AB%AF%E6%A8%A1%E7%BB%84/cs2grenade-0.3.0.jar)、[CS2 Shop 0.4.8](https://github.com/sswer154/mirage-cs2-datapack/raw/ef7b04f03d771dd681ab566bd570f896ed8865c5/%E6%A8%A1%E7%BB%84/mods/%E6%9C%8D%E5%8A%A1%E7%AB%AF%E6%A8%A1%E7%BB%84/cs2shop-0.4.8.jar)、[CS2 Coop Models 0.2.0](https://github.com/sswer154/mirage-cs2-datapack/raw/ef7b04f03d771dd681ab566bd570f896ed8865c5/%E6%A8%A1%E7%BB%84/mods/%E6%9C%8D%E5%8A%A1%E7%AB%AF%E6%A8%A1%E7%BB%84/cs2coopmodels-0.2.0.jar)、[CS2 Team Radar 2.1.0](https://github.com/sswer154/mirage-cs2-datapack/raw/ef7b04f03d771dd681ab566bd570f896ed8865c5/%E6%A8%A1%E7%BB%84/mods/%E6%9C%8D%E5%8A%A1%E7%AB%AF%E6%A8%A1%E7%BB%84/cs2-team-radar-1.21.1-neoforge-2.1.0.jar)、[CS2 TaCZ Compat 0.1.2](https://github.com/sswer154/mirage-cs2-datapack/raw/ef7b04f03d771dd681ab566bd570f896ed8865c5/%E6%A8%A1%E7%BB%84/mods/%E6%9C%8D%E5%8A%A1%E7%AB%AF%E6%A8%A1%E7%BB%84/cs2taczcompat-0.1.2.jar) | 删除旧版 JAR 替换后重启服务端 |
-| 客户端模组目录 | [CS2 AI 0.5.1](https://github.com/sswer154/mirage-cs2-datapack/raw/ef7b04f03d771dd681ab566bd570f896ed8865c5/%E6%A8%A1%E7%BB%84/mods/%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%A8%A1%E7%BB%84/cs2ai-0.5.1.jar)、[CS2 Fair Play 0.7.3](https://github.com/sswer154/mirage-cs2-datapack/raw/ef7b04f03d771dd681ab566bd570f896ed8865c5/%E6%A8%A1%E7%BB%84/mods/%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%A8%A1%E7%BB%84/cs2fairplay-0.7.3.jar)、[CS2 Footsteps 0.3.6](https://github.com/sswer154/mirage-cs2-datapack/raw/ef7b04f03d771dd681ab566bd570f896ed8865c5/%E6%A8%A1%E7%BB%84/mods/%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%A8%A1%E7%BB%84/cs2footsteps-0.3.6.jar)、[CS2 Coop Models 0.2.0](https://github.com/sswer154/mirage-cs2-datapack/raw/ef7b04f03d771dd681ab566bd570f896ed8865c5/%E6%A8%A1%E7%BB%84/mods/%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%A8%A1%E7%BB%84/cs2coopmodels-0.2.0.jar)、[CS2 Team Radar 2.1.0](https://github.com/sswer154/mirage-cs2-datapack/raw/ef7b04f03d771dd681ab566bd570f896ed8865c5/%E6%A8%A1%E7%BB%84/mods/%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%A8%A1%E7%BB%84/cs2-team-radar-1.21.1-neoforge-2.1.0.jar) | 删除旧版 JAR 替换后重启客户端 |
-| 客户端资源包目录 | [cs2_bomb_resourcepack.zip](https://github.com/sswer154/mirage-cs2-datapack/raw/ef7b04f03d771dd681ab566bd570f896ed8865c5/%E8%B5%84%E6%BA%90%E5%8C%85/cs2_bomb_resourcepack.zip) | 替换并启用后按 `F3+T` 重载（破冰船另配本地 `Icebreaker-Voice-Pack.zip`） |
+死斗 Bot 停用狙击枪，各难度选定目标时使用相同的头部瞄准偏好。复活减少了跨图跳转和同步加载。爆破在拆除与爆炸同刻完成时优先结算拆除，换边清理旧雷包。投掷物左键高抛、双键中抛、右键低抛。观战会跟随目标切换夜视，修复了切枪与近战时双手上举、室内手雷声重复播放等问题。
 
-`CS2 Fair Play`、`CS2 AI`、`CS2 Coop Models` 与 `CS2 Team Radar` 的客户端与服务端版本应保持一致；`CS2 Footsteps` 仅安装在客户端，`CS2 Grenade`、`CS2 Shop` 与 `CS2 TaCZ Compat` 仅安装在服务端。
+## 安装文件
 
-## 构建
+适用于 Minecraft Java 1.21.1 和 NeoForge 21.1.250。玩家用更新器同步后，确认两个资源包都已启用。手动安装按下表分端选择。
 
-使用 Minecraft 1.21.1、NeoForge 21.1.250 和 JDK 21。在 `源码/` 对应模组目录执行：
+| 安装位置 | 固定版本下载 |
+| --- | --- |
+| 客户端 `mods` | [cs2ai-0.6.8.jar](https://github.com/sswer154/mirage-cs2-datapack/raw/c2bda957fe3ea13f9e063c65a7c516c4c399a160/%E6%A8%A1%E7%BB%84/mods/%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%A8%A1%E7%BB%84/cs2ai-0.6.8.jar) |
+| 客户端 `mods` | [cs2fairplay-0.8.14.jar](https://github.com/sswer154/mirage-cs2-datapack/raw/c2bda957fe3ea13f9e063c65a7c516c4c399a160/%E6%A8%A1%E7%BB%84/mods/%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%A8%A1%E7%BB%84/cs2fairplay-0.8.14.jar) |
+| 客户端 `mods` | [cs2footsteps-0.3.12.jar](https://github.com/sswer154/mirage-cs2-datapack/raw/c2bda957fe3ea13f9e063c65a7c516c4c399a160/%E6%A8%A1%E7%BB%84/mods/%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%A8%A1%E7%BB%84/cs2footsteps-0.3.12.jar) |
+| 客户端 `mods` | [cs2pve-1.1.15.jar](https://github.com/sswer154/mirage-cs2-datapack/raw/c2bda957fe3ea13f9e063c65a7c516c4c399a160/%E6%A8%A1%E7%BB%84/mods/%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%A8%A1%E7%BB%84/cs2pve-1.1.15.jar) |
+| 客户端 `resourcepacks` | [Icebreaker-Voice-Pack.zip](https://github.com/sswer154/mirage-cs2-datapack/raw/c2bda957fe3ea13f9e063c65a7c516c4c399a160/%E8%B5%84%E6%BA%90%E5%8C%85/Icebreaker-Voice-Pack.zip) |
+| 客户端 `resourcepacks` | [cs2_bomb_resourcepack.zip](https://github.com/sswer154/mirage-cs2-datapack/raw/c2bda957fe3ea13f9e063c65a7c516c4c399a160/%E8%B5%84%E6%BA%90%E5%8C%85/cs2_bomb_resourcepack.zip) |
+| 服务端 `mods` | [cs2ai-0.6.8.jar](https://github.com/sswer154/mirage-cs2-datapack/raw/c2bda957fe3ea13f9e063c65a7c516c4c399a160/%E6%A8%A1%E7%BB%84/mods/%E6%9C%8D%E5%8A%A1%E7%AB%AF%E6%A8%A1%E7%BB%84/cs2ai-0.6.8.jar) |
+| 服务端 `mods` | [cs2fairplay-0.8.14.jar](https://github.com/sswer154/mirage-cs2-datapack/raw/c2bda957fe3ea13f9e063c65a7c516c4c399a160/%E6%A8%A1%E7%BB%84/mods/%E6%9C%8D%E5%8A%A1%E7%AB%AF%E6%A8%A1%E7%BB%84/cs2fairplay-0.8.14.jar) |
+| 服务端 `mods` | [cs2pve-1.1.15.jar](https://github.com/sswer154/mirage-cs2-datapack/raw/c2bda957fe3ea13f9e063c65a7c516c4c399a160/%E6%A8%A1%E7%BB%84/mods/%E6%9C%8D%E5%8A%A1%E7%AB%AF%E6%A8%A1%E7%BB%84/cs2pve-1.1.15.jar) |
+| 服务端 `mods` | [cs2server-1.0.13.jar](https://github.com/sswer154/mirage-cs2-datapack/raw/c2bda957fe3ea13f9e063c65a7c516c4c399a160/%E6%A8%A1%E7%BB%84/mods/%E6%9C%8D%E5%8A%A1%E7%AB%AF%E6%A8%A1%E7%BB%84/cs2server-1.0.13.jar) |
+| 服务端 主世界 `datapacks` | [cs2_bomb_datapack.zip](https://github.com/sswer154/mirage-cs2-datapack/raw/c2bda957fe3ea13f9e063c65a7c516c4c399a160/%E6%95%B0%E6%8D%AE%E5%8C%85/cs2_bomb_datapack.zip) |
 
-```bash
-gradle build --no-daemon
-```
+原有九个项目模组已合并为五个。`cs2ai`、`cs2fairplay` 和 `cs2pve` 两端版本须一致。`cs2footsteps` 仅装客户端，`cs2server` 仅装服务端。停服备份后将被替代的旧版项目 JAR 移出 `mods`，保留第三方依赖，更新后完整重启。
+
+**旧地图升级要同时核对地形和坐标包。** 主数据包不会更新世界里的方块。按[终点站地图说明](地图/终点站/README.md)选择与入口匹配的方案，保留其他地图的平移包。开服后检查 `/datapack list enabled` 与 `/cs2terminal admin check`。
+
+构建使用 JDK 21，在 `源码/` 下对应的模组目录执行 `gradle build --no-daemon`。分发清单和客户端版本可用 `python 工具/release_manifest.py --ref HEAD --check-client --check-readme` 核对。

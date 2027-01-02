@@ -904,11 +904,11 @@ final class ChallengeMode {
                         UuidArgument.getUuid(ctx, "target"))));
     }
 
-    record EntryCheck(String team, boolean online, boolean alive, boolean spectator, boolean raid,
+    record EntryCheck(String team, boolean online, boolean alive, boolean spectator, boolean occupied,
                       boolean deathmatch, boolean bomb, boolean hasReturn, boolean saved) {
         String problem() {
             if (!online) return "玩家已离线，请重新核对名单。";
-            if (raid) return "请先退出破冰船小队。";
+            if (occupied) return "请先退出当前模式并完成背包返还。";
             if (!alive) return "请先复活再参加挑战。";
             if (spectator) return "当前处于旁观游戏模式，请先返回大厅。";
             if (ActivityTeams.owner(team) != null) return "仍在比赛队伍 " + team + "，请先离队。";
@@ -922,7 +922,7 @@ final class ChallengeMode {
 
     private static String problem(ServerPlayer player, boolean checkSaved) {
         return new EntryCheck(ActivityTeams.team(player), !player.hasDisconnected(), player.isAlive(),
-                player.isSpectator(), ModeOwnership.raid(player), Deathmatch.hasPendingReturn(player)
+                player.isSpectator(), ModeOwnership.occupied(player), Deathmatch.hasPendingReturn(player)
                 || score(player.server, player, "cs2_dm") == 1,
                 score(player.server, player, "cs2_inmatch") == 1, hasReturn(player),
                 checkSaved && MatchInventory.hasSaved(player)).problem();
@@ -970,7 +970,7 @@ final class ChallengeMode {
         stripCombatEvents(player);
         supplyTicks.remove(player.getUUID());
         restore(player);
-        reconnect.remove(player.getUUID());
+        reconnect.remove(player.getUUID(), player.server.getTickCount());
         if (players.isEmpty()) end(player.server, "队员已退出，挑战中止。", Result.ABORTED);
         else {
             reconnect.checkRoster(players.size(), player.server.getTickCount());
@@ -1198,7 +1198,7 @@ final class ChallengeMode {
             return;
         }
         for (var id : reconnect.expired(tick)) {
-            reconnect.remove(id);
+            reconnect.remove(id, tick);
             var row = players.remove(id);
             if (row == null) continue;
             ranked = false;
@@ -1651,7 +1651,7 @@ final class ChallengeMode {
                     if (!rules.enemies().containsKey(kind)) kind = "normal";
                     spawnMob(now, pickEnemySpawn(alive), kind, true);
                 }
-                tickSpecial(now, alive);
+                tickSpecial(now, server.getTickCount(), alive);
                 tickSporeZones(now, alive);
                 if (!tickPursuit(server, now, alive)) return;
             }
@@ -1675,7 +1675,7 @@ final class ChallengeMode {
                 }
                 spawned++;
             }
-            tickSpecial(now, alive);
+            tickSpecial(now, server.getTickCount(), alive);
             tickSporeZones(now, alive);
             if (!stopped) {
                 if (!tickPursuit(server, now, alive)) return;
@@ -2035,7 +2035,7 @@ final class ChallengeMode {
     private final Map<UUID, ChallengeSpore> spores = new LinkedHashMap<>();
     private int extra, pending, calls;
     private final Map<UUID, String> variants = new LinkedHashMap<>();
-    private void tickSpecial(int now, List<ServerPlayer> alive) {
+    private void tickSpecial(int now, int serverTick, List<ServerPlayer> alive) {
         // Screamer reinforcements can append to enemies immediately during relay defense and evacuation.
         for (var mob : List.copyOf(enemies.values())) {
             String type = variants.get(mob.getUUID());
@@ -2075,7 +2075,7 @@ final class ChallengeMode {
                     }
                 }
                 if (cloakedAny) {
-                    hints.putInt("Cs2CoopPulseUntil", reconnect.serverDeadline(now + 16));
+                    hints.putInt("Cs2CoopPulseUntil", reconnect.serverDeadline(now + 16, serverTick));
                     ((net.minecraft.server.level.ServerLevel) mob.level()).sendParticles(
                             ParticleTypes.SQUID_INK, mob.getX(), mob.getY() + 1.0, mob.getZ(),
                             10, difficulty.shadeAuraRadius() * 0.4, 0.4, difficulty.shadeAuraRadius() * 0.4, 0.02);
@@ -2099,7 +2099,7 @@ final class ChallengeMode {
                         healed |= other.getHealth() > before;
                     }
                 }
-                if (healed) hints.putInt("Cs2CoopPulseUntil", reconnect.serverDeadline(now + 16));
+                if (healed) hints.putInt("Cs2CoopPulseUntil", reconnect.serverDeadline(now + 16, serverTick));
                 ((net.minecraft.server.level.ServerLevel) mob.level()).sendParticles(
                         ParticleTypes.HEART, mob.getX(), mob.getY()+2, mob.getZ(), 2, 0.2, 0.2, 0.2, 0);
             }
@@ -2120,7 +2120,7 @@ final class ChallengeMode {
                     spawnedReinforcement = extra > before;
                 }
                 if (spawnedReinforcement) {
-                    hints.putInt("Cs2CoopPulseUntil", reconnect.serverDeadline(now + 16));
+                    hints.putInt("Cs2CoopPulseUntil", reconnect.serverDeadline(now + 16, serverTick));
                     announce(mob.getServer(), "§c尖啸者呼叫了增援");
                 }
             }
@@ -2336,14 +2336,27 @@ final class ChallengeMode {
         bossVulnerableUntil = now + 40;
     }
 
+    // Older HE sources only carried the direct thrower. A projectile's owner still takes precedence.
+    static Entity damageAttacker(net.minecraft.world.damagesource.DamageSource source) {
+        Entity cause = source.getEntity();
+        return cause != null ? cause : source.getDirectEntity();
+    }
+
+    static boolean friendlyFire(UUID victim, UUID attackingPlayer) {
+        return attackingPlayer != null && !attackingPlayer.equals(victim);
+    }
+
     private static void recordDamage(LivingDamageEvent.Post event) {
         var target = event.getEntity();
-        if (!(event.getSource().getEntity() instanceof ServerPlayer player) || event.getNewDamage() <= 0
+        if (!(damageAttacker(event.getSource()) instanceof ServerPlayer player) || event.getNewDamage() <= 0
                 || target.getServer() == null) return;
         var run = game(target.getServer());
         var entry = run.players.get(player.getUUID());
         if (entry == null || !run.enemies.containsKey(target.getUUID())) return;
         run.contributors.computeIfAbsent(target.getUUID(), ignored -> new HashSet<>()).add(player.getUUID());
+        // This is post-mitigation damage to a registered enemy. The drops callback records only the kill.
+        if (KillFeedHandler.isHighExplosiveDamage(event.getSource()))
+            entry.weapons.hit(event.getSource(), null, event.getNewDamage());
         if (target == run.boss) entry.bossDamage += event.getNewDamage();
     }
 
@@ -2409,12 +2422,11 @@ final class ChallengeMode {
                 mode.addMinions(2);
             }
         }
-        if (!(event.getSource().getEntity() instanceof ServerPlayer killer)) return;
+        if (!(damageAttacker(event.getSource()) instanceof ServerPlayer killer)) return;
         var entry = mode.players.get(killer.getUUID());
         if (entry == null) return;
-        if (mode.waveReward != null && mode.waveReward.defeated(id)) mode.awardBounty(server);
+        if (entry.creditKill(id, mode.waveReward)) mode.awardBounty(server);
         mode.board.defeated(id);
-        entry.kills++;
         mode.teamKills++;
         if (mode.teamKills % 4 == 0 || mode.teamKills % 5 == 0) {
             for (var ally : mode.online(server)) {
@@ -2472,7 +2484,7 @@ final class ChallengeMode {
         if (server == null) return;
         var mode = game(server);
         if (mode.session == null) return;
-        Entity attacker = event.getSource().getEntity();
+        Entity attacker = damageAttacker(event.getSource());
         var caster = attacker == null ? null : mode.spores.get(attacker.getUUID());
         if (caster != null) {
             // Suppress vanilla melee during navigation, cap difficulty scaling before shields.
@@ -2489,7 +2501,8 @@ final class ChallengeMode {
             return;
         }
         if (teamDisabled(mode, attacker) || victim instanceof ServerPlayer p && mode.players.containsKey(p.getUUID())
-                && (attacker instanceof ServerPlayer && victim != attacker || !mode.expedition && mode.blockDamage(p, event))) {
+                && (friendlyFire(p.getUUID(), attacker instanceof ServerPlayer other ? other.getUUID() : null)
+                    || !mode.expedition && mode.blockDamage(p, event))) {
             event.setCanceled(true);
             return;
         }
@@ -2521,7 +2534,7 @@ final class ChallengeMode {
                 && score(server, SHOP, "cs2_pve") == 1 && shopSession > 0
                 && score(server, SHOP_SESSION, "cs2_pve") == shopSession
                 && score(server, SHOP_WAVE, "cs2_pve") == wave + 1
-                && score(server, SHOP_END, "cs2_pve") == reconnect.serverDeadline(nextWave);
+                && score(server, SHOP_END, "cs2_pve") == reconnect.serverDeadline(nextWave, server.getTickCount());
     }
 
     private void publishServices(ServerPlayer player) {
@@ -2683,7 +2696,7 @@ final class ChallengeMode {
     // Shared with the server-only Shop mod. A rest sells the wave about to start.
     private void publishShop(MinecraftServer server, int upcoming, int deadline) {
         setScore(server, SHOP_WAVE, "cs2_pve", upcoming);
-        setScore(server, SHOP_END, "cs2_pve", upcoming > 0 ? reconnect.serverDeadline(deadline) : 0);
+        setScore(server, SHOP_END, "cs2_pve", upcoming > 0 ? reconnect.serverDeadline(deadline, server.getTickCount()) : 0);
         setScore(server, SHOP, "cs2_pve", upcoming > 0 ? 1 : 0);
     }
 
@@ -2896,6 +2909,12 @@ final class ChallengeMode {
 
         PlayerRun(String name) {
             this.name = name;
+        }
+
+        // Called once per registered casualty after variants.remove has consumed its identity.
+        boolean creditKill(UUID enemy, WaveReward reward) {
+            kills++;
+            return reward != null && reward.defeated(enemy);
         }
 
         float healthAcrossWave(float loaded, float loadedMax, float restoredMax) {

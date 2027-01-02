@@ -83,21 +83,20 @@ final class PortScenery {
                     p.connection.send(new ClientboundRemoveEntitiesPacket(id));
                 }
             }
-            var m=c.map;
-            steam(p,m.at(64.5,69.10,235.5),false);
-            steam(p,m.at(187.5,71.10,235.5),false);
-            steam(p,m.at(246.5,67.10,237.5),true);
-            steam(p,m.at(261.5,74.35,131.5),false);
-            steam(p,m.at(299.5,81.15,188.5),true);
-            var v=m.at(249.45,73.45,187.5);
-            c.level.sendParticles(p,ParticleTypes.CLOUD,false,v.x,v.y,v.z,3,.14,.08,.12,.037);
         }
+        var m=c.map;
+        steam(c,m.at(64.5,69.10,235.5),false);
+        steam(c,m.at(187.5,71.10,235.5),false);
+        steam(c,m.at(246.5,67.10,237.5),true);
+        steam(c,m.at(261.5,74.35,131.5),false);
+        steam(c,m.at(299.5,81.15,188.5),true);
+        var v=m.at(249.45,73.45,187.5);
+        Signals.particles(c.level,ParticleTypes.CLOUD,v.x,v.y,v.z,3,.14,.08,.12,.037);
     }
 
-    private static void steam(ServerPlayer p,Vec3 v,boolean fire){
-        if(p.distanceToSqr(v)>64*64)return;
-        p.serverLevel().sendParticles(p,ParticleTypes.CAMPFIRE_COSY_SMOKE,false,v.x,v.y,v.z,1,.14,.1,.14,.01);
-        if(fire)p.serverLevel().sendParticles(p,ParticleTypes.SMALL_FLAME,false,v.x,v.y,v.z,2,.26,.08,.26,.008);
+    private static void steam(Campaign c,Vec3 v,boolean fire){
+        Signals.particles(c.level,ParticleTypes.CAMPFIRE_COSY_SMOKE,v.x,v.y,v.z,1,.14,.1,.14,.01);
+        if(fire)Signals.particles(c.level,ParticleTypes.SMALL_FLAME,v.x,v.y,v.z,2,.26,.08,.26,.008);
     }
 
     static void hide(Campaign c,ServerPlayer p){

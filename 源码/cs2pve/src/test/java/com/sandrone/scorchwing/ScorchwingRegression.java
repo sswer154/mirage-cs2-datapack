@@ -15,6 +15,7 @@ public final class ScorchwingRegression {
         checks++;
     }
     public static void main(String[] args) throws Exception {
+        PortReturnRegression.run();
         PortVisualRegression.verify();
         for(int i=0;i<=5;i++){
             int total=BossRules.maxHp(i);

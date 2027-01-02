@@ -22,13 +22,16 @@ public final class Cs2ConfigLayout {
     }
 
     public static Path prepare(String fileName) {
-        Path root = FMLPaths.CONFIGDIR.get();
+        return prepare(FMLPaths.CONFIGDIR.get(), fileName);
+    }
+
+    static Path prepare(Path root, String fileName) {
         Path legacy = root.resolve(fileName);
         Path destination = root.resolve("cs2").resolve(fileName);
         try {
             Files.createDirectories(destination.getParent());
             if (Files.notExists(legacy, NOFOLLOW_LINKS)) return destination;
-            if (!Files.isRegularFile(legacy)) {
+            if (!Files.isRegularFile(legacy, NOFOLLOW_LINKS)) {
                 LOGGER.warn("CS2 config: skipping legacy path {} because it is not a regular file", legacy);
                 return destination;
             }
@@ -36,13 +39,15 @@ public final class Cs2ConfigLayout {
                 Files.move(legacy, destination);
                 LOGGER.info("CS2 config: migrated {} to {}", legacy, destination);
             } catch (FileAlreadyExistsException conflict) {
-                if (!Files.isRegularFile(destination)) throw conflict;
+                if (!Files.isRegularFile(destination, NOFOLLOW_LINKS)) throw conflict;
                 Path backup = backUp(legacy);
                 LOGGER.info("CS2 config: kept {}; backed up {} to {}", destination, legacy, backup);
             }
         } catch (IOException exception) {
-            Path active = Files.isRegularFile(destination) || !Files.isRegularFile(legacy) ? destination : legacy;
-            LOGGER.warn("CS2 config: could not prepare {} at {}; using {}", legacy, destination, active, exception);
+            Path active = Files.isRegularFile(destination, NOFOLLOW_LINKS)
+                    || !Files.isRegularFile(legacy, NOFOLLOW_LINKS) ? destination : legacy;
+            LOGGER.error("CS2 config: could not migrate {} to {}. Using {} for this load, retrying on next load.",
+                    legacy, destination, active, exception);
             return active;
         }
         return destination;

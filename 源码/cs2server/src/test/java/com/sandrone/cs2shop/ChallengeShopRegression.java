@@ -107,6 +107,7 @@ public final class ChallengeShopRegression {
         }
         ChallengeReserveRegression.verify(ShopEntryRegression.verify(files, registries));
         MatchSlotRegression.verify();
+        ChallengeTradeRegression.verifyEquipment();
     }
 
     private static int skuIndex(ChallengeCatalog.Offer offer) {

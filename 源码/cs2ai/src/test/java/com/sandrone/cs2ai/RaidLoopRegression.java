@@ -333,11 +333,14 @@ public final class RaidLoopRegression {
         seats.disconnect(first, 2, 4700);
         seats.disconnect(last, 2, 4800);
         check(seats.paused() && seats.expired(4899).isEmpty(), "no early timeout");
-        check(seats.expired(4900).equals(List.of(first)) && !seats.reconnect(first, 4900),
-                "individual deadline wins over team pause, duplicate logout did not extend it");
-        seats.remove(first);
+        check(seats.expired(4900).isEmpty() && seats.serverDeadline(4900, 4900) == 5000,
+                "personal deadline is frozen during a team pause");
         check(seats.paused() && seats.reconnect(last, 4800 + 59 * 20), "last member returns after 59s");
         check(!seats.paused() && seats.now(5981) == 4801, "match timers advanced once");
+        check(seats.expired(6079).isEmpty() && seats.expired(6080).equals(List.of(first))
+                && !seats.reconnect(first, 6080), "100 active ticks left, duplicate logout did not extend it");
+        seats.remove(first, 6080);
+        seats.clear();
         seats.disconnect(last, 1, 6000);
         check(!seats.teamExpired(7199) && seats.teamExpired(7200) && !seats.reconnect(last, 7200),
                 "solo grace expires at 60s, including login at the deadline");
@@ -446,6 +449,5 @@ public final class RaidLoopRegression {
         reconnect();
         repairs(map);
         System.out.println("RaidLoopRegression passed");
-        RaidDoorRegression.main(args);
     }
 }

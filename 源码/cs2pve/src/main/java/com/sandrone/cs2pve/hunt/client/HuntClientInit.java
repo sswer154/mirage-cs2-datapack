@@ -1,6 +1,7 @@
 package com.sandrone.cs2pve.hunt.client;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.sandrone.cs2pve.fx.PveEffects;
 import com.sandrone.cs2pve.hunt.HuntWire;
 import net.minecraft.client.KeyMapping;
 import net.neoforged.bus.api.IEventBus;
@@ -28,6 +29,7 @@ public final class HuntClientInit {
         NeoForge.EVENT_BUS.addListener(HuntHudClient::render);
         NeoForge.EVENT_BUS.addListener(HuntTelegraphRenderer::render);
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post e) -> {
+            PveEffects.resetClientBudget();
             while (FRENZY_KEY.consumeClick()) {
                 if (HuntClientState.hud().active()) {
                     HuntWire.sendActivateFrenzy();

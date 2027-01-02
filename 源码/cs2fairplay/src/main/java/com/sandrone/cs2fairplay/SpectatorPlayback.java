@@ -4,6 +4,37 @@ package com.sandrone.cs2fairplay;
 final class SpectatorPlayback {
     private SpectatorPlayback() {}
 
+    // A packet or local gun event can bind a camera before its first render.
+    // A new revision clears both identities even if the entity is reused.
+    static final class ViewBinding {
+        private final Runnable reset;
+        private Object actor, connection;
+
+        ViewBinding(Runnable reset) { this.reset = reset; }
+
+        void bind(Object actor, Object connection) {
+            if (this.actor == actor && this.connection == connection) return;
+            if (this.actor != null) reset.run();
+            this.actor = actor;
+            this.connection = connection;
+        }
+
+        void clear() {
+            actor = connection = null;
+            reset.run();
+        }
+    }
+
+    record Weapon(Object actor, int slot, Object gunId) {
+        boolean matches(Object target, int selected, Object gun) {
+            return actor == target && slot == selected && java.util.Objects.equals(gunId, gun);
+        }
+    }
+
+    static float meleeThrust(float progress) {
+        return progress > 0f && progress < 1f ? -0.12f * (float) Math.sin(Math.PI * progress) : 0f;
+    }
+
     static float sampleTime(int millis, long ageNanos, float duration) {
         return sampleTime(millis, ageNanos, duration, 1f);
     }

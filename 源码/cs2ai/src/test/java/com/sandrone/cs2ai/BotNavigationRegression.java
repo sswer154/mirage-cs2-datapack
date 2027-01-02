@@ -132,6 +132,48 @@ public final class BotNavigationRegression {
                 && BotNavigation.hasFooting(stair, feet.add(0, 1, -.35))
                 && !BotNavigation.hasFooting(stair, feet.add(0, 1, .35)), "stair tread footprint");
         check(!BotNavigation.hasFooting(RaidDoorRegression.grid(Map.of()), feet), "no support in open air");
+        var bottom = Blocks.SPRUCE_SLAB.defaultBlockState();
+        var top = bottom.setValue(net.minecraft.world.level.block.SlabBlock.TYPE,
+                net.minecraft.world.level.block.state.properties.SlabType.TOP);
+        var half = RaidDoorRegression.grid(Map.of(base, bottom, base.east(), top));
+        var lowerFeet = feet.add(0, .5, 0);
+        var upperFeet = feet.add(1, 1, 0);
+        check(BotNavigation.hasFooting(half, lowerFeet) && BotNavigation.hasFooting(half, upperFeet)
+                && !BotNavigation.hasFooting(half, feet.add(0, 1, 0)), "suspended lower and upper slab spawns");
+        check(lowerFeet.equals(BotNavigation.nearbySpawn(half, upperFeet, null,
+                p -> !p.equals(upperFeet) && BotNavigation.hasFooting(half, p))), "occupied top to lower slab");
+        check(upperFeet.equals(BotNavigation.nearbySpawn(half, lowerFeet, null,
+                p -> !p.equals(lowerFeet) && BotNavigation.hasFooting(half, p))), "occupied lower to upper slab");
+        var zone = new net.minecraft.world.phys.AABB(0, 65, 0, 3, 67, 1);
+        check(BotNavigation.nearbySpawn(half, upperFeet, zone, lowerFeet::equals) == null,
+                "fallback checks bounds at actual slab height");
+        var deck = RaidDoorRegression.grid(Map.of(base, bottom, base.east(), bottom, base.east(2), top));
+        check(feet.add(2, 1, 0).equals(BotNavigation.nearbySpawn(deck, upperFeet, zone,
+                p -> BotNavigation.hasFooting(deck, p))), "skip nearer out-of-zone slab before choosing fallback");
+        check(BotNavigation.nearbySpawn(deck, lowerFeet, null, p -> false) == null,
+                "no free substitute remains when every surface is occupied");
+        check(BotNavigation.nearbySpawn(RaidDoorRegression.grid(Map.of()), lowerFeet, null,
+                p -> p.y == lowerFeet.y) == null, "no invented half-step in air");
+        check(BotNavigation.landing(half, base.above()).equals(feet.add(0, .5, 0))
+                && BotNavigation.landing(half, base.east().above()).equals(feet.add(1, 1, 0)), "real node heights");
+        var path = new Path(List.of(new Node(0, 65, 0)), base.above(), true);
+        check(!BotNavigation.roamSafePath(half, p -> p.y < 65, feet.add(1, 1, 0), path, true),
+                "lower slab inside excluded level");
+        check(BotNavigation.stepSurface(half, feet).equals(feet.add(0, .5, 0))
+                && BotNavigation.stepSurface(half, feet.add(1, .5, 0)).equals(feet.add(1, 1, 0)),
+                "bottom to top slab");
+        check(BotNavigation.stepSurface(half, feet.add(.19, 1, 0)).y == 64.5
+                && BotNavigation.stepSurface(half, feet.add(.21, .5, 0)).y == 65,
+                "leading and trailing foot at lip");
+        check(BotNavigation.stepSurface(stair, feet.add(0, 1, .34)).y == 64.5
+                && BotNavigation.stepSurface(stair, feet.add(0, .5, .2)).y == 65, "stair treads");
+        check(BotNavigation.stepSurface(half, feet.add(-.51, .5, 0)) == null
+                && BotNavigation.stepSurface(half, feet.add(1, 0, 0)) == null
+                && BotNavigation.stepSurface(half, feet.add(0, 1.1, 0)) == null,
+                "no bridge, high ledge or drop");
+        var corner = RaidDoorRegression.grid(Map.of(base, bottom, base.east().south(), top));
+        check(BotNavigation.stepSurface(corner, feet.add(.25, .5, .25)).y == 65,
+                "diagonal edge of footprint");
         var grate = RaidDoorRegression.grid(Map.of(base.below(), Blocks.WAXED_WEATHERED_COPPER_GRATE.defaultBlockState()));
         check(BotNavigation.hasFooting(grate, feet), "copper grate supports footing in engine room");
         for (double dy : new double[]{0, .5, -.5, 1, -1, -1.5, -2}) {
@@ -170,24 +212,112 @@ public final class BotNavigationRegression {
         var insideStart = new Vec3(11.5, 80.0, 44.5);
         var outsidePath = new Path(List.of(new Node(5, 80, 54), new Node(5, 80, 64), new Node(10, 80, 76)),
                 new BlockPos(10, 80, 76), true);
-        check(BotNavigation.roamSafePath(excluded, outsideStart, outsidePath, true), "outside path allowed");
+        check(BotNavigation.roamSafePath(RaidDoorRegression.grid(Map.of()), excluded, outsideStart, outsidePath, true), "outside path allowed");
         var shortcutPath = new Path(List.of(new Node(8, 80, 54), new Node(11, 80, 55), new Node(10, 80, 76)),
                 new BlockPos(10, 80, 76), true);
-        check(!BotNavigation.roamSafePath(excluded, outsideStart, shortcutPath, true), "corridor shortcut rejected");
-        check(!BotNavigation.roamSafePath(excluded, outsideStart, shortcutPath, false), "partial shortcut rejected");
+        check(!BotNavigation.roamSafePath(RaidDoorRegression.grid(Map.of()), excluded, outsideStart, shortcutPath, true), "corridor shortcut rejected");
+        check(!BotNavigation.roamSafePath(RaidDoorRegression.grid(Map.of()), excluded, outsideStart, shortcutPath, false), "partial shortcut rejected");
         var exitPath = new Path(List.of(new Node(11, 80, 50), new Node(8, 80, 54), new Node(5, 80, 54)),
                 new BlockPos(5, 80, 54), true);
-        check(BotNavigation.roamSafePath(excluded, insideStart, exitPath, true), "retreat out of corridor allowed");
+        check(BotNavigation.roamSafePath(RaidDoorRegression.grid(Map.of()), excluded, insideStart, exitPath, true), "retreat out of corridor allowed");
         var reentryPath = new Path(List.of(new Node(11, 80, 48), new Node(8, 80, 54), new Node(11, 80, 58)),
                 new BlockPos(11, 80, 58), true);
-        check(!BotNavigation.roamSafePath(excluded, insideStart, reentryPath, true), "exit then re-entry rejected");
+        check(!BotNavigation.roamSafePath(RaidDoorRegression.grid(Map.of()), excluded, insideStart, reentryPath, true), "exit then re-entry rejected");
         var stayInsidePath = new Path(List.of(new Node(11, 80, 46), new Node(11, 80, 50)),
                 new BlockPos(11, 80, 50), true);
-        check(!BotNavigation.roamSafePath(excluded, insideStart, stayInsidePath, true), "ending inside rejected when exit required");
-        check(BotNavigation.roamSafePath(excluded, insideStart, stayInsidePath, false), "partial retreat segment inside allowed");
-        check(!BotNavigation.roamSafePath(excluded, outsideStart, null, false), "null path rejected");
-        check(!BotNavigation.roamSafePath(excluded, outsideStart, new Path(List.of(), BlockPos.ZERO, false), false),
+        check(!BotNavigation.roamSafePath(RaidDoorRegression.grid(Map.of()), excluded, insideStart, stayInsidePath, true), "ending inside rejected when exit required");
+        check(BotNavigation.roamSafePath(RaidDoorRegression.grid(Map.of()), excluded, insideStart, stayInsidePath, false), "partial retreat segment inside allowed");
+        check(!BotNavigation.roamSafePath(RaidDoorRegression.grid(Map.of()), excluded, outsideStart, null, false), "null path rejected");
+        check(!BotNavigation.roamSafePath(RaidDoorRegression.grid(Map.of()), excluded, outsideStart, new Path(List.of(), BlockPos.ZERO, false), false),
                 "empty path rejected");
+    }
+
+    private static void smokeSafety() {
+        var outside = new Vec3(.5, 64, .5);
+        var inside = new Vec3(2.5, 64, .5);
+        var destination = new BlockPos(5, 64, 0);
+        Predicate<Vec3> bank = p -> p.x >= 2 && p.x < 4 && p.z >= 0 && p.z < 1;
+        check(BotNavigation.smokeWalkLimit(bank, outside, destination.getBottomCenter(), 28) == 48,
+                "allow a longer route around a nearby smoke seal");
+        check(BotNavigation.smokeWalkLimit(bank, outside, outside.add(0, 0, 6), 28) == 28,
+                "unrelated bank does not increase search range");
+        check(BotNavigation.smokeWalkLimit(bank, outside, outside.add(29, 0, 0), 28) == 28,
+                "do not acquire more distant goals");
+        check(BotNavigation.smokeWalkLimit(bank, outside, inside, 28) == 28,
+                "no extra range for a goal covered by smoke");
+        var route = new Path(List.of(new Node(1, 64, 0), new Node(1, 64, 1),
+                new Node(4, 64, 1), new Node(5, 64, 0)), destination, true);
+        check(BotNavigation.smokeSafePath(bank, outside, route, Vec3::atBottomCenterOf), "route around bank");
+        var sealed = new Path(List.of(new Node(1, 64, 0), new Node(4, 64, 0)), destination, false);
+        check(!BotNavigation.smokeSafePath(bank, outside, sealed, Vec3::atBottomCenterOf), "sealed lane, even partial");
+        var watch = new Path(List.of(new Node(1, 64, 0)), destination, false);
+        check(BotNavigation.smokeSafePath(bank, outside, watch, Vec3::atBottomCenterOf), "hold outside");
+        check(BotNavigation.smokeSafePath(p -> false, outside, sealed, Vec3::atBottomCenterOf), "dissipation");
+        check(!BotNavigation.smokeSafePath(p -> p.z >= 1, outside, route, Vec3::atBottomCenterOf),
+                "bank appears on a cached detour");
+        route.setNextNodeIndex(3);
+        check(BotNavigation.smokeSafePath(bank, new Vec3(4.5, 64, .5), route, Vec3::atBottomCenterOf),
+                "ignore already traversed nodes");
+        check(!BotNavigation.smokeSafePath(bank, inside, new Path(List.of(new Node(3, 64, 0)),
+                destination, true), Vec3::atBottomCenterOf), "no endpoint in smoke");
+        var exit = new Path(List.of(new Node(3, 64, 0), new Node(4, 64, 0)), destination, true);
+        check(BotNavigation.smokeSafePath(bank, inside, exit, Vec3::atBottomCenterOf), "walk out from inside");
+        check(!BotNavigation.smokeSafePath(p -> bank.test(p) && (p.x < 3 || p.x >= 3.5),
+                inside, exit, Vec3::atBottomCenterOf), "no re-entry through a second bank");
+        check(!BotNavigation.smokeStep(p -> p.x < 0 && p.z >= .5,
+                new Vec3(-.501, 64, 0), new Vec3(.499, 64, 1)), "thin diagonal cut in negative coordinates");
+        check(!BotNavigation.smokeStep(p -> p.x < 0 && p.z >= .5,
+                new Vec3(.499, 64, 1), new Vec3(-.501, 64, 0)), "reverse diagonal");
+        check(!BotNavigation.smokeStep(p -> p.y >= 63.375 && p.y < 63.875,
+                new Vec3(0, 64, 0), new Vec3(0, 63, 0)), "descending into a low bank");
+        check(BotNavigation.smokeStep(bank, inside, outside), "established exit step");
+        check(!BotNavigation.smokeStep(bank, outside, inside), "no reverse entry");
+        check(!BotNavigation.smokeSafePath(bank, outside, null, Vec3::atBottomCenterOf), "null exit");
+
+        var grenade = new com.sandrone.cs2grenade.GrenadeManager.BotThreat(new java.util.UUID(0, 1),
+                new Vec3(6, 64, 0), 5, false, new Vec3(7, 64, 0), 8, true);
+        var towards = new Vec3(4.5, 64, .5);
+        check(!FoxSmokeEscape.saferExit(inside, towards, grenade, p -> false), "avoid an exposed HE exit");
+        check(FoxSmokeEscape.saferExit(inside, towards, grenade, p -> true), "allow a shielded escape");
+        check(FoxSmokeEscape.saferExit(inside, outside, grenade, p -> false), "escape away from HE");
+        check(FoxSmokeEscape.saferExit(inside, towards, null, p -> false), "nearest exit without a warning");
+
+        var costs = new DangerZone();
+        costs.burning(outside, 7);
+        check(costs.cost(outside, outside, 7, true) == 18, "a smoke-safe path still pays for fire");
+        check(costs.cost(outside, outside, 17, true) == 0, "expired fire cannot trigger another detour");
+        var crossing = new com.sandrone.cs2grenade.GrenadeManager.BotThreat(new java.util.UUID(0, 2),
+                new Vec3(2.5, 64, .5), 6, false, new Vec3(2.5, 64, .5), 8, true);
+        var origin = new Node(0, 64, 0);
+        var left = new Node(-1, 64, 0);
+        var right = new Node(1, 64, 0);
+        var shield = new Node(-6, 64, 0);
+        var beyond = new Node(5, 64, 0);
+        Predicate<Node> safe = n -> FoxSmokeEscape.saferExit(outside,
+                n.asBlockPos().getBottomCenter(), crossing, p -> false);
+        check(safe.test(beyond) && !safe.test(right), "safe endpoint alone misses the grenade on the way");
+        var away = FoxSmokeEscape.nearest(origin, (edges, node) -> {
+            if (node == origin) { edges[0] = right; edges[1] = left; return 2; }
+            if (node == left || node == right) { edges[0] = node == left ? shield : beyond; return 1; }
+            return 0;
+        }, safe, n -> n == shield || n == beyond);
+        check(away != null && away.getEndNode() == shield, "take the longer safe exit around a live HE");
+
+        var start = new Node(2, 64, 0);
+        var fire = new Node(2, 64, -1);
+        var turn = new Node(3, 64, 0);
+        var near = new Node(4, 64, 0);
+        var far = new Node(3, 65, 1);
+        var escape = FoxSmokeEscape.nearest(start, (edges, node) -> {
+            if (node == start) { edges[0] = fire; edges[1] = turn; return 2; }
+            if (node == turn) { edges[0] = far; edges[1] = near; return 2; }
+            return 0;
+        }, node -> node != fire, node -> !bank.test(Vec3.atBottomCenterOf(node.asBlockPos())));
+        check(escape != null && escape.canReach() && escape.getNodeCount() == 3 && escape.getEndNode() == near
+                && BotNavigation.smokeSafePath(bank, inside, escape, Vec3::atBottomCenterOf),
+                "nearest safe ground exit wins over closer fire and a longer stair");
+        check(FoxSmokeEscape.nearest(new Node(2, 64, 0), (edges, node) -> 0, n -> true, n -> false) == null,
+                "sealed room holds instead of crossing a wall");
     }
 
     public static void main(String[] args) {
@@ -196,6 +326,7 @@ public final class BotNavigationRegression {
         doorNavigation();
         elevation();
         roamPathSafety();
+        smokeSafety();
         check(RaidTactics.runLeg(36, false, false) && !RaidTactics.runLeg(25, false, false), "long route sprint");
         check(RaidTactics.runLeg(25, true, false) && !RaidTactics.runLeg(9, true, false), "brake before arrival");
         check(!RaidTactics.runLeg(400, true, true), "break sprint on contact, reload or silent flank");
@@ -206,9 +337,9 @@ public final class BotNavigationRegression {
             var door = offset.offset(2, 68, -111);
             var path = new Path(List.of(new Node(door.getX(), door.getY(), door.getZ()),
                     new Node(outside.getX(), outside.getY(), outside.getZ())), outside, true);
-            check(!BotNavigation.roamSafePath(room::contains, Vec3.atBottomCenterOf(outside), path, true),
+            check(!BotNavigation.roamSafePath(RaidDoorRegression.grid(Map.of()), room::contains, Vec3.atBottomCenterOf(outside), path, true),
                     "no shortcut via the open tool room");
-            check(BotNavigation.roamSafePath(room::contains, Vec3.atBottomCenterOf(inside), path, true),
+            check(BotNavigation.roamSafePath(RaidDoorRegression.grid(Map.of()), room::contains, Vec3.atBottomCenterOf(inside), path, true),
                     "allow outward path for a displaced guard");
         }
         trajectory("straight", t -> new Vec3(t * .2, 0, 0), 160, null);

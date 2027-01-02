@@ -2,7 +2,9 @@ package com.sandrone.cs2ai;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.phys.Vec3;
 
 /** Short local moves use actual travel and collision, never a teleport or a
@@ -10,7 +12,18 @@ import net.minecraft.world.phys.Vec3;
 final class RaidMovement {
     record Post(Vec3 hide, Vec3 peek, boolean covered) {}
 
+    private static final ResourceLocation SLOWNESS = ResourceLocation.withDefaultNamespace("effect.slowness");
+
     private RaidMovement() {}
+
+    // Navigation already applies the speed attribute. Direct impulses
+    // bypass it, including lateral shifts and emergency hops.
+    static double directSpeed(TrainingBot bot, double speed) {
+        if (bot.raidMatch == null || !bot.raidMatch.terminal || bot.raid == null
+                || bot.raid.faction != RaidFaction.FOX) return speed;
+        var slow = bot.getAttribute(Attributes.MOVEMENT_SPEED).getModifier(SLOWNESS);
+        return slow == null ? speed : speed * Math.max(0, 1 + slow.amount());
+    }
 
     static Vec3 horizontal(Vec3 offset) {
         Vec3 unit = offset.multiply(1, 0, 1).normalize();
@@ -19,16 +32,29 @@ final class RaidMovement {
 
     static Vec3 side(Vec3 forward) { return new Vec3(-forward.z, 0, forward.x); }
 
+    private static Vec3 surface(TrainingBot bot, Vec3 aim) {
+        var level = (ServerLevel) bot.level();
+        Vec3 p = BotNavigation.stepSurface(level, aim);
+        return p != null && bot.brain.inArea(p) && !BotNavigation.smoky(bot, p)
+                && level.getFluidState(net.minecraft.core.BlockPos.containing(p)).isEmpty()
+                && BotNavigation.clears(bot, net.minecraft.world.entity.Pose.STANDING, p)
+                && !BotNavigation.fireDanger(level, p) ? p : null;
+    }
+
     static boolean clear(TrainingBot bot, Vec3 point) {
-        return bot.brain.inArea(point) && BotNavigation.blockStandable(bot, point)
-                && !BotNavigation.fireDanger((ServerLevel) bot.level(), point);
+        return surface(bot, point) != null;
     }
 
     static boolean lane(TrainingBot bot, Vec3 start, Vec3 end) {
-        if (Math.abs(start.y - end.y) > .05) return false;
-        int n = (int) Math.ceil(start.distanceTo(end) / .3);
+        if (Math.abs(start.y - end.y) > BotNavigation.STEP) return false;
+        int n = Math.max(1, (int) Math.ceil(start.distanceTo(end) / .3));
+        Vec3 previous = start;
         for (int i = 1; i <= n; i++) {
-            if (!clear(bot, start.lerp(end, i / (double) n))) return false;
+            var sample = start.lerp(end, i / (double) n);
+            var p = surface(bot, new Vec3(sample.x, previous.y, sample.z));
+            if (p == null || Math.abs(p.y - sample.y) > BotNavigation.STEP
+                    || !BotNavigation.smokeStep(bot, previous, p)) return false;
+            previous = p;
         }
         return true;
     }
@@ -50,10 +76,11 @@ final class RaidMovement {
         for (int offset : new int[]{0, 1, -1, 2, -2}) {
             Vec3 direction = away.yRot((float) (offset * .35));
             for (int radius : new int[]{8, 10, 7}) {
-                Vec3 point = loss.add(direction.scale(radius));
+                Vec3 point = surface(bot, loss.add(direction.scale(radius)));
+                if (point == null) continue;
                 double cost = start.distanceToSqr(point);
                 if (cost > 18 * 18 || board.dangerous(point, now)
-                        || !clear(bot, point) || !lane(bot, start, point)) continue;
+                        || !lane(bot, start, point)) continue;
                 if (!concealed(bot, point, loss)) cost += 400;
                 if (cost < best) {
                     best = cost;
@@ -100,11 +127,13 @@ final class RaidMovement {
                     && priority(points.get(i).distanceToSqr(start), rotate) <= priority(offsets[j].lengthSqr(), rotate);
             Vec3 hide = authored ? points.get(i++) : start.add(offsets[j++]);
             if (start.distanceToSqr(hide) > 49 || !RaidSquad.nonFrontal(hide.subtract(start), forward)
-                    || squad.occupied(bot.getUUID(), hide) || !clear(bot, hide)
-                    || !concealed(bot, hide, threat)) continue;
+                    || squad.occupied(bot.getUUID(), hide)) continue;
+            hide = surface(bot, hide);
+            if (hide == null || !concealed(bot, hide, threat)) continue;
             Vec3 side = side(horizontal(threat.subtract(hide))).scale(sign);
             for (double amount : PEEK_OFFSETS) {
-                Vec3 peek = hide.add(side.scale(amount));
+                Vec3 peek = surface(bot, hide.add(side.scale(amount)));
+                if (peek == null) continue;
                 if (squad.occupied(bot.getUUID(), peek)
                         || !bot.brain.blocksClear(peek.add(0, bot.getEyeHeight(), 0), chest)
                         || !lane(bot, hide, peek)) continue;
@@ -114,7 +143,8 @@ final class RaidMovement {
         }
         // No usable corner: strafe across the lane rather than closing range.
         for (double amount : STRAFE_OFFSETS) {
-            Vec3 peek = start.add(side(forward).scale(sign * amount));
+            Vec3 peek = surface(bot, start.add(side(forward).scale(sign * amount)));
+            if (peek == null) continue;
             if (!squad.occupied(bot.getUUID(), peek) && lane(bot, start, peek)) {
                 return new Post(start, peek, false);
             }
@@ -128,7 +158,8 @@ final class RaidMovement {
         Vec3 side = side(forward).scale(bot.getRandom().nextBoolean() ? 1 : -1);
         for (double distance : new double[]{5, -5, 4, -4, 3, -3}) {
             Vec3 delta = side.scale(distance).add(forward.scale(Math.abs(distance) * .25));
-            Vec3 end = start.add(delta);
+            Vec3 end = surface(bot, start.add(delta));
+            if (end == null) continue;
             if (RaidSquad.nonFrontal(delta, forward) && end.distanceToSqr(threat) > 16
                     && !squad.occupied(bot.getUUID(), end) && lane(bot, start, end)
                     && bot.brain.blocksClear(end.add(0, bot.getEyeHeight(), 0), threat.add(0, 1.2, 0))) {
@@ -145,9 +176,10 @@ final class RaidMovement {
         var forward = horizontal(threat.subtract(start));
         var lateral = side(forward).scale(bot.getRandom().nextBoolean() ? 5 : -5);
         for (int sign : new int[]{1, -1}) {
-            var end = start.add(lateral.scale(sign)).add(forward.scale(2));
+            var end = surface(bot, start.add(lateral.scale(sign)).add(forward.scale(2)));
+            if (end == null) continue;
             if (end.distanceToSqr(threat) <= 16 || squad.occupied(bot.getUUID(), end)
-                    || bot.brain.wasRejected(end, now) || !clear(bot, end)) continue;
+                    || bot.brain.wasRejected(end, now)) continue;
             if (bot.brain.walkable(end)) return end;
         }
         return null;
@@ -163,19 +195,23 @@ final class RaidMovement {
     enum Move { ARRIVED, MOVING, BLOCKED }
 
     static boolean sameFloor(Vec3 feet, Vec3 goal) {
-        return Math.abs(feet.y - goal.y) <= .55;
+        return Math.abs(feet.y - goal.y) <= BotNavigation.STEP;
     }
 
     static Move approach(TrainingBot bot, Vec3 end, double speed, int now) {
         Vec3 feet = bot.position();
         Vec3 offset = end.subtract(feet).multiply(1, 0, 1);
+        if (BotNavigation.smoky(bot, end)) {
+            brake(bot);
+            return Move.BLOCKED;
+        }
         boolean local = sameFloor(feet, end);
         if (local && offset.lengthSqr() <= .0025) {
             brake(bot);
             return Move.ARRIVED;
         }
-        Vec3 step = offset.normalize().scale(Math.min(offset.length(), speed * bot.postureMovement(now)));
-        if (!local || !clear(bot, feet.add(step))) {
+        Vec3 step = offset.normalize().scale(Math.min(offset.length(), directSpeed(bot, speed) * bot.postureMovement(now)));
+        if (!local || !clear(bot, feet.add(step)) || !BotNavigation.smokeStep(bot, feet, end)) {
             // The bot may have dropped down a level or a door closed since the point was chosen.
             // Never report arrival from the floor below. Keep an active navigation leg intact.
             if (bot.mode == TrainingBot.Mode.EXPEDITION && !RaidInvestigation.arrived(feet, end) && bot.brain.inArea(end)

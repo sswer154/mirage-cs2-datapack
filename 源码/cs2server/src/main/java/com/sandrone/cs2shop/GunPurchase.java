@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.WeakHashMap;
+import java.util.function.Predicate;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
@@ -26,6 +27,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 final class GunPurchase {
     private static final ResourceLocation GUN = ResourceLocation.fromNamespaceAndPath("tacz", "modern_kinetic_gun");
     private static final String PURCHASE_PRICE = "cs2_shop_purchase_price";
+    private static final String PURCHASE_ROUND = "cs2_shop_purchase_round";
     private static final String PURCHASE_OWNER = "cs2_shop_purchase_owner";
     private static final String PURCHASE_SESSION = "cs2_shop_session";
     private static final String PURCHASE_RECEIPT = "cs2_shop_receipt";
@@ -65,12 +67,7 @@ final class GunPurchase {
         }
 
         boolean inTransit(ServerPlayer player) {
-            if (matchesGun(player.containerMenu.getCarried())) return true;
-            var grid = player.inventoryMenu.getCraftSlots();
-            for (int i = 0; i < grid.getContainerSize(); i++) {
-                if (matchesGun(grid.getItem(i))) return true;
-            }
-            return false;
+            return GunPurchase.inTransit(player.containerMenu.getCarried(), player.inventoryMenu.getCraftSlots(), this::matchesGun);
         }
 
         void mark(ItemStack stack) {
@@ -93,6 +90,7 @@ final class GunPurchase {
         }
 
         void stamp(CompoundTag tag) {
+            tag.remove(PURCHASE_ROUND);
             tag.putUUID(PURCHASE_RECEIPT, serial);
             tag.putInt(PURCHASE_SESSION, session);
             tag.putUUID(PURCHASE_OWNER, owner);
@@ -149,42 +147,64 @@ final class GunPurchase {
         return new Quote(discount, "");
     }
 
+    static boolean inTransit(ItemStack carried, Container grid, Predicate<ItemStack> matches) {
+        if (matches.test(carried)) return true;
+        for (int i = 0; i < grid.getContainerSize(); i++) if (matches.test(grid.getItem(i))) return true;
+        return false;
+    }
+
+    // A gun in the offhand counts towards the limit but is never a delivery target.
+    static List<Integer> matchingSlots(Container inventory, int slots, Predicate<ItemStack> matches) {
+        var found = new ArrayList<Integer>();
+        for (int index = 0; index < inventory.getContainerSize(); index++) {
+            if (index >= slots && index != Inventory.SLOT_OFFHAND) continue;
+            if (matches.test(inventory.getItem(index))) found.add(index);
+        }
+        return found;
+    }
+
+    // Use the same monotonically increasing round as MatchLoot. The displayed
+    // round number repeats on rematches and after a restart vote.
+    static int purchaseRound(int phase, int epoch) {
+        return phase == 2 && epoch > 0 ? epoch : 0;
+    }
+
+    static void stampPurchase(CompoundTag tag, UUID owner, int price, int round) {
+        tag.remove(PURCHASE_RECEIPT);
+        tag.remove(PURCHASE_SESSION);
+        tag.putInt(PURCHASE_PRICE, price);
+        tag.putUUID(PURCHASE_OWNER, owner);
+        tag.putInt(PURCHASE_ROUND, round);
+    }
+
+    static int bombRefund(CompoundTag tag, UUID owner, Slot slot, int round) {
+        if (round <= 0 || !tag.contains(PURCHASE_ROUND, Tag.TAG_INT) || tag.getInt(PURCHASE_ROUND) != round
+                || tag.contains(PURCHASE_SESSION) || tag.contains(PURCHASE_RECEIPT)
+                || !tag.getBoolean(slot.marker) || !tag.contains(PURCHASE_PRICE, Tag.TAG_INT)
+                || !tag.hasUUID(PURCHASE_OWNER) || !owner.equals(tag.getUUID(PURCHASE_OWNER))) return 0;
+        return Math.max(0, tag.getInt(PURCHASE_PRICE));
+    }
+
     private static Exchange exchange(ServerPlayer player, Slot slot, ChallengeCatalog.Offer offer,
-                                     ChallengeCatalog.Window window) {
+                                     ChallengeCatalog.Window window, int round) {
+        // Reject a hidden cursor or 2x2 crafting-slot gun both on preview and on purchase.
+        if (slot.inTransit(player))
+            return new Exchange(List.of(), -1, 0, new Quote(0, "请先把同类枪械放回背包再换购。"));
         var previous = window == null ? null : LEDGERS.computeIfAbsent(player.server, ignored -> new Ledger())
                 .last(player.getUUID(), slot, window.session());
         var inventory = player.getInventory();
         int slots = availableSlots(player);
-        // Challenge trade-ins, discounts and deliveries share the same writable range.
-        // Other modes retain legacy offhand trade-ins.
-        int scanEnd = window == null ? inventory.getContainerSize() : slots;
-        var replaced = new ArrayList<Integer>();
+        var replaced = matchingSlots(inventory, slots, slot::matchesGun);
         boolean held = false;
         int refund = 0;
-        for (int index = 0; index < scanEnd; index++) {
-            if (index >= slots && index != Inventory.SLOT_OFFHAND) {
-                continue;
-            }
-            var oldGun = inventory.getItem(index);
-            var data = oldGun.get(DataComponents.CUSTOM_DATA);
-            if (!isGun(oldGun) || data == null) {
-                continue;
-            }
-            var tag = data.copyTag();
-            if (!slot.matches(tag)) {
-                continue;
-            }
-            replaced.add(index);
+        for (int index : replaced) {
+            var tag = inventory.getItem(index).getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
             if (window != null) {
                 held |= previous != null && previous.matches(tag);
                 continue;
             }
             // The match allows one gun per slot. Legacy duplicates may be removed, but only one is refunded.
-            if (tag.getInt(PURCHASE_SESSION) == 0 && !tag.contains(PURCHASE_RECEIPT) && tag.getBoolean(slot.marker)
-                    && tag.contains(PURCHASE_PRICE, Tag.TAG_INT)
-                    && tag.hasUUID(PURCHASE_OWNER) && player.getUUID().equals(tag.getUUID(PURCHASE_OWNER))) {
-                refund = Math.max(refund, tag.getInt(PURCHASE_PRICE));
-            }
+            refund = Math.max(refund, bombRefund(tag, player.getUUID(), slot, round));
         }
 
         // The challenge reserve planner can also use non-standard slots in a full hotbar.
@@ -223,7 +243,7 @@ final class GunPurchase {
 
     static Quote quote(ServerPlayer player, ChallengeCatalog.Offer offer, ChallengeCatalog.Window window) {
         if (!ChallengeShop.valid(player, window)) return new Quote(0, "本次休整已结束");
-        return exchange(player, channel(offer), offer, window).quote();
+        return exchange(player, channel(offer), offer, window, 0).quote();
     }
 
     // Practice permits collecting multiple guns. Only trade out the free starting pistol.
@@ -275,13 +295,10 @@ final class GunPurchase {
             return 0;
         }
 
-        // A trade may not silently leave the old gun on the cursor or in a crafting slot.
-        if (slot.inTransit(player)) {
-            player.sendSystemMessage(Component.literal("请先把同类枪械放回背包再换购。"));
-            return 0;
-        }
+        int round = challenge || free ? 0 : purchaseRound(LobbyMenu.state(player.server),
+                DeathmatchShop.score(player, ScoreHolder.forNameOnly("#epoch"), "cs2_health_round"));
         var inventory = player.getInventory();
-        var exchange = exchange(player, slot, offer, window);
+        var exchange = exchange(player, slot, offer, window, round);
         var quote = exchange.quote();
         if (!quote.reason().isEmpty()) {
             player.sendSystemMessage(Component.literal(quote.reason()));
@@ -331,15 +348,10 @@ final class GunPurchase {
                 newData.copyTag().getString("GunId")) : null;
         if (receipt != null) {
             CustomData.update(DataComponents.CUSTOM_DATA, gun, receipt::stamp);
-        } else if (free) {
+        } else if (free || round == 0) {
             clearPurchase(gun);
         } else {
-            CustomData.update(DataComponents.CUSTOM_DATA, gun, tag -> {
-                tag.remove(PURCHASE_RECEIPT);
-                tag.remove(PURCHASE_SESSION);
-                tag.putInt(PURCHASE_PRICE, price);
-                tag.putUUID(PURCHASE_OWNER, player.getUUID());
-            });
+            CustomData.update(DataComponents.CUSTOM_DATA, gun, tag -> stampPurchase(tag, player.getUUID(), price, round));
         }
         int oldBalance = free ? 0 : balance.value();
         deliver(inventory, vacated, target, gun, reserve, () -> {
@@ -404,6 +416,7 @@ final class GunPurchase {
             tag.remove(PURCHASE_RECEIPT);
             tag.remove(PURCHASE_SESSION);
             tag.remove(PURCHASE_PRICE);
+            tag.remove(PURCHASE_ROUND);
             tag.remove(PURCHASE_OWNER);
         });
     }

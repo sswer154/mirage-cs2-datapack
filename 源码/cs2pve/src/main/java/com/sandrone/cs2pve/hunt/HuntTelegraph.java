@@ -32,6 +32,15 @@ public record HuntTelegraph(
         return lethal || difficulty == null || difficulty.showNonLethalTelegraphs;
     }
 
+    /** Bound the renderer's sector loop and reject non-finite vertices from malformed snapshots. */
+    boolean validForDraw() {
+        return Math.abs(x) <= 30_000_128 && Math.abs(y) <= 8192 && Math.abs(z) <= 30_000_128
+                && Math.abs(endX) <= 30_000_128 && Math.abs(endY) <= 8192 && Math.abs(endZ) <= 30_000_128
+                && Float.isFinite(yawDeg) && angleDeg >= 0 && angleDeg <= 360 && radius >= 0 && radius <= 160
+                && width >= 0 && width <= 256 && length >= 0 && length <= 256
+                && totalTicks >= 0 && remainingTicks >= 0 && remainingTicks <= totalTicks;
+    }
+
     /** Minecraft yaw zero faces +Z, yaw 90 faces -X. Used by casting, damage and rendering. */
     public static float yawTo(double dx, double dz) {
         return (float) Math.toDegrees(Math.atan2(-dx, dz));

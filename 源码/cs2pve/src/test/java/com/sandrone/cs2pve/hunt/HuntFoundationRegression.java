@@ -151,6 +151,27 @@ public final class HuntFoundationRegression {
         check(party.specs.isEmpty() && !party.requiresReady() && !party.canStart(), "reset");
     }
 
+    // A trade removes the real stack even when the hotbar is empty. TaCZ runs on the server.
+    private static void tradeSlots() {
+        if (net.neoforged.fml.loading.LoadingModList.get() == null)
+            net.neoforged.fml.loading.LoadingModList.of(List.of(), List.of(), List.of(), new ArrayList<>(), Map.of());
+        net.minecraft.SharedConstants.tryDetectVersion();
+        net.minecraft.server.Bootstrap.bootStrap();
+        var bag = new net.minecraft.world.entity.player.Inventory(null);
+        var grid = new net.minecraft.world.SimpleContainer(4);
+        var menu = net.minecraft.world.inventory.ChestMenu.oneRow(1, bag);
+        var old = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.CROSSBOW);
+        for (int i = 0; i < 6; i++) {
+            if (i < 4) grid.setItem(i, old);
+            else if (i == 4) menu.setCarried(old);
+            else bag.setItem(net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND, old);
+            var at = PlayerItemSlot.find(bag, 36, grid, menu, item -> item == old);
+            check(at != null && at.stack() == old, "missing trade item " + i);
+            at.clear();
+            check(grid.isEmpty() && menu.getCarried().isEmpty() && bag.isEmpty(), "old item left at " + i);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         var food = new net.minecraft.world.food.FoodData();
         food.setFoodLevel(3);
@@ -223,6 +244,10 @@ public final class HuntFoundationRegression {
         check(HuntConfig.WeaponCategory.classifyGunId("tacz:rpk") == HuntConfig.WeaponCategory.MG, "rpk MG");
         check(HuntConfig.WeaponCategory.classifyGunId("tacz:fn_evolys") == HuntConfig.WeaponCategory.MG, "fn_evolys MG");
         check(HuntConfig.WeaponCategory.classifyGunId("tacz:m249") == HuntConfig.WeaponCategory.MG, "m249 MG");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:mg42") == HuntConfig.WeaponCategory.MG, "mg42 MG");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:smg_custom") == HuntConfig.WeaponCategory.SMG, "smg prefix");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:SMG_MP5") == HuntConfig.WeaponCategory.SMG, "SMG prefix");
+        check(HuntConfig.WeaponCategory.classifyGunId("tacz:ump45") == HuntConfig.WeaponCategory.SMG, "ump45 SMG");
         check(HuntConfig.WeaponCategory.classifyGunId("tacz:minigun") == HuntConfig.WeaponCategory.MG, "minigun MG");
         check(HuntConfig.WeaponCategory.classifyGunId("tacz:mk14") == HuntConfig.WeaponCategory.SNIPER, "mk14 SNIPER");
         check(HuntConfig.WeaponCategory.classifyGunId("tacz:ai_awp") == HuntConfig.WeaponCategory.SNIPER, "ai_awp SNIPER");
@@ -301,6 +326,11 @@ public final class HuntFoundationRegression {
         HuntTelegraph dec = HuntTelegraph.read(buf);
         check(dec.id() == 7 && dec.shape() == HuntTelegraph.Shape.CONE && dec.colorRgb() == 0xFF2255,
                 "Telegraph wire round-trip");
+        buf.release();
+        check(!HuntTelegraph.cone(8,0,0,0,0,1,Float.MAX_VALUE,20,true,0).validForDraw(),
+                "unbounded sector rejected");
+        check(!HuntTelegraph.circle(9,Double.NaN,0,0,2,20,true,0).validForDraw(),
+                "non-finite center rejected");
 
         // 7. Stats, DPS share %, Boss MVP & Grading
         HuntStats stats = new HuntStats();
@@ -479,6 +509,8 @@ public final class HuntFoundationRegression {
 
         HuntRouteRegression.main(args);
         HuntBossRegression.main(new String[0]);
+        com.sandrone.cs2pve.fx.PveBatchRegression.run();
+        tradeSlots();
         System.out.println("HuntFoundationRegression PASSED");
     }
 }

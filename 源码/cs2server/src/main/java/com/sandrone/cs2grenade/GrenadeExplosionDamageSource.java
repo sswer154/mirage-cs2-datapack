@@ -15,7 +15,7 @@ public final class GrenadeExplosionDamageSource extends DamageSource {
 
     GrenadeExplosionDamageSource(ServerLevel level, LivingEntity thrower, ResourceLocation grenadeId) {
         super(level.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE)
-                .getHolderOrThrow(DamageTypes.EXPLOSION), thrower, null);
+                .getHolderOrThrow(DamageTypes.EXPLOSION), thrower, thrower);
         this.grenadeId = grenadeId;
     }
 

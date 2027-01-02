@@ -228,6 +228,14 @@ final class Campaign extends CampaignTeam {
         if("win".equals(outcome))PortAtmosphere.holdSunrise(level,team,atmosphere.sunriseStart(level));
         else for(var p:team)PortAtmosphere.restore(p);
         Rainport.end(level);
+        // Normal portals are blocked, but a forced cross-dimension respawn can still
+        // leave a connected player outside online(). Offline players restore at login.
+        for(var p:level.getServer().getPlayerList().getPlayers()){
+            if(p.serverLevel()==level||!member(p)||!PortKit.isolated(p))continue;
+            PortAtmosphere.restore(p);
+            PortScenery.hide(this,p);
+            restoreMode(p);
+        }
         for(var p:team){
             var s=seat(p);
             if(p.getCamera()!=p)p.setCamera(null);
@@ -479,6 +487,18 @@ final class Campaign extends CampaignTeam {
             case FINAL -> "灼翼终战";
         };
     }
+    Set<ServerPlayer> observers(){
+        var viewers=new HashSet<>(online());
+        for(var p:level.players()){
+            if(!p.isSpectator() || p.hasDisconnected())continue;
+            // In a shared overworld require a follow, or an explicitly assigned Rainport caster.
+            boolean watchingMember=p.getCamera() instanceof ServerPlayer w && member(w);
+            boolean caster=p.getCamera()==p && p.getTeam()!=null && "cs2_cast".equals(p.getTeam().getName())
+                    && p.getTags().contains("cs2_rainport_casting");
+            if(watchingMember || caster)viewers.add(p);
+        }
+        return viewers;
+    }
     private void guide(List<ServerPlayer> team){
         if(onRoof())return;
         Vec3 end=switch(state){
@@ -492,18 +512,7 @@ final class Campaign extends CampaignTeam {
         String ready=gathering?" · 集合 "+arrived+"/"+team.size():"";
         bar.setName(Component.literal(ACT[checkpoint]+" · "+wave+"/15 · "+objective()+ready+" · 重试 "+retries));
         bar.setProgress(Math.clamp((state==Step.FIGHT?wave-1+director.kills()/(float)Math.max(1,director.total()):cleared)/15f,0,1));
-        var viewers=new HashSet<ServerPlayer>(online());
-        if(level.getServer()!=null){
-            for(var p:level.getServer().getPlayerList().getPlayers()){
-                if(!p.isSpectator())continue;
-                if(p.level()!=level)continue;
-                // In a shared overworld only an actual follow or an unambiguous Rainport seat gets this bar.
-                boolean watchingMember=p.getCamera() instanceof ServerPlayer w && member(w);
-                boolean caster=p.getCamera()==p && p.getTeam()!=null && "cs2_cast".equals(p.getTeam().getName())
-                        && p.getTags().contains("cs2_rainport_casting");
-                if(watchingMember || caster)viewers.add(p);
-            }
-        }
+        var viewers=observers();
         for(var p:new ArrayList<>(bar.getPlayers()))if(!viewers.contains(p))bar.removePlayer(p);
         for(var p:viewers)bar.addPlayer(p);
         if(state==Step.FIGHT && (wave!=4||valve)){
@@ -522,7 +531,9 @@ final class Campaign extends CampaignTeam {
             double d=diff.horizontalDistance();
             Vec3 line=Arena.planar(diff);
             Vec3 from=p.position().add(0,.28,0);
-            for(int n=1;n<=Math.min(9,d);n+=2)signals.point(from.add(line.scale(n)),Signals.CYAN);
+            int last=Math.min(9,(int)d);
+            if(last>=3)signals.line(from.add(line),from.add(line.scale((last-1)/2*2+1)),Signals.CYAN,2.01);
+            else if(last>=1)signals.point(from.add(line),Signals.CYAN);
             if(d<31)signals.ring(g.add(0,.18,0),1.4,Signals.CYAN,10,age*.03,false);
             String direction=(diff.z< -1?"北":diff.z>1?"南":"")+(diff.x< -1?"西":diff.x>1?"东":"");
             hint(p,"§b"+direction+" "+(int)Math.ceil(d)+" 格  "+PortMap.xz(g)+"  §f"+

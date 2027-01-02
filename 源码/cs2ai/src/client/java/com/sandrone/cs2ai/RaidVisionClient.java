@@ -17,6 +17,7 @@ import org.lwjgl.glfw.GLFW;
 
 public final class RaidVisionClient {
     private static final RaidVision STATE = new RaidVision();
+    private static boolean published;
     private static final Component ON = Component.translatable("hud.cs2ai.raid.vision");
     private static final IKeyConflictContext EQUIPPED = new IKeyConflictContext() {
         public boolean isActive() {
@@ -43,17 +44,27 @@ public final class RaidVisionClient {
                 event.setCanceled(true);
         });
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> {
-            if (STATE.available()) STATE.perspective(ownView(Minecraft.getInstance()));
+            if (STATE.available()) {
+                STATE.perspective(ownView(Minecraft.getInstance()));
+                publish();
+            }
         });
         NeoForge.EVENT_BUS.addListener(RaidVisionClient::render);
     }
 
     static void playing(boolean active) {
         STATE.playing(active);
+        published = false;
     }
 
     static void permission(boolean allowed) {
         STATE.permit(allowed);
+        if (!allowed) published = false;
+    }
+
+    static void observe(RaidVisionWire.View target) {
+        var viewer = Minecraft.getInstance().player;
+        if (viewer != null) STATE.observe(target, viewer.tickCount);
     }
 
     public static boolean blockDebug() { return STATE.playing(); }
@@ -64,13 +75,31 @@ public final class RaidVisionClient {
     }
 
     public static boolean enabled() {
-        return STATE.available() && STATE.enabled(ownView(Minecraft.getInstance()));
+        var mc = Minecraft.getInstance();
+        if (STATE.enabled(ownView(mc))) return true;
+        return mc.player != null && mc.level != null && mc.level.dimension() == Level.OVERWORLD
+                && mc.getCameraEntity() instanceof net.minecraft.world.entity.player.Player target
+                && target != mc.player && target.isAlive() && !target.isSpectator()
+                && STATE.observed(mc.player.isSpectator() && mc.options.getCameraType().isFirstPerson(),
+                        target.getId(), target.getUUID(), mc.player.tickCount);
+    }
+
+    private static void publish() {
+        var mc = Minecraft.getInstance();
+        boolean on = STATE.enabled(ownView(mc));
+        if (published == on || mc.getConnection() == null) return;
+        if (net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(
+                mc.getConnection(), RaidVisionWire.Switch.TYPE.id())) {
+            net.neoforged.neoforge.network.PacketDistributor.sendToServer(new RaidVisionWire.Switch(on));
+            published = on;
+        }
     }
 
     private static boolean press(InputConstants.Key input) {
         if (!EQUIPPED.isActive() || KEY.isUnbound() || !KEY.isActiveAndMatches(input)) return false;
         KEY.consumeClick();
         STATE.toggle(true);
+        publish();
         return true;
     }
 

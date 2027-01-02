@@ -46,3 +46,7 @@ class RetiredHitReporting(unittest.TestCase):
                 for path in z.namelist():
                     if path.endswith(RUNTIME):
                         check_entry(f"{jar.name}/{path}", z.read(path))
+
+
+if __name__ == "__main__":
+    unittest.main()

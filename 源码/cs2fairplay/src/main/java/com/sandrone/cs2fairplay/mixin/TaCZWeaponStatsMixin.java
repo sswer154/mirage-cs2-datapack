@@ -18,7 +18,7 @@ abstract class TaCZWeaponStatsMixin {
     @Shadow(remap = false) private ItemStack itemStack;
 
     // The server reaches this once per accepted shot, after ammo validation and before the projectile loop.
-    @Inject(method = "lambda$shootOnce$2", at = @At(value = "INVOKE",
+    @Inject(method = "*", at = @At(value = "INVOKE",
             target = "Lcom/tacz/guns/resource/pojo/data/gun/GunData;hasHeatData()Z"), require = 0)
     private void cs2fairplay$recordShot(CallbackInfoReturnable<Boolean> callback) {
         if (shooter instanceof ServerPlayer player) WeaponStats.fired(player, itemStack);

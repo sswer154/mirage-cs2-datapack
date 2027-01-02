@@ -22,7 +22,6 @@ import net.neoforged.neoforge.network.PacketDistributor;
 
 final class FootstepDistanceConfig {
     private static final String FILE = "cs2fairplay-footsteps.json";
-    private static final Path CONFIG_PATH = Cs2ConfigLayout.prepare(FILE);
     private static final FootstepWire.Ranges DEFAULTS = new FootstepWire.Ranges(Map.of());
     private static FootstepWire.Ranges current = DEFAULTS;
 
@@ -74,7 +73,7 @@ final class FootstepDistanceConfig {
     }
 
     private static Path path() {
-        return CONFIG_PATH;
+        return Cs2ConfigLayout.prepare(FILE);
     }
 
     static FootstepWire.Ranges load(Path file) throws IOException {

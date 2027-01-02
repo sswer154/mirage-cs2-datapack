@@ -15,11 +15,15 @@ final class RaidRoam {
     private Vec3 goal, blocked;
     private List<Vec3> opening = List.of();
     private int nextPost;
+    private boolean advanceOpening;
     private int blockedUntil, dwellUntil, anchorCursor = -1;
     private int lastSample = Integer.MIN_VALUE;
 
     // Combat and evasion still own movement. Resume an unfinished opening only while idle.
-    void opening(List<Vec3> path) {
+    void opening(List<Vec3> path) { opening(path, false); }
+
+    void opening(List<Vec3> path, boolean advance) {
+        advanceOpening = advance;
         opening = List.copyOf(path);
         nextPost = 0;
         reset();
@@ -30,6 +34,7 @@ final class RaidRoam {
         anchorCursor = -1;
     }
 
+    boolean openingPending() { return nextPost < opening.size(); }
     Vec3 goal() { return goal; }
     boolean dwelling(int now) { return now < dwellUntil; }
 
@@ -39,7 +44,27 @@ final class RaidRoam {
         progress.clear();
     }
 
+    Vec3 smokePost(Vec3 feet, int now, boolean holding, Predicate<Vec3> covered) {
+        if (holding) progress.clear();
+        if (!openingPending() || dwelling(now)) return null;
+        Vec3 post = opening.get(nextPost);
+        if (goal != null && !goal.equals(post) || RaidInvestigation.arrived(feet, post)) return null;
+        return covered.test(post) ? post : null;
+    }
+
     Vec3 next(TrainingBot bot, int now) {
+        var sector = bot.brain.terminalPost();
+        if (sector != null && goal == null && openingPending())
+            nextPost = sector.resumePumpRoute(bot.position(), opening, nextPost);
+        if (bot.raid.role.blackFox()) {
+            // Keep an authored post pending during a temporary seal. Random patrols may pick a new post.
+            var watch = smokePost(bot.position(), now, bot.brain.watchingSmoke(now - 1),
+                    p -> BotNavigation.smoky(bot, p) && bot.brain.inArea(p) && !bot.brain.inRoamExcluded(p));
+            if (watch != null) {
+                bot.brain.holdSmoke(watch, now);
+                return null;
+            }
+        }
         return next(bot.brain.expeditionBounds(), bot.position(), bot.getId(), now, bot.getRandom(),
                 point -> bot.brain.wasRejected(point, now) || bot.raid.dangerous(point, now) || bot.brain.inRoamExcluded(point)
                         || bot.brain.blocksRaidApproach(point),
@@ -82,7 +107,7 @@ final class RaidRoam {
                 } else {
                     // Consume the post before dwelling. Combat can pull us away during this pause.
                     if (nextPost < opening.size() && opening.get(nextPost).equals(goal)) nextPost++;
-                    if (paced) {
+                    if (paced && !(advanceOpening && nextPost < opening.size())) {
                         goal = null;
                         progress.clear();
                         dwellUntil = now + 45 + random.nextInt(35);

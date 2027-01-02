@@ -58,15 +58,21 @@ record GrenadeSoundPayload(String event, Vec3 position, float volume, float pitc
                 || !Float.isFinite(nearTransition) || nearTransition < 0 || nearTransition > 2 * near
                 || !Float.isFinite(farTransition) || farTransition < 0 || farTransition > 2 * (range - far)
                 || (nearTransition + farTransition) * .5f > far - near) return;
+        // Explosions share a single gate with legacy sound packets at SoundEngine.play.
+        if (com.sandrone.cs2footsteps.audio.BlastHistory.kind(event) == null && repeated()) return;
+        client.getSoundManager().play(new com.sandrone.cs2footsteps.audio.ConfiguredGrenadeSound(
+                ResourceLocation.fromNamespaceAndPath("cs2", event), position, volume, pitch, seed, range, near, far, nearTransition, farTransition, stone));
+    }
+
+    private boolean repeated() {
         String key = event + '@' + Math.round(position.x * 2) + ',' + Math.round(position.y * 2) + ',' + Math.round(position.z * 2);
         long now = net.minecraft.Util.getMillis();
         synchronized (RECENT) {
             Long last = RECENT.get(key);
-            if (last != null && now - last < 250) return;
+            if (last != null && now - last < 250) return true;
             RECENT.put(key, now);
             if (RECENT.size() > 128) RECENT.entrySet().removeIf(e -> now - e.getValue() > 1000);
+            return false;
         }
-        client.getSoundManager().play(new com.sandrone.cs2footsteps.audio.ConfiguredGrenadeSound(
-                ResourceLocation.fromNamespaceAndPath("cs2", event), position, volume, pitch, seed, range, near, far, nearTransition, farTransition, stone));
     }
 }

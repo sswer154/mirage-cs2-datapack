@@ -23,7 +23,7 @@ abstract class TaCZBoltRecoveryMixin {
     @Unique private long cs2fairplay$unacknowledgedSince;
     @Unique private boolean cs2fairplay$retriedBolt;
 
-    @Inject(method = "tickAutoBolt", at = @At("HEAD"))
+    @Inject(method = "tickAutoBolt", at = @At("HEAD"), require = 0)
     private void cs2fairplay$recoverUnacknowledgedBolt(CallbackInfo ci) {
         if (!FairPlayClient.logsTaCZRecovery() || cs2fairplay$retriedBolt) return;
         try {

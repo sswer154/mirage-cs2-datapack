@@ -128,7 +128,7 @@ final class PortCaches {
                 }
                 if(seen.add(id)){p.connection.send(d.spawn);p.connection.send(d.data);}
                 if((c.now()/3+id)%30==0)
-                    c.level.sendParticles(p,ParticleTypes.END_ROD,false,d.at.x,d.at.y+.1,d.at.z,1,.03,.02,.03,.002);
+                    Signals.frame(c.level).cloud(p,ParticleTypes.END_ROD,d.at.x,d.at.y+.1,d.at.z,1,.03,.02,.03,.002);
             }
         }
     }

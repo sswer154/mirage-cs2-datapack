@@ -3,9 +3,13 @@ package com.sandrone.cs2grenade;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
@@ -69,16 +73,17 @@ final class GrenadeAudio {
                       float gain, float pitch, String event) {
         if (!profile.enabled()) return;
         long seed = level.getRandom().nextLong();
-        boolean vanilla = event.startsWith("minecraft:");
+        var vanilla = event.startsWith("minecraft:")
+                ? Holder.direct(SoundEvent.createVariableRangeEvent(ResourceLocation.parse(event))) : null;
         for (var player : level.players()) {
-            var ear = listener(player).getEyePosition();
+            var listener = listener(player);
+            var ear = listener.getEyePosition();
             double distance = ear.distanceTo(origin);
-            if (vanilla) {
-                float volume = volume(level, listener(player), ear, origin, profile.attenuation(distance) * gain);
-                if (volume <= 0) continue;
-                level.playSound(null, origin.x, origin.y, origin.z,
-                        net.minecraft.sounds.SoundEvent.createVariableRangeEvent(ResourceLocation.parse(event)),
-                        net.minecraft.sounds.SoundSource.BLOCKS, volume, pitch);
+            if (vanilla != null) {
+                float volume = volume(level, listener, ear, origin, profile.attenuation(distance) * gain);
+                if (volume <= 0 || player.connection == null) continue;
+                player.connection.send(new ClientboundSoundPacket(vanilla, SoundSource.BLOCKS,
+                        origin.x, origin.y, origin.z, volume, pitch, seed));
                 continue;
             }
             play(level, player, ear, origin, profile, distance, gain, pitch, event, seed, false);

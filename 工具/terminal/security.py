@@ -10,7 +10,7 @@ even if a jump only touches the bottom rung. Treat the sea as swimmable througho
 from collections import deque
 
 import numpy as np
-from bounds import CURTAINS, assignments
+from bounds import CURTAINS, assignments, warehouse_mask
 from plan import (
     ACCESS,
     BOSS_STAND,
@@ -18,12 +18,13 @@ from plan import (
     FOX,
     GARRISON,
     GATES,
+    POINTS,
     SALLY,
     SCAV,
     SHAFT,
     TANKS,
     pavement,
-    sump_left,
+    sump_span,
 )
 from walk import SKIP, TOUCH
 from world import ANCHOR, LOW, D, W
@@ -162,14 +163,14 @@ def open_phase(b, phase):
     if phase in GATES:
         region(*GATES[phase])
         if phase == "evac":
+            region(*GATES["evac_exit"])
             for left, right in CURTAINS:
                 x, y, z = left
                 a, _h, c = right
                 b.fill(x, y, z, a, 59, c, "water[level=0]")
                 region((x, 60, z), right)
     elif phase == "drain":
-        x, _, z = SHAFT[0]
-        region((x, 60, z), SHAFT[1], True)
+        region(*SHAFT, True)
         region(*ACCESS)
     elif phase == "pier_key":
         for x, y, z in SALLY:
@@ -183,17 +184,21 @@ def prove(b, verbose=False):
     zones = assignments()
     exterior = zones == 0
     armory = np.zeros_like(exterior)
-    armory[253:263, 738:750] = True
-    armory[259:272, 750:761] = True
+    armory[266:269, 755:760] = True
+    armory[269:274, 754:760] = True
     pump = np.zeros_like(exterior)
-    pump[150:153, 261:270] = True
-    pump[153:162, 260:267] = True
-    for row in range(162, 190):
-        left = sump_left(row)
-        pump[row, left : left + 7] = True
+    pump[150:153, 261:269] = True
+    pump[153:159, 266:269] = True
+    bottom = np.zeros_like(pump)
+    for row in range(SHAFT[0][2], SHAFT[1][2] + 1):
+        left, right = sump_span(row)
+        bottom[row, left : right + 1] = True
+    pump |= bottom
     safe = np.zeros_like(exterior)
     safe[348:361, 622:647] = True
+    safe[358:367, 621:630] = True
     yard = (zones == 8) | (zones == 9)
+    warehouses = warehouse_mask(zones.shape)
     conditions = [
         ("locked", "key1", None),
         ("armory_lock", "gear", armory),
@@ -206,10 +211,6 @@ def prove(b, verbose=False):
     ]
     results = []
     for i, (stage, _, _) in enumerate(conditions):
-        if stage == "d3":
-            # The rear opens from within the armory when the team takes gear.
-            # Model the open shortcut before proving the remaining locks.
-            open_phase(b, "armory_rear")
         if i:
             open_phase(b, stage)
         search = Reach(b.blocks, b.palette)
@@ -231,10 +232,15 @@ def prove(b, verbose=False):
                 else:
                     restricted = seen & zone
                 assert not restricted.any(), ("bypass", stage, name, np.argwhere(restricted)[:5])
-        x, y, z = GATES["armory_rear"][0]
-        assert bool(nodes[y - LOW, z, x]) == (i >= 2), ("armory rear", stage)
+        # Check below the pitched roofs, even after the gates open. No
+        # release makes a corridor through the D3 hangar or the three sheds.
+        interior = nodes[65 - LOW : 69 - LOW].any(axis=0) & warehouses
+        assert not interior.any(), ("warehouse", stage, np.argwhere(interior)[:5])
+        for entry in ("armory_a", "armory_c"):
+            x, y, z = POINTS[entry]
+            assert nodes[y - LOW, z, x], ("public entrance", entry, stage)
         if i < 5:
-            assert not nodes[59 - LOW : 64 - LOW, 162:190, 250:264].any(), ("intake bypass", stage)
+            assert not nodes[62 - LOW : 65 - LOW, bottom].any(), ("intake bypass", stage)
         for x, z, d, h in TANKS:
             if d == 19:
                 continue

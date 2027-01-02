@@ -1,12 +1,18 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿param([string]$OutputDirectory)
+
+$ErrorActionPreference = 'Stop'
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path -LiteralPath $csc)) {
     throw "未找到 .NET Framework 4.x 编译器: $csc"
 }
 
-$outDir = Join-Path $scriptDir 'bin'
-New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+$outDir = if ($OutputDirectory) {
+    [IO.Path]::GetFullPath($OutputDirectory)
+} else {
+    Join-Path $scriptDir 'bin'
+}
+[IO.Directory]::CreateDirectory($outDir) | Out-Null
 $outExe = Join-Path $outDir 'CS2模组更新器.exe'
 
 $sources = @(
@@ -44,7 +50,13 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $fi = Get-Item -LiteralPath $outExe
-$hash = (Get-FileHash -LiteralPath $outExe -Algorithm SHA256).Hash.ToLowerInvariant()
+$exeBytes = [System.IO.File]::ReadAllBytes($outExe)
+$sha256Alg = [System.Security.Cryptography.SHA256]::Create()
+try {
+    $hash = ([System.BitConverter]::ToString($sha256Alg.ComputeHash($exeBytes)) -replace '-', '').ToLowerInvariant()
+} finally {
+    $sha256Alg.Dispose()
+}
 
 # Extract AppVersion from GitHubSyncEngine.cs (single source of truth)
 $engineSrc = Get-Content -LiteralPath (Join-Path $scriptDir 'GitHubSyncEngine.cs') -Raw -Encoding UTF8
@@ -55,7 +67,6 @@ if (-not $verMatch.Success) {
 $appVer = $verMatch.Groups[1].Value
 
 # Compute Git Blob SHA-1 ("blob <len>\0<bytes>")
-$exeBytes = [System.IO.File]::ReadAllBytes($outExe)
 $headerBytes = [System.Text.Encoding]::ASCII.GetBytes("blob $($exeBytes.Length)`0")
 $sha1Alg = [System.Security.Cryptography.SHA1]::Create()
 try {
@@ -69,6 +80,9 @@ try {
 $metaPath = Join-Path $outDir 'updater-version.json'
 $metaJson = "{`n  `"version`": `"$appVer`",`n  `"file`": `"更新器/CS2模组更新器.exe`",`n  `"sha256`": `"$hash`",`n  `"git_blob_sha1`": `"$gitSha1`",`n  `"size`": $($fi.Length)`n}`n"
 [System.IO.File]::WriteAllText($metaPath, $metaJson, (New-Object System.Text.UTF8Encoding($false)))
+
+& python -X utf8 (Join-Path $scriptDir '../../工具/release_manifest.py') --updater-dir $outDir
+if ($LASTEXITCODE -ne 0) { throw '更新器内嵌清单或发布元数据校验失败。' }
 
 Write-Output "BUILD_OK: $($fi.FullName) (v$appVer, $($fi.Length) bytes, sha256:$hash, git_sha1:$gitSha1)"
 Write-Output "META_OK: $metaPath"

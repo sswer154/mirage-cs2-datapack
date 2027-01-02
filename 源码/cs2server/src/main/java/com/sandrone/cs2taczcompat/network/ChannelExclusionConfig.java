@@ -96,10 +96,8 @@ public final class ChannelExclusionConfig {
         }
     }
 
-    private static final Path CONFIG_PATH = Cs2ConfigLayout.prepare(FILE_NAME);
-
     public static Path configPath() {
-        return CONFIG_PATH;
+        return Cs2ConfigLayout.prepare(FILE_NAME);
     }
 
     public boolean enabled() {

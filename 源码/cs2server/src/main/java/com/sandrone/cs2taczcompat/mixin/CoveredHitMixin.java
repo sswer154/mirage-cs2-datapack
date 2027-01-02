@@ -14,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.ModifyArg;
 abstract class CoveredHitMixin {
     @ModifyArg(method = "trace", at = @At(value = "INVOKE",
             target = "Lcom/tacz/guns/util/block/BlockRayTrace;rayTraceBlocks(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/level/ClipContext;)Lnet/minecraft/world/phys/BlockHitResult;"),
-            index = 1)
+            index = 1, require = 0)
     private static ClipContext cs2cover$barrier(ClipContext original,
             @com.llamalad7.mixinextras.sugar.Local(argsOnly = true) Projectile bullet) {
         return BulletFlight.barriersOnly(bullet, original);

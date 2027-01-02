@@ -19,6 +19,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityDimensions;
+import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.level.Level;
@@ -550,8 +551,8 @@ final class TrainingBot extends Vindicator {
         var path = getNavigation().getPath();
         if (path != null && !path.isDone()) {
             BlockPos nextPos = path.getNextNodePos();
-            Vec3 next = Vec3.atBottomCenterOf(nextPos);
-            if (distanceToSqr(next) <= 1.7 * 1.7 && Math.abs(next.y - getY()) <= .4) {
+            Vec3 next = BotNavigation.landing(level(), nextPos);
+            if (distanceToSqr(next) <= 1.7 * 1.7 && Math.abs(next.y - getY()) <= BotNavigation.STEP) {
                 PathType door = BotNavigation.doorType(level(), nextPos, level().getBlockState(nextPos),
                         getNavigation().getNodeEvaluator().canOpenDoors());
                 Pose ahead = BotNavigation.clearance(this, next);
@@ -603,6 +604,28 @@ final class TrainingBot extends Vindicator {
         // Mob.setSpeed also copies the speed into its forward input. Ground travel
         // then multiplies that input by the speed again, unlike player travel.
         if (speed > 0 && onGround() && !isInLiquid()) setZza(1);
+    }
+
+    @Override
+    public void move(MoverType type, Vec3 step) {
+        var post = brain == null ? null : brain.terminalPost();
+        if (post != null && type == MoverType.SELF) {
+            var allowed = post.limit(position(), step);
+            if (allowed != step) {
+                var velocity = getDeltaMovement();
+                setDeltaMovement(allowed.x == step.x ? velocity.x : 0, velocity.y,
+                        allowed.z == step.z ? velocity.z : 0);
+                step = allowed;
+            }
+        }
+        // Momentum and MoveControl may cut a corner after a path was accepted. Keep gravity
+        // and vertical knockback intact. A bank expanding onto the bot must still allow egress.
+        if (type == MoverType.SELF && step.horizontalDistanceSqr() > 1e-8
+                && !BotNavigation.smokeStep(this, position(), position().add(step))) {
+            step = new Vec3(0, step.y, 0);
+            setDeltaMovement(0, getDeltaMovement().y, 0);
+        }
+        super.move(type, step);
     }
 
     @Override

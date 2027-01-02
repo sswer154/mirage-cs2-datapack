@@ -5,6 +5,8 @@ import java.util.Map;
 import java.util.UUID;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.Container;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
@@ -42,11 +44,52 @@ final class ChallengeTradeRegression {
         check(bag.getItem(target) == gun && credit[0] == 100, "successful retry pays exactly the quoted price");
     }
 
+    static void verifyEquipment() {
+        var bag = new SimpleContainer(41);
+        var gun = new ItemStack(Items.ARROW);
+        bag.setItem(Inventory.SLOT_OFFHAND, gun);
+        bag.setItem(37, gun.copy()); // Armour is not an exchange slot.
+        var grid = new SimpleContainer(4);
+        for (int limit : List.of(9, 36)) {
+            var replaced = GunPurchase.matchingSlots(bag, limit, stack -> stack.is(Items.ARROW));
+            check(replaced.equals(List.of(Inventory.SLOT_OFFHAND)), "offhand found outside writable range");
+            int target = MatchSlot.PRIMARY.destination(bag, replaced, limit);
+            check(target == 0, "offhand is not a delivery target");
+            var copy = bag.getItem(Inventory.SLOT_OFFHAND).copy();
+            GunPurchase.deliver(bag, replaced, target, new ItemStack(Items.PAPER), Map.of(), () -> {}, () -> {});
+            check(bag.getItem(Inventory.SLOT_OFFHAND).isEmpty() && bag.getItem(target).is(Items.PAPER),
+                    "offhand primary replaced");
+            bag.setItem(target, ItemStack.EMPTY);
+            bag.setItem(Inventory.SLOT_OFFHAND, copy);
+        }
+        check(GunPurchase.inTransit(gun, grid, stack -> stack.is(Items.ARROW)), "cursor hidden gun");
+        for (int i = 0; i < 4; i++) {
+            grid.setItem(i, gun);
+            check(GunPurchase.inTransit(ItemStack.EMPTY, grid, stack -> stack.is(Items.ARROW)), "crafting gun " + i);
+            grid.setItem(i, ItemStack.EMPTY);
+        }
+        check(!GunPurchase.inTransit(ItemStack.EMPTY, grid, stack -> stack.is(Items.ARROW)), "empty cursor and grid");
+    }
+
     static void verify() {
         var player = UUID.randomUUID();
         var ledger = new GunPurchase.Ledger();
         var primary = GunPurchase.Slot.PRIMARY;
         var secondary = GunPurchase.Slot.SECONDARY;
+        var bought = new CompoundTag();
+        bought.putBoolean("cs2_primary_gun", true);
+        int round = GunPurchase.purchaseRound(2, 154);
+        GunPurchase.stampPurchase(bought, player, 2600, round);
+        check(GunPurchase.bombRefund(bought, player, primary, round) == 2600, "same round freeze refund");
+        check(GunPurchase.bombRefund(bought, player, primary, GunPurchase.purchaseRound(2, 155)) == 0,
+                "survivor cannot refund next round");
+        for (int phase : List.of(0, 3, 4, 5, 6, 7, 8, 9))
+            check(GunPurchase.bombRefund(bought, player, primary, GunPurchase.purchaseRound(phase, 154)) == 0,
+                    "refund outside purchase phase " + phase);
+        check(GunPurchase.bombRefund(bought, UUID.randomUUID(), primary, round) == 0
+                && GunPurchase.bombRefund(bought, player, secondary, round) == 0, "wrong owner or weapon slot");
+        bought.remove("cs2_shop_purchase_round");
+        check(GunPurchase.bombRefund(bought, player, primary, round) == 0, "legacy purchase lacks round");
         var start = new ChallengeCatalog.Window(17, 1, 400);
         var third = new ChallengeCatalog.Window(17, 3, 1000);
         var fifth = new ChallengeCatalog.Window(17, 5, 2000);

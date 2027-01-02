@@ -36,9 +36,13 @@ public final class MatchInventory {
                 .requires(source -> source.hasPermission(2))
                 .then(Commands.literal("save").executes(context ->
                         save(context.getSource().getPlayerOrException())))
+                .then(Commands.literal("mode_free").executes(context ->
+                        ModeOwnership.occupied(context.getSource().getPlayerOrException()) ? 0 : 1))
+                // Staging squads revalidate their own seats using can_raid before deployment.
                 .then(Commands.literal("can_raid").executes(context -> {
                     var player = context.getSource().getPlayerOrException();
-                    return !hasSaved(player) && !Deathmatch.hasPendingReturn(player) ? 1 : 0;
+                    return !hasSaved(player) && !Deathmatch.hasPendingReturn(player)
+                            && !ModeOwnership.hunt(player) && !ModeOwnership.rainport(player) ? 1 : 0;
                 }))
                 .then(Commands.literal("has_saved").executes(context ->
                         hasSharedSnapshot(context.getSource().getPlayerOrException()) ? 1 : 0))
@@ -60,7 +64,7 @@ public final class MatchInventory {
 
     // Preflight the entire deathmatch roster before changing teams or consuming the lobby.
     static boolean preflight(ServerPlayer player) {
-        if (ChallengeMode.hasReturn(player) || ModeOwnership.raid(player) || ModeOwnership.hunt(player)) return false;
+        if (ChallengeMode.hasReturn(player) || ModeOwnership.occupied(player)) return false;
         try {
             if (player.hasData(SAVED)) prepare(player, player.getData(SAVED));
             else {
@@ -76,7 +80,7 @@ public final class MatchInventory {
     }
 
     static int save(ServerPlayer player) {
-        if (ChallengeMode.hasReturn(player) || ModeOwnership.raid(player) || ModeOwnership.hunt(player)) return 0;
+        if (ChallengeMode.hasReturn(player) || ModeOwnership.occupied(player)) return 0;
         if (player.hasData(SAVED)) return preflight(player) ? 1 : 0;
         try {
             var snapshot = new CompoundTag();
@@ -102,8 +106,8 @@ public final class MatchInventory {
     // Bomb rejoin runs even in the deathmatch lobby, before cs2_dm is set. Only the
     // owning mode may consume a deathmatch / challenge record during that window.
     private static boolean hasSharedSnapshot(ServerPlayer player) {
-        return player.hasData(SAVED) && !ChallengeMode.hasReturn(player) && !ModeOwnership.raid(player)
-                && !ModeOwnership.hunt(player) && !Deathmatch.hasPendingReturn(player);
+        return player.hasData(SAVED) && !ChallengeMode.hasReturn(player) && !ModeOwnership.occupied(player)
+                && !Deathmatch.hasPendingReturn(player);
     }
 
     static CompoundTag legacyChallengeInventory(ServerPlayer player) {
@@ -115,7 +119,7 @@ public final class MatchInventory {
     }
 
     static boolean recoverUnassigned(ServerPlayer player) {
-        return !ModeOwnership.raid(player) && !ModeOwnership.hunt(player) && ActivityTeams.compatible(player)
+        return !ModeOwnership.occupied(player) && ActivityTeams.compatible(player)
                 && !Deathmatch.hasPendingReturn(player) && (!hasSaved(player) || restore(player) == 1);
     }
 
@@ -124,33 +128,15 @@ public final class MatchInventory {
     }
 
     static RestoreResult restoreResult(ServerPlayer player) {
-        if (ChallengeMode.hasReturn(player) || ModeOwnership.raid(player) || ModeOwnership.hunt(player)) return RestoreResult.FAILED;
-        if (!player.hasData(SAVED)) return RestoreResult.NO_SAVED;
-        // Vanilla saves neither the cursor nor the crafting area. Keep the attachment for next login.
-        if (!player.isAlive() || player.hasDisconnected() || !player.server.isRunning()) return RestoreResult.FAILED;
-        var snapshot = player.getData(SAVED);
-        try {
-            var contents = prepare(player, snapshot);
-            GameType mode = legacy(snapshot) ? Deathmatch.originalMode(player) : GameType.byId(snapshot.getInt("mode"));
-            // The cast command is a transition into spectator mode, not an exit to the lobby.
-            if (player.getTeam() != null && "cs2_cast".equals(player.getTeam().getName())) mode = GameType.SPECTATOR;
-            InventorySnapshot.clear(player, contents.slots());
-            InventorySnapshot.setMode(player, mode);
-            InventorySnapshot.write(player, contents, snapshot);
-            player.removeData(SAVED);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
-            report(player, failure);
-            return RestoreResult.FAILED;
-        }
-        player.sendSystemMessage(Component.literal("已返还入队前的背包物品。"));
-        return RestoreResult.RESTORED;
+        if (ChallengeMode.hasReturn(player) || ModeOwnership.occupied(player)) return RestoreResult.FAILED;
+        return restoreInternal(player);
     }
 
     private static boolean freeForHunt(ServerPlayer player) {
         // The attachment is shared with Bomb and Deathmatch. Never adopt another match's snapshot.
         return player != null && player.isAlive() && !player.hasDisconnected()
                 && !player.hasData(SAVED) && !ChallengeMode.hasReturn(player)
-                && !ModeOwnership.raid(player) && !ModeOwnership.rainport(player) && !ModeOwnership.hunt(player)
+                && !ModeOwnership.occupied(player)
                 && !Deathmatch.hasPendingReturn(player) && ActivityTeams.compatible(player);
     }
 
@@ -198,10 +184,12 @@ public final class MatchInventory {
         if (!player.isAlive() || player.hasDisconnected() || !player.server.isRunning()) return RestoreResult.FAILED;
         var snapshot = player.getData(SAVED);
         try {
-            var contents = prepare(player, snapshot);
-            GameType mode = legacy(snapshot) ? Deathmatch.originalMode(player) : GameType.byId(snapshot.getInt("mode"));
+            boolean old = legacy(snapshot);
+            GameType mode = old ? Deathmatch.originalMode(player) : GameType.byId(snapshot.getInt("mode"));
             // The cast command is a transition into spectator mode, not an exit to the lobby.
             if (player.getTeam() != null && "cs2_cast".equals(player.getTeam().getName())) mode = GameType.SPECTATOR;
+            // InventoryFree exposes all slots in spectator mode, even for a survival snapshot.
+            var contents = InventorySnapshot.prepare(player, snapshot, old, mode);
             InventorySnapshot.clear(player, contents.slots());
             InventorySnapshot.setMode(player, mode);
             InventorySnapshot.write(player, contents, snapshot);

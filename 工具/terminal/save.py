@@ -12,12 +12,14 @@ from struct import pack
 
 import numpy as np
 from build import DEST, SCHEM, harbor, make_plan, read_schem
+from fittings import fittings
+from plan import POINTS
 from trial import packed, trial
 from walk import audit
 from world import ANCHOR, HIGH, LOW, D, W
 
 VERSION = 3955
-NAME = "Terminal-1.21.1-v2.1"
+NAME = "Terminal-1.21.1-v2.2"
 WORLD = "Terminal-1.21.1-world.zip"
 PACK = "Terminal-Trial.zip"
 
@@ -160,7 +162,7 @@ def block_states(section, nbt):
     return compound(palette=palette, data=(12, pack(">i", words.size) + words.astype(">u8").tobytes()))
 
 
-def sign_data(x, y, z, lines):
+def sign_fields(lines):
     def side(rows):
         return compound(
             messages=strings(*(json.dumps({"text": line}, ensure_ascii=False) for line in rows)),
@@ -168,15 +170,15 @@ def sign_data(x, y, z, lines):
             has_glowing_text=byte(0),
         )
 
-    return fields(
-        id=text("minecraft:sign"),
-        x=number(x),
-        y=number(y),
-        z=number(z),
+    return dict(
         front_text=side(lines),
         back_text=side([""] * 4),
         is_waxed=byte(1),
     )
+
+
+def sign_data(x, y, z, lines):
+    return fields(id=text("minecraft:sign"), x=number(x), y=number(y), z=number(z), **sign_fields(lines))
 
 
 def chunk(cx, cz, blocks, nbt, barrel, signs):
@@ -228,6 +230,45 @@ def chunk(cx, cz, blocks, nbt, barrel, signs):
     return zlib.compress(raw, 6)
 
 
+def store(files, directory, cx, cz, data):
+    key = f"{directory}/r.{cx // 32}.{cz // 32}.mca"
+    if key not in files:
+        files[key] = bytearray(8192)
+    region = files[key]
+    used = (len(data) + 5 + 4095) // 4096
+    offset = len(region) // 4096
+    index = (cx % 32 + (cz % 32) * 32) * 4
+    region[index : index + 4] = pack(">I", (offset << 8) | used)
+    region.extend(pack(">IB", len(data) + 1, 2) + data)
+    region.extend(bytes((-len(region)) % 4096))
+
+
+def display_chunks():
+    """Only the standalone world saves its props. Live rounds own ephemeral displays."""
+    chunks = {}
+    serial = 0
+    for name, parts in fittings().items():
+        x, y, z = POINTS[name]
+        for mat, u, v, w, sx, sy, sz in parts:
+            serial += 1
+            px, py, pz = x + u / 16, y + v / 16, z + w / 16
+            matrix = [sx / 16, 0, 0, 0, 0, sy / 16, 0, 0, 0, 0, sz / 16, 0, 0, 0, 0, 1]
+            entity = fields(
+                id=text("minecraft:block_display"),
+                UUID=(11, pack(">5I", 4, 0x2A5233AE, 0x493F46DE, 0x9B62576B, serial)),
+                Pos=(9, pack(">Bi3d", 6, 3, px, py, pz)),
+                Invulnerable=byte(1),
+                block_state=compound(Name=text("minecraft:" + mat)),
+                transformation=(9, pack(">Bi16f", 5, 16, *matrix)),
+            )
+            chunks.setdefault((int(px) // 16, int(pz) // 16), []).append(entity)
+    for (cx, cz), group in sorted(chunks.items()):
+        data = fields(
+            DataVersion=number(VERSION), Position=(11, pack(">iii", 2, cx, cz)), Entities=structs(group)
+        )
+        yield cx, cz, zlib.compress(tag(10, "", data), 6)
+
+
 def regions(blocks, palette, placards):
     signs = {}
     for (x, y, z), lines in placards.items():
@@ -237,17 +278,10 @@ def regions(blocks, palette, placards):
     files = {}
     for cz in range(D // 16):
         for cx in range(W // 16):
-            key = f"region/r.{cx // 32}.{cz // 32}.mca"
-            if key not in files:
-                files[key] = bytearray(8192)
-            region = files[key]
             data = chunk(cx, cz, blocks, nbt, barrel, signs.get((cx, cz), ()))
-            used = (len(data) + 5 + 4095) // 4096
-            offset = len(region) // 4096
-            index = (cx % 32 + (cz % 32) * 32) * 4
-            region[index : index + 4] = pack(">I", (offset << 8) | used)
-            region.extend(pack(">IB", len(data) + 1, 2) + data)
-            region.extend(bytes((-len(region)) % 4096))
+            store(files, "region", cx, cz, data)
+    for cx, cz, data in display_chunks():
+        store(files, "entities", cx, cz, data)
     return files
 
 

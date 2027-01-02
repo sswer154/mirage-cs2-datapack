@@ -65,6 +65,8 @@ public final class Cs2FairPlay {
         NeoForge.EVENT_BUS.register(DirectMemoryMonitor.class);
         TaCZAuditEvents.register();
         NeoForge.EVENT_BUS.addListener(LobbyBook::commands);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStoppingEvent event) ->
+                RoundBloodDecals.stop(event.getServer()));
         if (ModList.get().isLoaded("cmagic")) {
             NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.ChunkEvent.Load event) -> {
                 if (event.getLevel() instanceof net.minecraft.server.level.ServerLevel level
@@ -74,8 +76,6 @@ public final class Cs2FairPlay {
                             () -> RoundBloodDecals.loaded(chunk, level)));
                 }
             });
-            NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStoppingEvent event) ->
-                    RoundBloodDecals.stop(event.getServer()));
         }
         if (FMLEnvironment.dist == Dist.CLIENT) {
             RadarToggle.register(modBus, container);
@@ -140,16 +140,24 @@ public final class Cs2FairPlay {
         return hasChannel(player, Policy.TYPE.id()) && versionMatches(player);
     }
 
-    /** 兼容 0.1.2 及以上的 cs2footsteps。 */
-    private static boolean footstepsCompatible(String version) {
-        try {
-            String[] parts = version.split("\\.");
-            int minor = Integer.parseInt(parts[1]);
-            int patch = Integer.parseInt(parts[2]);
-            return minor > 1 || (minor == 1 && patch >= 2);
-        } catch (RuntimeException e) {
-            return false;
+    private static final java.util.regex.Pattern FOOTSTEP_VERSION = java.util.regex.Pattern.compile(
+            "(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)"
+                    + "(?:-([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?");
+
+    /** The 0.1.2 release is the minimum. Build metadata does not affect precedence. */
+    static boolean footstepsCompatible(String version) {
+        if (version == null) return false;
+        var parsed = FOOTSTEP_VERSION.matcher(version);
+        if (!parsed.matches()) return false;
+        String prerelease = parsed.group(4);
+        if (prerelease != null) {
+            for (var identifier : prerelease.split("\\.")) if (identifier.matches("0[0-9]+")) return false;
         }
+        if (!parsed.group(1).equals("0")) return true;
+        String minor = parsed.group(2);
+        if (!minor.equals("1")) return !minor.equals("0");
+        String patch = parsed.group(3);
+        return patch.length() > 1 || patch.charAt(0) > '2' || patch.equals("2") && prerelease == null;
     }
 
     static boolean supportsFootsteps(ServerPlayer player) {

@@ -171,6 +171,21 @@ final class DeathmatchTactics {
         return Mth.clamp(deltaDeg, -step, step);
     }
 
+    // Draw once on acquisition, never once per tick waiting for the gun.
+    // All deathmatch difficulties use the same visible-part selection.
+    static boolean preferHead(float draw) {
+        return draw < .20f;
+    }
+
+    static float firingError(float error, double distance, WeaponStyle style, boolean moving,
+                             boolean crouching, int shots, Tier tier) {
+        float scaled = error * scatterScale(style, moving, crouching, shots, tier);
+        // Repeated stabilization bonuses must not collapse the cone to a point.
+        // A physical floor at the target avoids a large angular penalty at long range.
+        float minimum = (float) Math.toDegrees(Math.atan2(.10 * tier.firstShotBonus(), Math.max(3, distance)));
+        return Math.max(scaled, minimum);
+    }
+
     static float scatterScale(WeaponStyle style, boolean moving, boolean crouching, int shotsInBurst, Tier tier) {
         float scale = 1.0f;
         if (moving) scale *= (float) style.moveScatterScale;

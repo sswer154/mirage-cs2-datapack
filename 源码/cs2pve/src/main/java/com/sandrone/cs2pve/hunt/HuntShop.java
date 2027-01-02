@@ -177,21 +177,21 @@ public final class HuntShop {
         boolean isSidearm = item.isGun() && gunSlot(item) == 1;
         String trackedGun = isSidearm ? (ps.sidearmGun.isEmpty() ? starterPistolId() : ps.sidearmGun) : ps.tradeGun;
         int trackedCredit = isSidearm ? (ps.sidearmGun.isEmpty() ? 0 : ps.sidearmCredit) : ps.tradeCredit;
-        int oldSlot = item.isGun() && item.tradeInEligible() ? HuntTaCZBridge.findGun(player, trackedGun) : -1;
-        if (oldSlot >= 0 && trackedGun.equals(item.itemId())) {
+        var oldSlot = item.isGun() && item.tradeInEligible() ? HuntTaCZBridge.findGun(player, trackedGun) : null;
+        if (oldSlot != null && trackedGun.equals(item.itemId())) {
             player.sendSystemMessage(Component.literal("§e已装备这把枪，需要子弹请购买补弹。"));
             return false;
         }
-        int refund = oldSlot < 0 ? 0 : Math.min(trackedCredit, item.cost());
+        int refund = oldSlot == null ? 0 : Math.min(trackedCredit, item.cost());
         int netCost = item.cost() - refund;
         if (ps.coins < netCost) {
             player.sendSystemMessage(Component.literal("§c金币不足，需要 " + netCost + "（当前 " + ps.coins + "）。"));
             return false;
         }
-        String oldSidearmAmmo = isSidearm && oldSlot >= 0
-                ? HuntTaCZBridge.ammoIdString(player.getInventory().getItem(oldSlot)) : "";
+        String oldSidearmAmmo = isSidearm && oldSlot != null
+                ? HuntTaCZBridge.ammoIdString(oldSlot.stack()) : "";
         var before = HuntLoadout.capture(player);
-        if (oldSlot >= 0) player.getInventory().setItem(oldSlot, ItemStack.EMPTY);
+        if (oldSlot != null) oldSlot.clear();
         if (!oldSidearmAmmo.isEmpty()) {
             String newAmmo = HuntTaCZBridge.ammoForGun(item.itemId());
             if (!newAmmo.isEmpty() && !oldSidearmAmmo.equals(newAmmo)
@@ -382,12 +382,12 @@ public final class HuntShop {
             if (display.isEmpty()) display = new ItemStack(Items.BARRIER);
             List<String> lore = new ArrayList<>();
             int refund = 0;
-            boolean equipped = it.isGun() && HuntTaCZBridge.findGun(owner, it.itemId()) >= 0;
+            boolean equipped = it.isGun() && HuntTaCZBridge.findGun(owner, it.itemId()) != null;
             if (!equipped && it.isGun() && it.tradeInEligible()) {
                 boolean isSidearm = cat == HuntConfig.WeaponCategory.PISTOL;
                 String tracked = isSidearm ? state.sidearmGun : state.tradeGun;
                 int credit = isSidearm ? state.sidearmCredit : state.tradeCredit;
-                if (!tracked.equals(it.itemId()) && HuntTaCZBridge.findGun(owner, tracked) >= 0) {
+                if (!tracked.equals(it.itemId()) && HuntTaCZBridge.findGun(owner, tracked) != null) {
                     refund = Math.min(credit, it.cost());
                 }
             }

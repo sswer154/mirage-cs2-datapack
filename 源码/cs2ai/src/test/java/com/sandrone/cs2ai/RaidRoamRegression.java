@@ -23,7 +23,28 @@ final class RaidRoamRegression {
         scheduling();
         progress();
         wedgeExclusion();
+        smokeSeal();
         System.out.println("Raid roam regression passed (zone, decks, stagger, interruptions, blocked destinations)");
+    }
+
+    private static void smokeSeal() {
+        var roam = new RaidRoam();
+        Vec3 post = START.add(9, 0, 0);
+        var random = RandomSource.create(229);
+        roam.opening(java.util.List.of(post));
+        check(post.equals(roam.smokePost(START, 1, false, post::equals)) && roam.goal() == null,
+                "covered opening is a watch direction, not a movement goal");
+        check(roam.openingPending() && roam.smokePost(START, 2, true, OPEN) == null,
+                "release a cleared post on the next tick");
+        for (int tick = 2; tick < 202; tick++) {
+            // The post itself is clear, but the only corridor to it is sealed for longer than stall detection.
+            check(roam.smokePost(START, tick, true, OPEN) == null, "clear endpoint");
+            check(post.equals(roam.next(DECK, START, 0, tick, random, OPEN, p -> true, p -> true, true)),
+                    "no collision recovery during smoke watch");
+        }
+        check(post.equals(roam.smokePost(START, 202, true, post::equals)), "bank expands onto the post");
+        check(roam.next(DECK, post, 0, 203, random, OPEN, p -> true, p -> true, true) == null
+                && !roam.openingPending() && roam.dwelling(204), "arrival consumes the post once");
     }
 
     private static void patrol() {

@@ -71,7 +71,7 @@ final class CampaignScene {
                     Vec3 end=map.at(x+Math.sin(a)*23,65.2,244.5+sign*Math.cos(a)*19);
                     if(fire)fx.line(muzzle,end,Signals.FIRE,1.15);
                     Vec3 patch=map.at(x+i*3,65.2,244.5+sign*(1+l.random.nextInt(12)));
-                    if(!map.shelter(patch))l.sendParticles(ParticleTypes.FLAME,patch.x,patch.y,patch.z,6,1,.2,1,.035);
+                    if(!map.shelter(patch))Signals.particles(l,ParticleTypes.FLAME,patch.x,patch.y,patch.z,6,1,.2,1,.035);
                 }
             }
             if(elapsed%(fire?10:20)!=0)continue;
@@ -103,7 +103,7 @@ final class CampaignScene {
             boolean moving=tracking&&t<24;
             fx.ring(impact.add(0,.14,0),4,moving?Signals.FIRE:Signals.RED,28,.1*t,moving);
             if(!moving)fx.ring(impact.add(0,.18,0),4d*(length-t)/(tracking?30:50),Signals.WHITE,12,0,false);
-            if(length-t<20)l.sendParticles(ParticleTypes.FLAME,impact.x,impact.y+length-t,impact.z,8,.1,.3,.1,.03);
+            if(length-t<20)Signals.particles(l,ParticleTypes.FLAME,impact.x,impact.y+length-t,impact.z,8,.1,.3,.1,.03);
         }
         if(t>=length){
             double damage=tracking?6:8;
@@ -122,7 +122,7 @@ final class CampaignScene {
             fx.ring(target.add(0,.14,0),9,Signals.RED,55,0,false);
             fx.ring(target.add(0,.16,0),9*(80-t)/80.,Signals.WHITE,24,0,false);
         }
-        if(t>=50)l.sendParticles(ParticleTypes.FLAME,target.x,target.y+80-t,target.z,15,.2,.4,.2,.08);
+        if(t>=50)Signals.particles(l,ParticleTypes.FLAME,target.x,target.y+80-t,target.z,15,.2,.4,.2,.08);
         if(t==80){
             fx.burst(target);
             for(var p:players)if(p.distanceToSqr(target)<81)p.hurt(l.damageSources().generic(),18);

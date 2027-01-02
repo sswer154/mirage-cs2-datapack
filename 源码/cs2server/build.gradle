@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.gradle.userdev' version '7.1.39'
 }
 
-version = '1.0.11'
+version = '1.0.13'
 group = 'com.sandrone.cs2server'
 
 ext.cs2ConfigPackages = ['com.sandrone.cs2shop', 'com.sandrone.cs2grenade', 'com.sandrone.cs2taczcompat']
@@ -94,8 +94,13 @@ def coverRegression = tasks.register('coverRegression', JavaExec) {
     mainClass = 'com.sandrone.cs2taczcompat.CoverRegression'
     args file('../../数据包/cs2_bomb_datapack/data/cs2/cover/rules.json').absolutePath
 }
+def matchHistoryRegression = tasks.register('matchHistoryRegression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2shop.MatchHistoryRegression'
+}
 tasks.named('check') {
-    dependsOn coverRegression
+    dependsOn coverRegression, matchHistoryRegression
     dependsOn lobbyMapsRegression, challengeShopRegression, rainportLobbyRegression, waveRegression, hitQueryRegression
 }
 
@@ -109,6 +114,11 @@ tasks.register('grenadeThrowRegression', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'com.sandrone.cs2grenade.GrenadeThrowRegression'
 }
+tasks.register('c4Regression', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.sandrone.cs2grenade.C4Regression'
+}
 tasks.named('check') {
-    dependsOn 'smokeRegression', 'grenadeThrowRegression'
+    dependsOn 'smokeRegression', 'grenadeThrowRegression', 'c4Regression'
 }

@@ -45,12 +45,111 @@ final class ChallengeInventoryRegression {
         }
     }
 
+    private static void reject(Runnable attempt, String label) {
+        try {
+            attempt.run();
+            throw new AssertionError(label);
+        } catch (IllegalStateException expected) {
+            // Reject before a live inventory is touched.
+        }
+    }
+
+    private static void locked(net.minecraft.core.HolderLookup.Provider registries) {
+        var records = new ListTag();
+        var gun = new ItemStack(Items.CROSSBOW);
+        var data = new CompoundTag();
+        data.putString("GunId", "tacz:m4a1");
+        data.putInt("GunCurrentAmmoCount", 11);
+        gun.set(net.minecraft.core.component.DataComponents.CUSTOM_DATA, CustomData.of(data));
+        var tag = new CompoundTag();
+        tag.putInt("Slot", 33);
+        records.add(gun.save(registries, tag));
+        var ammo = new CompoundTag();
+        ammo.putInt("Slot", 34);
+        records.add(new ItemStack(Items.ARROW, 6).save(registries, ammo));
+        var loose = records.copy();
+        loose.getCompound(0).putString("id", "crossbow");
+        loose.getCompound(0).remove("count");
+        loose.getCompound(1).putByte("count", (byte) 6);
+        var expected = ChallengeSlots.decodeLocked(registries, loose);
+        var reversed = new ListTag();
+        reversed.add(records.get(1).copy());
+        reversed.add(records.get(0).copy());
+        ChallengeSlots.verifyLocked(registries, expected, reversed);
+        for (int fault = 0; fault < 8; fault++) {
+            var broken = records.copy();
+            switch (fault) {
+                case 0 -> broken.getCompound(1).putInt("Slot", 33);
+                case 1 -> broken.getCompound(0).putInt("Slot", 36);
+                case 2 -> broken.getCompound(0).remove("components");
+                case 3 -> broken.getCompound(1).putInt("count", 7);
+                case 4 -> broken.getCompound(1).putString("id", "minecraft:apple");
+                case 5 -> broken.remove(1);
+                case 6 -> broken.getCompound(1).remove("Slot");
+                case 7 -> broken.getCompound(1).putInt("Slot", 35);
+            }
+            reject(() -> ChallengeSlots.verifyLocked(registries, expected, broken), "lost locked data " + fault);
+        }
+        var visible = new ListTag();
+        for (int index : new int[]{0, 8, 100, 103, 150}) {
+            var item = new CompoundTag();
+            item.putByte("Slot", (byte) index);
+            visible.add(item);
+        }
+        ChallengeSlots.preflight(visible, 9);
+        var original = loose.copy();
+        var plan = ChallengeSlots.plan(visible, loose, expected, 34);
+        var bag = new Inventory(null);
+        bag.setItem(0, new ItemStack(Items.GOLD_INGOT, 5));
+        bag.setItem(Inventory.SLOT_OFFHAND, new ItemStack(Items.EMERALD));
+        plan.stage(bag);
+        check(ItemStack.matches(gun, bag.getItem(33)) && bag.getItem(34).isEmpty(),
+                "capacity increase restores the gun with components at its original index");
+        check(bag.getItem(0).getCount() == 5 && bag.getItem(Inventory.SLOT_OFFHAND).is(Items.EMERALD),
+                "existing visible items unchanged");
+        check(plan.locked().size() == 1 && plan.locked().getCompound(0).getInt("Slot") == 34
+                        && plan.hidden().size() == 1 && plan.hidden().get(34).getCount() == 6,
+                "still-locked ammunition retained exactly once");
+        ChallengeSlots.verifyLocked(registries, plan.hidden(), plan.locked());
+        var serialized = new ListTag();
+        var slot = new CompoundTag();
+        slot.putByte("Slot", (byte) 33);
+        serialized.add(bag.getItem(33).save(registries, slot));
+        var roundTrip = InventorySnapshot.decodeInventory(registries, null, serialized);
+        plan.verifyVisible(roundTrip);
+        roundTrip.getItem(33).remove(DataComponents.CUSTOM_DATA);
+        reject(() -> plan.verifyVisible(roundTrip), "missing gun components after promotion");
+
+        var all = ChallengeSlots.plan(visible, loose, expected, Inventory.INVENTORY_SIZE);
+        check(all.locked().isEmpty() && all.hidden().isEmpty(), "spectator capacity releases all locked items");
+        var conflict = new Inventory(null);
+        conflict.setItem(34, new ItemStack(Items.APPLE));
+        reject(() -> all.stage(conflict), "stage cannot replace an existing item");
+        check(conflict.getItem(33).isEmpty() && conflict.getItem(34).is(Items.APPLE), "stage is atomic on collision");
+        conflict.setItem(34, ItemStack.EMPTY);
+        all.stage(conflict);
+        check(ItemStack.matches(conflict.getItem(33), gun) && conflict.getItem(34).getCount() == 6,
+                "retry restores both records once");
+        var occupied = visible.copy();
+        var duplicate = loose.getCompound(0).copy();
+        duplicate.putByte("Slot", (byte) 33);
+        occupied.add(duplicate);
+        reject(() -> ChallengeSlots.plan(occupied, loose, expected, 36), "even equal items cannot share a slot");
+        var unchanged = ChallengeSlots.plan(visible, loose, expected, 9);
+        check(unchanged.exposed().isEmpty() && unchanged.locked().equals(loose), "no expansion keeps both locked");
+        check(original.equals(loose) && expected.size() == 2, "all plans preserve the source snapshot for retry");
+        reject(() -> ChallengeSlots.preflight(visible, 8), "visible item in inaccessible slot");
+        reject(() -> ChallengeSlots.preflight(visible, 37), "invalid capacity");
+    }
+
     static void verify() throws Exception {
         order(ChallengeMode.class, "start", "capture", "prepare", "enter");
         order(ChallengeMode.class, "enter", "eligible", "setData", "hasReturn", "getData", "clear", "activate");
         order(InventorySnapshot.class, "isolateMenuAndSlots", "detachMenu", "closeContainer", "clear");
+        order(ChallengeSlots.class, "<init>", "preflight", "decodeLocked", "plan", "deserializeNBT", "verifyLocked");
+        order(InventorySnapshot.class, "prepare", "decodeInventory", "decodeMenu", "stage");
         order(InventorySnapshot.class, "clear", "isolateMenuAndSlots", "clearContent");
-        order(InventorySnapshot.class, "write", "restore", "replaceWith", "apply", "sync", "save", "verify");
+        order(InventorySnapshot.class, "write", "restore", "replaceWith", "apply", "sync", "save", "verify", "verifyVisible");
         order(ChallengeInventory.class, "restore", "prepare", "clear", "setMode", "teleport", "write");
         order(ChallengeMode.class, "restore", "isAlive", "restore", "removeData");
         order(ChallengeMode.class, "death", "hasReturn", "setCanceled", "setHealth", "markDead", "clearDowned", "respawn");
@@ -61,12 +160,14 @@ final class ChallengeInventoryRegression {
         order(ChallengePerks.class, "clear", "clearDowned");
         order(ChallengePerks.class, "clearDowned", "setForcedPose", "reset");
         order(ChallengeMode.class, "playerDrops", "hasReturn", "getDrops", "clear", "setCanceled");
-        order(MatchInventory.class, "save", "hasReturn", "raid", "captureItems", "prepare", "setData", "isolateMenuAndSlots");
-        order(MatchInventory.class, "hasSharedSnapshot", "hasData", "hasReturn", "raid", "hasPendingReturn");
+        order(MatchInventory.class, "save", "hasReturn", "occupied", "captureItems", "prepare", "setData", "isolateMenuAndSlots");
+        order(MatchInventory.class, "hasSharedSnapshot", "hasData", "hasReturn", "occupied", "hasPendingReturn");
         order(MatchInventory.class, "restore", "hasSharedSnapshot", "restoreResult");
-        order(MatchInventory.class, "restoreResult", "hasReturn", "raid", "prepare", "clear", "setMode", "write", "removeData");
-        order(Deathmatch.class, "prepareJoin", "raid", "hasReturn");
-        order(Deathmatch.class, "entryProblem", "raid", "hasReturn", "compatible");
+        order(MatchInventory.class, "restoreResult", "hasReturn", "occupied", "restoreInternal");
+        order(MatchInventory.class, "restoreExternal", "hunt", "hasReturn", "raid", "rainport", "hasPendingReturn", "restoreInternal");
+        order(MatchInventory.class, "restoreInternal", "prepare", "clear", "setMode", "write", "removeData");
+        order(Deathmatch.class, "prepareJoin", "occupied", "hasReturn");
+        order(Deathmatch.class, "entryProblem", "occupied", "hasReturn", "compatible");
         order(Deathmatch.class, "start", "roster", "entryProblem", "preflight", "saveBeforeSwitch", "consume", "enter");
         order(Deathmatch.class, "saveBeforeSwitch", "capture", "save", "rollbackEntry");
         order(Deathmatch.class, "lobbyJoin", "prepareJoin", "saveBeforeSwitch", "addPlayerToTeam", "clearContent");
@@ -80,6 +181,7 @@ final class ChallengeInventoryRegression {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
         var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+        locked(registries);
         var snapshot = new CompoundTag();
         snapshot.putString("dimension", "minecraft:overworld");
         for (var key : List.of("x", "y", "z")) snapshot.putDouble(key, 10);

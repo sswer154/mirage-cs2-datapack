@@ -26,7 +26,7 @@ final class ActivityTeamRegression {
             check(checkEntry(team, false, false).contains(team), "specific team reason: " + team);
         }
         check(new ChallengeMode.EntryCheck("actor", true, true, false, true, false, false, false, false)
-                .problem().contains("破冰船"), "raid exclusion");
+                .problem().equals("请先退出当前模式并完成背包返还。"), "campaign exclusion and return instructions");
         check(new ChallengeMode.EntryCheck("actor", true, true, false, false, false, false, true, false)
                 .problem().contains("返还"), "pending challenge");
         for (var mode : ActivityTeams.Owner.values()) {
